@@ -8,7 +8,7 @@ import { PGlite } from "@electric-sql/pglite";
 import { PGLiteSocketServer } from "@electric-sql/pglite-socket";
 import pg from "pg";
 import type { Env } from "../../src/env.ts";
-import { commitRevision, createProfile, deleteProfile, MAX_PROFILES, purgeProfile, putBlob, sweepCloud, usedBytes } from "../../src/cloud.ts";
+import { commitRevision, createProfile, deleteProfile, MAX_FILES, MAX_MANIFEST_BYTES, MAX_PROFILES, manifestBytes, parseFiles, purgeProfile, putBlob, sweepCloud, usedBytes } from "../../src/cloud.ts";
 
 const DIR = new URL("../../migrations/pg/", import.meta.url);
 const sha = (data: string) => createHash("sha256").update(data).digest("hex");
@@ -198,4 +198,36 @@ test("retrying an abandoned upload does not keep its reservation from being swep
   await sweepCloud(env, pool);
   assert.deepEqual(await upload(userId, profileId, "lost"), { status: "created" });
   assert.equal(await usedBytes(pool, userId), 4);
+});
+
+test("a file list is refused before its manifest outgrows MAX_MANIFEST_BYTES", () => {
+  const empty = sha("");
+  const long = Array.from({ length: MAX_FILES }, (_, i) => ({ path: `home/${"x".repeat(1000)}-${i}`, size: 0, sha256: empty }));
+  const refused = parseFiles(long);
+  assert.ok("problem" in refused && /file list has at most/.test(refused.problem));
+  // As many files as allowed, with ordinary paths, fit; and their manifest is within the limit.
+  const many = Array.from({ length: MAX_FILES }, (_, i) => ({ path: `apps/io.gizlet.retroarch/saves/game-${i}.srm`, size: 1, sha256: empty, mtime: 1764547200000, mode: 0o644 }));
+  const parsed = parseFiles(many);
+  assert.ok(!("problem" in parsed));
+  assert.ok(manifestBytes(parsed.files).length <= MAX_MANIFEST_BYTES);
+});
+
+test("a purge cut short by R2 keeps the profile's row, and the next one finishes it", async () => {
+  const { userId, profileId } = await account();
+  await upload(userId, profileId, "kept until purged");
+  await commitRevision(env, pool, userId, profileId, { base: 0, files: [file("save.dat", "kept until purged")], device: null, clientId: null });
+  r2.store.set(`users/${userId}/profiles/${profileId}/blobs/orphan/x`, new Uint8Array());
+  assert.ok(await deleteProfile(pool, userId, profileId));
+  r2.failNextDeletes(1);
+  await assert.rejects(purgeProfile(env, pool, userId, profileId));
+  assert.equal((await pool.query(`SELECT count(*)::int AS n FROM cloud_profile WHERE id = $1`, [profileId])).rows[0].n, 1);
+  assert.ok(keys(userId).length > 0);
+  // The cron's sweep finds it again once it has been deleted for five minutes.
+  await pool.query(`UPDATE cloud_profile SET "deletedAt" = now() - interval '10 minutes' WHERE id = $1`, [profileId]);
+  await sweepCloud(env, pool);
+  assert.deepEqual(keys(userId), []);
+  assert.equal((await pool.query(`SELECT count(*)::int AS n FROM cloud_profile WHERE id = $1`, [profileId])).rows[0].n, 0);
+  await pool.query(`UPDATE cloud_trash SET "createdAt" = now() - interval '10 minutes'`);
+  await sweepCloud(env, pool);
+  assert.deepEqual(await trash(), []);
 });

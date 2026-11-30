@@ -26,7 +26,9 @@ import {
   getBlob,
   getProfile,
   listRevisions,
+  MAX_COMMIT_BODY_BYTES,
   MAX_FILE_BYTES,
+  MAX_MANIFEST_BYTES,
   missingBlobs,
   nameProblem,
   parseFiles,
@@ -716,9 +718,13 @@ api.get(`${CLOUD_PROFILE}/revisions/:revision`, (c) =>
  * "size", "sha256", "mtime"?, "mode"?}], "device"?}. `base_revision` is the revision the device last
  * synced; another device's commit since then is a `409 conflict` with the `revision` it is at.
  * Files must be uploaded first (`409 missing_blobs` lists the ones that are not).
+ * The body is sent with Content-Length, at most MAX_COMMIT_BODY_BYTES (`411`, `413 too_large`).
  */
 api.post(`${CLOUD_PROFILE}/revisions`, (c) =>
   signedIn(c, async (u, pool, session) => {
+    const length = Number(c.req.header("content-length") ?? NaN);
+    if (!Number.isSafeInteger(length) || length < 0) return apiError(c, 411, "length_required", "send the file list with Content-Length");
+    if (length > MAX_COMMIT_BODY_BYTES) return apiError(c, 413, "too_large", `a file list has at most ${MAX_MANIFEST_BYTES} bytes`, { max_manifest_bytes: MAX_MANIFEST_BYTES });
     const b = await cloudBody<{ base_revision?: unknown; files?: unknown; device?: unknown }>(c);
     if (!b) return apiError(c, 400, "bad_request", 'send application/json {"base_revision": n, "files": [...]}');
     const base = b.base_revision;

@@ -30,6 +30,12 @@ export const MAX_FILES = 50_000;
 /** The largest file a profile may hold; a Worker request body is at most 100 MB. */
 export const MAX_FILE_BYTES = 64 * 1024 * 1024;
 export const MAX_PATH_BYTES = 1024;
+/** The largest manifest, as stored: a Worker holds the request, its files and the manifest at once within 128 MB. */
+export const MAX_MANIFEST_BYTES = 16 * 1024 * 1024;
+/** The largest request body committing a revision: its manifest and room for the rest. */
+export const MAX_COMMIT_BODY_BYTES = MAX_MANIFEST_BYTES + 4 * 1024 * 1024;
+/** What a file's entry in a stored manifest takes besides its path, at most. */
+const ENTRY_BYTES = 128;
 export const MAX_NAME = 24;
 /** Revisions kept per profile, with the files they hold. */
 export const KEEP_REVISIONS = 20;
@@ -90,6 +96,8 @@ export function parseFiles(input: unknown): { files: ManifestFile[] } | { proble
   if (input.length > MAX_FILES) return { problem: `a profile holds at most ${MAX_FILES} files` };
   const files: ManifestFile[] = [];
   const seen = new Set<string>();
+  const encoder = new TextEncoder();
+  let total = 0;
   for (const f of input as Record<string, unknown>[]) {
     if (!f || typeof f !== "object") return { problem: "each file must be an object" };
     const bad = pathProblem(f.path);
@@ -97,6 +105,8 @@ export function parseFiles(input: unknown): { files: ManifestFile[] } | { proble
     const path = f.path as string;
     if (seen.has(path)) return { problem: `${path} is listed twice` };
     seen.add(path);
+    total += encoder.encode(JSON.stringify(path)).length + ENTRY_BYTES;
+    if (total > MAX_MANIFEST_BYTES) return { problem: `a profile's file list has at most ${MAX_MANIFEST_BYTES} bytes; use fewer files or shorter paths` };
     if (typeof f.size !== "number" || !Number.isSafeInteger(f.size) || f.size < 0) return { problem: `${path}: size must be a whole number of bytes` };
     if (f.size > MAX_FILE_BYTES) return { problem: `${path}: a file has at most ${MAX_FILE_BYTES} bytes` };
     if (typeof f.sha256 !== "string" || !SHA256.test(f.sha256)) return { problem: `${path}: sha256 must be 64 lowercase hex digits` };
@@ -276,20 +286,24 @@ export async function emptyTrash(env: Env, pool: Pool, keys: string[]): Promise<
   await pool.query(`DELETE FROM cloud_trash WHERE key = ANY($1::text[])`, [keys]);
 }
 
-/** Delete a deleted profile's rows, its files' keys going to the trash, then its files from R2. */
+/**
+ * Delete a deleted profile's files: its blob rows (their keys going to the trash), the trash, then
+ * everything left under its R2 prefix, and only then its row. Cut short anywhere, the row stays
+ * deleted but present, so the cron's sweep finds it and tries again.
+ */
 export async function purgeProfile(env: Env, pool: Pool, userId: string, id: string): Promise<void> {
   const keys = await transaction(pool, async (c) => {
     await lockAccount(c, userId);
     const p = await c.query(`SELECT 1 FROM cloud_profile WHERE id = $1 AND "deletedAt" IS NOT NULL FOR UPDATE`, [id]);
     if (!p.rowCount) return null;
     const trashed = await c.query<{ key: string }>(trashing(`DELETE FROM cloud_blob WHERE "profileId" = $1`), [id]);
-    await c.query(`DELETE FROM cloud_profile WHERE id = $1`, [id]);
     return trashed.rows.map((r) => r.key);
   });
   if (keys === null) return;
   await emptyTrash(env, pool, keys);
   // Anything left under its prefix that no row named, such as the manifest of a commit cut short.
   await deletePrefix(env.CLOUD, profilePrefix(userId, id));
+  await pool.query(`DELETE FROM cloud_profile WHERE id = $1 AND "deletedAt" IS NOT NULL`, [id]);
 }
 
 /** Blobs no revision took: uploaded more than a day ago, or an upload cut short an hour ago. */
