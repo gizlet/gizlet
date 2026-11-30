@@ -175,6 +175,39 @@ test("a link pressed while its page's data is on its way waits for that answer, 
   expect(await sameDocument(page)).toBe(true);
 });
 
+test("signing in while the account page's data is on its way asks for it again, as the one signed in", async ({ page, playwright, baseURL }) => {
+  // Someone with an account, signed up elsewhere: this page is signed out.
+  const api = await playwright.request.newContext({ baseURL });
+  const email = `e2e-${Date.now()}@example.com`;
+  const signUp = await api.post("/api/v1/auth/sign-up/email", { headers: { origin: baseURL! }, data: { email, password: "an e2e password", name: "E2E", callbackURL: "/account" } });
+  expect(signUp.ok()).toBe(true);
+  const mail = (await (await api.get(`/api/v1/dev/mail?to=${encodeURIComponent(email)}`)).json()) as { link: string };
+  await api.get(mail.link);
+  await api.dispose();
+
+  await page.goto("/login");
+  await ready(page, "login");
+  // Pointing at the account link asks for its page as the one signed out; the answer is slow.
+  let first = true;
+  await page.route("**/_data/*/account", async (route) => {
+    if (!first) return route.continue();
+    first = false;
+    const response = await route.fetch();
+    await new Promise((r) => setTimeout(r, 2000));
+    await route.fulfill({ response });
+  });
+  const asked = page.waitForRequest((r) => r.url().endsWith("/account") && r.url().includes("/_data/"));
+  await page.hover("header a.login");
+  await asked;
+  await page.fill('#signin input[name="email"]', email);
+  await page.fill('#signin input[name="password"]', "an e2e password");
+  await page.click('#signin button[type="submit"]');
+  await ready(page, "account");
+  await expect(page.locator("#acct-email")).toHaveText(email);
+  await page.waitForTimeout(2500);
+  await expect(page.locator("main")).toHaveAttribute("data-view", "account");
+});
+
 test("the language changes in place", async ({ page }) => {
   await page.goto("/install");
   await ready(page, "install");

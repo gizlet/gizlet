@@ -77,15 +77,22 @@ class LoadError extends Error {
 
 /**
  * A page's data from the network (through the service worker, which keeps a copy). A request already
- * out for it (its link was pointed at, say) is answered with the same answer, not sent again.
+ * out for it (its link was pointed at, say) is answered with the same answer, not sent again, unless
+ * someone signed in or out since it was sent (router.forget).
  */
 const asking = new Map();
+let signedInAs = 0;
 function fetchData(key) {
-  if (!asking.has(key)) asking.set(key, requestData(key).finally(() => asking.delete(key)));
-  return asking.get(key);
+  let answer = asking.get(key);
+  if (!answer) {
+    answer = requestData(key).finally(() => asking.get(key) === answer && asking.delete(key));
+    asking.set(key, answer);
+  }
+  return answer;
 }
 
 async function requestData(key) {
+  const asker = signedInAs;
   const abort = new AbortController();
   const timer = setTimeout(() => abort.abort(), LOAD_TIMEOUT_MS);
   try {
@@ -93,8 +100,9 @@ async function requestData(key) {
     if (!(res.headers.get("content-type") ?? "").startsWith("application/json")) throw new LoadError(res.status >= 500 ? "failed" : "page");
     const text = await res.text();
     const kept = { text, at: Date.now() };
-    // Someone's own page (the account page's data is `no-store`) is shown, never kept.
-    if (!/no-store/.test(res.headers.get("cache-control") ?? "")) {
+    // Someone's own page (the account page's data is `no-store`) is shown, never kept; nor is an
+    // answer for whoever was signed in before.
+    if (asker === signedInAs && !/no-store/.test(res.headers.get("cache-control") ?? "")) {
       memory.set(key, kept);
       if (memory.size > 60) memory.delete(memory.keys().next().value);
     }
@@ -424,6 +432,8 @@ document.addEventListener("focusin", (e) => {
 router.navigate = (url, { replace = false } = {}) => (router.mayLeave() ? go(url, { history: replace ? "replace" : "push" }) : undefined);
 router.reload = () => (router.mayLeave() ? go(location.href, { history: "none", scroll: "keep", fresh: true }) : undefined);
 router.forget = async () => {
+  signedInAs++;
+  asking.clear();
   for (const key of memory.keys()) if (/^\/_data\/[^/]+\/account\b/.test(key)) memory.delete(key);
   try {
     const cache = await caches.open(DATA_CACHE);
