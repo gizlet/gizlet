@@ -169,6 +169,27 @@ test("a slow page keeps the current one on screen, under a progress bar", async 
   expect(await sameDocument(page)).toBe(true);
 });
 
+test("Forward before a slow Back arrives keeps the page Forward went to", async ({ page }) => {
+  await page.goto("/explore");
+  await ready(page, "explore");
+  await markDocument(page);
+  await page.click('header nav a[href="/os"]');
+  await ready(page, "os");
+  await page.route("**/_data/**", async (route) => {
+    await new Promise((r) => setTimeout(r, 1500));
+    await route.continue().catch(() => {});
+  });
+  await page.goBack();
+  await expect(page).toHaveURL(/\/explore$/);
+  await page.goForward();
+  await expect(page).toHaveURL(/\/os$/);
+  await page.waitForTimeout(2500);
+  await expect(page.locator("main")).toHaveAttribute("data-view", "os");
+  await expect(page).toHaveURL(/\/os$/);
+  await expect(page.locator(".nav-progress.on")).toHaveCount(0);
+  expect(await sameDocument(page)).toBe(true);
+});
+
 test("a page that does not load says so, and loads when tried again", async ({ page }) => {
   await page.goto("/");
   await ready(page, "home");

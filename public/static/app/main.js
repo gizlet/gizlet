@@ -317,8 +317,14 @@ document.addEventListener("submit", (e) => {
 });
 
 addEventListener("popstate", (e) => {
-  // Only the hash changed (the browser has scrolled already), or a sheet over this page opened or closed.
-  if (location.pathname + location.search === here || (e.state?.sheet && e.state.under === here)) return;
+  // Only the hash changed (the browser has scrolled already), a sheet over this page opened or closed,
+  // or Forward came back here before the page Back asked for arrived: this page stays, and that one is dropped.
+  if (location.pathname + location.search === here || (e.state?.sheet && e.state.under === here)) {
+    seq++;
+    busy(false);
+    clearFailure();
+    return;
+  }
   go(location.href, { history: "none", scroll: e.state?.scroll ?? 0 });
 });
 
