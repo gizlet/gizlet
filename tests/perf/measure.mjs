@@ -69,14 +69,17 @@ async function watchWorkers() {
     if (e.method === "Target.attachedToTarget") {
       const { sessionId, targetInfo } = e.params;
       if (targetInfo.url.startsWith(base)) {
-        const worker = { sessionId, bytes: 0, slow: false };
+        const worker = { sessionId, bytes: 0, open: 0, slow: false };
         workers.set(sessionId, worker);
         await call("Network.enable", {}, sessionId);
         if (workersSlow) await slowWorker(worker);
       }
       await call("Runtime.runIfWaitingForDebugger", {}, sessionId);
-    } else if (e.method === "Network.loadingFinished" && workers.has(e.sessionId)) {
-      workers.get(e.sessionId).bytes += e.params.encodedDataLength;
+    } else if (workers.has(e.sessionId)) {
+      const worker = workers.get(e.sessionId);
+      if (e.method === "Network.requestWillBeSent") worker.open++;
+      if (e.method === "Network.loadingFinished") worker.bytes += e.params.encodedDataLength;
+      if (e.method === "Network.loadingFinished" || e.method === "Network.loadingFailed") worker.open--;
     }
   };
   await call("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: true, flatten: true, filter: [{ type: "service_worker" }] });
@@ -91,6 +94,18 @@ async function slowWorker(worker) {
 async function slowWorkers() {
   workersSlow = true;
   await Promise.all([...workers.values()].map(slowWorker));
+}
+
+/** Once the page's service worker (if it has one) is active, until none of its requests is out for half a second. */
+async function workersSettled(page) {
+  await page.evaluate(() =>
+    Promise.race([navigator.serviceWorker?.ready ?? Promise.resolve(), new Promise((done) => setTimeout(done, 5000))]),
+  );
+  let quietSince = Date.now();
+  for (const deadline = Date.now() + 30_000; Date.now() < deadline; await sleep(50)) {
+    if ([...workers.values()].some((w) => w.open > 0)) quietSince = Date.now();
+    else if (Date.now() - quietSince >= 500) return;
+  }
 }
 
 function forgetWorkers() {
@@ -164,8 +179,8 @@ async function coldHome(browser) {
     files.set(urls.get(e.requestId), e.encodedDataLength);
   });
   await page.goto(`${base}/`, { waitUntil: "networkidle" });
-  // Time for a service worker to install and keep what it keeps.
-  await sleep(3000);
+  // Whatever a service worker downloads as it is installed and keeps the first page.
+  await workersSettled(page);
   const workerBytes = [...workers.values()].reduce((n, w) => n + w.bytes, 0);
   const p = await paints(page);
   await context.close();
