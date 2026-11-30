@@ -337,9 +337,10 @@ export async function putBlob(env: Env, pool: Pool, userId: string, profileId: s
     await lockAccount(c, userId);
     const p = await c.query(`SELECT 1 FROM cloud_profile WHERE id = $1 AND "userId" = $2 AND "deletedAt" IS NULL FOR SHARE`, [profileId, userId]);
     if (!p.rowCount) return { problem: "gone" };
-    // Asked for again: an upload no revision took yet is kept another day.
+    // Asked for again: an upload no revision took yet is kept another day. An unfinished one keeps
+    // its time, so retries cannot keep an abandoned reservation from being swept within the hour.
     const had = await c.query<{ uploadedAt: Date | null }>(
-      `UPDATE cloud_blob SET "createdAt" = CASE WHEN "lastRevision" IS NULL THEN now() ELSE "createdAt" END WHERE "profileId" = $1 AND sha256 = $2 RETURNING "uploadedAt"`,
+      `UPDATE cloud_blob SET "createdAt" = CASE WHEN "lastRevision" IS NULL AND "uploadedAt" IS NOT NULL THEN now() ELSE "createdAt" END WHERE "profileId" = $1 AND sha256 = $2 RETURNING "uploadedAt"`,
       [profileId, sha256],
     );
     if (had.rows[0]) return had.rows[0].uploadedAt ? { status: "exists" } : { problem: "busy" };

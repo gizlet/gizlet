@@ -189,3 +189,13 @@ test("a manifest whose commit failed stays in the trash until the sweep deletes 
   assert.ok(!r2.store.has(planned!));
   assert.equal((await pool.query(`SELECT revision FROM cloud_profile WHERE id = $1`, [profileId])).rows[0].revision, 0);
 });
+
+test("retrying an abandoned upload does not keep its reservation from being swept", async () => {
+  const { userId, profileId } = await account();
+  // A Worker stopped after reserving room for "lost" and before storing it, two hours ago.
+  await pool.query(`INSERT INTO cloud_blob ("profileId", sha256, size, key, "createdAt") VALUES ($1, $2, 4, $3, now() - interval '2 hours')`, [profileId, sha("lost"), `users/${userId}/profiles/${profileId}/blobs/lost/x`]);
+  assert.deepEqual(await upload(userId, profileId, "lost"), { problem: "busy" });
+  await sweepCloud(env, pool);
+  assert.deepEqual(await upload(userId, profileId, "lost"), { status: "created" });
+  assert.equal(await usedBytes(pool, userId), 4);
+});
