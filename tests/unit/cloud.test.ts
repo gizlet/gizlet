@@ -8,7 +8,7 @@ import { PGlite } from "@electric-sql/pglite";
 import { PGLiteSocketServer } from "@electric-sql/pglite-socket";
 import pg from "pg";
 import type { Env } from "../../src/env.ts";
-import { commitRevision, createProfile, deleteProfile, KEEP_REVISIONS, MAX_FILE_BYTES, MAX_FILES, MAX_MANIFEST_BYTES, MAX_PROFILES, manifestBytes, parseFiles, purgeProfile, putBlob, sweepCloud, usedBytes } from "../../src/cloud.ts";
+import { commitRevision, createProfile, DELETE_BATCH, deleteProfile, KEEP_REVISIONS, MAX_FILE_BYTES, MAX_FILES, MAX_MANIFEST_BYTES, MAX_PROFILES, manifestBytes, parseFiles, purgeProfile, putBlob, sweepCloud, usedBytes } from "../../src/cloud.ts";
 
 const DIR = new URL("../../migrations/pg/", import.meta.url);
 const sha = (data: string) => createHash("sha256").update(data).digest("hex");
@@ -308,4 +308,46 @@ test("paths must be well-formed Unicode, so every page can link to them", () => 
     assert.ok(!("problem" in parsed), good);
     encodeURIComponent(parsed.files[0]!.path);
   }
+});
+
+test("a large profile is purged a batch at a time", async () => {
+  const { userId, profileId } = await account();
+  const n = DELETE_BATCH * 2 + 500;
+  const { rows } = await pool.query<{ key: string }>(
+    `INSERT INTO cloud_blob ("profileId", sha256, size, key, "uploadedAt", "lastRevision")
+     SELECT $1, md5(i::text) || md5((i + 1)::text), 1, $2 || i, now(), 1 FROM generate_series(1, $3) AS i RETURNING key`,
+    [profileId, `users/${userId}/profiles/${profileId}/blobs/x/`, n],
+  );
+  for (const r of rows) r2.store.set(r.key, new Uint8Array([1]));
+  assert.ok(await deleteProfile(pool, userId, profileId));
+  // Count the keys each transaction takes.
+  const batches: number[] = [];
+  const watched = Object.create(pool) as pg.Pool;
+  // Pool.query connects with a callback; only transactions take a client of their own.
+  watched.connect = ((callback?: (...args: unknown[]) => void) => {
+    if (callback) return pool.connect(callback as never);
+    return watchedClient();
+  }) as pg.Pool["connect"];
+  async function watchedClient() {
+    const client = await pool.connect();
+    const original = client.query;
+    const release = client.release;
+    const query = client.query.bind(client);
+    client.query = (async (sql: string, params?: unknown[]) => {
+      const out = await query(sql, params);
+      if (typeof sql === "string" && sql.startsWith("WITH gone AS")) batches.push(out.rowCount ?? 0);
+      return out;
+    }) as typeof client.query;
+    // Back in the pool, the client is as it was.
+    client.release = ((err?: Error | boolean) => {
+      client.query = original;
+      client.release = release;
+      return release.call(client, err);
+    }) as typeof client.release;
+    return client;
+  }
+  await purgeProfile(env, watched, userId, profileId);
+  assert.deepEqual(batches, [DELETE_BATCH, DELETE_BATCH, 500, 0]);
+  assert.deepEqual(keys(userId), []);
+  assert.equal((await pool.query(`SELECT count(*)::int AS n FROM cloud_profile WHERE id = $1`, [profileId])).rows[0].n, 0);
 });

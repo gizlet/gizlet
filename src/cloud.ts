@@ -267,9 +267,16 @@ async function transaction<T>(pool: Pool, fn: (client: PoolClient) => Promise<T>
  */
 const lockAccount = (client: PoolClient, userId: string) => client.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [`cloud:${userId}`]);
 
-/** A DELETE of blob rows, with their keys put in the trash in the same statement. */
+/** A DELETE of blob rows, with their keys put in the trash in the same statement; it returns every deleted key. */
 const trashing = (deleteBlobs: string) =>
-  `WITH gone AS (${deleteBlobs} RETURNING key) INSERT INTO cloud_trash (key) SELECT key FROM gone ON CONFLICT DO NOTHING RETURNING key`;
+  `WITH gone AS (${deleteBlobs} RETURNING key), kept AS (INSERT INTO cloud_trash (key) SELECT key FROM gone ON CONFLICT DO NOTHING) SELECT key FROM gone`;
+
+/** Blob rows a purge or the sweep deletes in one transaction: a profile may hold a million, too many keys for one Worker to hold. */
+export const DELETE_BATCH = 1000;
+
+/** Blob rows of a profile matching `where`, at most DELETE_BATCH of them, deleted with their keys put in the trash. */
+const trashingBatch = (where: string) =>
+  trashing(`DELETE FROM cloud_blob WHERE ctid IN (SELECT ctid FROM cloud_blob WHERE "profileId" = $1 ${where} LIMIT ${DELETE_BATCH})`);
 
 async function deleteKeys(bucket: R2Bucket, keys: string[]): Promise<void> {
   for (let i = 0; i < keys.length; i += 1000) await bucket.delete(keys.slice(i, i + 1000));
@@ -300,17 +307,21 @@ export async function emptyTrash(env: Env, pool: Pool, keys: string[]): Promise<
  * end, or after an hour count as cut short.
  */
 export async function purgeProfile(env: Env, pool: Pool, userId: string, id: string): Promise<void> {
-  const keys = await transaction(pool, async (c) => {
-    await lockAccount(c, userId);
-    const p = await c.query(`SELECT 1 FROM cloud_profile WHERE id = $1 AND "deletedAt" IS NOT NULL FOR UPDATE`, [id]);
-    if (!p.rowCount) return null;
-    const writing = await c.query(`SELECT 1 FROM cloud_blob WHERE "profileId" = $1 AND "uploadedAt" IS NULL AND "createdAt" > now() - interval '1 hour' LIMIT 1`, [id]);
-    if (writing.rowCount) return null;
-    const trashed = await c.query<{ key: string }>(trashing(`DELETE FROM cloud_blob WHERE "profileId" = $1`), [id]);
-    return trashed.rows.map((r) => r.key);
-  });
-  if (keys === null) return;
-  await emptyTrash(env, pool, keys);
+  // A batch at a time, each emptied from R2 before the next: cut short, the next purge goes on from there.
+  for (;;) {
+    const keys = await transaction(pool, async (c) => {
+      await lockAccount(c, userId);
+      const p = await c.query(`SELECT 1 FROM cloud_profile WHERE id = $1 AND "deletedAt" IS NOT NULL FOR UPDATE`, [id]);
+      if (!p.rowCount) return null;
+      const writing = await c.query(`SELECT 1 FROM cloud_blob WHERE "profileId" = $1 AND "uploadedAt" IS NULL AND "createdAt" > now() - interval '1 hour' LIMIT 1`, [id]);
+      if (writing.rowCount) return null;
+      const trashed = await c.query<{ key: string }>(trashingBatch(""), [id]);
+      return trashed.rows.map((r) => r.key);
+    });
+    if (keys === null) return;
+    if (!keys.length) break;
+    await emptyTrash(env, pool, keys);
+  }
   // Anything left under its prefix that no row named, such as the manifest of a commit cut short.
   await deletePrefix(env.CLOUD, profilePrefix(userId, id));
   await pool.query(`DELETE FROM cloud_profile WHERE id = $1 AND "deletedAt" IS NOT NULL`, [id]);
@@ -333,7 +344,7 @@ export async function sweepCloud(env: Env, pool: Pool): Promise<void> {
     const keys = await transaction(pool, async (c) => {
       await lockAccount(c, p.userId);
       await c.query(`SELECT 1 FROM cloud_profile WHERE id = $1 FOR UPDATE`, [p.id]);
-      const trashed = await c.query<{ key: string }>(trashing(`DELETE FROM cloud_blob WHERE "profileId" = $1 AND ${UNUSED}`), [p.id]);
+      const trashed = await c.query<{ key: string }>(trashingBatch(`AND ${UNUSED}`), [p.id]);
       return trashed.rows.map((r) => r.key);
     });
     await emptyTrash(env, pool, keys);
