@@ -1,0 +1,62 @@
+.status-page .display { font-size: clamp(2.7rem, 7vw, 4.25rem); }
+.status-page > .lede { margin: 1rem 0 1.35rem; }
+.status-key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .3rem 1rem;
+  align-items: baseline;
+  margin-bottom: .8rem;
+  font-size: .85rem;
+}
+.status-host {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  margin-bottom: 1rem;
+  overflow: hidden;
+}
+.status-host h2 { font-size: 1.35rem; margin: 0; padding: 1.2rem 1.4rem; }
+.status-region {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: .45rem 1rem;
+  align-items: baseline;
+  padding: 1rem 1.4rem;
+  border-top: 1px solid var(--line);
+}
+.status-region h3 { margin: 0; font-size: 1rem; }
+.status-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: .42rem;
+  font-size: .88rem;
+  font-weight: 700;
+}
+.status-indicator::before {
+  content: "";
+  inline-size: .6rem;
+  block-size: .6rem;
+  border-radius: 50%;
+  background: var(--health);
+}
+.status-available { --health: #0b9568; }
+.status-partial { --health: #c98708; }
+.status-unavailable { --health: #d74a40; }
+.status-unknown { --health: #d5d9e0; }
+.status-detail {
+  grid-column: 1 / -1;
+  font-size: .79rem;
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+}
+.status-detail span { display: inline-block; margin-inline-start: .6rem; }
+.status-history {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(24, minmax(0, 1fr));
+  gap: 3px;
+  list-style: none;
+  padding: 0;
+  margin: .45rem 0 0;
+}
+.status-history li { height: 1.05rem; border-radius: 3px; background: var(--health); }
