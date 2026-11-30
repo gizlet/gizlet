@@ -4,6 +4,7 @@ HTTP 200
 [Asserts]
 header "content-security-policy" contains "script-src 'self'"
 xpath "string(//h1)" contains "One link."
+xpath "string(//footer//a[@href='/status?lang=en'])" == "Status"
 body contains "href=\"/github.com/fixture-org/hello-gizlet\""
 body not contains "fixture-org/on-demand"
 body contains "gizlet/template"
@@ -53,6 +54,7 @@ Accept-Language: zh-CN
 HTTP 200
 [Asserts]
 xpath "string(//h1)" == "火箭蜗牛"
+xpath "string(//footer//a[@href='/status?lang=zh-CN'])" == "服务状态"
 xpath "string(//link[contains(@href, '/_theme/')]/@href)" == "/_theme/2/7b4dff.css"
 # The cartridge and the band take the colour from gizlet.toml.
 xpath "string(//span[contains(@class, 'rig-cart')]/@class)" contains "theme-7b4dff"
