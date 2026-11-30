@@ -166,7 +166,7 @@ function setUpComments(section) {
   for (const b of section.querySelectorAll("button.reply")) b.hidden = false;
 
   const problem = (status, code) =>
-    status === 429 ? t.rateLimited : code === "too_long" ? t.tooLong : code === "empty" ? t.empty : status === 403 ? t.gone : fmt(t.failed, { status });
+    status === 429 ? t.rateLimited : code === "thread_full" ? t.threadFull : code === "too_long" ? t.tooLong : code === "empty" ? t.empty : status === 403 ? t.gone : fmt(t.failed, { status });
 
   async function post(body, parentId, say) {
     if (!body.trim()) return say(t.empty), null;

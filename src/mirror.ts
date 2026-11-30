@@ -192,12 +192,14 @@ export async function mirrorRelease(env: Env, job: MirrorJob, attempt: number): 
       const key = newPackageKey(job.repo, job.tag, job.revision, p.file);
       const got = await copyToR2(env, await src.asset(job.tag, p.file), key, p.file);
       // The first attempt to finish is the package; a later one drops its copy and uses that one.
+      // An object recorded earlier and gone since (deleted by a block, say) is replaced.
       const won = await env.DB.prepare(
-        "UPDATE packages SET size = ?, sha256 = ?, object = ? WHERE repo = ? AND tag = ? AND file = ? AND revision = ? AND object IS NULL",
+        "UPDATE packages SET size = ?, sha256 = ?, object = ? WHERE repo = ? AND tag = ? AND file = ? AND revision = ? AND object IS ?",
       )
-        .bind(got.size, got.sha256, key, job.repo, job.tag, p.file, job.revision)
+        .bind(got.size, got.sha256, key, job.repo, job.tag, p.file, job.revision, p.object ?? null)
         .run();
       if (won.meta.changes > 0) {
+        if (p.object) await env.BUCKET.delete(p.object);
         Object.assign(p, got, { object: key });
       } else {
         reused = true;

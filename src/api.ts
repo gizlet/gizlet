@@ -729,17 +729,19 @@ api.get(MY_COMMENTS, (c) =>
   }),
 );
 
-const COMMENT_PROBLEMS: Record<CommentProblem, [400 | 404 | 429, string]> = {
+const COMMENT_PROBLEMS: Record<CommentProblem, [400 | 404 | 409 | 429, string]> = {
   empty: [400, "write something"],
   too_long: [400, "a comment has at most 2000 characters"],
   rate_limited: [429, "too many comments; try again in a few minutes"],
   no_parent: [404, "the comment to reply to is gone"],
+  thread_full: [409, "this comment has as many replies as it can take; start a new comment"],
 };
 
 /**
- * Whether the user develops the gizlet: its owner on GitHub, or an admin or maintainer of its
- * repository. GitHub is asked each time with the linked account's token, and the account it answers
- * for must be the linked one by its id: logins change hands, so a stored one proves nothing.
+ * Whether the user develops the gizlet: an admin or maintainer of its repository (which its owner
+ * is). GitHub is asked each time with the linked account's token, for the repository by its id, and
+ * the account it answers for must be the linked one by its id: logins change hands, so neither the
+ * gizlet's stored owner nor a login proves anything.
  */
 async function develops(c: C, pool: AuthPool, userId: string, g: GizletRow): Promise<boolean> {
   const account = await githubAccount(pool, userId);
@@ -747,7 +749,6 @@ async function develops(c: C, pool: AuthPool, userId: string, g: GizletRow): Pro
   try {
     const me = await githubUser(c.env, account.token);
     if (String(me.id) !== account.githubId) return false;
-    if (me.login.toLowerCase() === g.owner.toLowerCase()) return true;
     const repo = { owner: g.owner, name: g.name_repo, key: g.repo };
     if ((await canManage(c.env, account.token, repo, g.repository_id ?? null)) !== null) return true;
     // Users' tokens do not see private repositories; the app installed there asks for this login.

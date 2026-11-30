@@ -7,6 +7,8 @@ import type { Env } from "./env";
 
 export const MAX_COMMENT_CHARS = 2000;
 export const COMMENTS_PAGE = 20;
+/** A comment's replies, so a page of comments stays bounded: past this, a new comment starts a new thread. */
+export const MAX_REPLIES = 50;
 /** At most this many comments per account in the last 10 minutes, and in the last day. */
 const BURST = { windowMs: 10 * 60 * 1000, max: 8 };
 const DAILY = { windowMs: 24 * 60 * 60 * 1000, max: 60 };
@@ -91,7 +93,7 @@ export async function listComments(env: Env, repo: string, before: number | null
   };
 }
 
-export type CommentProblem = "empty" | "too_long" | "rate_limited" | "no_parent";
+export type CommentProblem = "empty" | "too_long" | "rate_limited" | "no_parent" | "thread_full";
 
 export interface NewComment {
   repo: string;
@@ -135,12 +137,18 @@ export async function addComment(env: Env, c: NewComment): Promise<{ comment: Co
        SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9
         WHERE (SELECT COUNT(*) FROM comments WHERE user_id = ?3 AND created_at > ?10) < ?11
           AND (SELECT COUNT(*) FROM comments WHERE user_id = ?3 AND created_at > ?12) < ?13
+          AND (?2 IS NULL OR (SELECT COUNT(*) FROM comments WHERE repo = ?1 AND parent_id = ?2 AND deleted_at IS NULL) < ?14)
        RETURNING *`,
-    ).bind(c.repo, parent, c.userId, c.name.slice(0, 80) || "?", c.image, c.github, c.developer ? 1 : 0, body, now, now - BURST.windowMs, BURST.max, now - DAILY.windowMs, DAILY.max),
+    ).bind(c.repo, parent, c.userId, c.name.slice(0, 80) || "?", c.image, c.github, c.developer ? 1 : 0, body, now, now - BURST.windowMs, BURST.max, now - DAILY.windowMs, DAILY.max, MAX_REPLIES),
     recountComments(env, c.repo),
   ]);
   const row = inserted?.results[0];
-  return row ? { comment: commentJson(row) } : { problem: "rate_limited" };
+  if (row) return { comment: commentJson(row) };
+  if (parent !== null) {
+    const replies = await env.DB.prepare("SELECT COUNT(*) AS n FROM comments WHERE repo = ? AND parent_id = ? AND deleted_at IS NULL").bind(c.repo, parent).first<{ n: number }>();
+    if ((replies?.n ?? 0) >= MAX_REPLIES) return { problem: "thread_full" };
+  }
+  return { problem: "rate_limited" };
 }
 
 /**
