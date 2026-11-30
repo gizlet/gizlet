@@ -55,7 +55,7 @@ const navLink = (c: C, path: string, text: string) =>
 function langMenu(c: C) {
   const lang = langOf(c);
   const t = MESSAGES[lang];
-  return html`<details class="langs"><summary title="${t.nav.language}">${icon("globe")}<span class="visually-hidden">${t.nav.language}: </span><span class="lang-now">${LOCALE_NAMES[lang]}</span>${icon("caret-down")}</summary><ul>${LOCALES.map((l) => html`<li><a href="${langHref(c, l)}" hreflang="${l}" lang="${l}"${l === lang ? raw(' aria-current="true"') : ""}>${LOCALE_NAMES[l]}${l === lang ? icon("check") : ""}</a></li>`)}</ul></details>`;
+  return html`<details class="langs"><summary title="${t.nav.language}">${icon("globe")}<span class="visually-hidden">${t.nav.language}: </span><span class="lang-now">${LOCALE_NAMES[lang]}</span>${icon("caret-down")}</summary><ul>${LOCALES.map((l) => html`<li><a href="${langHref(c, l)}" hreflang="${l}" lang="${l}"${l === lang ? raw(' aria-current="true"') : ""}>${LOCALE_NAMES[l]}${l === lang ? icon("check-square") : ""}</a></li>`)}</ul></details>`;
 }
 
 interface PageOptions {
