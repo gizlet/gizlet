@@ -8,7 +8,7 @@ import { PGlite } from "@electric-sql/pglite";
 import { PGLiteSocketServer } from "@electric-sql/pglite-socket";
 import pg from "pg";
 import type { Env } from "../../src/env.ts";
-import { commitRevision, createProfile, deleteProfile, MAX_FILES, MAX_MANIFEST_BYTES, MAX_PROFILES, manifestBytes, parseFiles, purgeProfile, putBlob, sweepCloud, usedBytes } from "../../src/cloud.ts";
+import { commitRevision, createProfile, deleteProfile, KEEP_REVISIONS, MAX_FILE_BYTES, MAX_FILES, MAX_MANIFEST_BYTES, MAX_PROFILES, manifestBytes, parseFiles, purgeProfile, putBlob, sweepCloud, usedBytes } from "../../src/cloud.ts";
 
 const DIR = new URL("../../migrations/pg/", import.meta.url);
 const sha = (data: string) => createHash("sha256").update(data).digest("hex");
@@ -230,4 +230,33 @@ test("a purge cut short by R2 keeps the profile's row, and the next one finishes
   await pool.query(`UPDATE cloud_trash SET "createdAt" = now() - interval '10 minutes'`);
   await sweepCloud(env, pool);
   assert.deepEqual(await trash(), []);
+});
+
+test("the file list's bound covers every field at its largest", () => {
+  const path = (i: number) => `apps/${"y".repeat(300)}/${String(i).padStart(6, "0")}`;
+  const entry = (i: number) => ({ path: path(i), size: MAX_FILE_BYTES, sha256: "f".repeat(64), mtime: 8_640_000_000_000_000, mode: 0o7777 });
+  const fits = Math.floor((MAX_MANIFEST_BYTES - 64) / (JSON.stringify(path(0)).length + 160));
+  const accepted = parseFiles(Array.from({ length: fits }, (_, i) => entry(i)));
+  assert.ok(!("problem" in accepted));
+  assert.ok(manifestBytes(accepted.files).length <= MAX_MANIFEST_BYTES);
+  assert.ok("problem" in parseFiles(Array.from({ length: fits + 1 }, (_, i) => entry(i))));
+});
+
+test("a full account can commit when the revision it pushes out frees the room", async () => {
+  const { userId, profileId } = await account();
+  const roomy = { ...env, CLOUD_QUOTA_BYTES: "100000" } as Env;
+  await putBlob(roomy, pool, userId, profileId, sha("big".repeat(200)), 600, new Blob(["big".repeat(200)]).stream());
+  await putBlob(roomy, pool, userId, profileId, sha(""), 0, new Blob([""]).stream());
+  let base = 0;
+  for (let i = 1; i <= KEEP_REVISIONS; i++) {
+    const files = i === 1 ? [file("save.dat", "big".repeat(200))] : [file(`f${i}`, "")];
+    const res = await commitRevision(roomy, pool, userId, profileId, { base, files, device: null, clientId: null });
+    assert.ok(!("problem" in res) && res.created);
+    base = res.revision;
+  }
+  // Exactly full: the next commit's manifest only fits because revision 1, and its 600 bytes, go.
+  const full = { ...env, CLOUD_QUOTA_BYTES: String(await usedBytes(pool, userId)) } as Env;
+  const res = await commitRevision(full, pool, userId, profileId, { base, files: [file("f-next", "")], device: null, clientId: null });
+  assert.ok(!("problem" in res) && res.created, JSON.stringify(res));
+  assert.ok((await usedBytes(pool, userId)) < Number(full.CLOUD_QUOTA_BYTES));
 });

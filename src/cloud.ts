@@ -34,8 +34,13 @@ export const MAX_PATH_BYTES = 1024;
 export const MAX_MANIFEST_BYTES = 16 * 1024 * 1024;
 /** The largest request body committing a revision: its manifest and room for the rest. */
 export const MAX_COMMIT_BODY_BYTES = MAX_MANIFEST_BYTES + 4 * 1024 * 1024;
-/** What a file's entry in a stored manifest takes besides its path, at most. */
-const ENTRY_BYTES = 128;
+/**
+ * What a file's entry in a stored manifest takes besides its quoted path, at most: its keys, the
+ * largest size, sha256, mtime and mode, braces and a comma (139 bytes), rounded up.
+ */
+const ENTRY_BYTES = 160;
+/** The manifest's own wrapper, `{"schema":1,"files":[]}`, rounded up. */
+const MANIFEST_WRAPPER_BYTES = 64;
 export const MAX_NAME = 24;
 /** Revisions kept per profile, with the files they hold. */
 export const KEEP_REVISIONS = 20;
@@ -97,7 +102,7 @@ export function parseFiles(input: unknown): { files: ManifestFile[] } | { proble
   const files: ManifestFile[] = [];
   const seen = new Set<string>();
   const encoder = new TextEncoder();
-  let total = 0;
+  let total = MANIFEST_WRAPPER_BYTES;
   for (const f of input as Record<string, unknown>[]) {
     if (!f || typeof f !== "object") return { problem: "each file must be an object" };
     const bad = pathProblem(f.path);
@@ -469,7 +474,12 @@ export async function commitRevision(env: Env, pool: Pool, userId: string, profi
     if (!known.rows[0]) {
       const used = await usedBytes(c, userId);
       const quota = quotaOf(env);
-      if (used + manifest.length > quota) return { problem: "quota", used, quota };
+      // What this commit's pruning frees: the blobs only the revision it pushes out holds.
+      const freed = await c.query<{ n: string }>(
+        `SELECT COALESCE(sum(size), 0) AS n FROM cloud_blob WHERE "profileId" = $1 AND "lastRevision" <= $2 AND NOT (sha256 = ANY($3::text[]))`,
+        [profileId, current + 1 - KEEP_REVISIONS, hashes],
+      );
+      if (used - Number(freed.rows[0]!.n) + manifest.length > quota) return { problem: "quota", used, quota };
       await env.CLOUD.put(planned, manifest, { sha256: manifestSha, httpMetadata: { contentType: "application/json" } });
       await c.query(`INSERT INTO cloud_blob ("profileId", sha256, size, key, "uploadedAt") VALUES ($1, $2, $3, $4, now())`, [profileId, manifestSha, manifest.length, planned]);
       await c.query(`DELETE FROM cloud_trash WHERE key = $1`, [planned]);
