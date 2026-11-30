@@ -1,0 +1,28 @@
+// End-to-end tests of the site in Chromium (tests/e2e), against a local Gizlet with sample gizlets
+// (scripts/dev.sh) on its own port. `pnpm test:e2e`.
+import { defineConfig, devices } from "@playwright/test";
+
+const PORT = 8791;
+
+export default defineConfig({
+  testDir: "tests/e2e",
+  timeout: 60_000,
+  expect: { timeout: 10_000 },
+  // One local Gizlet for all tests, whose data some tests change.
+  workers: 1,
+  reporter: process.env.CI ? "list" : "line",
+  use: {
+    ...devices["Desktop Chrome"],
+    baseURL: `http://localhost:${PORT}`,
+    locale: "en-US",
+    // Tests that need the service worker allow it; the rest see the network as it is.
+    serviceWorkers: "block",
+  },
+  webServer: {
+    command: "bash scripts/dev.sh",
+    env: { PORT: String(PORT) },
+    url: `http://localhost:${PORT}/api/v1/healthz`,
+    timeout: 180_000,
+    reuseExistingServer: false,
+  },
+});

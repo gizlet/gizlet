@@ -1,29 +1,27 @@
-/**
- * gizlet.io/os: what Gizlet OS is (rootfs, runtime, launcher) and how to use the launcher. The copy is in
- * src/i18n.ts (`os`); the screenshots in public/static/os/ are Launcher captures from gizlet/os.
- */
-import { html, raw } from "hono/html";
-import { handheld } from "./devices";
-import { icon } from "./icons";
-import { MESSAGES, rich, type Locale } from "./i18n";
+// gizlet.io/os: what Gizlet OS is (rootfs, runtime, launcher) and how to use the launcher. The copy is
+// in the `os` strings of ../i18n; the screenshots in public/static/os/ are Launcher captures from gizlet/os.
+import { html, raw } from "../html.js";
+import { rich } from "../text.js";
+import { handheld, icon } from "../ui.js";
 
-type Row = { title: string; text: string };
+export const wide = true;
 
-const shot = (name: string, alt: string, lazy = true) =>
+export const title = (d, t) => `${t.os.title} · Gizlet`;
+
+const shot = (name, alt, lazy = true) =>
   html`<img class="os-shot" src="/static/os/${name}.webp" width="1280" height="960" alt="${alt}"${lazy ? raw(' loading="lazy" decoding="async"') : ""}>`;
 
 /** Rows with the title beside the text. */
-const rows = (items: readonly Row[]) =>
-  html`<dl class="os-rows">${items.map((r) => html`<div><dt>${r.title}</dt><dd>${rich(r.text)}</dd></div>`)}</dl>`;
+const rows = (items) => html`<dl class="os-rows">${items.map((r) => html`<div><dt>${r.title}</dt><dd>${rich(r.text)}</dd></div>`)}</dl>`;
 
-const figure = (name: string, alt: string, caption?: string) =>
-  html`<figure class="os-figure">${shot(name, alt)}${caption ? html`<figcaption>${caption}</figcaption>` : ""}</figure>`;
+const figure = (name, alt, caption) => html`<figure class="os-figure">${shot(name, alt)}${caption ? html`<figcaption>${caption}</figcaption>` : ""}</figure>`;
 
-export function osPage(lang: Locale) {
-  const t = MESSAGES[lang].os;
+const GUIDE = ["start", "controls", "pages", "store", "settings", "time", "storage", "profiles", "power"];
+
+export function render(d, ctx) {
+  const t = ctx.t.os;
   const s = t.sections;
-  const guide = ["start", "controls", "pages", "store", "settings", "time", "storage", "profiles", "power"] as const;
-  const h3 = (id: (typeof guide)[number]) => html`<h3 class="os-h3" id="${id}">${s[id]}</h3>`;
+  const h3 = (id) => html`<h3 class="os-h3" id="${id}">${s[id]}</h3>`;
   return html`<section class="band os-band">
   <div class="wrap device-hero">
     <div class="copy">
@@ -41,7 +39,7 @@ export function osPage(lang: Locale) {
   <h2 id="os-toc-title">${t.toc}</h2>
   <ol>
     <li><a href="#system">${s.system}</a></li>
-    <li><a href="#guide">${s.guide}</a><ol>${guide.map((id) => html`<li><a href="#${id}">${s[id]}</a></li>`)}</ol></li>
+    <li><a href="#guide">${s.guide}</a><ol>${GUIDE.map((id) => html`<li><a href="#${id}">${s[id]}</a></li>`)}</ol></li>
     <li><a href="#updates">${s.updates}</a></li>
     <li><a href="#developers">${s.developers}</a></li>
   </ol>

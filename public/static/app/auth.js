@@ -1,7 +1,16 @@
-// Shared helpers for the account pages: JSON calls to Better Auth at /api/v1/auth.
+// Shared helpers for the page scripts: their strings, and JSON calls to Better Auth at /api/v1/auth.
+import { router } from "./nav.js";
 
-/** The page's strings in its language, from the JSON block the server writes (src/i18n.ts). */
-export const t = JSON.parse(globalThis.document?.querySelector("#i18n")?.textContent ?? "{}");
+/**
+ * The page scripts' strings in the page's language, from the JSON block the page carries
+ * (layout.js). The same object throughout: main.js fills it again when the language changes.
+ */
+export const t = {};
+export function readMessages() {
+  for (const key of Object.keys(t)) delete t[key];
+  Object.assign(t, JSON.parse(globalThis.document?.querySelector("#i18n")?.textContent ?? "{}"));
+}
+readMessages();
 
 /** Fill `{name}` placeholders. */
 export const fmt = (s, vars = {}) => s.replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k]) : m));
@@ -35,5 +44,5 @@ export function nextPath(fallback) {
 }
 
 export function signIn(next) {
-  location.assign(`/login?next=${encodeURIComponent(next)}`);
+  router.navigate(`/login?next=${encodeURIComponent(next)}`);
 }

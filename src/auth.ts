@@ -18,7 +18,7 @@ import { bearer } from "better-auth/plugins/bearer";
 import { deviceAuthorization } from "better-auth/plugins/device-authorization";
 import { Pool } from "pg";
 // With its extension: Node runs this file too (tests, scripts/pg.ts).
-import { MESSAGES, requestLocale } from "./i18n.ts";
+import { MAIL, requestLocale } from "./i18n.ts";
 import { DEFAULT_LINK_MIN_LENGTH } from "./links.ts";
 
 /** The settings auth needs; a subset of the Worker's Env so scripts can build the same schema. */
@@ -80,7 +80,7 @@ async function sendMail(env: AuthEnv, mail: Mail): Promise<void> {
 }
 
 /** Account emails in the language of the request that caused them. */
-const mailText = (request: Request | undefined) => MESSAGES[requestLocale(request?.headers)].mail;
+const mailText = (request: Request | undefined) => MAIL[requestLocale(request?.headers)];
 
 /** SITE_DOMAINS as bare lowercase domains; "https://" and trailing slashes are allowed there. */
 export function siteDomains(env: Pick<AuthEnv, "SITE_DOMAINS">): string[] {

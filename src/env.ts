@@ -47,6 +47,10 @@ export interface Env {
   /** Domains links in our emails may use (src/auth.ts); set at deploy from the SITE_DOMAINS GitHub variable. */
   SITE_DOMAINS?: string;
   FEATURED_JSON?: string;
+  /** This deploy's version: it names the paths of the site's scripts and stylesheet (src/index.ts). */
+  CF_VERSION_METADATA?: WorkerVersionMetadata;
+  /** Set by src/site.ts on the request it makes for /_data/<lang>/...: the page's data, as JSON, in that language. */
+  DATA_LANG?: string;
 }
 
 export interface MirrorJob {

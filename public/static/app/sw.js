@@ -1,0 +1,134 @@
+// The site's service worker, served at /sw.js?v=<version> (src/index.ts) and registered by main.js.
+//
+// - A deploy's scripts and stylesheet (/static/v-<version>/...), fonts and colour stylesheets never
+//   change under their names: kept, and served from the cache.
+// - Pages: a page seen before opens from its kept copy at once while a fresh copy is fetched for next
+//   time (main.js brings the page on screen up to date). Offline, a page never opened directly opens
+//   as an empty page that main.js fills in from the page's kept data, or says it is not saved.
+// - Page data (/_data/...): from the network, kept for offline use; main.js shows kept data first.
+// - Gizlets' art: kept, and served from the cache.
+// Each deploy starts its own caches and drops the previous deploy's; art is kept across deploys.
+const VERSION = new URL(location.href).searchParams.get("v") || "dev";
+const DEV = VERSION === "dev";
+const STATIC = `gizlet-static-${VERSION}`;
+const PAGES = `gizlet-pages-${VERSION}`;
+const DATA = `gizlet-data-${VERSION}`;
+const ART = "gizlet-art-v1";
+const LIMITS = { [STATIC]: 120, [PAGES]: 60, [DATA]: 200, [ART]: 400 };
+const SHELL = "/_shell";
+/** Requests that are not the site's pages: downloads, the API, redirects elsewhere. */
+const NOT_PAGES = /^\/(?:assets|api|static|_[a-z]|status(?:$|[/?])|flash\/|sw\.js|favicon\.ico)/;
+
+addEventListener("install", (event) => {
+  event.waitUntil(
+    caches
+      .open(PAGES)
+      .then((cache) => cache.add(new Request(SHELL, { cache: "reload" })))
+      .catch(() => {})
+      .then(() => skipWaiting()),
+  );
+});
+
+addEventListener("activate", (event) => {
+  event.waitUntil(
+    (async () => {
+      const keep = new Set([STATIC, PAGES, DATA, ART]);
+      for (const name of await caches.keys()) if (name.startsWith("gizlet-") && !keep.has(name)) await caches.delete(name);
+      await clients.claim();
+    })(),
+  );
+});
+
+addEventListener("message", (event) => {
+  // The language changed: kept pages are in the other one, and so is the empty page.
+  if (event.data?.type === "language") {
+    event.waitUntil(caches.delete(PAGES).then(() => caches.open(PAGES)).then((cache) => cache.add(new Request(SHELL, { cache: "reload" }))).catch(() => {}));
+  }
+});
+
+async function trim(cache, name) {
+  const keys = await cache.keys();
+  for (const req of keys.slice(0, Math.max(0, keys.length - LIMITS[name]))) await cache.delete(req);
+}
+
+async function put(name, req, res) {
+  const cache = await caches.open(name);
+  await cache.put(req, res);
+  await trim(cache, name);
+}
+
+async function fromCacheFirst(event, name) {
+  const hit = await caches.match(event.request, { cacheName: name, ignoreVary: true });
+  if (hit) return hit;
+  const res = await fetch(event.request);
+  if (res.ok) event.waitUntil(put(name, event.request, res.clone()));
+  return res;
+}
+
+async function fromNetworkFirst(event, name) {
+  try {
+    const res = await fetch(event.request);
+    if (res.ok) event.waitUntil(put(name, event.request, res.clone()));
+    return res;
+  } catch (e) {
+    const hit = await caches.match(event.request, { cacheName: name, ignoreVary: true });
+    if (hit) return hit;
+    throw e;
+  }
+}
+
+async function fromCacheThenRefresh(event, name) {
+  const hit = await caches.match(event.request, { cacheName: name, ignoreVary: true });
+  const fresh = fetch(event.request).then((res) => {
+    if (res.ok) event.waitUntil(put(name, event.request, res.clone()));
+    return res;
+  });
+  if (!hit) return fresh;
+  event.waitUntil(fresh.catch(() => {}));
+  return hit;
+}
+
+/** Pages worth keeping: whole, and not someone's own (the account page is not kept). */
+const keepable = (res) =>
+  res.ok && !res.redirected && (res.headers.get("content-type") ?? "").startsWith("text/html") && !/no-store|private/.test(res.headers.get("cache-control") ?? "");
+
+async function page(event) {
+  const cache = await caches.open(PAGES);
+  const hit = await cache.match(event.request, { ignoreVary: true });
+  const fresh = fetch(event.request).then(async (res) => {
+    if (keepable(res)) {
+      await cache.put(event.request, res.clone());
+      await trim(cache, PAGES);
+    }
+    return res;
+  });
+  if (hit) {
+    event.waitUntil(fresh.catch(() => {}));
+    return hit;
+  }
+  try {
+    return await fresh;
+  } catch {
+    const shell = await cache.match(SHELL, { ignoreVary: true });
+    if (shell) return shell;
+    return new Response("<!doctype html><meta charset=utf-8><title>Gizlet</title><p>Offline.", { status: 503, headers: { "content-type": "text/html; charset=utf-8" } });
+  }
+}
+
+addEventListener("fetch", (event) => {
+  const req = event.request;
+  if (req.method !== "GET") return;
+  const url = new URL(req.url);
+  if (url.origin !== location.origin) return;
+  const path = url.pathname;
+  if (req.mode === "navigate") {
+    if (!NOT_PAGES.test(path)) event.respondWith(page(event));
+    return;
+  }
+  if (path.startsWith("/_data/")) return event.respondWith(fromNetworkFirst(event, DATA));
+  if (path.startsWith("/static/v-") || path.startsWith("/static/fonts/") || path.startsWith("/_theme/")) {
+    return event.respondWith(DEV ? fromNetworkFirst(event, STATIC) : fromCacheFirst(event, STATIC));
+  }
+  if (path === "/_patterns.css" || path.startsWith("/static/")) return event.respondWith(fromCacheThenRefresh(event, STATIC));
+  if (path.startsWith("/assets/github.com/") && req.destination === "image") return event.respondWith(fromCacheFirst(event, ART));
+});

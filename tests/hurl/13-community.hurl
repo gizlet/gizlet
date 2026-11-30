@@ -116,8 +116,8 @@ xpath "string(//p[@class='explore-count'])" == "1 gizlet"
 xpath "string(//nav[@aria-label='Browse']//a[@href='/explore?q=fan-favourite&kind=app&category=game']/span[@class='n'])" == "1"
 xpath "string(//nav[@aria-label='Browse']//a[@href='/explore?q=fan-favourite&genre=puzzle']/span[@class='n'])" == "1"
 xpath "count(//nav[@aria-label='Browse']//a[@href='/explore?q=fan-favourite&genre=action'])" == 0
-# Cartridges open in a sheet over the page.
-xpath "count(//script[@src='/static/sheet.js'])" == 1
+# Cartridges open in a sheet over the page (public/static/app/behaviors/sheet.js, on Explore).
+xpath "string(//main/@data-view)" == "explore"
 xpath "count(//script[@id='community-i18n'])" == 1
 
 GET {{base}}/explore?genre=puzzle&lang=en
@@ -141,7 +141,14 @@ HTTP 200
 xpath "string(//nav[@aria-label='Browse']//a[@aria-current='page']/span[1])" == "Everything"
 xpath "string(//nav[@aria-label='Sort by']//a[@aria-current='page'])" == "Most liked"
 
-# The sheet: the gizlet in short, without the page around it.
+# The sheet: the gizlet in short, without the page around it; and its data, which the browser renders the same.
+GET {{base}}/_data/en/github.com/fixture-org/fan-favourite?view=sheet
+HTTP 200
+[Asserts]
+jsonpath "$.view" == "sheet"
+jsonpath "$.data.repo" == "github.com/fixture-org/fan-favourite"
+jsonpath "$.data.developer.login" == "fixture-org"
+
 GET {{base}}/github.com/fixture-org/fan-favourite?view=sheet&lang=en
 HTTP 200
 [Asserts]
@@ -357,7 +364,7 @@ xpath "count(//section[@id='comments']//b[text()='puzzles'])" == 0
 xpath "string(//button[contains(@class, 'like')]/@data-likes)" == "1"
 xpath "string(//section[contains(@class, 'dev-card')]//a[@class='dev-head']/@href)" == "/github.com/fixture-org"
 xpath "count(//dialog[@id='community-signin'])" == 1
-xpath "count(//script[@src='/static/community.js'])" == 1
+xpath "string(//main/@data-view)" == "gizlet"
 
 # Someone else cannot delete it; its author can, and its replies keep it in place.
 DELETE {{base}}/api/v1/me/comments/{{first}}

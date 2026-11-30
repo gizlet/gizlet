@@ -1,0 +1,20 @@
+// Sign in or sign up, with email and password or GitHub (behaviors/login.js).
+import { html } from "../html.js";
+
+export const wide = false;
+
+export const title = (d, t) => `${t.login.title} · Gizlet`;
+
+export function render(d, { t: all }) {
+  const t = all.login;
+  return html`<h1>${t.title}</h1>
+<form id="signin" class="card">
+  <label>${t.email} <input name="email" type="email" autocomplete="email" required></label>
+  <label>${t.password} <input name="password" type="password" autocomplete="current-password" minlength="10" required></label>
+  <label class="signup">${t.name} <input name="name" autocomplete="name"></label>
+  <button type="submit" data-mode="signin">${t.submit}</button>
+  <button type="button" id="toggle" class="link">${t.toggle}</button>
+</form>
+${d.github ? html`<button id="github" class="card">${t.github}</button>` : ""}
+<p id="message" role="status"></p>`;
+}

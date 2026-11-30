@@ -94,6 +94,12 @@ jobs:
       # signs in and installs).
       - name: Hurl suite and device simulation
         run: pnpm test:hurl
+      # The site in Chromium: pages opened directly, changing pages in place, slow and failed loads,
+      # offline (tests/e2e), against scripts/dev.sh.
+      - name: Install Chromium
+        run: pnpm exec playwright install --with-deps chromium
+      - name: End-to-end tests
+        run: pnpm test:e2e
 
   finish:
     needs: [start, test]

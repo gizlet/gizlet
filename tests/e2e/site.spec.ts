@@ -1,0 +1,204 @@
+// The site as one page that changes in place (public/static/app/main.js): pages opened directly come
+// whole from the Worker, rendered by the same views the browser renders the next ones with; links,
+// forms and history change pages without loading a document; slow and failed loads keep the page on
+// screen; and pages seen before open offline (public/static/app/sw.js).
+import { expect, markDocument, ready, sameDocument, test, waitForSamples } from "./helpers";
+
+const SNAIL = "/github.com/fixture-org/rocket-snail";
+
+test.beforeAll(async ({ baseURL }) => waitForSamples(baseURL!));
+
+test("a page opened directly arrives whole, without running a script", async ({ browser, baseURL }) => {
+  const context = await browser.newContext({ javaScriptEnabled: false, baseURL });
+  const page = await context.newPage();
+  const res = await page.goto(SNAIL);
+  expect(res?.headers()["content-security-policy"]).toContain("script-src 'self'");
+  await expect(page.locator("main")).toHaveAttribute("data-view", "gizlet");
+  await expect(page.locator("main h1")).toHaveText("Rocket Snail");
+  await expect(page.locator(".prose h3").first()).toBeVisible();
+  await expect(page.locator(".gz-shots img")).toHaveCount(4);
+  await context.close();
+});
+
+test("the browser renders a page exactly as the server did", async ({ page, problems }) => {
+  for (const path of ["/", "/explore", SNAIL, "/os", "/install?status=voting", "/install/r36s", "/github.com/fixture-org", "/login"]) {
+    await page.goto(path);
+    const view = (await page.locator("main").getAttribute("data-view"))!;
+    await ready(page, view);
+    // The page as the server sent it (page scripts have since changed the live one), and the same
+    // page's data rendered with the same view in the browser, as main.js does on a click.
+    const [server, client] = await page.evaluate(async () => {
+      const sent = new DOMParser().parseFromString(await (await fetch(location.href)).text(), "text/html");
+      const root = new URL("./", (document.querySelector('script[type="module"]') as HTMLScriptElement).src).href;
+      const lang = document.documentElement.lang;
+      const data = await (await fetch(`/_data/${lang}${location.pathname}${location.search}`)).json();
+      const [view, layout, t] = await Promise.all([import(`${root}views/${data.view}.js`), import(`${root}layout.js`), import(`${root}i18n/${lang}.js`)]);
+      const ctx = { lang, t: t.default, path: location.pathname, search: location.search.slice(1), origin: location.origin, version: "" };
+      const out = document.createElement("main");
+      out.innerHTML = layout.mainContent(view, view.render(data.data, ctx)).toString();
+      return [sent.querySelector("main")!.innerHTML, out.innerHTML];
+    });
+    expect(client, path).toBe(server);
+  }
+  expect(problems).toEqual([]);
+});
+
+test("links, forms and Back and Forward change pages in place", async ({ page }) => {
+  await page.goto("/");
+  await ready(page, "home");
+  await markDocument(page);
+
+  await page.click('header nav a[href="/explore"]');
+  await ready(page, "explore");
+  await expect(page).toHaveTitle("Explore · Gizlet");
+  await expect(page.locator('header nav a[href="/explore"]')).toHaveAttribute("aria-current", "page");
+
+  await page.click('.explore-side a:has-text("Games")');
+  await expect(page).toHaveURL(/\/explore\?kind=app&category=game$/);
+
+  await page.fill("#q", "rocket");
+  await page.press("#q", "Enter");
+  await expect(page).toHaveURL(/\/explore\?q=rocket&kind=app&category=game$/);
+  await expect(page.locator("main a.cart")).toHaveCount(1);
+
+  await page.click('header nav a[href="/os"]');
+  await ready(page, "os");
+  await page.click('header nav a[href="/install"]');
+  await ready(page, "install");
+  await page.click('nav.tabs a:has-text("Voting")');
+  await expect(page).toHaveURL(/\/install\?status=voting#handhelds$/);
+
+  await page.goBack();
+  await expect(page).toHaveURL(/\/install$/);
+  await page.goBack();
+  await ready(page, "os");
+  await page.goBack();
+  await ready(page, "explore");
+  await expect(page.locator("#q")).toHaveValue("rocket");
+  await page.goForward();
+  await ready(page, "os");
+
+  // The home page's box opens a repository from any way of writing it, through a redirect.
+  await page.click('header nav a[href="/"]');
+  await page.fill("#open-url", "https://github.com/Fixture-Org/rocket-snail/releases");
+  await page.press("#open-url", "Enter");
+  await expect(page).toHaveURL(new RegExp(`${SNAIL}$`));
+  await expect(page.locator("main h1")).toHaveText("Rocket Snail");
+
+  expect(await sameDocument(page)).toBe(true);
+});
+
+test("a gizlet opens in a sheet over Explore, and Back closes it", async ({ page }) => {
+  await page.goto("/explore?q=rocket");
+  await ready(page, "explore");
+  await markDocument(page);
+  await page.click("main a.cart");
+  await expect(page).toHaveURL(new RegExp(`${SNAIL}$`));
+  await expect(page.locator("dialog.sheet[open] #sheet-title")).toHaveText("Rocket Snail");
+  await expect(page.locator("main")).toHaveAttribute("data-view", "explore");
+  await page.goBack();
+  await expect(page.locator("dialog.sheet[open]")).toHaveCount(0);
+  await expect(page).toHaveURL(/\/explore\?q=rocket$/);
+  // From the sheet to the whole page, which takes the sheet's place in history.
+  await page.click("main a.cart");
+  await page.click("dialog.sheet a.sheet-open");
+  await ready(page, "gizlet");
+  await expect(page.locator("dialog.sheet")).toHaveCount(0);
+  await page.goBack();
+  await ready(page, "explore");
+  expect(await sameDocument(page)).toBe(true);
+});
+
+test("the language changes in place", async ({ page }) => {
+  await page.goto("/install");
+  await ready(page, "install");
+  await markDocument(page);
+  await page.click("details.langs summary");
+  await page.click('a[hreflang="ja"]');
+  await expect(page.locator("html")).toHaveAttribute("lang", "ja");
+  await expect(page.locator("main h1")).toHaveText("インストール");
+  await expect(page.locator('header nav a[href="/explore"]')).toHaveText("探す");
+  await page.click('header nav a[href="/explore"]');
+  await expect(page).toHaveTitle("探す · Gizlet");
+  // Chosen once, the language stays: the cookie the server set.
+  expect((await page.context().cookies()).find((c) => c.name === "lang")?.value).toBe("ja");
+  await page.click("details.langs summary");
+  await page.click('a[hreflang="en"]');
+  await expect(page.locator("html")).toHaveAttribute("lang", "en");
+  expect(await sameDocument(page)).toBe(true);
+});
+
+test("a slow page keeps the current one on screen, under a progress bar", async ({ page }) => {
+  await page.goto("/");
+  await ready(page, "home");
+  await markDocument(page);
+  await page.route("**/_data/**", async (route) => {
+    await new Promise((r) => setTimeout(r, 1500));
+    await route.continue();
+  });
+  await page.click('header nav a[href="/os"]');
+  await expect(page.locator(".nav-progress.on")).toBeVisible();
+  await expect(page.locator("main h1")).toContainText("One link.");
+  await ready(page, "os");
+  await expect(page.locator(".nav-progress.on")).toHaveCount(0);
+  expect(await sameDocument(page)).toBe(true);
+});
+
+test("a page that does not load says so, and loads when tried again", async ({ page }) => {
+  await page.goto("/");
+  await ready(page, "home");
+  await markDocument(page);
+  let fail = true;
+  await page.route("**/_data/**", (route) => (fail ? route.abort("internetdisconnected") : route.continue()));
+  await page.click('header nav a[href="/os"]');
+  await expect(page.locator(".nav-error")).toBeVisible();
+  await expect(page.locator(".nav-error")).toContainText("did not load");
+  await expect(page.locator("main")).toHaveAttribute("data-view", "home");
+  await expect(page).toHaveURL(/\/$/);
+  fail = false;
+  await page.click(".nav-error button");
+  await ready(page, "os");
+  await expect(page.locator(".nav-error")).toBeHidden();
+  expect(await sameDocument(page)).toBe(true);
+});
+
+test.describe("offline", () => {
+  test.use({ serviceWorkers: "allow" });
+
+  test("pages seen before open offline; others say they are not saved", async ({ page, context }) => {
+    await page.goto("/");
+    await ready(page, "home");
+    await page.waitForFunction(() => navigator.serviceWorker.controller !== null, null, { timeout: 30_000 });
+    // Seen in place, and opened directly.
+    await page.click('header nav a[href="/explore"]');
+    await ready(page, "explore");
+    await page.click('header nav a[href="/os"]');
+    await ready(page, "os");
+    await page.goto(SNAIL);
+    await ready(page, "gizlet");
+    await page.waitForTimeout(500);
+
+    await context.setOffline(true);
+    // In place.
+    await page.click('header nav a[href="/explore"]');
+    await ready(page, "explore");
+    await expect(page.locator("main a.cart").first()).toBeVisible();
+    // Loaded whole: one opened directly before, and one only seen in place.
+    await page.reload();
+    await ready(page, "explore");
+    await page.goto("/os");
+    await ready(page, "os");
+    await expect(page.locator("main h1")).toContainText("Linux");
+    await page.goto(SNAIL);
+    await expect(page.locator("main h1")).toHaveText("Rocket Snail");
+    // Never seen: the page stays, and says so.
+    await page.click('header nav a[href="/install"]');
+    await expect(page.locator(".nav-error")).toBeVisible();
+    await expect(page.locator("main")).toHaveAttribute("data-view", "gizlet");
+
+    // Back online, it tries again by itself.
+    await context.setOffline(false);
+    await ready(page, "install");
+    await expect(page.locator(".nav-error")).toBeHidden();
+  });
+});

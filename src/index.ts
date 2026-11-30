@@ -4,9 +4,13 @@ import type { Env, MirrorJob } from "./env";
 import { mirrorRelease, requeueStuck } from "./mirror";
 import { refreshStale } from "./registry";
 import { site } from "./site";
+import { siteVersion } from "./version";
 
 /** Must match the second cron in wrangler.jsonc. */
 const REFRESH_CRON = "17 */6 * * *";
+
+/** A deploy's own scripts and stylesheet: /static/v-<version>/... (src/version.ts). */
+const VERSIONED = /^\/static\/v-([a-z0-9]+)(\/.+)$/;
 
 export default {
   async fetch(request, env, ctx) {
@@ -19,11 +23,31 @@ export default {
     }
     // Browsers and crawlers ask for /favicon.ico whatever the page links.
     if (url.pathname === "/favicon.ico") url.pathname = "/static/favicon.ico";
+    // The service worker (public/static/app/sw.js) at the root, so it can serve every page; checked
+    // on every visit, so a deploy replaces it at once.
+    if (url.pathname === "/sw.js") {
+      url.pathname = "/static/app/sw.js";
+      const res = await env.ASSETS.fetch(new Request(url, request));
+      const out = new Response(res.body, res);
+      out.headers.set("cache-control", "no-cache");
+      return out;
+    }
+    const versioned = VERSIONED.exec(url.pathname);
+    if (versioned) {
+      // Cached for good when it names this deploy. Another deploy's path (a page from before a
+      // deploy, or one that raced it) gets this deploy's file, kept by nobody.
+      const current = siteVersion(env);
+      url.pathname = `/static${versioned[2]}`;
+      const res = await env.ASSETS.fetch(new Request(url, request));
+      const out = new Response(res.body, res);
+      out.headers.set("cache-control", versioned[1] === current && current !== "dev" ? "public, max-age=31536000, immutable" : "no-cache");
+      return out;
+    }
     if (url.pathname.startsWith("/static/")) {
       const res = await env.ASSETS.fetch(new Request(url, request));
       const out = new Response(res.body, res);
-      // Fonts never change under one name; the stylesheet and scripts are revalidated on every
-      // load (a 304 when unchanged), so a deploy shows at once and never pairs new pages with old CSS.
+      // Fonts never change under one name. Anything else here by its plain path (pictures; and the
+      // scripts and stylesheet, which pages load from their deploy's path above) is revalidated.
       out.headers.set("cache-control", url.pathname.startsWith("/static/fonts/") ? "public, max-age=31536000, immutable" : "no-cache");
       return out;
     }
