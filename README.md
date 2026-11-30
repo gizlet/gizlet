@@ -122,9 +122,9 @@ pnpm test:hurl sim        # the device simulation only
 
 Run a mirror on your own domain with [Gizlet Mirror](https://github.com/gizlet/gizlet-mirror). Account emails use the mirror domain when it is listed in the `SITE_DOMAINS` repository variable and use `gizlet.io` otherwise.
 
-Gizlet OS queries the TXT record at `sites.gizlet.io` for country codes and their mirror domains. The default HTTPS site at that same hostname serves the store API and OS releases from the Gizlet Worker.
+Gizlet OS queries `sites.gizlet.io` for its DNS TXT table of country codes and mirror domains, such as `cn: gizlet.cc`. This hostname is reserved for TXT discovery. The Gizlet Worker serves the default Store API and OS releases at `gizlet.io`.
 
-`/status` redirects to [Gizlet Status](https://status.gizlet.io), which runs independently and shows regional checks of the latest OS release API on `gizlet.io`, `sites.gizlet.io`, and `gizlet.cc`.
+`/status` redirects to [Gizlet Status](https://status.gizlet.io), which runs independently and shows regional checks of the latest OS release API on `gizlet.io` and `gizlet.cc`.
 
 ## Credentials and deployment
 
