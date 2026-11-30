@@ -48,8 +48,8 @@ APP_KEY=$(curl -fsS "$FIXTURE/_fixture/app-key" | awk '{printf "%s\\n", $0}')
   publish fixture-org/rocket-snail v0.1.0
   publish fixture-org/hello-gizlet v0.1.0
   publish fixture-org/hello-gizlet v0.2.0
-  for repo in on-demand symlink clock-service v2-app; do curl -fsS -o /dev/null "$API/api/v1/gizlets/github.com/fixture-org/$repo" || true; done
-  # Listing takes an editor's approval; on-demand stays link-only.
+  for repo in on-demand voting-demo symlink clock-service v2-app; do curl -fsS -o /dev/null "$API/api/v1/gizlets/github.com/fixture-org/$repo" || true; done
+  # Listing takes an editor's approval; on-demand and voting-demo stay published and open for voting.
   for repo in rocket-snail hello-gizlet clock-service v2-app; do
     curl -fsS -o /dev/null -X POST -H 'authorization: Bearer dev-admin' \
       "$API/api/v1/admin/gizlets/github.com/fixture-org/$repo/visibility" -d '{"visibility": "listed"}' || true

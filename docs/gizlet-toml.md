@@ -169,4 +169,4 @@ The registry fails a package whose `manifest.json` is missing, is not a JSON obj
 
 ## Listing
 
-Passing the checks makes a release installable by its link, by anyone, on any device. Listing it in search, Explore and the featured lists is an editorial decision: an admin lists it through `POST /api/v1/admin/gizlets/github.com/{owner}/{repo}/visibility` (see the [README](../README.md#api)). Until then the API gives it `visibility` `unlisted` and a `visibility_reason`: its check warnings, or `awaiting editorial approval`.
+An indexed gizlet starts with `publication_status` set to `published`. Passing the checks makes a release installable from its link and opens community voting for public repositories whose gizlet is awaiting listing. An admin can set `listing` for store discovery or `unpublished` to hide it from discovery while preserving installation by link. See the [visibility endpoint](../README.md#api).
