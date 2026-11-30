@@ -880,7 +880,7 @@ button:disabled { opacity: .6; cursor: progress; }
 .sheet[open] { animation: sheet-in .22s ease-out; }
 @keyframes sheet-in { from { opacity: 0; transform: translateY(28px); } }
 html:has(.sheet[open]) { overflow: hidden; }
-.sheet-close { position: sticky; top: 12px; z-index: 2; display: grid; float: right; place-items: center; width: 40px; height: 40px; margin: 12px 12px -52px 0; font-size: 18px; color: #fff; background: #10111473; border: 0; border-radius: 50%; cursor: pointer; }
+.sheet-close { position: sticky; top: 12px; z-index: 2; display: grid; float: right; place-items: center; width: 40px; height: 40px; margin: 12px 12px -52px 0; padding: 0; font-size: 18px; color: #fff; background: #10111473; border: 0; border-radius: 50%; cursor: pointer; }
 .sheet-close:hover { background: #101114b3; }
 .sheet-loading { display: grid; place-items: center; min-height: 280px; padding: 24px; color: var(--dim); }
 .sheet-head { position: relative; padding: 28px 28px 24px; overflow: hidden; }
