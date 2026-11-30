@@ -50,7 +50,7 @@ HTTP 400
 GET https://gizlet.io/explore?kind=service&lang=en
 HTTP 200
 [Asserts]
-xpath "string(//nav[@aria-label='Kind']/a[@aria-current='page'])" == "Services"
+xpath "string(//nav[@aria-label='Browse']//a[@aria-current='page']/span[1])" == "Services"
 
 GET https://gizlet.io/api/v1/me/ratings
 HTTP 401
