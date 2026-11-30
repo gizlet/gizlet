@@ -34,9 +34,17 @@ CREATE TABLE cloud_blob (
   size bigint NOT NULL,
   -- Its R2 key, new for every upload, so deleting one never removes another upload's bytes.
   key text NOT NULL,
+  -- Null while it is being uploaded: the row reserves its size in the account's quota until then.
+  "uploadedAt" timestamptz,
   -- The newest revision that holds it; null until a revision does.
   "lastRevision" integer,
   "createdAt" timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY ("profileId", sha256)
 );
 CREATE INDEX cloud_blob_unused ON cloud_blob ("createdAt") WHERE "lastRevision" IS NULL;
+
+-- R2 keys whose rows are deleted, kept until R2 has deleted them too, so none is ever lost.
+CREATE TABLE cloud_trash (
+  key text PRIMARY KEY,
+  "createdAt" timestamptz NOT NULL DEFAULT now()
+);

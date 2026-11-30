@@ -20,8 +20,8 @@ import {
   cloudSummary,
   commitRevision,
   createProfile,
-  deleteBlobKeys,
   deleteProfile,
+  emptyTrash,
   getBlob,
   getProfile,
   listRevisions,
@@ -632,9 +632,13 @@ function commitAnswer(c: C, u: MeUser, pool: AuthPool, id: string, res: CommitRe
         return apiError(c, 409, "missing_blobs", "upload these files first", { missing: res.missing.slice(0, 1000) });
       case "size_mismatch":
         return apiError(c, 400, "size_mismatch", `${res.path}: its size is not the size of the uploaded file`, { path: res.path });
+      case "quota":
+        return apiError(c, 507, "quota_exceeded", "the account's cloud storage is full", { used_bytes: res.used, quota_bytes: res.quota });
+      case "busy":
+        return apiError(c, 409, "upload_in_progress", "the same file is being uploaded; try again");
     }
   }
-  if (res.deleteKeys.length) c.executionCtx.waitUntil(deleteBlobKeys(c.env, res.deleteKeys));
+  if (res.trashed.length) c.executionCtx.waitUntil(withCloudPool(c.env, (own) => emptyTrash(c.env, own, res.trashed)));
   return getProfile(pool, u.id, id).then((profile) => c.json({ ...profile, created: res.created }, res.created ? 201 : 200, noStore));
 }
 
@@ -764,7 +768,8 @@ api.post(`${CLOUD_PROFILE}/blobs/missing`, (c) =>
 
 /**
  * Upload a file's bytes, named by their sha256, with Content-Length. R2 checks them against it.
- * `201` stored, `200` the profile had them already; `413 too_large`, `507 quota_exceeded`.
+ * `201` stored, `200` the profile had them already; `409 upload_in_progress` while the same file
+ * is being uploaded; `413 too_large`, `507 quota_exceeded`.
  */
 api.put(`${CLOUD_PROFILE}/blobs/:sha256`, (c) =>
   signedIn(c, async (u, pool) => {
@@ -780,6 +785,8 @@ api.put(`${CLOUD_PROFILE}/blobs/:sha256`, (c) =>
     if ("problem" in res) {
       if (res.problem === "quota") return apiError(c, 507, "quota_exceeded", "the account's cloud storage is full", { used_bytes: res.used, quota_bytes: res.quota });
       if (res.problem === "checksum") return apiError(c, 400, "checksum_mismatch", "the bytes do not have this sha256");
+      if (res.problem === "busy") return apiError(c, 409, "upload_in_progress", "the same file is being uploaded; try again");
+      if (res.problem === "gone") return apiError(c, 404, "not_found", "no such cloud profile");
       return apiError(c, 400, "size_mismatch", "the body is not Content-Length bytes");
     }
     return c.json({ sha256, size, stored: res.status === "created" }, res.status === "created" ? 201 : 200, noStore);

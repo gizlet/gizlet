@@ -181,6 +181,22 @@ const restoredSave = latest.files.find((f) => f.path === "apps/dev.fixture.pocke
 if (restoredSave?.sha256 !== sha(Buffer.from("snail quest save 22"))) fail("the restored save is not the newest one");
 log("console", `restored revision ${latest.revision}: ${latest.files.length} files, the newest save included`);
 
+// The quota holds when two uploads arrive at once: each fits in what is left, both do not.
+const put = (data) => fetch(`${BASE}${CLOUD}/${cloud.id}/blobs/${sha(data)}`, { method: "PUT", headers: { authorization: `Bearer ${device}` }, body: data });
+const storage = await json(await call("GET", "/api/v1/me/cloud", { token: device }), 200);
+const room = storage.quota_bytes - storage.used_bytes;
+const share = Math.floor(room * 0.6);
+const raced = await Promise.all([put(Buffer.alloc(share, 1)), put(Buffer.alloc(share, 2))]);
+const codes = raced.map((r) => r.status).sort();
+if (codes.join() !== "201,507") fail(`two uploads of ${share} bytes with ${room} left: ${codes}`);
+// So does a commit whose manifest alone would overrun it: long paths to one empty file.
+await json(await put(Buffer.alloc(0)), 201);
+const empty = sha(Buffer.alloc(0));
+const crowd = Array.from({ length: 40 }, (_, i) => ({ path: `home/${"x".repeat(900)}-${i}`, size: 0, sha256: empty }));
+const over = await json(await call("POST", `${CLOUD}/${cloud.id}/revisions`, { token: device, body: { base_revision: synced, files: crowd } }), 507);
+if (over.error.code !== "quota_exceeded") fail(`a manifest larger than the room left: ${JSON.stringify(over)}`);
+log("console", `the ${storage.quota_bytes}-byte quota held against two uploads at once and an oversized manifest`);
+
 // --- console signs out -------------------------------------------------------------------------
 await json(await call("POST", "/api/v1/auth/sign-out", { token: device, origin: SITE, body: {} }), 200);
 await json(await call("GET", "/api/v1/me", { token: device }), 401);
