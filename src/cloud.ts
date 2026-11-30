@@ -197,10 +197,14 @@ export async function getProfile(pool: Pool, userId: string, id: string): Promis
   return rows[0] ? profileJson(rows[0]) : null;
 }
 
-/** Bytes the account stores in its live profiles, history included. Uploads in progress count: they reserve their room. */
+/**
+ * Bytes the account stores, history included. Uploads in progress count: they reserve their room.
+ * So do deleted profiles until their purge has removed their files, or deleting a profile while an
+ * upload to it is pending would free room the account still uses.
+ */
 export async function usedBytes(db: Pool | PoolClient, userId: string): Promise<number> {
   const { rows } = await db.query<{ n: string }>(
-    `SELECT COALESCE(sum(b.size), 0) AS n FROM cloud_blob b JOIN cloud_profile p ON p.id = b."profileId" WHERE p."userId" = $1 AND p."deletedAt" IS NULL`,
+    `SELECT COALESCE(sum(b.size), 0) AS n FROM cloud_blob b JOIN cloud_profile p ON p.id = b."profileId" WHERE p."userId" = $1`,
     [userId],
   );
   return Number(rows[0]!.n);

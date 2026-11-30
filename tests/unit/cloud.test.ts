@@ -351,3 +351,22 @@ test("a large profile is purged a batch at a time", async () => {
   assert.deepEqual(keys(userId), []);
   assert.equal((await pool.query(`SELECT count(*)::int AS n FROM cloud_profile WHERE id = $1`, [profileId])).rows[0].n, 0);
 });
+
+test("a deleted profile's files count against the quota until its purge removes them", async () => {
+  const { userId, profileId } = await account();
+  assert.deepEqual(await upload(userId, profileId, "z".repeat(700)), { status: "created" });
+  // An upload still pending keeps the purge waiting.
+  await pool.query(`INSERT INTO cloud_blob ("profileId", sha256, size, key) VALUES ($1, $2, 1, $3)`, [profileId, sha("pending"), `users/${userId}/profiles/${profileId}/blobs/p/x`]);
+  assert.ok(await deleteProfile(pool, userId, profileId));
+  await purgeProfile(env, pool, userId, profileId);
+  assert.equal(await usedBytes(pool, userId), 701);
+  const next = await createProfile(pool, userId, "Again");
+  assert.ok(!("problem" in next));
+  const res = await upload(userId, next.id, "w".repeat(400));
+  assert.ok("problem" in res && res.problem === "quota", JSON.stringify(res));
+  // Once the purge can finish, the room comes back.
+  await pool.query(`UPDATE cloud_blob SET "createdAt" = now() - interval '2 hours' WHERE key = $1`, [`users/${userId}/profiles/${profileId}/blobs/p/x`]);
+  await purgeProfile(env, pool, userId, profileId);
+  assert.equal(await usedBytes(pool, userId), 0);
+  assert.deepEqual(await upload(userId, next.id, "w".repeat(400)), { status: "created" });
+});
