@@ -1,6 +1,6 @@
 # Design
 
-`cartridge.html` was the first direction (warm paper, signal orange, heavy grotesk, gizlets as cartridges). The site keeps the cartridges but moved to cool grey, cobalt and sun yellow, with handhelds drawn in CSS (`public/static/site.css`). Type is Schibsted Grotesk, self-hosted in `public/static/fonts/` (SIL OFL), on English pages; Chinese and Japanese pages use the system CJK face for Latin too, so mixed lines match.
+`cartridge.html` was the first direction (warm paper, signal orange, heavy grotesk, gizlets as cartridges). The site keeps the cartridges but moved to cool grey, cobalt and sun yellow, with handhelds drawn in CSS (`public/static/site.css`). English and Chinese pages use Schibsted Grotesk for Latin text, self-hosted in `public/static/fonts/` (SIL OFL). Chinese pages fall back to locale-specific system fonts for Chinese text. Japanese pages use system fonts for both Japanese and Latin text.
 
 ## Icon
 
