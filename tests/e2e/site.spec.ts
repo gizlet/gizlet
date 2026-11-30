@@ -557,6 +557,31 @@ test("cloud storage: a profile's files, history, restoring, renaming and deletin
   await page.click('#cloud-rename button[type="submit"]');
   await expect(page.locator("#cloud-name")).toHaveText("Alex's saves");
 
+  // A rename answered after another profile's page opened leaves that page alone.
+  const other = (await (await page.request.post("/api/v1/me/cloud/profiles", { data: { name: "Sam" } })).json()) as { id: string };
+  let release!: () => void;
+  const held = new Promise<void>((r) => (release = r));
+  await page.route(`**/api/v1/me/cloud/profiles/${id}`, async (route) => {
+    if (route.request().method() !== "PATCH") return route.fallback();
+    await held;
+    await route.fallback();
+  });
+  await page.fill('#cloud-rename input[name="name"]', "Late name");
+  await page.click('#cloud-rename button[type="submit"]');
+  await page.click(".cloud-back");
+  await ready(page, "account");
+  await page.click(`.cloud-card[href="/account/cloud/${other.id}"]`);
+  await ready(page, "cloud");
+  release();
+  await page.waitForResponse((r) => r.url().endsWith(`/profiles/${id}`) && r.request().method() === "PATCH");
+  await page.waitForTimeout(300);
+  await expect(page.locator("#cloud-name")).toHaveText("Sam");
+  await page.unroute(`**/api/v1/me/cloud/profiles/${id}`);
+  expect((await page.request.delete(`/api/v1/me/cloud/profiles/${other.id}`)).status()).toBe(204);
+  await page.goto(`/account/cloud/${id}`);
+  await ready(page, "cloud");
+  await expect(page.locator("#cloud-name")).toHaveText("Late name");
+
   page.once("dialog", (d) => d.accept());
   await page.click("#cloud-delete");
   await ready(page, "account");

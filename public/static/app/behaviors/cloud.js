@@ -37,6 +37,8 @@ export function mount(root, signal) {
       const name = rename.elements.name.value.trim();
       if (!name) return;
       const profile = await api("PATCH", path, { name });
+      // Another page may be showing by now, in the same <main>: leave it alone.
+      if (signal.aborted) return;
       root.querySelector("#cloud-name").textContent = profile.name;
       say(t.saved);
     });
