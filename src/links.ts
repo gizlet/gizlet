@@ -93,7 +93,7 @@ export async function resolveLink(env: Env, id: string): Promise<{ link: LinkRow
   const l = await getLink(env, id);
   if (!l || !live(l, Date.now())) return null;
   const g = await linkTarget(env, l);
-  if (!g || g.visibility === "blocked") return null;
+  if (!g || g.visibility === "unpublished" || g.visibility === "blocked") return null;
   return { link: l, gizlet: g };
 }
 

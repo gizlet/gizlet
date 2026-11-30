@@ -49,6 +49,12 @@ export function indexedFiles(spec: GizletToml): { packages: Set<string>; art: Se
 class Rejected extends Error {}
 /** The release was indexed again while this job ran. */
 class Superseded extends Error {}
+/** The gizlet was blocked while its release was mirrored. */
+class Blocked extends Error {}
+
+const isBlocked = async (env: Env, repo: string) =>
+  (await env.DB.prepare("SELECT visibility FROM gizlets WHERE repo = ?").bind(repo).first<{ visibility: string }>())?.visibility === "blocked";
+
 /** GitHub did not say which repository the path holds; the release waits until it does. */
 class Unverified extends UpstreamError {}
 
@@ -159,8 +165,9 @@ export async function mirrorRelease(env: Env, job: MirrorJob, attempt: number): 
   if (!rel || rel.revision !== job.revision) return;
   // Already decided: a retry (the follow-up work threw last time) redoes only that work.
   if (rel.status === "ready" || rel.status === "failed") return settle(env, job, rel.status);
-  const g = await env.DB.prepare("SELECT owner, name_repo FROM gizlets WHERE repo = ?").bind(job.repo).first<{ owner: string; name_repo: string }>();
-  if (!g) return;
+  const g = await env.DB.prepare("SELECT owner, name_repo, visibility FROM gizlets WHERE repo = ?").bind(job.repo).first<{ owner: string; name_repo: string; visibility: string }>();
+  // A blocked gizlet's files were deleted; nothing of it is mirrored again.
+  if (!g || g.visibility === "blocked") return;
   const spec = storedSpec(rel.spec_json);
   const { results: pkgs } = await env.DB.prepare("SELECT * FROM packages WHERE repo = ? AND tag = ? AND revision = ?").bind(job.repo, job.tag, job.revision).all<PackageRow>();
   const warnings: string[] = [];
@@ -185,12 +192,14 @@ export async function mirrorRelease(env: Env, job: MirrorJob, attempt: number): 
       const key = newPackageKey(job.repo, job.tag, job.revision, p.file);
       const got = await copyToR2(env, await src.asset(job.tag, p.file), key, p.file);
       // The first attempt to finish is the package; a later one drops its copy and uses that one.
+      // An object recorded earlier and gone since (deleted by a block, say) is replaced.
       const won = await env.DB.prepare(
-        "UPDATE packages SET size = ?, sha256 = ?, object = ? WHERE repo = ? AND tag = ? AND file = ? AND revision = ? AND object IS NULL",
+        "UPDATE packages SET size = ?, sha256 = ?, object = ? WHERE repo = ? AND tag = ? AND file = ? AND revision = ? AND object IS ?",
       )
-        .bind(got.size, got.sha256, key, job.repo, job.tag, p.file, job.revision)
+        .bind(got.size, got.sha256, key, job.repo, job.tag, p.file, job.revision, p.object ?? null)
         .run();
       if (won.meta.changes > 0) {
+        if (p.object) await env.BUCKET.delete(p.object);
         Object.assign(p, got, { object: key });
       } else {
         reused = true;
@@ -233,6 +242,9 @@ export async function mirrorRelease(env: Env, job: MirrorJob, attempt: number): 
     }
     const last = await checkRepository(env, src, ref, rel.repository_id, job.tag);
     if (rel.repository_id == null && !reused && typeof first === "number" && first === last) await learnRepository(env, job, first);
+    // Blocking deletes the gizlet's files once its visibility says so: files written before then go
+    // with them, and a job that sees the block after its last write deletes its own.
+    if (await isBlocked(env, job.repo)) throw new Blocked();
 
     if (!(await setStatus(env, job, "checking", null))) throw new Superseded();
     const errors: string[] = [];
@@ -252,6 +264,16 @@ export async function mirrorRelease(env: Env, job: MirrorJob, attempt: number): 
     }
     if (errors.length) throw new Rejected(errors.slice(0, 10).join("; "));
   } catch (e) {
+    if (e instanceof Blocked || (!(e instanceof Superseded) && (await isBlocked(env, job.repo)))) {
+      // Nothing of a blocked gizlet stays in R2. Pending, and without the packages it recorded, it is
+      // mirrored again from the start if it is unblocked.
+      await deletePrefix(env, `${job.repo}/`);
+      await env.DB.prepare("UPDATE packages SET size = NULL, sha256 = NULL, object = NULL WHERE repo = ? AND tag = ? AND revision = ?")
+        .bind(job.repo, job.tag, job.revision)
+        .run();
+      await setStatus(env, job, "pending", "blocked while mirroring");
+      return;
+    }
     if (e instanceof Superseded) {
       // A newer revision is being indexed; nothing this job wrote will be served.
       await deletePrefix(env, packagesPrefix(job.repo, job.tag, job.revision));

@@ -4,10 +4,19 @@ import { parseFeaturedConfig } from "./featured-config";
 import { compareVersions, tierRunsOn, type Control, type Kind, type Tier } from "./schema";
 import { ratingAverage } from "./score";
 
-export type Visibility = "unlisted" | "listed" | "blocked";
-export const VISIBILITIES = ["unlisted", "listed", "blocked"] as const;
-export const PUBLICATION_STATES = ["published", "listing", "unpublished"] as const;
-type PublicationStatus = (typeof PUBLICATION_STATES)[number] | "blocked";
+/**
+ * Where a gizlet is shown. `published`: its page is on the web, Explore shows it, people like it and
+ * comment on it, and it installs by link. `listed`: an editor picked it for the lists handhelds
+ * browse as well. `unpublished`: taken down for its content; `blocked`: removed for malware, and
+ * its mirrored files deleted. Nothing of a taken-down gizlet is served, not even its page.
+ */
+export type Visibility = "published" | "listed" | "unpublished" | "blocked";
+export const VISIBILITIES: readonly Visibility[] = ["published", "listed", "unpublished", "blocked"];
+
+/** Taken down: unpublished or blocked. */
+export const isRemoved = (visibility: string) => visibility === "unpublished" || visibility === "blocked";
+/** SQL: the gizlets table `g` holds a gizlet that is not taken down. */
+export const notRemoved = (g: string) => `${g}.visibility NOT IN ('unpublished', 'blocked')`;
 
 export interface GizletRow {
   repo: string;
@@ -48,6 +57,9 @@ export interface GizletRow {
   rating_sum: number;
   /** 0-100, see src/score.ts. */
   score: number;
+  like_count: number;
+  /** Comments that are not deleted, replies included. */
+  comment_count: number;
   created_at: number;
   updated_at: number;
   checked_at: number;
@@ -111,15 +123,12 @@ export function dlUrl(env: Env, repo: string, tag: string, file: string): string
   return `${env.DL_ORIGIN}/${repo}/${encodeURIComponent(tag)}/${file.split("/").map(encodeURIComponent).join("/")}`;
 }
 
-export function publicationStatus(g: Pick<GizletRow, "visibility" | "visibility_locked">): PublicationStatus {
-  if (g.visibility === "blocked") return "blocked";
-  if (g.visibility === "listed") return "listing";
-  return g.visibility_locked ? "unpublished" : "published";
-}
+export const fame = (g: Pick<GizletRow, "downloads" | "like_count" | "comment_count">) => g.downloads + 10 * g.like_count + 5 * g.comment_count;
 
 export function summary(env: Env, g: GizletRow) {
   return {
     repo: g.repo,
+    owner: g.owner,
     id: g.app_id,
     name: g.name,
     names: parse<Record<string, string>>(g.names, {}),
@@ -146,9 +155,12 @@ export function summary(env: Env, g: GizletRow) {
     marks: parse<string[]>(g.marks, []),
     rating: { average: ratingAverage(g.rating_count, g.rating_sum), count: g.rating_count },
     score: g.score,
+    likes: g.like_count,
+    comments: g.comment_count,
+    /** Its fame: downloads, plus 10 a like and 5 a comment, which take more than a download. */
+    fame: fame(g),
     private: g.private === 1,
     visibility: g.visibility,
-    publication_status: publicationStatus(g),
     share_url: `${env.SITE_ORIGIN}/${g.repo}`,
     api_url: `${env.SITE_ORIGIN}/api/v1/gizlets/${g.repo}`,
   };
@@ -257,36 +269,62 @@ export interface ListQuery {
   tier?: string;
   owner?: string;
   mark?: string;
+  /** Any of these tags (an Explore genre, src/categories.ts). */
+  tags?: readonly string[];
   sort?: ListSort;
-  /** Include unlisted gizlets (an owner's own list). */
-  all?: boolean;
-  voting?: boolean;
+  /**
+   * `device` (the default): listed gizlets, as handhelds browse them; `web`: what Explore shows
+   * (webListed); `developer`: every gizlet of a public repository with a page and a ready release,
+   * for its developer's page.
+   */
+  scope?: "device" | "web" | "developer";
   limit: number;
   offset: number;
 }
 
-export type ListSort = "updated" | "score" | "rating" | "downloads";
-export const LIST_SORTS: readonly ListSort[] = ["updated", "score", "rating", "downloads"];
+export type ListSort = "updated" | "score" | "rating" | "downloads" | "likes" | "comments";
+export const LIST_SORTS: readonly ListSort[] = ["updated", "score", "rating", "downloads", "likes", "comments"];
 const ORDER: Record<ListSort, string> = {
   updated: "updated_at DESC, repo",
   score: "score DESC, updated_at DESC, repo",
   // Rated before unrated, then by mean, then by how many rated.
   rating: "rating_count > 0 DESC, CAST(rating_sum AS REAL) / max(rating_count, 1) DESC, rating_count DESC, updated_at DESC, repo",
   downloads: "downloads DESC, updated_at DESC, repo",
+  likes: "like_count DESC, comment_count DESC, updated_at DESC, repo",
+  comments: "comment_count DESC, like_count DESC, updated_at DESC, repo",
 };
 
-/**
- * What public lists (search, Explore, featured) show of the gizlets table `g`: approved gizlets
- * whose shown release passed its checks. An approval outlives releases, so a gizlet whose only
- * ready release is being indexed again drops out of the lists until it is ready again.
- */
 const readyRelease = (table: string) =>
   `EXISTS (SELECT 1 FROM releases lr WHERE lr.repo = ${table}.repo AND lr.tag = ${table}.latest_tag AND lr.status = 'ready')`;
 
+/**
+ * What handhelds browse (search, the Store's featured lists) of the gizlets table `g`: approved
+ * gizlets whose shown release passed its checks. An approval outlives releases, so a gizlet whose
+ * only ready release is being indexed again drops out of the lists until it is ready again.
+ */
 export const publicListed = (table: string) => `${table}.visibility = 'listed' AND ${readyRelease(table)}`;
 
-export const eligibleForVoting = (table: string) =>
-  `${table}.visibility = 'unlisted' AND ${table}.visibility_locked = 0 AND ${table}.private = 0 AND ${readyRelease(table)}`;
+/**
+ * What Explore on the web shows of the gizlets table `g`: listed gizlets, and published ones of
+ * public repositories whose shown release passed its checks with no warnings (it has an icon and a
+ * description). Their likes and comments are how editors find the ones to list.
+ */
+export const webListed = (g: string) =>
+  `(${g}.visibility = 'listed' OR (${g}.visibility = 'published' AND ${g}.private = 0)) AND ${g}.latest_tag IS NOT NULL
+   AND EXISTS (SELECT 1 FROM releases lr WHERE lr.repo = ${g}.repo AND lr.tag = ${g}.latest_tag AND lr.status = 'ready' AND (${g}.visibility = 'listed' OR lr.warnings = '[]'))`;
+
+/** A developer's gizlets on their page: not taken down, of a public repository, with a ready release. */
+const developerListed = (g: string) =>
+  `${notRemoved(g)} AND ${g}.private = 0 AND ${g}.latest_tag IS NOT NULL AND EXISTS (SELECT 1 FROM releases lr WHERE lr.repo = ${g}.repo AND lr.tag = ${g}.latest_tag AND lr.status = 'ready')`;
+
+const SCOPES = { device: publicListed, web: webListed, developer: developerListed };
+
+/** Search words: a gizlet whose name, description, tags or repository holds `q`. */
+function searchCondition(q: string, bind: (v: unknown) => string): string {
+  const p = bind(`%${q.toLowerCase().replace(/[%_\\]/g, (m) => `\\${m}`)}%`);
+  const cols = ["lower(name)", "lower(names)", "lower(coalesce(description,''))", "lower(descriptions)", "tags", "repo"];
+  return `(${cols.map((c) => `${c} LIKE ${p} ESCAPE '\\'`).join(" OR ")})`;
+}
 
 /** What a device can install: a kind, and packages for its target and tier. */
 export interface DeviceFilter {
@@ -320,25 +358,32 @@ function binder(binds: unknown[]) {
   };
 }
 
-/** Search: listed gizlets only, unless `all` (never blocked ones). */
-export async function listGizlets(env: Env, query: ListQuery): Promise<(GizletRow & { votes: number })[]> {
-  const where = [query.voting ? eligibleForVoting("gizlets") : query.all ? "visibility != 'blocked' AND latest_tag IS NOT NULL" : publicListed("gizlets")];
+/** Search: listed gizlets, or with `scope` `web` what Explore shows. */
+export async function listGizlets(env: Env, query: ListQuery): Promise<GizletRow[]> {
+  const where = [SCOPES[query.scope ?? "device"]("gizlets")];
   const binds: unknown[] = [];
   const bind = binder(binds);
-  if (query.q) {
-    const p = bind(`%${query.q.toLowerCase().replace(/[%_\\]/g, (m) => `\\${m}`)}%`);
-    const cols = ["lower(name)", "lower(names)", "lower(coalesce(description,''))", "lower(descriptions)", "tags", "repo"];
-    where.push(`(${cols.map((c) => `${c} LIKE ${p} ESCAPE '\\'`).join(" OR ")})`);
-  }
+  if (query.q) where.push(searchCondition(query.q, bind));
   where.push(...deviceConditions("gizlets", query, bind));
   if (query.category) where.push(`kind = 'app' AND category = ${bind(query.category)}`);
   if (query.owner) where.push(`owner = ${bind(query.owner)} COLLATE NOCASE`);
   if (query.mark) where.push(`EXISTS (SELECT 1 FROM json_each(gizlets.marks) WHERE value = ${bind(query.mark)})`);
-  const votes = query.voting ? "(SELECT COUNT(*) FROM gizlet_votes WHERE repo = gizlets.repo)" : "0";
-  const order = query.voting ? `votes DESC, ${ORDER.updated}` : ORDER[query.sort ?? "updated"];
-  const sql = `SELECT *, ${votes} AS votes FROM gizlets WHERE ${where.join(" AND ")} ORDER BY ${order} LIMIT ${bind(query.limit)} OFFSET ${bind(query.offset)}`;
-  const { results } = await env.DB.prepare(sql).bind(...binds).all<GizletRow & { votes: number }>();
+  if (query.tags?.length) where.push(`EXISTS (SELECT 1 FROM json_each(gizlets.tags) WHERE value IN (SELECT value FROM json_each(${bind(JSON.stringify(query.tags))})))`);
+  const sql = `SELECT * FROM gizlets WHERE ${where.join(" AND ")} ORDER BY ${ORDER[query.sort ?? "updated"]} LIMIT ${bind(query.limit)} OFFSET ${bind(query.offset)}`;
+  const { results } = await env.DB.prepare(sql).bind(...binds).all<GizletRow>();
   return results;
+}
+
+/**
+ * What Explore's sidebar counts: the kind, category and tags of every gizlet Explore shows for
+ * these search words (only listed ones with `picks`), whatever kind or genre is chosen.
+ */
+export async function exploreFacets(env: Env, query: { q?: string; picks?: boolean }): Promise<{ kind: Kind; category: string; tags: string[] }[]> {
+  const binds: unknown[] = [];
+  const where = [query.picks ? publicListed("gizlets") : webListed("gizlets")];
+  if (query.q) where.push(searchCondition(query.q, binder(binds)));
+  const { results } = await env.DB.prepare(`SELECT kind, category, tags FROM gizlets WHERE ${where.join(" AND ")}`).bind(...binds).all<{ kind: Kind; category: string; tags: string }>();
+  return results.map((r) => ({ kind: r.kind, category: r.category, tags: parse<string[]>(r.tags, []) }));
 }
 
 /** Home lists: hand-picked collections plus automatic sections, all of listed gizlets; a device passes what it can install. */

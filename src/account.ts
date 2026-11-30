@@ -6,7 +6,7 @@
  */
 import { html, raw } from "hono/html";
 import type { Pool } from "pg";
-import { summary, type GizletRow } from "./db";
+import { isRemoved, summary, type GizletRow } from "./db";
 import { findCatalogHandheld, handheld, handheldJson, portProgress } from "./devices";
 import type { Env } from "./env";
 import { UpstreamError, UserTokenRejected, userOrgs, userRepos } from "./github";
@@ -142,7 +142,7 @@ export async function myGizlets(env: Env, pool: Pool, user: AccountUser) {
         release: rel ? { tag: rel.tag, status: rel.status, error: rel.error } : null,
         checks: checkState(rel?.status),
         link: id ? { id, url: shortUrl(env, id) } : null,
-        can_link: g.visibility !== "blocked" && manage,
+        can_link: !isRemoved(g.visibility) && manage,
       };
     }),
   };
@@ -242,7 +242,7 @@ export function accountPage(env: Env, lang: Locale, d: AccountData, githubEnable
   <span class="label">${art(g)}</span>
   <span class="name">${nameOf(g)}</span>
   <span class="repo">${g.repo.replace(/^github\.com\//, "")}</span>
-  <span class="meta">${g.version ? html`<span>v${g.version}</span>` : ""}<span>${t.visibility[g.publication_status]}</span></span>
+  <span class="meta">${g.version ? html`<span>v${g.version}</span>` : ""}<span>${t.visibility[g.visibility] ?? g.visibility}</span></span>
   <span class="check check-${g.checks}"${g.release?.error ? html` title="${g.release.error}"` : ""}>${icon("circle")}${t.status[g.checks]}</span>
 </a>`;
 
@@ -270,7 +270,7 @@ ${mine.gizlets.length ? html`<div class="carts">${mine.gizlets.map(cartOf)}</div
 </li>`;
   };
   // A short link opens the gizlet's page, which needs a release that passed its checks.
-  const linkable = mine.gizlets.filter((g) => g.visibility !== "blocked" && g.tag);
+  const linkable = mine.gizlets.filter((g) => !isRemoved(g.visibility) && g.tag);
   const links = html`<div class="acct-head"><h2>${t.links}</h2><p>${t.linksText(host, mine.link_min_length)}</p><p class="note">${t.linksHold}</p></div>
 ${!mine.github_login
   ? html`<p class="acct-note">${t.linksGithub} <a href="#gizlets">${t.tabs.gizlets} ${icon("arrow-right")}</a></p>`

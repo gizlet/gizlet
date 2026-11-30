@@ -39,7 +39,7 @@ retry-interval: 250ms
 HTTP 200
 [Asserts]
 jsonpath "$.status" == "ready"
-jsonpath "$.visibility" == "unlisted"
+jsonpath "$.visibility" == "published"
 jsonpath "$.visibility_reason" == "awaiting editorial approval"
 
 POST {{base}}/api/v1/admin/gizlets/github.com/fixture-org/rocket-snail/visibility
@@ -55,7 +55,8 @@ HTTP 200
 [Asserts]
 xpath "string(//h1)" == "火箭蜗牛"
 xpath "string(//footer//a[@href='/status?lang=zh-CN'])" == "服务状态"
-xpath "string(//link[contains(@href, '/_theme/')]/@href)" == "/_theme/2/7b4dff.css"
+# One stylesheet for its colour and those of the developer's other gizlets below.
+xpath "string(//link[contains(@href, '/_theme/')]/@href)" == "/_theme/2/2fa37a-7b4dff.css"
 # The cartridge and the band take the colour from gizlet.toml.
 xpath "string(//span[contains(@class, 'rig-cart')]/@class)" contains "theme-7b4dff"
 xpath "string(//section[contains(@class, 'gz-band')]/@class)" contains "theme-7b4dff"
@@ -71,11 +72,13 @@ xpath "string(//div[contains(@class, 'gz-get')]//button/@data-copy)" == "github.
 xpath "string(//div[@class='prose']/h3[1])" == "慢？那是以前"
 xpath "string(//div[@class='prose']//strong[1])" == "火箭蜗牛"
 xpath "count(//ul[@class='gz-controls']/li)" == 6
-# The developer's links, in the store's order, on their own domains.
-xpath "count(//ul[@class='gz-links']/li)" == 4
-xpath "string(//ul[@class='gz-links']/li[1]//b)" == "网站"
-xpath "string(//ul[@class='gz-links']/li[2]/a/@href)" == "https://x.com/gizletio"
-xpath "string(//ul[@class='gz-links']/li[3]/a/@href)" == "https://discord.gg/gizlet"
+# The gizlet's links, in the store's order, on their own domains, then its developer's from GitHub.
+xpath "count(//section[contains(@class, 'dev-card')]//ul[@class='dev-links']/li)" == 6
+xpath "string(//ul[@class='dev-links']/li[1]//b)" == "网站"
+xpath "string(//ul[@class='dev-links']/li[2]/a/@href)" == "https://x.com/gizletio"
+xpath "string(//ul[@class='dev-links']/li[3]/a/@href)" == "https://discord.gg/gizlet"
+xpath "string(//ul[@class='dev-links']/li[5]/a/@href)" == "https://fixture-org.example/"
+xpath "string(//ul[@class='dev-links']/li[6]/a/@href)" == "https://x.com/fixtureorg"
 xpath "string(//ul[@class='gz-controls']/li[2])" contains "点火加速"
 body contains "io.gizlet.rocket-snail-0.1.0-aarch64-unknown-linux-gnu-lite.gzl?sha256="
 body not contains "raw.githubusercontent.com"

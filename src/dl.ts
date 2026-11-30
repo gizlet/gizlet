@@ -1,6 +1,6 @@
 /** Package, art and OS downloads from R2, with GitHub fallback for store files. */
 import { Hono, type Context } from "hono";
-import { packageUrl, type ReleaseRow } from "./db";
+import { isRemoved, packageUrl, type ReleaseRow } from "./db";
 import { deviceArt, deviceArtKey, storeDeviceArt } from "./device-art";
 import type { Env } from "./env";
 import { assetUrl, rawUrl, readCapped, reader } from "./github";
@@ -166,7 +166,7 @@ dl.get("/github.com/:owner/:repo", async (c) => {
   if (!TARGET.test(target) || (tier !== "lite" && tier !== "full")) return c.text("target or tier is invalid", 400);
   const g = await ensureGizlet(c.env, r, c.executionCtx);
   if (!g) return c.text(`${r.key} has no Gizlet release`, 404);
-  if (g.visibility === "blocked") return c.text(`${r.key} is blocked`, 403);
+  if (isRemoved(g.visibility)) return c.text(`${r.key} is ${g.visibility}`, 403);
   const pkg = await pickInstallRecovering(c.env, g, target, tier);
   if (!pkg) {
     const pending = await c.env.DB.prepare("SELECT 1 FROM releases WHERE repo = ? AND status IN ('pending', 'mirroring', 'checking')").bind(g.repo).first();
@@ -174,6 +174,15 @@ dl.get("/github.com/:owner/:repo", async (c) => {
     return c.text(`${g.name} has no package for ${target} (${tier})`, 404);
   }
   return c.redirect(packageUrl(c.env, pkg), 302);
+});
+
+/** A developer's picture (src/developers.ts), named by its hash, so it never changes. */
+dl.on(["GET", "HEAD"], "/developers/github.com/:login/:file", async (c) => {
+  const login = c.req.param("login").toLowerCase();
+  const file = c.req.param("file");
+  if (!/^[a-z0-9][a-z0-9-]{0,38}$/.test(login) || !/^[0-9a-f]{16}\.png$/.test(file)) return c.text("Not found", 404);
+  const key = `developers/github.com/${login}/${file}`;
+  return (await fromR2(c, key, file, IMMUTABLE, null, () => {})) ?? c.text("Not found", 404);
 });
 
 /**
@@ -191,7 +200,7 @@ dl.on(["GET", "HEAD"], "/github.com/:owner/:repo/:tag/~device/:name", async (c) 
     c.env.DB.prepare("SELECT status, revision, spec_json FROM releases WHERE repo = ? AND tag = ?").bind(r.key, tag).first<Pick<ReleaseRow, "status" | "revision" | "spec_json">>(),
   ]);
   if (!g || !rel) return c.text("Not found", 404);
-  if (g.visibility === "blocked") return c.text(`${r.key} is blocked`, 403);
+  if (isRemoved(g.visibility)) return c.text(`${r.key} is ${g.visibility}`, 403);
   if (rel.status === "failed") return c.text(`${r.key} ${tag} failed its checks`, 410);
   const art = deviceArt(JSON.parse(rel.spec_json) as GizletToml).get(name);
   if (!art) return c.text("Not found", 404);
@@ -214,6 +223,11 @@ dl.on(["GET", "HEAD"], "/github.com/:owner/:repo/:tag/~device/:name", async (c) 
   }
   if (!source && mirrored && labelled === undefined) source = (await c.env.BUCKET.get(artKey(r.key, tag, art.source)))?.body ?? null;
   if (!source || !(await storeDeviceArt(c.env, r.key, tag, rel.revision, name, art, source))) return c.text("Not found", 404);
+  const current = await c.env.DB.prepare("SELECT visibility FROM gizlets WHERE repo = ?").bind(r.key).first<{ visibility: string }>();
+  if (current && isRemoved(current.visibility)) {
+    if (current.visibility === "blocked") await c.env.BUCKET.delete(key);
+    return c.text(`${r.key} is ${current.visibility}`, 403);
+  }
   return (await serve()) ?? c.text("Not found", 404);
 });
 
@@ -242,7 +256,7 @@ dl.on(["GET", "HEAD"], "/github.com/:owner/:repo/:tag/:file{.+}", async (c) => {
       .first<Pick<ReleaseRow, "status" | "spec_json"> & { sha256: string | null; object: string | null }>(),
   ]);
   if (!g || !rel) return c.text("Not found", 404);
-  if (g.visibility === "blocked") return c.text(`${r.key} is blocked`, 403);
+  if (isRemoved(g.visibility)) return c.text(`${r.key} is ${g.visibility}`, 403);
   // Nothing of a failed release is served. Of the others, only files gizlet.toml names: its
   // packages once checked, and its art (images and about pages: see parseSpec).
   if (rel.status === "failed") return c.text(`${r.key} ${tag} failed its checks`, 410);

@@ -1,9 +1,10 @@
 /** Indexing releases into the registry, and deciding what is listed. */
-import { parse, pickInstall, type GizletRow, type ReleaseRow } from "./db";
+import { isRemoved, notRemoved, parse, pickInstall, type GizletRow, type ReleaseRow, type Visibility } from "./db";
 import type { Env, Waiter } from "./env";
 import { fetchGizletToml, NotFound, reader, repositoryById, repositoryIdAt, type Reader, type RepoInfo } from "./github";
 import { bindLinks } from "./links";
 import { queueMirror } from "./mirror";
+import { deletePrefix } from "./r2";
 import { repoRef, type RepoRef } from "./repo";
 import { compareVersions, IndexError, sameSpec, storedSpec, tierRunsOn, type Tier } from "./schema";
 import { rescore } from "./score";
@@ -155,7 +156,8 @@ export async function refreshLatest(env: Env, repo: string): Promise<void> {
 /**
  * Listing is an editorial decision: the checks never list a gizlet, they only say why it is not
  * listed yet. An admin lists it (`setVisibility`), which locks the visibility, so later releases
- * leave it alone until an admin hands it back with `auto`. Unlisted gizlets still install by link.
+ * leave it alone until an admin hands it back with `auto`. Published gizlets still have their
+ * page and install by link.
  */
 export const AWAITING_APPROVAL = "awaiting editorial approval";
 
@@ -165,24 +167,29 @@ async function updateVisibility(env: Env, repo: string, newestReady: ReleaseRow 
     const warnings = parse<string[]>(newestReady.warnings, []);
     reason = warnings.length ? `${newestReady.tag}: ${warnings.join("; ")}` : AWAITING_APPROVAL;
   }
-  await env.DB.prepare("UPDATE gizlets SET visibility = 'unlisted', visibility_reason = ? WHERE repo = ? AND visibility_locked = 0").bind(reason, repo).run();
+  await env.DB.prepare("UPDATE gizlets SET visibility = 'published', visibility_reason = ? WHERE repo = ? AND visibility_locked = 0").bind(reason, repo).run();
 }
 
-/** Set by an admin (`listed` is the editorial approval), or `auto` to hand the visibility back to the checks, which leave it unlisted. */
-export async function setVisibility(env: Env, repo: string, visibility: "listed" | "unlisted" | "blocked" | "auto", reason: string | null): Promise<void> {
+/**
+ * Set by an admin: `listed` is the editorial approval, `unpublished` takes a gizlet down for its
+ * content (the safety review) and `blocked` for malware, which also deletes every file of it
+ * mirrored in R2. `auto` hands the visibility back to the checks, which leave it published.
+ */
+export async function setVisibility(env: Env, repo: string, visibility: Visibility | "auto", reason: string | null): Promise<void> {
   if (visibility === "auto") {
     await env.DB.prepare("UPDATE gizlets SET visibility_locked = 0 WHERE repo = ?").bind(repo).run();
     await refreshLatest(env, repo);
     return;
   }
   await env.DB.prepare("UPDATE gizlets SET visibility = ?, visibility_reason = ?, visibility_locked = 1 WHERE repo = ?").bind(visibility, reason, repo).run();
+  if (visibility === "blocked") await deletePrefix(env, `${repo}/`);
 }
 
 /**
  * The gizlet for a repository, indexing its latest release on first sight (installing by link
  * works for any repository with a release that Gizlet can read: public ones, and private ones
  * the GitHub App is installed on). Null when its latest release has no gizlet.toml.
- * Blocked gizlets are returned too; callers refuse them.
+ * Taken-down (unpublished or blocked) gizlets are returned too; callers refuse them.
  *
  * A known gizlet is answered from the registry at once; with `ctx`, a view also refreshes it in
  * the background, at most once per REFRESH_AFTER_SECONDS however many views come in.
@@ -190,12 +197,12 @@ export async function setVisibility(env: Env, repo: string, visibility: "listed"
 export async function ensureGizlet(env: Env, ref: RepoRef, ctx?: Waiter): Promise<GizletRow | null> {
   const g = await env.DB.prepare("SELECT * FROM gizlets WHERE repo = ?").bind(ref.key).first<GizletRow>();
   if (g?.latest_tag) {
-    if (ctx && g.visibility !== "blocked" && Date.now() - g.checked_at >= refreshAfterMs(env)) {
+    if (ctx && !isRemoved(g.visibility) && Date.now() - g.checked_at >= refreshAfterMs(env)) {
       ctx.waitUntil(refreshGizlet(env, ref, refreshAfterMs(env)).catch((e: unknown) => console.error("refresh failed", ref.key, e)));
     }
     return g;
   }
-  if (g?.visibility === "blocked") return g;
+  if (g && isRemoved(g.visibility)) return g;
   // Known repository whose releases all failed: don't refetch on every visit.
   if (g && Date.now() - g.checked_at < MISS_TTL_MS) return null;
   const miss = await env.DB.prepare("SELECT checked_at FROM misses WHERE repo = ?").bind(ref.key).first<{ checked_at: number }>();
@@ -231,7 +238,7 @@ export async function ensureGizlet(env: Env, ref: RepoRef, ctx?: Waiter): Promis
  */
 export async function refreshGizlet(env: Env, ref: RepoRef, olderThanMs: number): Promise<boolean> {
   const now = Date.now();
-  const claim = await env.DB.prepare("UPDATE gizlets SET checked_at = ? WHERE repo = ? AND checked_at <= ? AND visibility != 'blocked'")
+  const claim = await env.DB.prepare(`UPDATE gizlets SET checked_at = ? WHERE repo = ? AND checked_at <= ? AND ${notRemoved("gizlets")}`)
     .bind(now, ref.key, now - olderThanMs)
     .run();
   if (!claim.meta.changes) return false;
@@ -291,7 +298,7 @@ async function keepMoved(env: Env, from: RepoRef, id: number, now: RepoInfo): Pr
 
 /** Cron: refresh gizlets nobody viewed recently. */
 export async function refreshStale(env: Env): Promise<void> {
-  const { results } = await env.DB.prepare("SELECT owner, name_repo, repo FROM gizlets WHERE visibility != 'blocked' AND checked_at < ? ORDER BY checked_at LIMIT 40")
+  const { results } = await env.DB.prepare(`SELECT owner, name_repo, repo FROM gizlets WHERE ${notRemoved("gizlets")} AND checked_at < ? ORDER BY checked_at LIMIT 40`)
     .bind(Date.now() - STALE_AFTER_MS)
     .all<{ owner: string; name_repo: string; repo: string }>();
   for (const g of results) {

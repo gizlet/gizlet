@@ -1,4 +1,4 @@
-# The featured variable names one listed, one unlisted and one missing gizlet.
+# The featured variable names one listed, one published and one missing gizlet.
 GET {{base}}/api/v1/featured
 HTTP 200
 [Asserts]
@@ -41,7 +41,7 @@ Authorization: Bearer {{admin_token}}
 {"visibility": "auto"}
 HTTP 200
 [Asserts]
-jsonpath "$.visibility" == "unlisted"
+jsonpath "$.visibility" == "published"
 jsonpath "$.locked" == false
 
 # Blocking stops everything, links included.
