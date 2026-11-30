@@ -8,7 +8,9 @@
 // - Page data (/_data/...): from the network, kept for offline use; main.js shows kept data first.
 // - Gizlets' art: served from the cache, and fetched again behind it (a re-indexed release can change it).
 // Nothing the server marks `no-store` is kept: the account page's data is not.
-// Each deploy starts its own caches and drops the previous deploy's; art is kept across deploys.
+// Each deploy starts its own caches and drops the previous deploy's; art is kept across deploys. The
+// deploy's own files are kept as the worker is installed, so pages work offline whatever the browser's
+// own cache holds.
 const VERSION = new URL(location.href).searchParams.get("v") || "dev";
 const DEV = VERSION === "dev";
 const STATIC = `gizlet-static-${VERSION}`;
@@ -20,14 +22,31 @@ const SHELL = "/_shell";
 /** Requests that are not the site's pages: downloads, the API, redirects elsewhere. */
 const NOT_PAGES = /^\/(?:assets|api|static|_[a-z]|status(?:$|[/?])|flash\/|sw\.js|favicon\.ico)/;
 
+/** The scripts pages load and render with (public/static/app); the empty page names the rest. */
+const APP_FILES = [
+  "main.js", "auth.js", "nav.js", "locales.js", "html.js", "text.js", "theme.js", "ui.js", "layout.js", "community.js",
+  ...["home", "explore", "gizlet", "developer", "install", "handheld", "os", "account", "login", "device", "message", "shell"].map((v) => `views/${v}.js`),
+  ...["ticker", "sheet", "community", "devices", "login", "device", "account"].map((b) => `behaviors/${b}.js`),
+];
+
+/** Keep the empty page, and this deploy's files: the scripts, and what the empty page links (stylesheet, fonts, its language's strings). */
+async function keepTheSite() {
+  const files = new Set(APP_FILES.map((f) => `/static/v-${VERSION}/app/${f}`));
+  const shell = await fetch(new Request(SHELL, { cache: "reload" })).catch(() => null);
+  if (shell?.ok) {
+    const text = await shell.clone().text();
+    await (await caches.open(PAGES)).put(SHELL, shell);
+    for (const [, path] of text.matchAll(/(?:href|src)="(\/static\/[^"]+\.(?:css|js|woff2|svg))"/g)) files.add(path);
+    const lang = /<html lang="([^"]+)"/.exec(text)?.[1];
+    if (lang) files.add(`/static/v-${VERSION}/app/i18n/${lang}.js`);
+  }
+  // Mostly from the browser's own cache: the page that registered the worker has just loaded them.
+  const cache = await caches.open(STATIC);
+  await Promise.all([...files].map((file) => cache.add(file).catch(() => {})));
+}
+
 addEventListener("install", (event) => {
-  event.waitUntil(
-    caches
-      .open(PAGES)
-      .then((cache) => cache.add(new Request(SHELL, { cache: "reload" })))
-      .catch(() => {})
-      .then(() => skipWaiting()),
-  );
+  event.waitUntil(keepTheSite().catch(() => {}).then(() => skipWaiting()));
 });
 
 addEventListener("activate", (event) => {

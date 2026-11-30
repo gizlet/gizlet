@@ -115,8 +115,13 @@ notice.setAttribute("role", "alert");
 notice.hidden = true;
 document.body.append(notice);
 let retry = null;
+let retryTimer;
+let retries = 0;
 function fail(kind, again) {
   retry = again;
+  // It also tries again by itself, less and less often, for connections that come back without saying so.
+  clearTimeout(retryTimer);
+  retryTimer = setTimeout(() => retry?.(), Math.min(5000 * 2 ** retries++, 30_000));
   const s = t.nav ?? {};
   notice.replaceChildren(Object.assign(document.createElement("span"), { textContent: kind === "offline" ? s.offline : s.failed }));
   const button = Object.assign(document.createElement("button"), { type: "button", textContent: s.retry, className: "small" });
@@ -127,8 +132,10 @@ function fail(kind, again) {
 function clearFailure() {
   notice.hidden = true;
   retry = null;
+  clearTimeout(retryTimer);
 }
-addEventListener("online", () => retry?.());
+// Back online: try again by itself, once the connection has had a moment to come up.
+addEventListener("online", () => setTimeout(() => retry?.(), 1000));
 
 // --- Rendering ---------------------------------------------------------------------------------------
 
@@ -245,6 +252,7 @@ async function go(href, how = { history: "push" }) {
   try {
     const fresh = await fetchData(key);
     if (n !== seq) return;
+    retries = 0;
     await open(url, JSON.parse(fresh.text), how, n);
   } catch (e) {
     if (n !== seq) return;

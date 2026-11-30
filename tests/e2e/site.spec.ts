@@ -211,7 +211,7 @@ test("a page that does not load says so, and loads when tried again", async ({ p
 test.describe("offline", () => {
   test.use({ serviceWorkers: "allow" });
 
-  test("pages seen before open offline; others say they are not saved", async ({ page, context }) => {
+  test("pages seen before open offline; others say they are not saved", async ({ page, context, browserName }) => {
     await page.goto("/");
     await ready(page, "home");
     await page.waitForFunction(() => navigator.serviceWorker.controller !== null, null, { timeout: 30_000 });
@@ -223,6 +223,8 @@ test.describe("offline", () => {
     await page.goto(SNAIL);
     await ready(page, "gizlet");
     await page.waitForTimeout(500);
+    // Only what the service worker keeps: not the browser's own cache, which not every browser uses offline.
+    if (browserName === "chromium") await (await context.newCDPSession(page)).send("Network.clearBrowserCache");
 
     await context.setOffline(true);
     // In place.
@@ -248,7 +250,7 @@ test.describe("offline", () => {
     await expect(page.locator(".nav-error")).toBeHidden();
   });
 
-  test("the first page of a first visit opens offline too", async ({ page, context }) => {
+  test("the first page of a first visit opens offline too", async ({ page, context, browserName }) => {
     await page.goto(SNAIL);
     await ready(page, "gizlet");
     await page.waitForFunction(() => navigator.serviceWorker.controller !== null, null, { timeout: 30_000 });
@@ -261,9 +263,12 @@ test.describe("offline", () => {
         }),
       )
       .toBe(true);
+    if (browserName === "chromium") await (await context.newCDPSession(page)).send("Network.clearBrowserCache");
     await context.setOffline(true);
     await page.reload();
     await expect(page.locator("main h1")).toHaveText("Rocket Snail");
+    // Its scripts and stylesheet came from the service worker: the page is working, not just shown.
+    await expect(page.locator(".nav-progress")).toHaveCount(1);
   });
 
   test("signing up and in opens the account page in place, which is never kept", async ({ page, context }) => {
