@@ -337,3 +337,22 @@ GET {{base}}/status?lang=zh-TW
 HTTP 302
 [Asserts]
 header "Location" == "https://status.gizlet.io/?lang=zh-CN"
+
+GET {{base}}/?lang=zh-TW
+HTTP 200
+[Captures]
+phosphor_font: xpath "string(//link[@rel='preload' and starts-with(@href, '/static/fonts/phosphor-regular.')]/@href)"
+[Asserts]
+variable "phosphor_font" matches /^\/static\/fonts\/phosphor-regular\.[0-9a-f]{12}\.woff2$/
+xpath "count(//details[@class='langs']//a[@aria-current='true' and @hreflang='zh-TW']/span[@class='ph-icon ph-check-regular'])" == 1
+
+GET {{base}}/static/site.css
+HTTP 200
+[Asserts]
+body contains "{{phosphor_font}}"
+
+GET {{base}}{{phosphor_font}}
+HTTP 200
+[Asserts]
+header "Cache-Control" == "public, max-age=31536000, immutable"
+header "Content-Type" == "font/woff2"

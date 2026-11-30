@@ -60,7 +60,7 @@ const navLink = (c: C, path: string, text: string) =>
 function langMenu(c: C) {
   const lang = langOf(c);
   const t = MESSAGES[lang];
-  return html`<details class="langs"><summary title="${t.nav.language}">${icon("globe")}<span class="visually-hidden">${t.nav.language}: </span><span class="lang-now">${LOCALE_NAMES[lang]}</span>${icon("caret-down")}</summary><ul>${LOCALES.map((l) => html`<li><a href="${langHref(c, l)}" hreflang="${l}" lang="${l}"${l === lang ? raw(' aria-current="true"') : ""}>${LOCALE_NAMES[l]}${l === lang ? icon("check") : ""}</a></li>`)}</ul></details>`;
+  return html`<details class="langs"><summary title="${t.nav.language}">${icon("globe")}<span class="visually-hidden">${t.nav.language}: </span><span class="lang-now">${LOCALE_NAMES[lang]}</span>${icon("caret-down")}</summary><ul>${LOCALES.map((l) => html`<li><a href="${langHref(c, l)}" hreflang="${l}" lang="${l}"${l === lang ? raw(' aria-current="true"') : ""}>${LOCALE_NAMES[l]}${l === lang ? icon("check-regular") : ""}</a></li>`)}</ul></details>`;
 }
 
 interface PageOptions {
@@ -90,10 +90,11 @@ function page(c: C, title: string, body: HtmlEscapedString | Promise<HtmlEscaped
 <link rel="icon" href="/favicon.ico" sizes="48x48">
 <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
-${lang === "en" ? raw('<link rel="preload" href="/static/fonts/schibsted-grotesk-latin.woff2" as="font" type="font/woff2" crossorigin>') : ""}
+${lang !== "ja" ? raw('<link rel="preload" href="/static/fonts/schibsted-grotesk-latin.woff2" as="font" type="font/woff2" crossorigin>') : ""}
 ${LOCALES.map((l) => html`<link rel="alternate" hreflang="${l}" href="${here}?lang=${l}">\n`)}<link rel="alternate" hreflang="x-default" href="${here}">
 <link rel="stylesheet" href="/static/site.css">
-<link rel="preload" href="/static/fonts/phosphor-fill-2.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/static/fonts/phosphor-fill.e324415018f1.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/static/fonts/phosphor-regular.f71bff2f4274.woff2" as="font" type="font/woff2" crossorigin>
 ${styles.map((s) => html`<link rel="stylesheet" href="${s}">\n`)}${scripts.length ? html`${scriptMessages(t)}\n${community ? html`${communityScriptMessages(lang)}\n` : ""}${raw(scripts.map((one) => `<script type="module" src="/static/${one}"></script>`).join("\n"))}` : ""}
 </head>
 <body${wide ? raw(' class="home"') : ""}>

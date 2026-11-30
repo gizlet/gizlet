@@ -223,6 +223,11 @@ dl.on(["GET", "HEAD"], "/github.com/:owner/:repo/:tag/~device/:name", async (c) 
   }
   if (!source && mirrored && labelled === undefined) source = (await c.env.BUCKET.get(artKey(r.key, tag, art.source)))?.body ?? null;
   if (!source || !(await storeDeviceArt(c.env, r.key, tag, rel.revision, name, art, source))) return c.text("Not found", 404);
+  const current = await c.env.DB.prepare("SELECT visibility FROM gizlets WHERE repo = ?").bind(r.key).first<{ visibility: string }>();
+  if (current && isRemoved(current.visibility)) {
+    if (current.visibility === "blocked") await c.env.BUCKET.delete(key);
+    return c.text(`${r.key} is ${current.visibility}`, 403);
+  }
   return (await serve()) ?? c.text("Not found", 404);
 });
 

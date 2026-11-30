@@ -1,14 +1,16 @@
 /*
  * gizlet.io. Cool plastic grey, cobalt and sun yellow, with gizlets as candy-coloured
  * cartridges and handhelds drawn in CSS.
- * Type is Schibsted Grotesk on English pages; Chinese and Japanese pages use the system CJK
- * face for Latin too, so mixed lines match. Illustrations (cartridges, handhelds) carry ink
- * outlines; interface surfaces do not. design/README.md describes the system.
+ * English and Chinese pages use Schibsted Grotesk for Latin. Chinese pages fall back to
+ * system CJK fonts, and Japanese pages use system fonts throughout. Illustrations
+ * (cartridges, handhelds) carry ink outlines; interface surfaces do not.
+ * design/README.md describes the system.
  */
 @font-face { font-family: "Schibsted Grotesk"; font-style: normal; font-weight: 400 900; font-display: swap; src: url("/static/fonts/schibsted-grotesk-latin.woff2") format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
 @font-face { font-family: "Schibsted Grotesk"; font-style: normal; font-weight: 400 900; font-display: swap; src: url("/static/fonts/schibsted-grotesk-latin-ext.woff2") format("woff2"); unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF; }
 
-@font-face { font-family: "Gizlet Phosphor"; src: url("/static/fonts/phosphor-fill-2.woff2") format("woff2"); font-style: normal; font-weight: 400; font-display: block; }
+@font-face { font-family: "Gizlet Phosphor"; src: url("/static/fonts/phosphor-fill.e324415018f1.woff2") format("woff2"); font-style: normal; font-weight: 400; font-display: block; }
+@font-face { font-family: "Gizlet Phosphor Regular"; src: url("/static/fonts/phosphor-regular.f71bff2f4274.woff2") format("woff2"); font-style: normal; font-weight: 400; font-display: block; }
 @font-face { font-family: "Barlow Condensed"; src: url("/static/fonts/barlow-condensed-vote-bold.woff2") format("woff2"); font-style: normal; font-weight: 700; font-display: swap; }
 .ph-icon { display: inline-block; flex: none; width: 1em; height: 1em; line-height: 1; vertical-align: -.125em; }
 .ph-icon::before { display: block; font: normal 400 1em/1 "Gizlet Phosphor"; font-synthesis: none; }
@@ -20,6 +22,7 @@
 .ph-caret-down::before { content: "\e136"; }
 .ph-chat-circle::before { content: "\e168"; }
 .ph-check::before { content: "\e182"; }
+.ph-check-regular::before { content: "\e182"; font-family: "Gizlet Phosphor Regular"; }
 .ph-circle::before { content: "\e18a"; }
 .ph-coffee::before { content: "\e1c2"; }
 .ph-desktop::before { content: "\e560"; }
@@ -65,8 +68,8 @@
   --sans: "Schibsted Grotesk", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
 }
-:root:lang(zh-CN) { --sans: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", "Noto Sans SC", system-ui, sans-serif; }
-:root:lang(zh-TW) { --sans: "PingFang TC", "Microsoft JhengHei", "Noto Sans CJK TC", "Noto Sans TC", system-ui, sans-serif; }
+:root:lang(zh-CN) { --sans: "Schibsted Grotesk", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", "Noto Sans SC", system-ui, sans-serif; }
+:root:lang(zh-TW) { --sans: "Schibsted Grotesk", "PingFang TC", "Microsoft JhengHei", "Noto Sans CJK TC", "Noto Sans TC", system-ui, sans-serif; }
 :root:lang(ja) { --sans: "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Meiryo", "Noto Sans CJK JP", "Noto Sans JP", system-ui, sans-serif; }
 
 * { box-sizing: border-box; }
@@ -116,10 +119,10 @@ header nav a[aria-current] { color: #fff; background: var(--ink); }
 .langs[open] .ph-caret-down { transform: rotate(180deg); }
 .langs .ph-globe { font-size: 18px; }
 .langs ul { position: absolute; top: calc(100% + 6px); right: 0; z-index: 10; min-width: 168px; margin: 0; padding: 6px; list-style: none; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }
-.langs li a { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 8px 12px; font-size: 15px; text-decoration: none; white-space: nowrap; border-radius: 8px; }
+.langs li a { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding-block: 8px; padding-inline: 12px; font-size: 15px; text-decoration: none; white-space: nowrap; border-radius: 8px; }
 .langs li a:hover { background: #1011140d; }
 .langs li a[aria-current] { font-weight: 700; }
-.langs .ph-check { color: var(--cobalt); }
+.langs .ph-check-regular { position: relative; inset-inline-start: 1px; color: var(--cobalt); }
 @media (prefers-reduced-motion: reduce) { .langs .ph-caret-down { transition: none; } }
 footer { margin-top: 72px; border-top: 1px solid var(--line); }
 body.home footer { margin-top: 0; }
