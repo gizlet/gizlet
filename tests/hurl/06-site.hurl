@@ -222,6 +222,32 @@ HTTP 200
 [Asserts]
 xpath "string(//h1)" == "Hello Gizlet"
 
+# Gizlet OS: the layers and the launcher's guide, with every contents link landing on a heading.
+GET {{base}}/os?lang=en
+HTTP 200
+[Asserts]
+xpath "string(//h1)" == "Linux for the handheld in your pocket"
+xpath "string(//header/nav/a[@aria-current='page'])" == "OS"
+xpath "string(//header/nav/a[@aria-current='page']/@href)" == "/os"
+xpath "count(//ol[@class='os-stack']/li)" == 3
+xpath "count(//nav[@class='os-toc']//a)" == 13
+xpath "count(//nav[@class='os-toc']//a[not(substring(@href, 2) = //*[self::h2 or self::h3]/@id)])" == 0
+xpath "string(//h3[@id='time'])" == "Date & time"
+xpath "string(//img[@src='/static/os/time.webp']/@alt)" contains "Automatic (Public IP)"
+xpath "string(//a[contains(@class, 'btn sun')]/@href)" == "/install"
+body contains "<code>timezone=Asia/Shanghai</code>"
+
+GET {{base}}/os?lang=zh-CN
+HTTP 200
+[Asserts]
+xpath "string(//h3[@id='time'])" == "日期与时间"
+body contains "<em>自动（按公网 IP）</em>"
+
+GET {{base}}/static/os/time.webp
+HTTP 200
+[Asserts]
+header "content-type" == "image/webp"
+
 # Devices: one table of handhelds; ?q= hides rows that do not match, ?status= filters.
 GET {{base}}/install?lang=en
 HTTP 200

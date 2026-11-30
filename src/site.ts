@@ -17,6 +17,7 @@ import { MAX_THEMES, patternHref, patternRule, THEME_FILE, THEME_VERSION, themeC
 import { homePage } from "./home";
 import { mark } from "./mark";
 import { icon } from "./icons";
+import { osPage } from "./os-page";
 import { DEFAULT_LOCALE, LOCALE_NAMES, LOCALES, localized, matchLocale, MESSAGES, requestLocale, rich, scriptMessages, type Locale, type Messages } from "./i18n";
 import { ensureGizlet } from "./registry";
 import { currentLink, LINK_MAX, LINK_MIN, resolveLink, shortLinkIn } from "./links";
@@ -87,7 +88,7 @@ ${LOCALES.map((l) => html`<link rel="alternate" hreflang="${l}" href="${here}?la
 ${styles.map((s) => html`<link rel="stylesheet" href="${s}">\n`)}${script ? html`${scriptMessages(t)}\n${raw(`<script type="module" src="/static/${script}"></script>`)}` : ""}
 </head>
 <body${wide ? raw(' class="home"') : ""}>
-<header class="wrap"><a class="brand" href="/" aria-label="${t.nav.brand}">${mark}Gizlet</a><nav>${navLink(c, "/", t.nav.home)}${navLink(c, "/explore", t.nav.explore)}${navLink(c, "/install", t.nav.devices)}</nav>${langMenu(c)}<a class="login" href="/account">${t.nav.account}</a></header>
+<header class="wrap"><a class="brand" href="/" aria-label="${t.nav.brand}">${mark}Gizlet</a><nav>${navLink(c, "/", t.nav.home)}${navLink(c, "/explore", t.nav.explore)}${navLink(c, "/os", t.nav.os)}${navLink(c, "/install", t.nav.devices)}</nav>${langMenu(c)}<a class="login" href="/account">${t.nav.account}</a></header>
 <main>${wide ? body : html`<div class="wrap narrow">${body}</div>`}</main>
 <footer><div class="wrap">
   <span class="brand small">${mark}Gizlet</span><a href="https://github.com/gizlet/gizlet">${t.footer.source}</a><a href="https://github.com/gizlet/os">${t.footer.os}</a><a href="/status?lang=${lang}">${t.footer.status}</a><a href="https://github.com/gizlet/gizlet/blob/main/LICENSE">Apache-2.0</a>
@@ -141,6 +142,9 @@ site.get("/explore", async (c) =>
 /** The page was called Devices first; keep old links working. */
 site.get("/devices", (c) => c.redirect(`/install${new URL(c.req.url).search}`, 301));
 site.get("/devices/:id", (c) => c.redirect(`/install/${encodeURIComponent(c.req.param("id"))}`, 301));
+
+/** Gizlet OS: its layers and the launcher's guide (src/os-page.ts). */
+site.get("/os", (c) => c.html(page(c, `${tr(c).os.title} · Gizlet`, osPage(langOf(c)), { wide: true })));
 
 const installRelease = (c: C) => availableR36sRelease(c.env.BUCKET, c.env.DL_ORIGIN);
 

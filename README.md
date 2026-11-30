@@ -16,7 +16,7 @@ One Cloudflare Worker serves every host:
 
 | Host | Serves |
 | --- | --- |
-| `gizlet.io` | The home page, `/explore`, `/install` (desktop downloads, handhelds and how to flash each), `/flash/<handheld>` (redirects to its card writer in gizlet/os), gizlet pages, sign-in, `/device` (approving a console), `/account` (profile, handhelds and devices, your gizlets, short links, security), and short links `/<id>` that redirect to a gizlet's page |
+| `gizlet.io` | The home page, `/explore`, `/os` (Gizlet OS's layers and the launcher's guide), `/install` (desktop downloads, handhelds and how to flash each), `/flash/<handheld>` (redirects to its card writer in gizlet/os), gizlet pages, sign-in, `/device` (approving a console), `/account` (profile, handhelds and devices, your gizlets, short links, security), and short links `/<id>` that redirect to a gizlet's page |
 | `gizlet.io/api/v1/` | The JSON API for both browser and device clients |
 | `gizlet.io/assets/` | Downloads from the Worker's private R2 binding. Use `/assets/releases/<tag>/<file>` for OS files and `/assets/github.com/<owner>/<repo>/<tag>/<file>` for store packages and art. `GET /api/v1/os/releases/latest` on `gizlet.io` discovers the latest complete release. |
 | `gizlet.io/assets/macos/` | [Gizlet Launcher for macOS](https://github.com/gizlet/macos) reads its signed update manifest at `latest.json`, served with `Cache-Control: no-cache`. Version files are at `releases/<tag>/<file>` once their `manifest.json` is uploaded. `download/arm64` and `download/x86_64` redirect to the corresponding installer, or to the universal installer for earlier releases. `download` opens the installer choices when separate builds are available. |
@@ -93,6 +93,7 @@ pnpm test:hurl sim        # the device simulation only
 | `src/home.ts` | The home page: the featured gizlets as cartridges, a box that opens any repository link (`/open?url=`), and how a gizlet is made |
 | `src/explore.ts` | `/explore`: listed gizlets with search, a kind filter (Apps, Services) and a category filter for apps (Games, Apps & tools), 24 a page (`EXPLORE_PAGE_SIZE`, 2 in the Hurl suite) |
 | `src/devices.ts` | `/install`: desktop downloads and a searchable handheld list grouped by release, development, voting and community nomination. `/install/<id>` has the flash guide and `/flash/<id>` redirects to the writer. |
+| `src/os-page.ts` | `/os`: Gizlet OS's rootfs, runtime and launcher, and a guide to the launcher (controls, Store, settings, date and time, storage, profiles, power, updates) with a contents list. Its screenshots in `public/static/os/` are WebP copies of Launcher captures from gizlet/os (`docs/screenshots/`, and Date & Time and Storage taken with the launcher's `GIZLET_SCRIPT`) |
 | `src/gizlet-page.ts`, `src/markdown.ts` | A gizlet's page: cover, install link, screenshots, its about page rendered from Markdown, controls and details, in its `color` (served as `/_theme/<hex>.css`, since the CSP allows no inline styles). Everything comes from the Worker and `dl.`, so it works through a mirror |
 | `src/account.ts`, `public/static/account.js` | `/account` and the data behind `/api/v1/me/gizlets` and `/api/v1/me/devices` |
 | `src/links.ts` | Short links: the id rules, reserved words, claiming and resolving |
