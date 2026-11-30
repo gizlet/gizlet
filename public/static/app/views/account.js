@@ -1,6 +1,7 @@
 // gizlet.io/account for the signed-in user: profile, the handhelds they want and the devices signed
 // in, their gizlets as cartridges, short links, and security. The forms work through
-// behaviors/account.js. Data: src/account.ts (accountData), as src/site.ts sends it.
+// behaviors/account.js. Blog editors and admins also get the Blog editor tab, and admins the Users
+// tab, which behaviors/blog-admin.js fills in. Data: src/account.ts (accountData), as src/site.ts sends it.
 import { html, raw } from "../html.js";
 import { day, localized, rich } from "../text.js";
 import { gizletStyles, patternClasses } from "../theme.js";
@@ -16,6 +17,13 @@ export const shows = (d) => d.mine.gizlets;
 export const styles = (d) => gizletStyles(shows(d));
 
 export const TABS = ["profile", "handhelds", "gizlets", "links", "security"];
+
+/** What a staff role allows (src/roles.ts): admins may do everything. */
+const ABILITY = { blog: "editor", apps: "curator", users: null };
+export const can = (staff, what) => Boolean(staff?.roles.includes("admin") || (ABILITY[what] && staff?.roles.includes(ABILITY[what])));
+
+/** The tabs an account has: staff roles add Blog editor, Apps and Users. */
+export const tabsOf = (d) => [...TABS, ...["blog", "apps", "users"].filter((tab) => can(d.staff, tab))];
 
 const BODIES = ["body-sun", "body-coral", "body-mint", "body-sky"];
 
@@ -154,7 +162,8 @@ ${!mine.github_login
   </section>
 </div>`;
 
-  const panels = { profile, handhelds, gizlets, links, security };
+  const tabs = tabsOf(d);
+  const panels = { profile, handhelds, gizlets, links, security, blog: can(d.staff, "blog") && blogPanel(all, host), apps: can(d.staff, "apps") && appsPanel(all), users: can(d.staff, "users") && usersPanel(d.staff, all) };
   return html`<section class="band acct-band">
   <div class="wrap acct-hero">
     ${avatar(user)}
@@ -164,12 +173,63 @@ ${!mine.github_login
       <p class="acct-sub"><span id="acct-email">${user.email}</span>${mine.github_login ? html` · <a href="https://github.com/${mine.github_login}">@${mine.github_login}</a>` : ""} · ${t.since(day(lang, user.createdAt))}</p>
     </div>
   </div>
-  <div class="wrap"><nav class="acct-tabs" aria-label="${t.tabsLabel}"><div role="tablist">${TABS.map(
+  <div class="wrap"><nav class="acct-tabs" aria-label="${t.tabsLabel}"><div role="tablist">${tabs.map(
     (id) => html`<a role="tab" id="tab-${id}" href="#${id}" aria-controls="panel-${id}">${t.tabs[id]}${id === "handhelds" && d.wants.length ? html`<span class="n">${d.wants.length}</span>` : ""}${id === "gizlets" && mine.gizlets.length ? html`<span class="n">${mine.gizlets.length}</span>` : ""}</a>`,
   )}</div></nav></div>
 </section>
 <div class="wrap acct" data-min="${mine.link_min_length}" data-host="${host}">
-${TABS.map((id) => html`<section class="acct-panel" id="panel-${id}" role="tabpanel" aria-labelledby="tab-${id}">${panels[id]}</section>\n`)}
+${tabs.map((id) => html`<section class="acct-panel" id="panel-${id}" role="tabpanel" aria-labelledby="tab-${id}">${panels[id]}</section>\n`)}
 </div>
 <p id="message" class="toast" role="status"></p>`;
+}
+
+/** The Blog editor panel, which behaviors/blog-admin.js runs. */
+function blogPanel(all, host) {
+  const b = all.blog;
+  const t = b.js;
+  return html`<div class="acct-head"><h2>${b.account.blog}</h2><p>${b.account.blogText}</p></div>
+<div class="blog-admin" id="blog-admin">
+  <div class="blog-bar"><button type="button" id="blog-new">${icon("plus")}${t.newPost}</button><a href="/blog">${b.index.title} ${icon("arrow-right")}</a></div>
+  <ul class="blog-rows" id="blog-posts" hidden></ul>
+  <p class="acct-note" id="blog-none" hidden>${t.none}</p>
+  <form id="blog-editor" class="acct-card blog-editor" method="post" hidden novalidate>
+    <div class="blog-editor-head"><span class="pill" id="blog-state"></span><a id="blog-view" target="_blank" hidden>${t.view} ${icon("arrow-square-out")}</a><button type="button" class="link" id="blog-close">${t.close}</button></div>
+    <label>${t.title} <input name="title" maxlength="200" autocomplete="off" required></label>
+    <label>${t.slug} <span class="addr blog-slug"><span class="prefix">${host}/blog/</span><input name="slug" maxlength="80" autocomplete="off" autocapitalize="off" spellcheck="false" required></span><small class="note" id="blog-slug-hint"></small></label>
+    <label>${t.summary} <textarea name="summary" rows="2" maxlength="500"></textarea><small class="note">${t.summaryHint}</small></label>
+    <div class="blog-field">
+      <div class="blog-modes" role="tablist" aria-label="${t.body}"><button type="button" role="tab" id="blog-write" aria-selected="true" aria-controls="blog-body">${t.write}</button><button type="button" role="tab" id="blog-show" aria-selected="false" aria-controls="blog-preview">${t.preview}</button></div>
+      <textarea id="blog-body" name="body" rows="22" aria-label="${t.body}"></textarea>
+      <div class="prose blog-body blog-preview" id="blog-preview" role="tabpanel" hidden></div>
+    </div>
+    <p class="blog-problem" id="blog-problem" role="alert"></p>
+    <div class="blog-actions"><button type="submit" class="secondary">${t.save}</button><button type="button" id="blog-publish">${t.publish}</button><button type="button" class="secondary" id="blog-withdraw">${t.withdraw}</button><button type="button" class="link danger" id="blog-delete">${icon("trash")}${t.remove}</button></div>
+  </form>
+</div>`;
+}
+
+/** The Apps panel: gizlets' visibility, which behaviors/apps-admin.js lists and sets. */
+function appsPanel(all) {
+  const t = all.staff.apps;
+  return html`<div class="acct-head"><h2>${t.title}</h2><p>${t.text}</p></div>
+<form id="apps-find" class="apps-find" method="post" novalidate>
+  <label for="apps-q" class="visually-hidden">${t.search}</label>
+  <div class="addr">${icon("magnifying-glass")}<input id="apps-q" name="q" type="search" placeholder="${t.placeholder}" autocomplete="off" spellcheck="false"><select name="visibility" aria-label="${t.filter}"><option value="">${t.all}</option>${Object.entries(t.states).map(([v, label]) => html`<option value="${v}">${label}</option>`)}</select><button type="submit">${t.search}</button></div>
+</form>
+<ul class="apps-rows" id="apps-list" hidden></ul>
+<p class="acct-note" id="apps-none" hidden>${t.none}</p>
+<p class="apps-more"><button type="button" class="secondary" id="apps-more" hidden>${t.more}</button></p>`;
+}
+
+/** The Users panel: who has which role, which behaviors/staff-admin.js lists and changes. */
+function usersPanel(staff, all) {
+  const t = all.staff.users;
+  return html`<div class="acct-head"><h2>${t.title}</h2><p>${t.text}</p></div>
+<form id="staff-find" class="blog-find" method="post" novalidate>
+  <label for="staff-find-email" class="visually-hidden">${t.email}</label>
+  <div class="addr">${icon("magnifying-glass")}<input id="staff-find-email" name="email" type="email" placeholder="${t.email}" autocomplete="off" required><button type="submit">${t.find}</button></div>
+</form>
+<div id="staff-found" class="blog-found" aria-live="polite"></div>
+<ul class="blog-members" id="staff-members" data-me="${staff.me}" hidden></ul>
+<p class="acct-note" id="staff-none" hidden>${t.none}</p>`;
 }

@@ -1,0 +1,500 @@
+# The blog: the first admin is made with the admin token, admins make editors on /account, editors
+# write drafts and publish them, and readers see exactly what was published, at once.
+
+# --- Two accounts: the blog's admin and an editor-to-be ------------------------------------------
+
+# Better Auth allows 3 sign-ups from one address within 10 s of the last one: wait out the window
+# earlier files leave, so these two and the device simulation's after them fit in one.
+POST {{base}}/api/v1/auth/sign-up/email
+Origin: {{site}}
+[Options]
+delay: 10000
+{"email": "boss-{{run}}@example.com", "password": "correct horse battery", "name": "Boss"}
+HTTP 200
+
+GET {{base}}/api/v1/dev/mail?to=boss-{{run}}@example.com
+HTTP 200
+[Captures]
+boss_verify: jsonpath "$.link" regex "token=([^&]+)"
+
+GET {{base}}/api/v1/auth/verify-email?token={{boss_verify}}&callbackURL=%2Faccount
+HTTP 302
+[Captures]
+boss: header "set-auth-token"
+
+GET {{base}}/api/v1/me
+Authorization: Bearer {{boss}}
+HTTP 200
+[Captures]
+boss_id: jsonpath "$.user.id"
+[Asserts]
+jsonpath "$.user.roles" count == 0
+
+POST {{base}}/api/v1/auth/sign-up/email
+Origin: {{site}}
+{"email": "writer-{{run}}@example.com", "password": "correct horse battery", "name": "Writer"}
+HTTP 200
+
+GET {{base}}/api/v1/dev/mail?to=writer-{{run}}@example.com
+HTTP 200
+[Captures]
+writer_verify: jsonpath "$.link" regex "token=([^&]+)"
+
+GET {{base}}/api/v1/auth/verify-email?token={{writer_verify}}&callbackURL=%2Faccount
+HTTP 302
+[Captures]
+writer: header "set-auth-token"
+
+GET {{base}}/api/v1/me
+Authorization: Bearer {{writer}}
+HTTP 200
+[Captures]
+writer_id: jsonpath "$.user.id"
+
+# --- Without a role: no blog tabs, no blog API ----------------------------------------------------
+
+GET {{base}}/api/v1/me/blog/posts
+HTTP 401
+
+GET {{base}}/api/v1/me/blog/posts
+Authorization: Bearer {{boss}}
+HTTP 403
+[Asserts]
+jsonpath "$.error.code" == "not_blog_editor"
+
+GET {{base}}/account?lang=en
+Authorization: Bearer {{boss}}
+HTTP 200
+[Asserts]
+xpath "count(//nav[@class='acct-tabs']//*[@role='tab'])" == 5
+xpath "count(//*[@id='tab-blog'])" == 0
+xpath "count(//*[@id='blog-admin'])" == 0
+
+# A user cannot give themselves a role through Better Auth.
+POST {{base}}/api/v1/auth/update-user
+Origin: {{site}}
+Authorization: Bearer {{boss}}
+{"blogRole": "admin", "roles": ["admin"], "role": "admin"}
+
+GET {{base}}/api/v1/me
+Authorization: Bearer {{boss}}
+HTTP 200
+[Asserts]
+jsonpath "$.user.roles" count == 0
+
+# --- The first admin, by user id with the admin token (scripts/role.sh) ----------------------
+
+PUT {{base}}/api/v1/admin/users/{{boss_id}}/roles/admin
+HTTP 401
+
+PUT {{base}}/api/v1/admin/users/{{boss_id}}/roles/admin
+Authorization: Bearer {{boss}}
+HTTP 401
+
+PUT {{base}}/api/v1/admin/users/{{boss_id}}/roles/owner
+Authorization: Bearer {{admin_token}}
+HTTP 400
+
+PUT {{base}}/api/v1/admin/users/no-such-user/roles/admin
+Authorization: Bearer {{admin_token}}
+HTTP 404
+
+# By id only: an email names no one here.
+PUT {{base}}/api/v1/admin/users/boss-{{run}}@example.com/roles/admin
+Authorization: Bearer {{admin_token}}
+HTTP 404
+
+PUT {{base}}/api/v1/admin/users/{{boss_id}}/roles/admin
+Authorization: Bearer {{admin_token}}
+HTTP 200
+[Asserts]
+jsonpath "$.user.user_id" == "{{boss_id}}"
+jsonpath "$.user.email" == "boss-{{run}}@example.com"
+jsonpath "$.user.roles[0]" == "admin"
+
+GET {{base}}/api/v1/me
+Authorization: Bearer {{boss}}
+HTTP 200
+[Asserts]
+jsonpath "$.user.roles[0]" == "admin"
+
+# An admin's account has every staff tab: Blog editor, Apps and Users.
+GET {{base}}/account?lang=zh-CN
+Authorization: Bearer {{boss}}
+HTTP 200
+[Asserts]
+xpath "count(//nav[@class='acct-tabs']//*[@role='tab'])" == 8
+xpath "string(//a[@id='tab-blog'])" == "Blog 编辑"
+xpath "string(//a[@id='tab-users'])" == "用户管理"
+xpath "count(//section[@id='panel-blog']//form[@id='blog-editor'])" == 1
+xpath "count(//section[@id='panel-users']//form[@id='staff-find'])" == 1
+xpath "string(//ul[@id='staff-members']/@data-me)" == "{{boss_id}}"
+xpath "string(//a[@id='tab-apps'])" == "应用管理"
+xpath "string(//main/@data-view)" == "account"
+
+# --- Users: the admin finds an account by email and makes it an editor -----------------------------
+
+GET {{base}}/api/v1/me/staff/members
+Authorization: Bearer {{boss}}
+HTTP 200
+[Asserts]
+header "cache-control" == "no-store"
+jsonpath "$.members" count == 1
+jsonpath "$.members[0].user_id" == "{{boss_id}}"
+jsonpath "$.members[0].roles[0]" == "admin"
+
+GET {{base}}/api/v1/me/staff/users?email=nobody-{{run}}@example.com
+Authorization: Bearer {{boss}}
+HTTP 404
+[Asserts]
+jsonpath "$.error.code" == "no_user"
+
+GET {{base}}/api/v1/me/staff/users?email=WRITER-{{run}}@example.com
+Authorization: Bearer {{boss}}
+HTTP 200
+[Asserts]
+jsonpath "$.user.user_id" == "{{writer_id}}"
+jsonpath "$.user.name" == "Writer"
+jsonpath "$.user.roles" count == 0
+
+PUT {{base}}/api/v1/me/staff/members/{{writer_id}}/roles/admin
+Authorization: Bearer {{boss}}
+HTTP 400
+
+PUT {{base}}/api/v1/me/staff/members/no-such-user/roles/editor
+Authorization: Bearer {{boss}}
+HTTP 404
+
+PUT {{base}}/api/v1/me/staff/members/{{writer_id}}/roles/editor
+Authorization: Bearer {{boss}}
+HTTP 200
+[Asserts]
+jsonpath "$.user.roles" count == 1
+jsonpath "$.user.roles[0]" == "editor"
+
+# Admins' own roles are the operators' to manage, not other admins'.
+DELETE {{base}}/api/v1/me/staff/members/{{boss_id}}/roles/editor
+Authorization: Bearer {{boss}}
+HTTP 409
+[Asserts]
+jsonpath "$.error.code" == "is_admin"
+
+GET {{base}}/api/v1/me
+Authorization: Bearer {{writer}}
+HTTP 200
+[Asserts]
+jsonpath "$.user.roles[0]" == "editor"
+
+# An editor has the Blog editor tab, not Users, and cannot manage editors.
+GET {{base}}/account?lang=en
+Authorization: Bearer {{writer}}
+HTTP 200
+[Asserts]
+xpath "count(//nav[@class='acct-tabs']//*[@role='tab'])" == 6
+xpath "string(//a[@id='tab-blog'])" == "Blog editor"
+xpath "count(//*[@id='tab-users'])" == 0
+xpath "count(//*[@id='tab-apps'])" == 0
+xpath "count(//*[@id='staff-find'])" == 0
+
+GET {{base}}/api/v1/me/staff/members
+Authorization: Bearer {{writer}}
+HTTP 403
+[Asserts]
+jsonpath "$.error.code" == "not_admin"
+
+PUT {{base}}/api/v1/me/staff/members/{{boss_id}}/roles/editor
+Authorization: Bearer {{writer}}
+HTTP 403
+
+# --- Posts: drafts until published ----------------------------------------------------------------
+
+POST {{base}}/api/v1/me/blog/posts
+Authorization: Bearer {{writer}}
+Content-Type: text/plain
+`{"slug": "hello-{{run}}", "title": "Hello"}`
+HTTP 400
+
+POST {{base}}/api/v1/me/blog/posts
+Authorization: Bearer {{writer}}
+{"slug": "Hello World", "title": "Hello"}
+HTTP 400
+[Asserts]
+jsonpath "$.error.code" == "bad_slug"
+jsonpath "$.error.field" == "slug"
+
+POST {{base}}/api/v1/me/blog/posts
+Authorization: Bearer {{writer}}
+{"slug": "hello-{{run}}", "title": " "}
+HTTP 400
+[Asserts]
+jsonpath "$.error.code" == "no_title"
+
+POST {{base}}/api/v1/me/blog/posts
+Authorization: Bearer {{writer}}
+{"slug": "hello-{{run}}", "title": "Hello, handhelds", "summary": "The first post.", "body": "# Why\n\nGizlet runs **native** games.\n\n<script>alert(1)</script>"}
+HTTP 201
+[Captures]
+post: jsonpath "$.id"
+[Asserts]
+header "cache-control" == "no-store"
+jsonpath "$.slug" == "hello-{{run}}"
+jsonpath "$.state" == "draft"
+jsonpath "$.revision" == 1
+jsonpath "$.url" == null
+jsonpath "$.published_at" == null
+
+POST {{base}}/api/v1/me/blog/posts
+Authorization: Bearer {{boss}}
+{"slug": "hello-{{run}}", "title": "Another"}
+HTTP 409
+[Asserts]
+jsonpath "$.error.code" == "slug_taken"
+
+GET {{base}}/blog/hello-{{run}}
+HTTP 404
+
+GET {{base}}/blog?lang=en
+HTTP 200
+[Asserts]
+body not contains "Hello, handhelds"
+xpath "string(//header//a[@href='/blog'])" == "Blog"
+xpath "string(//header//a[@href='/blog']/@aria-current)" == "page"
+
+# The preview is the blog's own rendering.
+POST {{base}}/api/v1/me/blog/preview
+Authorization: Bearer {{writer}}
+{"body": "![a](https://x.test/a.png) <b>x</b>"}
+HTTP 200
+[Asserts]
+jsonpath "$.html" == "<p><img src=\"https://x.test/a.png\" alt=\"a\" loading=\"lazy\"> &#60;b&#62;x&#60;/b&#62;</p>"
+
+POST {{base}}/api/v1/me/blog/posts/{{post}}/publish
+Authorization: Bearer {{writer}}
+Content-Type: text/plain
+`{}`
+HTTP 400
+
+# Publishing names the draft revision its editor saw.
+POST {{base}}/api/v1/me/blog/posts/{{post}}/publish
+Authorization: Bearer {{writer}}
+{}
+HTTP 400
+
+POST {{base}}/api/v1/me/blog/posts/{{post}}/publish
+Authorization: Bearer {{writer}}
+{"revision": 1}
+HTTP 200
+[Captures]
+published_at: jsonpath "$.published_at"
+[Asserts]
+jsonpath "$.state" == "published"
+jsonpath "$.url" == "{{site}}/blog/hello-{{run}}"
+jsonpath "$.published_at" isIsoDate
+
+# Readers see it at once.
+GET {{base}}/blog/hello-{{run}}?lang=en
+HTTP 200
+[Asserts]
+xpath "string(//title)" == "Hello, handhelds · Gizlet"
+xpath "string(//meta[@name='description']/@content)" == "The first post."
+xpath "string(//article//h1)" == "Hello, handhelds"
+xpath "string(//div[contains(@class, 'blog-body')]/h2)" == "Why"
+xpath "string(//div[contains(@class, 'blog-body')]//strong)" == "native"
+xpath "count(//div[contains(@class, 'blog-body')]//script)" == 0
+xpath "string(//link[@type='application/rss+xml']/@href)" == "/blog/feed.xml"
+body contains "&#60;script&#62;alert(1)&#60;/script&#62;"
+
+# The browser asks for the same page as data, and renders it with the same view.
+GET {{base}}/_data/en/blog/hello-{{run}}
+HTTP 200
+[Asserts]
+jsonpath "$.view" == "post"
+jsonpath "$.data.title" == "Hello, handhelds"
+jsonpath "$.data.html" contains "<strong>native</strong>"
+jsonpath "$.data.html" not contains "<script>"
+
+GET {{base}}/_data/en/blog
+HTTP 200
+[Asserts]
+jsonpath "$.view" == "blog"
+jsonpath "$.data.posts[0].slug" == "hello-{{run}}"
+jsonpath "$.data.page" == 1
+jsonpath "$.data.more" == false
+
+GET {{base}}/blog?lang=en
+HTTP 200
+[Asserts]
+xpath "string(//li[@class='blog-item'][1]//h2/a/@href)" == "/blog/hello-{{run}}"
+xpath "string(//li[@class='blog-item'][1]//h2/a)" == "Hello, handhelds"
+xpath "string(//li[@class='blog-item'][1]//p[@class='blog-summary'])" == "The first post."
+
+GET {{base}}/blog/feed.xml
+HTTP 200
+[Asserts]
+header "content-type" startsWith "application/rss+xml"
+xpath "string(//item[1]/title)" == "Hello, handhelds"
+xpath "string(//item[1]/link)" == "{{site}}/blog/hello-{{run}}"
+
+# A save names the revision it was made from.
+PUT {{base}}/api/v1/me/blog/posts/{{post}}
+Authorization: Bearer {{writer}}
+{"slug": "hello-{{run}}", "title": "Hello again", "summary": "The first post.", "body": "Rewritten."}
+HTTP 400
+
+# A saved change stays a draft: readers keep the published copy.
+PUT {{base}}/api/v1/me/blog/posts/{{post}}
+Authorization: Bearer {{writer}}
+{"slug": "hello-{{run}}", "title": "Hello again", "summary": "The first post.", "body": "Rewritten.", "revision": 1}
+HTTP 200
+[Asserts]
+jsonpath "$.state" == "changed"
+jsonpath "$.title" == "Hello again"
+jsonpath "$.revision" == 2
+
+# Another editor still at revision 1 can neither overwrite that save nor publish it unseen.
+PUT {{base}}/api/v1/me/blog/posts/{{post}}
+Authorization: Bearer {{boss}}
+{"slug": "hello-{{run}}", "title": "Hello from an old tab", "revision": 1}
+HTTP 409
+[Asserts]
+jsonpath "$.error.code" == "stale"
+
+POST {{base}}/api/v1/me/blog/posts/{{post}}/publish
+Authorization: Bearer {{boss}}
+{"revision": 1}
+HTTP 409
+[Asserts]
+jsonpath "$.error.code" == "stale"
+
+PUT {{base}}/api/v1/me/blog/posts/987654321
+Authorization: Bearer {{boss}}
+{"slug": "nowhere-{{run}}", "title": "Nowhere", "revision": 1}
+HTTP 404
+
+GET {{base}}/blog/hello-{{run}}
+HTTP 200
+[Asserts]
+xpath "string(//article//h1)" == "Hello, handhelds"
+
+GET {{base}}/api/v1/me/blog/posts
+Authorization: Bearer {{boss}}
+HTTP 200
+[Asserts]
+jsonpath "$.posts[0].id" == {{post}}
+jsonpath "$.posts[0].state" == "changed"
+jsonpath "$.posts[0].body" not exists
+
+# Publishing the change shows it, and the post keeps its first date.
+POST {{base}}/api/v1/me/blog/posts/{{post}}/publish
+Authorization: Bearer {{boss}}
+{"revision": 2}
+HTTP 200
+[Asserts]
+jsonpath "$.state" == "published"
+jsonpath "$.published_at" == "{{published_at}}"
+
+GET {{base}}/blog/hello-{{run}}
+HTTP 200
+[Asserts]
+xpath "string(//article//h1)" == "Hello again"
+
+# Another post cannot take its address, published or drafted.
+POST {{base}}/api/v1/me/blog/posts
+Authorization: Bearer {{writer}}
+{"slug": "second-{{run}}", "title": "Second"}
+HTTP 201
+[Captures]
+second: jsonpath "$.id"
+
+PUT {{base}}/api/v1/me/blog/posts/{{second}}
+Authorization: Bearer {{writer}}
+{"slug": "hello-{{run}}", "title": "Second", "revision": 1}
+HTTP 409
+[Asserts]
+jsonpath "$.error.code" == "slug_taken"
+
+# --- Withdrawing and deleting --------------------------------------------------------------------
+
+POST {{base}}/api/v1/me/blog/posts/{{post}}/withdraw
+Authorization: Bearer {{writer}}
+{}
+HTTP 200
+[Asserts]
+jsonpath "$.state" == "draft"
+jsonpath "$.url" == null
+jsonpath "$.title" == "Hello again"
+
+GET {{base}}/blog/hello-{{run}}
+HTTP 404
+
+GET {{base}}/blog
+HTTP 200
+[Asserts]
+body not contains "hello-{{run}}"
+
+DELETE {{base}}/api/v1/me/blog/posts/{{second}}
+Authorization: Bearer {{writer}}
+HTTP 204
+
+GET {{base}}/api/v1/me/blog/posts/{{second}}
+Authorization: Bearer {{writer}}
+HTTP 404
+
+# --- Revoking takes effect on the next request ----------------------------------------------------
+
+DELETE {{base}}/api/v1/me/staff/members/{{writer_id}}/roles/editor
+Authorization: Bearer {{boss}}
+HTTP 200
+[Asserts]
+jsonpath "$.user.roles" count == 0
+
+GET {{base}}/api/v1/me/blog/posts
+Authorization: Bearer {{writer}}
+HTTP 403
+[Asserts]
+jsonpath "$.error.code" == "not_blog_editor"
+
+POST {{base}}/api/v1/me/blog/posts/{{post}}/publish
+Authorization: Bearer {{writer}}
+{"revision": 2}
+HTTP 403
+
+GET {{base}}/account
+Authorization: Bearer {{writer}}
+HTTP 200
+[Asserts]
+xpath "count(//*[@id='tab-blog'])" == 0
+
+# Taking away a role it no longer has changes nothing.
+DELETE {{base}}/api/v1/me/staff/members/{{writer_id}}/roles/editor
+Authorization: Bearer {{boss}}
+HTTP 200
+[Asserts]
+jsonpath "$.user.roles" count == 0
+
+# The operators can take the admin role away too.
+DELETE {{base}}/api/v1/admin/users/{{boss_id}}/roles/admin
+Authorization: Bearer {{admin_token}}
+HTTP 200
+[Asserts]
+jsonpath "$.user.roles" count == 0
+
+GET {{base}}/api/v1/me/blog/posts
+Authorization: Bearer {{boss}}
+HTTP 403
+
+# --- Pages that are not there ---------------------------------------------------------------------
+
+GET {{base}}/blog?page=0
+HTTP 404
+
+GET {{base}}/blog?page=9999
+HTTP 404
+
+GET {{base}}/blog/Not_A_Slug
+HTTP 404
+
+GET {{base}}/_data/en/blog/hello-{{run}}
+HTTP 404
+[Asserts]
+jsonpath "$.view" == "message"

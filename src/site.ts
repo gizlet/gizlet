@@ -12,6 +12,7 @@ import { Hono, type Context } from "hono";
 import type { ContentfulStatusCode, RedirectStatusCode } from "hono/utils/http-status";
 import { accountData, accountPageData, type AccountUser } from "./account";
 import { siteHosts, withAuth } from "./api";
+import { blogFeed, blogIndexData, blogPostData } from "./blog-page";
 import { dlUrl, isRemoved } from "./db";
 import type { Env } from "./env";
 import { findHandheld, handheldData, installData, portProgress, wantCounts } from "./devices";
@@ -139,6 +140,23 @@ site.get("/devices/:id", (c) => go(c, `/install/${encodeURIComponent(c.req.param
 
 /** Gizlet OS: its layers and the launcher's guide (public/static/app/views/os.js). */
 site.get("/os", (c) => respond(c, "os", {}));
+
+/** The blog (src/blog-page.ts): published posts, read from D1 on every request, so publishing shows at once. */
+site.get("/blog", async (c) => {
+  const n = c.req.query("page");
+  const page = n === undefined ? 1 : /^[1-9]\d{0,5}$/.test(n) ? Number(n) : 0;
+  const data = page ? await blogIndexData(c.env, page) : null;
+  if (!data) return notFound(c);
+  return respond(c, "blog", data);
+});
+
+site.get("/blog/feed.xml", async (c) => c.body(await blogFeed(c.env), 200, { "content-type": "application/rss+xml; charset=utf-8", "cache-control": "public, max-age=300" }));
+
+site.get("/blog/:slug{[a-z0-9-]{1,80}}", async (c) => {
+  const data = await blogPostData(c.env, c.req.param("slug"));
+  if (!data) return notFound(c);
+  return respond(c, "post", data);
+});
 
 const installRelease = (c: C) => availableR36sRelease(c.env.BUCKET, c.env.DL_ORIGIN);
 

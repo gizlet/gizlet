@@ -37,3 +37,32 @@ test("about pages: adversarial input renders in linear time", () => {
   assert.equal(renderMarkdown("[a](https://x.test)"), '<p><a href="https://x.test" rel="nofollow noopener">a</a></p>');
   assert.equal(renderMarkdown(`[${"a".repeat(201)}](https://x.test)`), `<p>[${"a".repeat(201)}](https://x.test)</p>`);
 });
+
+test("blog posts: images and rules, about pages without them", () => {
+  const src = "![A handheld](https://x.test/a.png)\n\n---\n\n[![logo](/static/icon.svg)](https://gizlet.io)";
+  assert.equal(
+    renderMarkdown(src, { blog: true }),
+    [
+      '<p><img src="https://x.test/a.png" alt="A handheld" loading="lazy"></p>',
+      "<hr>",
+      '<p><a href="https://gizlet.io" rel="nofollow noopener"><img src="/static/icon.svg" alt="logo" loading="lazy"></a></p>',
+    ].join("\n"),
+  );
+  assert.equal(renderMarkdown("![a](https://x.test/a.png)\n\n---"), '<p>!<a href="https://x.test/a.png" rel="nofollow noopener">a</a></p>\n<p>---</p>');
+});
+
+test("blog posts: images only from https: and this site, never scripts or other schemes", () => {
+  assert.equal(renderMarkdown("![a](javascript:alert(1))", { blog: true }), "<p>![a](javascript:alert(1))</p>");
+  assert.equal(renderMarkdown("![a](http://x.test/a.png)", { blog: true }), '<p>!<a href="http://x.test/a.png" rel="nofollow noopener">a</a></p>');
+  assert.equal(renderMarkdown("![a](//evil.test/a.png)", { blog: true }), "<p>![a](//evil.test/a.png)</p>");
+  assert.equal(renderMarkdown('![a" onerror="x](https://x.test/a.png)', { blog: true }), '<p><img src="https://x.test/a.png" alt="a&#34; onerror=&#34;x" loading="lazy"></p>');
+});
+
+test("underscores and asterisks in URLs stay in them", () => {
+  assert.equal(renderMarkdown("![Screenshot](https://images.example/_cover_.png)", { blog: true }), '<p><img src="https://images.example/_cover_.png" alt="Screenshot" loading="lazy"></p>');
+  assert.equal(renderMarkdown("![a *b*](/static/*x*.png)", { blog: true }), '<p><img src="/static/*x*.png" alt="a *b*" loading="lazy"></p>');
+  assert.equal(renderMarkdown("[the _notes_](https://x.test/_a_/**b**)"), '<p><a href="https://x.test/_a_/**b**" rel="nofollow noopener">the <em>notes</em></a></p>');
+  assert.equal(renderMarkdown("**[bold](https://x.test/_y_)**"), '<p><strong><a href="https://x.test/_y_" rel="nofollow noopener">bold</a></strong></p>');
+  // The placeholders' markers never come from the text.
+  assert.equal(renderMarkdown("a\u00010\u0001 b\u00000\u0000"), "<p>a0 b0</p>");
+});

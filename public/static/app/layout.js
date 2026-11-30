@@ -29,7 +29,7 @@ function langMenu(ctx) {
 
 export function header(ctx) {
   const { t } = ctx;
-  return html`<header class="wrap"><a class="brand" href="/" aria-label="${t.nav.brand}">${mark}Gizlet</a><nav>${navLink(ctx, "/", t.nav.home)}${navLink(ctx, "/explore", t.nav.explore)}${navLink(ctx, "/os", t.nav.os)}${navLink(ctx, "/install", t.nav.devices)}</nav>${langMenu(ctx)}<a class="login" href="/account">${t.nav.account}</a></header>`;
+  return html`<header class="wrap"><a class="brand" href="/" aria-label="${t.nav.brand}">${mark}Gizlet</a><nav>${navLink(ctx, "/", t.nav.home)}${navLink(ctx, "/explore", t.nav.explore)}${navLink(ctx, "/os", t.nav.os)}${navLink(ctx, "/install", t.nav.devices)}${navLink(ctx, "/blog", t.nav.blog)}</nav>${langMenu(ctx)}<a class="login" href="/account">${t.nav.account}</a></header>`;
 }
 
 export function footer(ctx) {
@@ -66,12 +66,12 @@ export function documentHtml(ctx, name, view, data, rendered) {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${view.title(data, t, lang)}</title>
-<meta name="description" content="${t.meta.description}">
+<meta name="description" content="${view.description?.(data, t) || t.meta.description}">
 <meta name="theme-color" content="#eceef1">
 <link rel="icon" href="/favicon.ico" sizes="48x48">
 <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
-${lang !== "ja" ? raw('<link rel="preload" href="/static/fonts/schibsted-grotesk-latin.woff2" as="font" type="font/woff2" crossorigin>') : ""}
+${view.feed ? html`<link rel="alternate" type="application/rss+xml" title="${t.blog.index.feedTitle}" href="/blog/feed.xml">\n` : ""}${lang !== "ja" ? raw('<link rel="preload" href="/static/fonts/schibsted-grotesk-latin.woff2" as="font" type="font/woff2" crossorigin>') : ""}
 ${LOCALES.map((l) => html`<link rel="alternate" hreflang="${l}" href="${here}?lang=${l}">\n`)}<link rel="alternate" hreflang="x-default" href="${here}">
 <link rel="stylesheet" href="${root}/site.css">
 <link rel="preload" href="/static/fonts/phosphor-fill.e324415018f1.woff2" as="font" type="font/woff2" crossorigin>

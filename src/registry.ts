@@ -214,15 +214,23 @@ async function updateVisibility(env: Env, repo: string, newestReady: ReleaseRow 
  * Set by an admin: `listed` is the editorial approval, `unpublished` takes a gizlet down for its
  * content (the safety review) and `blocked` for malware, which also deletes every file of it
  * mirrored in R2. `auto` hands the visibility back to the checks, which leave it published.
+ *
+ * With `keepBlocked` (curators, src/roles.ts), a blocked gizlet is left as it is, checked in the
+ * statement that would change it, so an admin's block made meanwhile is never undone. The checks
+ * never touch a gizlet set by hand. False when nothing changed: no such gizlet, or a kept block.
  */
-export async function setVisibility(env: Env, repo: string, visibility: Visibility | "auto", reason: string | null): Promise<void> {
+export async function setVisibility(env: Env, repo: string, visibility: Visibility | "auto", reason: string | null, { keepBlocked = false } = {}): Promise<boolean> {
+  const unblocked = keepBlocked ? " AND visibility != 'blocked'" : "";
   if (visibility === "auto") {
-    await env.DB.prepare("UPDATE gizlets SET visibility_locked = 0 WHERE repo = ?").bind(repo).run();
+    const res = await env.DB.prepare(`UPDATE gizlets SET visibility_locked = 0 WHERE repo = ?${unblocked}`).bind(repo).run();
+    if (!res.meta.changes) return false;
     await refreshLatest(env, repo);
-    return;
+    return true;
   }
-  await env.DB.prepare("UPDATE gizlets SET visibility = ?, visibility_reason = ?, visibility_locked = 1 WHERE repo = ?").bind(visibility, reason, repo).run();
+  const res = await env.DB.prepare(`UPDATE gizlets SET visibility = ?, visibility_reason = ?, visibility_locked = 1 WHERE repo = ?${unblocked}`).bind(visibility, reason, repo).run();
+  if (!res.meta.changes) return false;
   if (visibility === "blocked") await deletePrefix(env, `${repo}/`);
+  return true;
 }
 
 /**

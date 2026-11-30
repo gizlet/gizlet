@@ -383,6 +383,8 @@ addRelease("fixture-org/early-reuse", "1.0.0", { targets: handheld });
 addRelease("fixture-org/legacy", "1.0.0", { targets: handheld });
 // Published while GitHub's API cannot answer for it (tests/hurl/11-device-store.hurl).
 addRelease("fixture-org/quiet-api", "1.0.0", { targets: handheld });
+// Its visibility is set on the account page's Apps tab (tests/hurl/16-apps.hurl).
+addRelease("fixture-org/curated", "1.0.0", { targets: handheld });
 addRelease("fixture-org/mixed-tiers", "1.0.0", { targets: [["aarch64-unknown-linux-gnu", "full"], ["x86_64-unknown-linux-gnu", "lite"]] });
 addRelease("fixture-org/turncoat", "2.0.0", { targets: [["x86_64-unknown-linux-gnu", "lite"]] });
 // Listed, then opts out of the Store with `publish = false` in two later releases (tests/hurl/14-publish-field.hurl).
