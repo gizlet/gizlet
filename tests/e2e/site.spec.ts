@@ -179,6 +179,27 @@ test("what is typed into the sign-in form never goes into an address, even befor
   await expect(page.locator("main")).toHaveAttribute("data-view", "login");
 });
 
+test("a sign-in form sent before the router starts stays on its page", async ({ page }) => {
+  await page.route("**/router.js", async (route) => {
+    await new Promise((r) => setTimeout(r, 3000));
+    await route.continue();
+  });
+  const posts: string[] = [];
+  page.on("request", (r) => {
+    if (r.method() === "POST" && !r.url().includes("/api/")) posts.push(r.url());
+  });
+  await page.goto("/login");
+  await page.fill('#signin input[name="email"]', "someone@example.com");
+  await page.fill('#signin input[name="password"]', "a secret password");
+  await page.press('#signin input[name="password"]', "Enter");
+  await page.waitForTimeout(500);
+  expect(posts).toEqual([]);
+  await expect(page).toHaveURL(/\/login$/);
+  await expect(page.locator('#signin input[name="email"]')).toHaveValue("someone@example.com");
+  // Once the router and the page's script are attached, the form works.
+  await ready(page, "login");
+});
+
 test("a slow page keeps the current one on screen, under a progress bar", async ({ page }) => {
   await page.goto("/");
   await ready(page, "home");
