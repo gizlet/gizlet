@@ -169,7 +169,9 @@ function unlinkStyles(hrefs) {
 function unmount() {
   mounted?.abort();
   mounted = null;
+  delete main.dataset.ready;
 }
+/** Attach the view's page scripts; `<main data-ready>` says they are (tests wait for it). */
 async function mount(view) {
   unmount();
   const controller = new AbortController();
@@ -182,6 +184,7 @@ async function mount(view) {
       console.error("page script failed", name, e);
     }
   }
+  if (!controller.signal.aborted) main.dataset.ready = "";
 }
 
 function scrollFor(url, scroll) {
