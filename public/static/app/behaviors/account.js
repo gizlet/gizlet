@@ -3,12 +3,13 @@
 import { call, fmt, message, t } from "../auth.js";
 import { router } from "../nav.js";
 
-const TABS = ["profile", "handhelds", "gizlets", "links", "security"];
 const LINK_ID = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
 
 export function mount(root, signal) {
   const document = root.ownerDocument;
   const tabs = [...root.querySelectorAll('.acct-tabs [role="tab"]')];
+  // The page renders the tabs this account has: blog editors and admins get more (views/account.js).
+  const TABS = tabs.map((tab) => tab.getAttribute("href").slice(1));
   const acct = root.querySelector(".acct");
   const MIN = Number(acct.dataset.min);
   const HOST = acct.dataset.host;

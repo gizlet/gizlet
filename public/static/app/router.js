@@ -27,16 +27,18 @@ const BEHAVIORS = {
   handheld: ["devices"],
   login: ["login"],
   device: ["device"],
-  account: ["account"],
+  account: ["account", "blog-admin", "apps-admin", "staff-admin"],
 };
 /** Paths that are not pages of this site: downloads, the API, files, redirects elsewhere. */
-const NOT_PAGES = /^\/(?:assets|api|static|_[a-z]|status(?:$|[/?])|flash\/|sw\.js|favicon\.ico)/;
+const NOT_PAGES = /^\/(?:assets|api|static|_[a-z]|status(?:$|[/?])|flash\/|blog\/feed\.xml|sw\.js|favicon\.ico)/;
 /** Kept data newer than this is shown without asking again; older data is shown and then refreshed. */
 const FRESH_MS = 15_000;
 const LOAD_TIMEOUT_MS = 30_000;
 
 const main = document.querySelector("main");
 let here = location.pathname + location.search;
+/** This history entry's place in the session, so a Back or Forward the page refuses can be undone. */
+let at = history.state?.at ?? 0;
 let seq = 0;
 let mounted = null;
 const memory = new Map();
@@ -215,8 +217,8 @@ async function show(url, page, how, n) {
   // A gizlet's sheet (behaviors/sheet.js) is not a page of its own: what opens from it takes its place.
   if (how.history === "push" && !history.state?.sheet) {
     history.replaceState({ ...history.state, scroll: scrollY }, "");
-    history.pushState({ scroll: 0 }, "", url);
-  } else if (how.history !== "none") history.replaceState({ scroll: 0 }, "", url);
+    history.pushState({ scroll: 0, at: ++at }, "", url);
+  } else if (how.history !== "none") history.replaceState({ scroll: 0, at }, "", url);
   here = location.pathname + location.search;
   document.title = view.title(page.data, strings, page.lang);
   if (langChanged) {
@@ -325,6 +327,7 @@ document.addEventListener("click", (e) => {
   // A link within the page scrolls, as the browser does it.
   if (same && url.hash) return;
   e.preventDefault();
+  if (!router.mayLeave()) return;
   a.closest("details[open]")?.removeAttribute("open");
   go(url.href, { history: same ? "replace" : "push" });
 });
@@ -341,19 +344,36 @@ document.addEventListener("submit", (e) => {
   const url = new URL(e.submitter?.getAttribute("formaction") ?? form.getAttribute("action") ?? here, location.href);
   if (!ours(url)) return;
   e.preventDefault();
+  if (!router.mayLeave()) return;
   url.search = new URLSearchParams(new FormData(form, e.submitter)).toString();
   go(url.href, { history: url.pathname + url.search === here ? "replace" : "push" });
 });
+
+/** The entry the browser made for a link within the page (a fragment) gets its place too. */
+function placeEntry() {
+  if (typeof history.state?.at === "number") at = history.state.at;
+  else history.replaceState({ ...history.state, scroll: history.state?.scroll ?? 0, at: ++at }, "");
+}
+addEventListener("hashchange", placeEntry);
 
 addEventListener("popstate", (e) => {
   // Only the hash changed (the browser has scrolled already), a sheet over this page opened or closed,
   // or Forward came back here before the page Back asked for arrived: this page stays, and that one is dropped.
   if (location.pathname + location.search === here || (e.state?.sheet && e.state.under === here)) {
+    if (!e.state?.sheet) placeEntry();
     seq++;
     busy(false);
     clearFailure();
     return;
   }
+  // The page asked to stay (unsaved work): undo Back or Forward. Its own entry comes back, which the
+  // first case above keeps. An entry without a place gets this page's address back instead.
+  const to = e.state?.at;
+  if (to !== at && !router.mayLeave()) {
+    if (typeof to === "number") return history.go(at - to);
+    return history.pushState({ scroll: scrollY, at: ++at }, "", here);
+  }
+  if (typeof to === "number") at = to;
   go(location.href, { history: "none", scroll: e.state?.scroll ?? 0 });
 });
 
@@ -390,8 +410,8 @@ document.addEventListener("focusin", (e) => {
 
 // --- Starting ------------------------------------------------------------------------------------------
 
-router.navigate = (url, { replace = false } = {}) => go(url, { history: replace ? "replace" : "push" });
-router.reload = () => go(location.href, { history: "none", scroll: "keep", fresh: true });
+router.navigate = (url, { replace = false } = {}) => (router.mayLeave() ? go(url, { history: replace ? "replace" : "push" }) : undefined);
+router.reload = () => (router.mayLeave() ? go(location.href, { history: "none", scroll: "keep", fresh: true }) : undefined);
 router.forget = async () => {
   for (const key of memory.keys()) if (/^\/_data\/[^/]+\/account\b/.test(key)) memory.delete(key);
   try {
@@ -403,7 +423,7 @@ router.forget = async () => {
 };
 
 history.scrollRestoration = "manual";
-if (!history.state) history.replaceState({ scroll: 0 }, "");
+if (!history.state) history.replaceState({ scroll: 0, at }, "");
 // Where each history entry was scrolled to, for back and forward.
 let scrolled;
 addEventListener("scroll", () => {

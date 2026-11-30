@@ -2,6 +2,21 @@ import { Hono, type Context } from "hono";
 import { cors } from "hono/cors";
 import { githubAccount, myDevices, myGizlets, myWants, signInMethods, signOutDevice, type AccountUser } from "./account";
 import { createAuth, devGithubUrl, devOutbox, siteDomains } from "./auth";
+import {
+  createPost,
+  deletePost,
+  getPost,
+  isPostProblem,
+  listPosts,
+  parsePostInput,
+  postJson,
+  publishPost,
+  updatePost,
+  withdrawPost,
+  type PostInput,
+  type PostRow,
+  type PostWrite,
+} from "./blog";
 import { addComment, deleteComment, listComments, myComments, myLikes, setLike, type CommentProblem } from "./community";
 import { featured, getGizlet, gizletDetail, isRemoved, LIST_SORTS, shownReason, shownVisibility, listGizlets, listReleases, packageJson, pickInstall, releaseJson, summary, VISIBILITIES, type GizletRow, type ListSort, type PackageRow, type ReleaseRow, type Visibility } from "./db";
 import { developerFor, developerJson } from "./developers";
@@ -14,6 +29,9 @@ import { availableR36sRelease } from "./os-release";
 import { AuthError, verifyActionsToken } from "./oidc";
 import { latestOsRelease } from "./os-release";
 import { ensureGizlet, indexRelease, pickInstallRecovering, setVisibility } from "./registry";
+import { renderMarkdown } from "./markdown";
+import { card } from "./pages";
+import { can, findStaffUser, GRANTABLE, isRole, rolesOf, setRole, staffMembers, type Ability, type Role } from "./roles";
 import { ADMIN_MARKS, MARKS, ratingAverage, rescore, type Mark } from "./score";
 import { parseRepoAddress, repoRef, type RepoRef } from "./repo";
 import { GENRES } from "./categories";
@@ -493,7 +511,7 @@ api.get("/api/v1/me", (c) =>
     const session = await auth.api.getSession({ headers: c.req.raw.headers });
     if (!session) return apiError(c, 401, "unauthorized", "sign in first");
     const u = session.user as MeUser;
-    const accounts = await signInMethods(pool, u.id);
+    const [accounts, roles] = await Promise.all([signInMethods(pool, u.id), rolesOf(pool, u.id)]);
     return c.json(
       {
         user: {
@@ -505,6 +523,7 @@ api.get("/api/v1/me", (c) =>
           github_login: u.githubLogin ?? null,
           link_min_length: minLengthOf(u.linkMinLength),
           created_at: new Date(u.createdAt).toISOString(),
+          roles,
         },
         sign_in_methods: accounts.map((a) => a.provider),
         accounts,
@@ -835,6 +854,235 @@ api.delete(WANT, (c) =>
   }),
 );
 
+// --- Staff (src/roles.ts): the blog's editors, apps' curators, and admins who manage them --------
+
+const DENIED: Record<Ability, [string, string]> = {
+  blog: ["not_blog_editor", "only blog editors can do this"],
+  apps: ["not_app_curator", "only app curators can do this"],
+  users: ["not_admin", "only admins can do this"],
+};
+
+/**
+ * The signed-in user, if their roles allow `what`: else a 401, or a 403 `not_blog_editor`,
+ * `not_app_curator` or `not_admin`. Roles are read on every request, so revoking one takes effect at once.
+ */
+function staff(c: C, what: Ability, fn: (user: MeUser, pool: AuthPool, roles: Role[]) => Promise<Response>): Promise<Response> {
+  return signedIn(c, async (user, pool) => {
+    const roles = await rolesOf(pool, user.id);
+    if (!can(roles, what)) return apiError(c, 403, DENIED[what][0], DENIED[what][1]);
+    return fn(user, pool, roles);
+  });
+}
+
+/** Writes take application/json only, so another site's form cannot post one. */
+const notJson = (c: C) => !(c.req.header("content-type") ?? "").toLowerCase().startsWith("application/json");
+
+const BLOG_POST = "/api/v1/me/blog/posts/:id{[0-9]{1,15}}";
+const postIdOf = (c: C) => Number(c.req.param("id"));
+
+/** The JSON body, or null; writes take application/json only, so another site's form cannot post one. */
+const jsonBody = async (c: C): Promise<Record<string, unknown> | null> => (notJson(c) ? null : ((await c.req.json().catch(() => null)) as Record<string, unknown> | null));
+
+/** A post's fields from the body, checked; or the error to answer with. */
+function postInput(c: C, b: Record<string, unknown> | null): PostInput | Response {
+  if (!b) return apiError(c, 400, "bad_request", "send application/json");
+  const input = parsePostInput(b);
+  if (isPostProblem(input)) {
+    const message = input.code === "bad_slug" ? "slug must be lowercase letters, digits and single hyphens" : input.code === "no_title" ? "title is required" : `${input.field} is too long`;
+    return apiError(c, 400, input.code, message, { field: input.field });
+  }
+  return input;
+}
+
+/** The draft revision a save or publish was made from: `revision` as the post's JSON gave it. */
+const revisionOf = (b: Record<string, unknown> | null) => (typeof b?.revision === "number" && Number.isSafeInteger(b.revision) && b.revision > 0 ? b.revision : null);
+
+/** A post write's answer: the post, or why nothing changed. */
+async function postWrite(c: C, write: () => Promise<PostWrite | PostRow | null>, status: 200 | 201 = 200): Promise<Response> {
+  let w: PostWrite | PostRow | null;
+  try {
+    w = await write();
+  } catch (e) {
+    // The unique indexes back the slug checks up.
+    if (e instanceof Error && /UNIQUE constraint failed/i.test(e.message)) w = { problem: "slug_taken" };
+    else throw e;
+  }
+  const post = w && "problem" in w ? null : w && "post" in w ? w.post : w;
+  if (post) return c.json(postJson(c.env, post), status, noStore);
+  const problem = w && "problem" in w ? w.problem : "not_found";
+  if (problem === "stale") return apiError(c, 409, "stale", "the post was saved by someone else since this revision; load it again");
+  if (problem === "slug_taken") return apiError(c, 409, "slug_taken", "another post has this slug", { field: "slug" });
+  return apiError(c, 404, "not_found", "no such post");
+}
+
+api.get("/api/v1/me/blog/posts", (c) => staff(c, "blog", async () => c.json({ posts: (await listPosts(c.env)).map((p) => postJson(c.env, p, false)) }, 200, noStore)));
+
+/** A new draft. Body: {"slug", "title", "summary"?, "body"?}. */
+api.post("/api/v1/me/blog/posts", (c) =>
+  staff(c, "blog", async (u) => {
+    const input = postInput(c, await jsonBody(c));
+    if (input instanceof Response) return input;
+    return postWrite(c, () => createPost(c.env, input, u.id), 201);
+  }),
+);
+
+api.get(BLOG_POST, (c) =>
+  staff(c, "blog", async () => {
+    const p = await getPost(c.env, postIdOf(c));
+    return p ? c.json(postJson(c.env, p), 200, noStore) : apiError(c, 404, "not_found", "no such post");
+  }),
+);
+
+/**
+ * Save the draft. Body: the fields and the `revision` they were made from; `409 stale` when another
+ * save came first. Readers keep seeing the published copy until the post is published again.
+ */
+api.put(BLOG_POST, (c) =>
+  staff(c, "blog", async (u) => {
+    const b = await jsonBody(c);
+    const input = postInput(c, b);
+    if (input instanceof Response) return input;
+    const revision = revisionOf(b);
+    if (!revision) return apiError(c, 400, "bad_request", "revision is required: the post's revision these changes were made from");
+    return postWrite(c, () => updatePost(c.env, postIdOf(c), revision, input, u.id));
+  }),
+);
+
+/**
+ * Publish the saved draft: readers see it at /blog/<slug> at once. Body: {"revision"}, the draft the
+ * editor saw; `409 stale` when another save came since.
+ */
+api.post(`${BLOG_POST}/publish`, (c) =>
+  staff(c, "blog", async (u) => {
+    const b = await jsonBody(c);
+    if (!b) return apiError(c, 400, "bad_request", "send application/json");
+    const revision = revisionOf(b);
+    if (!revision) return apiError(c, 400, "bad_request", 'body must be {"revision": <the draft\'s revision>}');
+    return postWrite(c, () => publishPost(c.env, postIdOf(c), revision, u.id));
+  }),
+);
+
+/** Take the post off the blog at once; its draft stays. */
+api.post(`${BLOG_POST}/withdraw`, (c) =>
+  staff(c, "blog", async () => {
+    if (notJson(c)) return apiError(c, 400, "bad_request", "send application/json");
+    return postWrite(c, () => withdrawPost(c.env, postIdOf(c)));
+  }),
+);
+
+api.delete(BLOG_POST, (c) =>
+  staff(c, "blog", async () => ((await deletePost(c.env, postIdOf(c))) ? c.body(null, 204) : apiError(c, 404, "not_found", "no such post"))),
+);
+
+/** Markdown as the blog renders it. Body: {"body": "..."}; answers {"html"}. */
+api.post("/api/v1/me/blog/preview", (c) =>
+  staff(c, "blog", async () => {
+    if (notJson(c)) return apiError(c, 400, "bad_request", "send application/json");
+    const b = await c.req.json<{ body?: unknown }>().catch(() => null);
+    if (typeof b?.body !== "string") return apiError(c, 400, "bad_request", 'body must be {"body": "<markdown>"}');
+    if (b.body.length > 200_000) return apiError(c, 400, "too_long", "body is too long", { field: "body" });
+    return c.json({ html: renderMarkdown(b.body, { blog: true }) }, 200, noStore);
+  }),
+);
+
+/** Everyone with a role, admins first. */
+api.get("/api/v1/me/staff/members", (c) => staff(c, "users", async (_, pool) => c.json({ members: await staffMembers(pool) }, 200, noStore)));
+
+/** An existing account by its email, with its roles. */
+api.get("/api/v1/me/staff/users", (c) =>
+  staff(c, "users", async (_, pool) => {
+    const email = (c.req.query("email") ?? "").trim();
+    if (!/^[^\s@]+@[^\s@]+$/.test(email)) return apiError(c, 400, "bad_request", "email is required");
+    const user = await findStaffUser(pool, email);
+    return user ? c.json({ user }, 200, noStore) : apiError(c, 404, "no_user", "no account has this email");
+  }),
+);
+
+/**
+ * Give an account a role (PUT) or take it away (DELETE): `editor` or `curator`. Admins are the
+ * operators' to manage, with the admin token; their own roles cannot change here.
+ */
+const STAFF_ROLE = "/api/v1/me/staff/members/:user/roles/:role";
+const setStaffRole = (granted: boolean) => (c: C) =>
+  staff(c, "users", async (u, pool) => {
+    const role = c.req.param("role") as Role;
+    if (!GRANTABLE.includes(role)) return apiError(c, 400, "bad_request", `role must be ${GRANTABLE.join(" or ")}`);
+    const id = c.req.param("user") ?? "";
+    const target = await findStaffUser(pool, id);
+    if (!target || target.user_id !== id) return apiError(c, 404, "no_user", "no such user");
+    if (target.roles.includes("admin")) return apiError(c, 409, "is_admin", "admins are managed with the admin token");
+    return c.json({ user: await setRole(pool, target.user_id, role, granted, u.id) }, 200, noStore);
+  });
+api.put(STAFF_ROLE, setStaffRole(true));
+api.delete(STAFF_ROLE, setStaffRole(false));
+
+// --- Apps (src/roles.ts): curators set gizlets' visibility -----------------------------------------
+
+const APPS_PAGE = 50;
+
+/** A gizlet as the Apps tab shows it: what it is, and its visibility as set. */
+function appJson(env: Env, g: GizletRow) {
+  const sum = summary(env, g);
+  return {
+    repo: g.repo,
+    name: g.name,
+    names: sum.names,
+    owner: g.owner,
+    kind: g.kind,
+    version: g.version,
+    icon_url: card(env, sum).icon_url,
+    private: g.private === 1,
+    /** As an admin or curator set it, or as the checks left it. */
+    visibility: g.visibility,
+    /** Set by hand; false while the checks decide (`auto`). */
+    locked: g.visibility_locked === 1,
+    reason: g.visibility_reason,
+    /** False when its gizlet.toml says `publish = false`: out of every list, whatever is set. */
+    publish: g.publish !== 0,
+    updated_at: new Date(g.updated_at).toISOString(),
+  };
+}
+
+/** Gizlets for curators, latest updated first: `q` matches the repository, name or id; `visibility` filters; `offset` pages. */
+api.get("/api/v1/me/apps", (c) =>
+  staff(c, "apps", async () => {
+    const q = (c.req.query("q") ?? "").trim().toLowerCase().slice(0, 100);
+    const visibility = c.req.query("visibility") ?? "";
+    if (visibility && !VISIBILITIES.includes(visibility as Visibility)) return apiError(c, 400, "bad_request", `visibility must be ${VISIBILITIES.join(", ")}`);
+    const offset = Math.max(0, Math.min(Number.parseInt(c.req.query("offset") ?? "0", 10) || 0, 100_000));
+    const like = `%${q.replace(/[\\%_]/g, (ch) => `\\${ch}`)}%`;
+    const { results } = await c.env.DB.prepare(
+      `SELECT * FROM gizlets WHERE (?1 = '' OR lower(repo) LIKE ?2 ESCAPE '\\' OR lower(name) LIKE ?2 ESCAPE '\\' OR lower(app_id) LIKE ?2 ESCAPE '\\')
+         AND (?3 = '' OR visibility = ?3) ORDER BY updated_at DESC LIMIT ?4 OFFSET ?5`,
+    )
+      .bind(q, like, visibility, APPS_PAGE + 1, offset)
+      .all<GizletRow>();
+    return c.json({ gizlets: results.slice(0, APPS_PAGE).map((g) => appJson(c.env, g)), more: results.length > APPS_PAGE }, 200, noStore);
+  }),
+);
+
+/**
+ * A gizlet's visibility, set by a curator. Body: {"visibility": "listed" | "published" | "unpublished"
+ * | "auto", "reason"?}. Blocking (for malware: it deletes the gizlet's files) and unblocking are for admins.
+ */
+api.post("/api/v1/me/apps/github.com/:owner/:repo/visibility", (c) =>
+  staff(c, "apps", async (_, __, roles) => {
+    if (notJson(c)) return apiError(c, 400, "bad_request", "send application/json");
+    const r = ref(c);
+    if (!r || !(await getGizlet(c.env, r.key))) return apiError(c, 404, "not_found", "gizlet is not indexed");
+    const b = await c.req.json<{ visibility?: unknown; reason?: unknown }>().catch(() => null);
+    const v = b?.visibility;
+    if (v !== "auto" && !VISIBILITIES.includes(v as Visibility)) return apiError(c, 400, "bad_request", `visibility must be ${VISIBILITIES.join(", ")} or auto`);
+    const admin = roles.includes("admin");
+    const denied = () => apiError(c, 403, "admin_only", "only admins can block or unblock a gizlet");
+    if (v === "blocked" && !admin) return denied();
+    const reason = typeof b?.reason === "string" && b.reason.trim() ? b.reason.trim().slice(0, 500) : null;
+    // A curator's change leaves a blocked gizlet blocked, in the same write: an admin may block it meanwhile.
+    if (!(await setVisibility(c.env, r.key, v as Visibility | "auto", reason, { keepBlocked: !admin }))) return denied();
+    return c.json({ gizlet: appJson(c.env, (await getGizlet(c.env, r.key))!) }, 200, noStore);
+  }),
+);
+
 // --- Curation (bearer ADMIN_TOKEN) -------------------------------------------------------------
 
 api.use("/api/v1/admin/*", async (c, next) => {
@@ -955,6 +1203,22 @@ api.put("/api/v1/admin/users/:user/link-min-length", async (c) => {
     return c.json({ user_id: rows[0].id, email: rows[0].email, link_min_length: rows[0].linkMinLength });
   });
 });
+
+/**
+ * Give an account a role (PUT) or take it away (DELETE), by its user id: `admin`, `editor` or
+ * `curator`. This is how the first admin is made, and how one is recovered (scripts/role.sh).
+ */
+const adminRole = (granted: boolean) => async (c: C) => {
+  const role = c.req.param("role");
+  if (!isRole(role)) return apiError(c, 400, "bad_request", "role must be admin, editor or curator");
+  return withAuth(c, async ({ pool }) => {
+    const user = await setRole(pool, c.req.param("user") ?? "", role, granted, null);
+    if (!user) return apiError(c, 404, "not_found", "no such user");
+    return c.json({ user });
+  });
+};
+api.put("/api/v1/admin/users/:user/roles/:role", adminRole(true));
+api.delete("/api/v1/admin/users/:user/roles/:role", adminRole(false));
 
 /** Set a mark by hand (awesome). Body: {"note"?: string}. */
 api.put(`${ADMIN_GIZLET}/marks/:mark`, async (c) => {

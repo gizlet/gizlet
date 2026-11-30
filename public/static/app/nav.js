@@ -12,4 +12,10 @@ export const router = {
   },
   /** Forget what is kept of pages that depend on who is signed in, after signing in or out. */
   async forget() {},
+  /**
+   * Asked before the page is left or loaded again in place, by a link, a search, a page script, Back or
+   * Forward; false keeps it. A page script with unsaved work replaces it, and puts it back when it is
+   * detached.
+   */
+  mayLeave: () => true,
 };

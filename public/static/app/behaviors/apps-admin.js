@@ -1,0 +1,81 @@
+// The account page's Apps tab (views/account.js): curators find gizlets and set their visibility,
+// listed, published, taken down or back to the checks (/api/v1/me/apps, src/api.ts). Blocking a
+// gizlet for malware, and unblocking it, stay with admins.
+import { fmt } from "../auth.js";
+import { busy, caller, el, say, strings } from "../staff.js";
+import { localized } from "../text.js";
+
+const CHOICES = ["auto", "listed", "published", "unpublished"];
+const PILL = { listed: "ok", published: "wait", unpublished: "warn", blocked: "warn" };
+
+export async function mount(root, signal) {
+  const list = root.querySelector("#apps-list");
+  if (!list) return;
+  const all = await strings();
+  if (signal.aborted) return;
+  const lang = document.documentElement.lang;
+  const t = all.staff.apps;
+  const api = caller(all.staff);
+  const form = root.querySelector("#apps-find");
+  const none = root.querySelector("#apps-none");
+  const more = root.querySelector("#apps-more");
+  let query = { q: "", visibility: "" };
+  let offset = 0;
+
+  function row(g) {
+    const name = localized(g.names, g.name, lang);
+    const select = el("select", { name: "visibility", "aria-label": fmt(t.label, { name }) }, CHOICES.map((v) => el("option", { value: v, selected: (g.locked ? g.visibility : "auto") === v }, t.set[v])));
+    const reason = el("input", { type: "text", name: "reason", maxlength: "500", placeholder: t.reason, "aria-label": t.reason, value: g.locked ? (g.reason ?? "") : "" });
+    const apply = el("button", { type: "submit", class: "small" }, t.save);
+    const notes = [g.locked ? t.manual : t.automatic, g.publish ? null : t.optedOut, g.private ? t.private : null].filter(Boolean).join(" · ");
+    const li = el(
+      "li",
+      { class: "apps-row", "data-repo": g.repo },
+      el("span", { class: "apps-art" }, g.icon_url ? el("img", { src: g.icon_url, alt: "", width: "44", height: "44", loading: "lazy" }) : null),
+      el(
+        "div",
+        { class: "apps-who" },
+        el("a", { href: `/${g.repo}` }, el("b", {}, name)),
+        el("small", {}, g.repo.replace(/^github\.com\//, "")),
+        el("p", { class: "apps-state" }, el("span", { class: `pill ${PILL[g.visibility]}` }, t.states[g.visibility]), el("span", {}, notes)),
+        g.reason ? el("p", { class: "apps-reason" }, g.reason) : null,
+      ),
+      g.visibility === "blocked"
+        ? null
+        : el("form", { class: "apps-set", method: "post", onsubmit: (e) => (e.preventDefault(), set(g, name, li, select.value, reason.value, apply)) }, select, reason, apply),
+    );
+    return li;
+  }
+
+  function set(g, name, li, visibility, reason, button) {
+    if (visibility === "unpublished" && g.visibility !== "unpublished" && !confirm(fmt(t.confirmTakeDown, { name }))) return;
+    busy(button, async () => {
+      const { gizlet } = await api("POST", `/api/v1/me/apps/${g.repo}/visibility`, { visibility, reason });
+      li.replaceWith(row(gizlet));
+      say(fmt(t.saved, { name, state: t.states[gizlet.visibility] }));
+    });
+  }
+
+  async function load(append) {
+    const params = new URLSearchParams({ ...query, offset: String(offset) });
+    const { gizlets, more: hasMore } = await api("GET", `/api/v1/me/apps?${params}`);
+    if (!append) list.replaceChildren();
+    list.append(...gizlets.map(row));
+    offset += gizlets.length;
+    list.hidden = !list.children.length;
+    none.hidden = list.children.length > 0;
+    more.hidden = !hasMore;
+  }
+
+  form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    query = { q: form.elements.q.value.trim(), visibility: form.elements.visibility.value };
+    offset = 0;
+    busy(form.querySelector('button[type="submit"]'), () => load(false));
+  }, { signal });
+  form.elements.visibility.addEventListener("change", () => form.requestSubmit(), { signal });
+  more.addEventListener("click", () => busy(more, () => load(true)), { signal });
+
+  // Loaded before router.js mounts the next tab's script: one request at a time.
+  await load(false).catch((err) => say(err.message));
+}
