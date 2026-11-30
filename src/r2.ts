@@ -36,7 +36,7 @@ export async function deletePrefix(env: Env, prefix: string): Promise<void> {
  * (`mirrorRelease`).
  */
 export async function pruneRevisions(env: Env, repo: string, tag: string, revision: number): Promise<void> {
-  for (const root of [packagesRoot(repo, tag), `${repo}/${tag}/device/`]) {
+  for (const root of [packagesRoot(repo, tag), `${repo}/${tag}/device/`, `${repo}/${tag}/web/`]) {
     // List them all first: deleting while paging through a listing would skip some.
     const old: string[] = [];
     let cursor: string | undefined;

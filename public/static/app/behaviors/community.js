@@ -1,10 +1,20 @@
 // Likes and comments on gizlet pages and their sheets (sheet.js): like buttons, the comment form,
 // replies, more comments, and deleting one's own. Signed out, liking or commenting asks to sign in,
-// which comes back to this page. Comments are built with textContent, never parsed as HTML.
-const t = JSON.parse(document.querySelector("#community-i18n")?.textContent ?? "{}");
-const lang = document.documentElement.lang || "en";
-const numbers = new Intl.NumberFormat(lang);
-const dates = new Intl.DateTimeFormat(lang, { dateStyle: "medium" });
+// which comes back to this page. Comments are built with textContent, never parsed as HTML; they
+// match ../community.js, which renders the page's own.
+import { router } from "../nav.js";
+import { day } from "../text.js";
+
+/** The strings, from the JSON block the page carries (../layout.js); read again when the language changes. */
+export const t = {};
+export function readMessages() {
+  for (const key of Object.keys(t)) delete t[key];
+  Object.assign(t, JSON.parse(document.querySelector("#community-i18n")?.textContent ?? "{}"));
+}
+readMessages();
+const lang = () => document.documentElement.lang || "en";
+const numbers = { format: (n) => new Intl.NumberFormat(lang()).format(n) };
+const dates = { format: (d) => day(lang(), d) };
 const fmt = (s, values) => s.replace(/\{(\w+)\}/g, (m, k) => (k in values ? values[k] : m));
 const plural = (forms, n) => fmt(n === 1 ? forms.one : forms.other, { n: numbers.format(n) });
 const api = (path, init = {}) => fetch(path, { credentials: "same-origin", cache: "no-store", ...init });
@@ -34,14 +44,11 @@ function toast(text) {
 /** Ask to sign in, coming back to this page (a sheet's URL is its gizlet's page). */
 function askToSignIn(title) {
   const dialog = document.querySelector("#community-signin");
-  if (!dialog) return void location.assign(`/login?next=${encodeURIComponent(location.pathname + location.search)}`);
+  if (!dialog) return void router.navigate(`/login?next=${encodeURIComponent(location.pathname + location.search)}`);
   dialog.querySelector("h2").textContent = title;
   dialog.querySelector("a").href = `/login?next=${encodeURIComponent(location.pathname + location.search + location.hash)}`;
   dialog.showModal();
 }
-document.querySelector("#community-signin")?.addEventListener("click", (e) => {
-  if (e.target === e.currentTarget) e.currentTarget.close();
-});
 
 function paintLike(button, liked, likes) {
   button.setAttribute("aria-pressed", String(liked));
@@ -312,6 +319,14 @@ export function setUp(root) {
   }
 }
 
-export { t };
-
-if (!document.querySelector('script[src="/static/sheet.js"]')) setUp(document);
+/** A page with likes or comments is on screen: who is signed in is asked again, once. */
+export function mount(root, signal) {
+  me = undefined;
+  const dialog = root.querySelector("#community-signin");
+  dialog?.addEventListener("click", (e) => {
+    if (e.target === e.currentTarget) e.currentTarget.close();
+  }, { signal });
+  // Its sign-in link opens the sign-in page in place; the dialog goes with the page it was on.
+  dialog?.querySelector("a")?.addEventListener("click", () => dialog.close(), { signal });
+  setUp(root);
+}

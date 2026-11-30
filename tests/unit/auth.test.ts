@@ -6,7 +6,7 @@ const g = globalThis as unknown as { location: URL };
 async function nextPathFor(next: string): Promise<string> {
   g.location = new URL(`https://gizlet.io/login?next=${encodeURIComponent(next)}`);
   // @ts-expect-error: the browser module has no type declarations.
-  const { nextPath } = (await import("../../public/static/auth.js")) as { nextPath: (fallback: string) => string };
+  const { nextPath } = (await import("../../public/static/app/auth.js")) as { nextPath: (fallback: string) => string };
   return nextPath("/account");
 }
 

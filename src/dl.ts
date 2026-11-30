@@ -1,7 +1,7 @@
 /** Package, art and OS downloads from R2, with GitHub fallback for store files. */
 import { Hono, type Context } from "hono";
-import { isRemoved, packageUrl, type ReleaseRow } from "./db";
-import { deviceArt, deviceArtKey, storeDeviceArt } from "./device-art";
+import { dlUrl, isRemoved, packageUrl, type ReleaseRow } from "./db";
+import { deviceArt, deviceArtKey, storeDeviceArt, WEB_DIR, webArt, webArtKey } from "./device-art";
 import type { Env } from "./env";
 import { assetUrl, rawUrl, readCapped, reader } from "./github";
 import { artKey, contentType, indexedFiles, MAX_ART_BYTES } from "./mirror";
@@ -186,14 +186,15 @@ dl.on(["GET", "HEAD"], "/developers/github.com/:login/:file", async (c) => {
 });
 
 /**
- * A release's art as handhelds draw it (src/device-art.ts), for the release's current revision.
- * Releases mirrored before device art existed, and ones pruned from R2, get theirs made on first
- * request from the art, mirrored or else read from the repository at the tag.
+ * A release's art as handhelds draw it (`~device`) or as the website shows it (`~web`), both in
+ * src/device-art.ts, for the release's current revision. Made on first request (device art also when
+ * the release is mirrored) from the art, mirrored or else read from the repository at the tag. Web
+ * art that cannot be made sends the browser to the art itself, so a page never misses a picture.
  */
-dl.on(["GET", "HEAD"], "/github.com/:owner/:repo/:tag/~device/:name", async (c) => {
-  const r = repoRef(c.req.param("owner"), c.req.param("repo"));
-  const tag = c.req.param("tag");
-  const name = c.req.param("name");
+async function resizedArt(c: Context<App>, web: boolean) {
+  const r = repoRef(c.req.param("owner")!, c.req.param("repo")!);
+  const tag = c.req.param("tag")!;
+  const name = c.req.param("name")!;
   if (!r || !TAG.test(tag)) return c.text("Not found", 404);
   const [g, rel] = await Promise.all([
     c.env.DB.prepare("SELECT owner, name_repo, visibility FROM gizlets WHERE repo = ?").bind(r.key).first<{ owner: string; name_repo: string; visibility: string }>(),
@@ -202,9 +203,11 @@ dl.on(["GET", "HEAD"], "/github.com/:owner/:repo/:tag/~device/:name", async (c) 
   if (!g || !rel) return c.text("Not found", 404);
   if (isRemoved(g.visibility)) return c.text(`${r.key} is ${g.visibility}`, 403);
   if (rel.status === "failed") return c.text(`${r.key} ${tag} failed its checks`, 410);
-  const art = deviceArt(JSON.parse(rel.spec_json) as GizletToml).get(name);
+  const spec = JSON.parse(rel.spec_json) as GizletToml;
+  const art = (web ? webArt(spec) : deviceArt(spec)).get(name);
   if (!art) return c.text("Not found", 404);
-  const key = deviceArtKey(r.key, tag, rel.revision, name);
+  const key = web ? webArtKey(r.key, tag, rel.revision, name) : deviceArtKey(r.key, tag, rel.revision, name);
+  // A re-index makes the art again under the new revision, at the same URL.
   const serve = () => fromR2(c, key, name, "public, max-age=3600", null, () => {});
   const found = await serve();
   if (found) return found;
@@ -222,14 +225,21 @@ dl.on(["GET", "HEAD"], "/github.com/:owner/:repo/:tag/~device/:name", async (c) 
     else await got.body?.cancel();
   }
   if (!source && mirrored && labelled === undefined) source = (await c.env.BUCKET.get(artKey(r.key, tag, art.source)))?.body ?? null;
-  if (!source || !(await storeDeviceArt(c.env, r.key, tag, rel.revision, name, art, source))) return c.text("Not found", 404);
-  const current = await c.env.DB.prepare("SELECT visibility FROM gizlets WHERE repo = ?").bind(r.key).first<{ visibility: string }>();
-  if (current && isRemoved(current.visibility)) {
-    if (current.visibility === "blocked") await c.env.BUCKET.delete(key);
-    return c.text(`${r.key} is ${current.visibility}`, 403);
+  if (source && (await storeDeviceArt(c.env, key, art, source))) {
+    // Taken down while the art was being made: none of it is served, and a blocked gizlet's is not kept.
+    const current = await c.env.DB.prepare("SELECT visibility FROM gizlets WHERE repo = ?").bind(r.key).first<{ visibility: string }>();
+    if (current && isRemoved(current.visibility)) {
+      if (current.visibility === "blocked") await c.env.BUCKET.delete(key);
+      return c.text(`${r.key} is ${current.visibility}`, 403);
+    }
+    return (await serve()) ?? c.text("Not found", 404);
   }
-  return (await serve()) ?? c.text("Not found", 404);
-});
+  if (!web) return c.text("Not found", 404);
+  c.header("cache-control", "public, max-age=300");
+  return c.redirect(dlUrl(c.env, r.key, tag, art.source), 302);
+}
+dl.on(["GET", "HEAD"], "/github.com/:owner/:repo/:tag/~device/:name", (c) => resizedArt(c, false));
+dl.on(["GET", "HEAD"], `/github.com/:owner/:repo/:tag/${WEB_DIR}/:name`, (c) => resizedArt(c, true));
 
 /** A package (a release asset name) or store art (a repository path) of a release. */
 dl.on(["GET", "HEAD"], "/github.com/:owner/:repo/:tag/:file{.+}", async (c) => {

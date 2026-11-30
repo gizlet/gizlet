@@ -10,7 +10,7 @@
  */
 import { checkPackage } from "./check";
 import type { PackageRow, ReleaseRow } from "./db";
-import { deviceArt, deviceRoot, storeDeviceArt } from "./device-art";
+import { deviceArt, deviceArtKey, deviceRoot, storeDeviceArt, webRoot } from "./device-art";
 import type { Env, MirrorJob } from "./env";
 import { adoptRepositoryId } from "./links";
 import type { RepoRef } from "./repo";
@@ -236,7 +236,7 @@ export async function mirrorRelease(env: Env, job: MirrorJob, attempt: number): 
       await env.BUCKET.put(artKey(job.repo, job.tag, file), bytes, { httpMetadata: { contentType: contentType(file) }, customMetadata: { revision: String(job.revision) } });
       let unreadable = false;
       for (const [name, art] of devices.filter(([, a]) => a.source === file)) {
-        if (!(await storeDeviceArt(env, job.repo, job.tag, job.revision, name, art, bytes))) unreadable = true;
+        if (!(await storeDeviceArt(env, deviceArtKey(job.repo, job.tag, job.revision, name), art, bytes))) unreadable = true;
       }
       if (unreadable) warnings.push(`${file} could not be read as an image`);
     }
@@ -279,6 +279,7 @@ export async function mirrorRelease(env: Env, job: MirrorJob, attempt: number): 
       // A newer revision is being indexed; nothing this job wrote will be served.
       await deletePrefix(env, packagesPrefix(job.repo, job.tag, job.revision));
       await deletePrefix(env, `${deviceRoot(job.repo, job.tag)}r${job.revision}/`);
+      await deletePrefix(env, `${webRoot(job.repo, job.tag)}r${job.revision}/`);
       return;
     }
     if (e instanceof Unverified) {

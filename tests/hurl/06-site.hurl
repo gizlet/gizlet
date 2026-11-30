@@ -63,7 +63,10 @@ xpath "string(//section[contains(@class, 'gz-band')]/@class)" contains "theme-7b
 xpath "string(//section[contains(@class, 'gz-band')]/@class)" contains "has-pattern"
 xpath "string(//link[contains(@href, '/_patterns.css')]/@href)" == "/_patterns.css?r=github.com%2Ffixture-org%2Frocket-snail"
 xpath "string(//span[contains(@class, 'rig-cart')]/@class)" contains "has-pattern"
-xpath "string(//span[contains(@class, 'rig-cart')]//img/@src)" == "https://gizlet.io/assets/github.com/fixture-org/rocket-snail/v0.1.0/store/icon.png"
+# Art sized for the page (src/device-art.ts, ~web); the full screenshot opens when one is pressed.
+xpath "string(//span[contains(@class, 'rig-cart')]//img/@src)" == "https://gizlet.io/assets/github.com/fixture-org/rocket-snail/v0.1.0/~web/icon.webp"
+xpath "string(//div[@class='gz-shots']/a[1]/img/@src)" == "https://gizlet.io/assets/github.com/fixture-org/rocket-snail/v0.1.0/~web/screenshot-1.webp"
+xpath "string(//div[@class='gz-shots']/a[1]/@href)" == "https://gizlet.io/assets/github.com/fixture-org/rocket-snail/v0.1.0/store/screenshots/planet.jpg"
 xpath "count(//div[@class='gz-shots']//img)" == 4
 # What to enter on a device is the repository address, not a site URL.
 xpath "string(//div[contains(@class, 'gz-get')]//pre)" == "github.com/fixture-org/rocket-snail"
@@ -128,7 +131,8 @@ HTTP 404
 GET {{base}}/login
 HTTP 200
 [Asserts]
-body contains "/static/login.js"
+xpath "string(//main/@data-view)" == "login"
+xpath "string(//script[@type='module']/@src)" == "/static/v-dev/app/main.js"
 
 GET {{base}}/device?user_code=ABCD%3Cscript%3E
 HTTP 200
@@ -136,7 +140,7 @@ HTTP 200
 body not contains "ABCD<script>"
 body contains "ABCD&lt;script&gt;"
 
-GET {{base}}/static/device.js
+GET {{base}}/static/app/behaviors/device.js
 HTTP 200
 [Asserts]
 body contains "/device/"
@@ -266,7 +270,7 @@ xpath "string(//section[@id='handhelds']//nav[@class='tabs']/a[1]/@aria-current)
 xpath "string(//section[@id='handhelds']//nav[@class='tabs']/a[2])" == "Developing"
 xpath "string(//section[@id='handhelds']//nav[@class='tabs']/a[3])" == "Voting"
 xpath "string(//section[@id='handhelds']//nav[@class='tabs']/a[4])" == "Unpicked"
-body contains "/static/devices.js"
+xpath "string(//main/@data-view)" == "install"
 
 GET {{base}}/install?status=all&q=rg351&lang=en
 HTTP 200
@@ -356,3 +360,75 @@ HTTP 200
 [Asserts]
 header "Cache-Control" == "public, max-age=31536000, immutable"
 header "Content-Type" == "font/woff2"
+
+# The site changes pages in place (public/static/app/main.js): the next page's data, as JSON, from
+# the route that renders it, in the language its path names.
+GET {{base}}/_data/zh-CN/github.com/fixture-org/rocket-snail
+HTTP 200
+[Asserts]
+header "Content-Type" contains "application/json"
+jsonpath "$.view" == "gizlet"
+jsonpath "$.lang" == "zh-CN"
+jsonpath "$.version" == "dev"
+jsonpath "$.data.repo" == "github.com/fixture-org/rocket-snail"
+jsonpath "$.data.icon_url" == "https://gizlet.io/assets/github.com/fixture-org/rocket-snail/v0.1.0/~web/icon.webp"
+jsonpath "$.data.about" contains "慢？那是以前"
+
+GET {{base}}/_data/en/explore?q=rocket
+HTTP 200
+[Asserts]
+jsonpath "$.view" == "explore"
+jsonpath "$.data.f.q" == "rocket"
+jsonpath "$.data.gizlets[0].repo" == "github.com/fixture-org/rocket-snail"
+
+# Where a page would redirect, its data says where to.
+GET {{base}}/_data/en/open?url=https%3A%2F%2Fgithub.com%2Ffixture-org%2Fhello-gizlet
+HTTP 200
+[Asserts]
+jsonpath "$.redirect" == "/github.com/fixture-org/hello-gizlet"
+
+GET {{base}}/_data/en/account
+HTTP 200
+[Asserts]
+jsonpath "$.redirect" == "/login?next=%2Faccount"
+
+GET {{base}}/_data/en/no-such-page-here
+HTTP 404
+[Asserts]
+jsonpath "$.view" == "message"
+jsonpath "$.data.kind" == "notFound"
+
+GET {{base}}/_data/fr/explore
+HTTP 404
+
+# The views are plain modules the browser loads as they are, and the Worker renders with.
+GET {{base}}/static/v-dev/app/views/gizlet.js
+HTTP 200
+[Asserts]
+header "Content-Type" contains "javascript"
+header "Cache-Control" == "no-cache"
+body contains "export function render"
+
+# The service worker, at the root so it can open saved pages offline.
+GET {{base}}/sw.js
+HTTP 200
+[Asserts]
+header "Content-Type" contains "javascript"
+header "Cache-Control" == "no-cache"
+body contains "addEventListener(\"fetch\""
+
+# The empty page it keeps for that.
+GET {{base}}/_shell
+HTTP 200
+[Asserts]
+xpath "string(//main/@data-view)" == "shell"
+
+# Art sized for the web: WebP, no larger than the site draws it.
+GET {{base}}/assets/github.com/fixture-org/rocket-snail/v0.1.0/~web/icon.webp
+HTTP 200
+[Asserts]
+header "Content-Type" == "image/webp"
+bytes count < 60000
+
+GET {{base}}/assets/github.com/fixture-org/rocket-snail/v0.1.0/~web/nope.webp
+HTTP 404

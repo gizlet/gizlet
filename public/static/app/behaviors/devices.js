@@ -1,22 +1,6 @@
-// Devices and gizlet pages: filter the handheld table as you type, want handhelds, copy commands, and show screenshots full size.
-import { fmt, t } from "./auth.js";
-
-const input = document.querySelector("#device-q");
-const results = document.querySelector("#handheld-results");
-
-function filterHandhelds() {
-  const list = results?.querySelector(".hh-list[data-live-search]");
-  if (!input || !list) return;
-  const query = input.value.trim().toLowerCase();
-  const none = results.querySelector(".hh-empty");
-  let shown = false;
-  for (const row of list.querySelectorAll("li[data-search]")) {
-    row.hidden = !row.dataset.search.includes(query);
-    shown ||= !row.hidden;
-  }
-  if (none) none.hidden = shown;
-}
-input?.addEventListener("input", filterHandhelds);
+// Install, a handheld's page and gizlet pages (views/install.js, handheld.js, gizlet.js): filter the
+// handheld list as you type, want handhelds, copy commands, and show screenshots full size.
+import { fmt, t } from "../auth.js";
 
 // The want a sign-in from the dialog is for. localStorage, since the email link of a sign-up opens in
 // another tab; kept as long as that link works.
@@ -42,13 +26,70 @@ function takePendingWant(id) {
   }
 }
 
-// "I want it" on a handheld we do not support yet: a want on the signed-in account (/api/v1/me/wants).
-// Signed out, a dialog offers to sign in; that comes back here with ?want=<id>, which records the want
-// only if this browser started that sign-in from the dialog, so a link alone never records one.
-const wantDialog = document.querySelector("#want-signin");
-if (results && wantDialog) setUpWants(results, wantDialog);
+export function mount(root, signal) {
+  const input = root.querySelector("#device-q");
+  const results = root.querySelector("#handheld-results");
 
-function setUpWants(results, dialog) {
+  function filterHandhelds() {
+    const list = results?.querySelector(".hh-list[data-live-search]");
+    if (!input || !list) return;
+    const query = input.value.trim().toLowerCase();
+    const none = results.querySelector(".hh-empty");
+    let shown = false;
+    for (const row of list.querySelectorAll("li[data-search]")) {
+      row.hidden = !row.dataset.search.includes(query);
+      shown ||= !row.hidden;
+    }
+    if (none) none.hidden = shown;
+  }
+  input?.addEventListener("input", filterHandhelds, { signal });
+
+  // "I want it" on a handheld we do not support yet: a want on the signed-in account (/api/v1/me/wants).
+  // Signed out, a dialog offers to sign in; that comes back here with ?want=<id>, which records the want
+  // only if this browser started that sign-in from the dialog, so a link alone never records one.
+  const wantDialog = root.querySelector("#want-signin");
+  if (results && wantDialog) setUpWants(results, wantDialog, filterHandhelds, signal);
+
+  for (const b of root.querySelectorAll("button.copy-btn")) {
+    b.hidden = false;
+    const label = b.textContent;
+    b.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(b.dataset.copy);
+        b.textContent = b.dataset.done;
+        setTimeout(() => (b.textContent = label), 1600);
+      } catch {
+        // No clipboard access: the command is still there to select.
+      }
+    }, { signal });
+  }
+
+  // Gizlet pages: a screenshot opens full size; clicking outside the image or Esc closes it.
+  const shots = root.querySelector(".gz-shots");
+  if (shots && typeof HTMLDialogElement === "function") {
+    const box = document.createElement("dialog");
+    box.className = "lightbox";
+    box.setAttribute("aria-label", shots.previousElementSibling?.textContent ?? "");
+    const img = document.createElement("img");
+    img.alt = "";
+    box.append(img);
+    document.body.append(box);
+    signal.addEventListener("abort", () => box.remove());
+    shots.addEventListener("click", (e) => {
+      const a = e.target.closest("a");
+      if (!a || e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+      e.preventDefault();
+      img.src = a.href;
+      box.showModal();
+    }, { signal });
+    box.addEventListener("click", (e) => {
+      if (e.target !== img) box.close();
+    });
+    box.addEventListener("close", () => img.removeAttribute("src"));
+  }
+}
+
+function setUpWants(results, dialog, filterHandhelds, signal) {
   const say = (text) => (document.querySelector("#want-message").textContent = text);
   const numbers = new Intl.NumberFormat(document.documentElement.lang);
   const votes = new Set();
@@ -81,10 +122,11 @@ function setUpWants(results, dialog) {
   }
   let mine = loadMyVotes();
 
+  // Vote counts change as people vote: the list is fetched again every few seconds while it shows.
   let snapshot = results.innerHTML;
   let refreshRequest;
   async function refresh() {
-    if (document.hidden || submitting.size || refreshRequest) return;
+    if (signal.aborted || document.hidden || submitting.size || refreshRequest) return;
     const request = new AbortController();
     refreshRequest = request;
     const url = new URL(location.href);
@@ -95,7 +137,7 @@ function setUpWants(results, dialog) {
       if (!response.ok) return;
       const documentFragment = new DOMParser().parseFromString(await response.text(), "text/html");
       const next = documentFragment.querySelector("#handheld-results");
-      if (request.signal.aborted || !next || next.innerHTML === snapshot) return;
+      if (signal.aborted || request.signal.aborted || !next || next.innerHTML === snapshot) return;
       const focused = document.activeElement?.closest("button.want")?.dataset.device;
       snapshot = next.innerHTML;
       results.replaceChildren(...next.childNodes);
@@ -108,16 +150,20 @@ function setUpWants(results, dialog) {
       if (refreshRequest === request) refreshRequest = undefined;
     }
   }
-  setInterval(refresh, 5000);
+  const timer = setInterval(refresh, 5000);
+  signal.addEventListener("abort", () => {
+    clearInterval(timer);
+    refreshRequest?.abort();
+  });
   const resume = () => {
     if (document.hidden) return;
     if (!submitting.size) mine = loadMyVotes();
     refresh();
   };
-  document.addEventListener("visibilitychange", resume);
+  document.addEventListener("visibilitychange", resume, { signal });
   addEventListener("pageshow", (event) => {
     if (event.persisted) resume();
-  });
+  }, { signal });
 
   const askToSignIn = (b) => {
     const back = new URLSearchParams(location.search);
@@ -127,10 +173,13 @@ function setUpWants(results, dialog) {
     dialog.querySelector("h2").textContent = fmt(t.wantSignIn, { name: b.dataset.name });
     dialog.showModal();
   };
-  dialog.querySelector("a").addEventListener("click", () => rememberWant(dialog.dataset.device));
+  dialog.querySelector("a").addEventListener("click", () => {
+    rememberWant(dialog.dataset.device);
+    dialog.close();
+  }, { signal });
   dialog.addEventListener("click", (e) => {
     if (e.target === dialog) dialog.close();
-  });
+  }, { signal });
 
   const want = async (id, wanted, button) => {
     if (submitting.has(id)) return;
@@ -170,45 +219,8 @@ function setUpWants(results, dialog) {
     if (session === "signedOut") return askToSignIn(button);
     if (session === "unavailable") return say(fmt(t.requestFailed, { status: "?" }));
     want(button.dataset.device, !votes.has(button.dataset.device), button);
-  });
+  }, { signal });
   mine.then((session) => {
-    if (session === "signedIn" && pending && !votes.has(pending)) want(pending, true, buttonFor(pending));
+    if (!signal.aborted && session === "signedIn" && pending && !votes.has(pending)) want(pending, true, buttonFor(pending));
   });
-}
-
-for (const b of document.querySelectorAll("button.copy-btn")) {
-  b.hidden = false;
-  const label = b.textContent;
-  b.addEventListener("click", async () => {
-    try {
-      await navigator.clipboard.writeText(b.dataset.copy);
-      b.textContent = b.dataset.done;
-      setTimeout(() => (b.textContent = label), 1600);
-    } catch {
-      // No clipboard access: the command is still there to select.
-    }
-  });
-}
-
-// Gizlet pages: a screenshot opens full size; clicking outside the image or Esc closes it.
-const shots = document.querySelector(".gz-shots");
-if (shots && typeof HTMLDialogElement === "function") {
-  const box = document.createElement("dialog");
-  box.className = "lightbox";
-  box.setAttribute("aria-label", shots.previousElementSibling?.textContent ?? "");
-  const img = document.createElement("img");
-  img.alt = "";
-  box.append(img);
-  document.body.append(box);
-  shots.addEventListener("click", (e) => {
-    const a = e.target.closest("a");
-    if (!a || e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
-    e.preventDefault();
-    img.src = a.href;
-    box.showModal();
-  });
-  box.addEventListener("click", (e) => {
-    if (e.target !== img) box.close();
-  });
-  box.addEventListener("close", () => img.removeAttribute("src"));
 }

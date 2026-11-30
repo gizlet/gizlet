@@ -1,0 +1,15 @@
+// Every view by name: the Worker renders them all; the browser imports one at a time (main.js).
+import * as account from "./account.js";
+import * as developer from "./developer.js";
+import * as device from "./device.js";
+import * as explore from "./explore.js";
+import * as gizlet from "./gizlet.js";
+import * as handheld from "./handheld.js";
+import * as home from "./home.js";
+import * as install from "./install.js";
+import * as login from "./login.js";
+import * as message from "./message.js";
+import * as os from "./os.js";
+import * as shell from "./shell.js";
+
+export const VIEWS = { account, developer, device, explore, gizlet, handheld, home, install, login, message, os, shell };

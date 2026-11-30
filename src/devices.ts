@@ -1,15 +1,10 @@
 /**
- * Devices: the desktop builds, every handheld we know of in one searchable table, and for each
- * supported handheld a page on writing a released Gizlet OS image to its card. Signed-in users
- * press "I want it" on handhelds that are not supported yet (the `wants` table).
+ * Devices: every handheld we know of, and for each supported handheld what writing a released Gizlet
+ * OS image to its card needs. Signed-in users press "I want it" on handhelds that are not supported
+ * yet (the `wants` table). The pages are public/static/app/views/install.js and handheld.js.
  */
-import { html, raw } from "hono/html";
-import type { HtmlEscapedString } from "hono/utils/html";
 import type { Env } from "./env";
 import catalogData from "./handheld-catalog.json";
-import { MESSAGES, rich, type Locale } from "./i18n";
-import { prompt } from "./mark";
-import { icon } from "./icons";
 import type { R36sRelease } from "./os-release";
 
 export type Status = "supported" | "wanted";
@@ -122,21 +117,6 @@ export function handheldJson(entry: CatalogEntry, wants: number, ports: Readonly
 
 export const handheldImage = (entry: CatalogEntry, release: R36sRelease | null) => entry.id === "r36s" ? release?.image ?? null : null;
 
-const DESKTOP = {
-  win: [{ label: "x64", href: "/assets/windows/latest/x64" }],
-};
-
-/** A handheld drawn in CSS, the cartridges' companion. `screen` is what it shows. */
-export function handheld(screen: HtmlEscapedString | Promise<HtmlEscapedString> | string, body = "", extra = "") {
-  return html`<div class="handheld ${body} ${extra}" aria-hidden="true">
-  <div class="screen">${screen}</div>
-  <div class="controls"><span class="dpad"></span><span class="abxy"><i></i><i></i><i></i><i></i></span></div>
-  <div class="sticks"><i></i><i></i></div>
-</div>`;
-}
-
-export const bootScreen = html`<span class="boot">${prompt}GIZLET OS</span>`;
-
 const haystack = (h: CatalogEntry) => [h.name, h.maker, h.soc, h.id, references.get(h.id)?.name].filter(Boolean).join(" ").toLowerCase();
 
 export function deviceView(status: string | undefined): DeviceView | undefined {
@@ -168,204 +148,58 @@ export function listHandhelds(
   return { q, matches, rows, page, pages, total: entries.length };
 }
 
-export async function devicesPage(
-  lang: Locale,
-  query: { q?: string; status?: string; page?: string; fragment?: boolean },
-  wants: Map<string, number>,
+/** The Install page's list of handhelds (public/static/app/views/install.js). */
+export async function installData(
+  query: { q?: string; status?: string; page?: string },
+  wants: ReadonlyMap<string, number>,
   ports: ReadonlyMap<string, Port>,
   loadRelease: () => Promise<R36sRelease | null>,
 ) {
-  const { devices: t, js } = MESSAGES[lang];
-  const votesFormat = new Intl.NumberFormat(lang);
-  const wantsText = (votes: number) => (votes === 1 ? js.wants.one : js.wants.other).replace("{n}", votesFormat.format(votes));
   const view = deviceView(query.status) ?? "released";
   const isCatalog = view === "unpicked";
-  const canVote = view !== "released";
   const { q, matches, rows: candidates, page, pages } = listHandhelds(view, query, wants, ports, !isCatalog);
   const release = candidates.some((entry) => entry.id === "r36s") ? await loadRelease() : null;
   const rows = view === "released" ? candidates.filter((entry) => handheldImage(entry, release)) : candidates;
-  const shown = rows.some(matches);
-  const href = (selected?: typeof view, pageNumber = 1) => {
-    const p = new URLSearchParams();
-    if (q) p.set("q", q);
-    if (selected && selected !== "released") p.set("status", selected);
-    if (pageNumber > 1) p.set("page", String(pageNumber));
-    const str = p.toString();
-    return `/install${str ? `?${str}` : ""}#handhelds`;
+  return {
+    view,
+    q,
+    page,
+    pages,
+    isCatalog,
+    canVote: view !== "released",
+    supported: SUPPORTED.length,
+    total: catalog.length,
+    shown: rows.some(matches),
+    rows: rows.map((h) => {
+      const reference = references.get(h.id);
+      return {
+        id: h.id,
+        name: h.name,
+        maker: h.maker && !h.name.toLowerCase().startsWith(`${h.maker.toLowerCase()} `) ? h.maker : "",
+        estimate: view === "developing" ? (ports.get(h.id)?.estimated_release_date ?? null) : null,
+        wiki: reference?.wiki ?? null,
+        space: reference?.space ?? null,
+        image: handheldImage(h, release),
+        votes: wants.get(h.id) ?? 0,
+        search: haystack(h),
+        matches: matches(h),
+      };
+    }),
   };
-  const tab = (selected: DeviceView, text: string) => html`<a href="${href(selected)}"${selected === view ? raw(' aria-current="page"') : ""}>${text}</a>`;
-  const results = html`<div id="handheld-results">
-  <div class="hh-list-card">
-    <ul class="hh-list" aria-label="${t.filters[view]}"${isCatalog ? "" : raw(" data-live-search")}>
-        ${rows.map((h) => {
-          const supported = view === "released";
-          const estimate = view === "developing" ? ports.get(h.id)?.estimated_release_date : null;
-          const reference = references.get(h.id);
-          const image = handheldImage(h, release);
-          const votes = wants.get(h.id) ?? 0;
-          const maker = h.maker && !h.name.toLowerCase().startsWith(`${h.maker.toLowerCase()} `) ? h.maker : "";
-          const details = [h.name, maker, estimate && `${t.estimatedRelease} ${estimate}`].filter(Boolean).join(" · ");
-          return html`<li class="is-${view}" data-search="${haystack(h)}"${matches(h) ? "" : raw(" hidden")}>
-            <div class="hh-info">
-              <span class="hh-description" title="${details}">
-                <strong>${supported ? html`<a href="/install/${h.id}">${h.name}</a>` : h.name}</strong>
-                ${maker ? html`<span>${maker}</span>` : ""}
-                ${estimate ? html`<span>${t.estimatedRelease} <time datetime="${estimate}">${estimate}</time></span>` : ""}
-              </span>
-              ${reference?.wiki ? html`<a href="https://handhelds.wiki/${reference.wiki}">Wiki</a>` : ""}
-              ${reference?.space ? html`<a href="https://handhelds.space/handhelds/${reference.space}">${t.specsTitle}</a>` : ""}
-            </div>
-          <div class="hh-actions">
-            ${image ? html`<a class="btn small cobalt" href="${image}">${t.download}</a>` : ""}
-            ${supported ? html`<a class="flash-link" href="/install/${h.id}#flash">${t.flash}</a>` : ""}
-            ${canVote && !supported
-              ? html`<button type="button" class="want" data-device="${h.id}" data-name="${h.name}" data-action="vote"
-                  aria-label="vote · ${h.name} · ${wantsText(votes)}" aria-pressed="false">
-                  ${icon("heart")}<span class="want-label" lang="en">vote</span><span class="want-n">${votesFormat.format(votes)}</span>
-                </button>`
-              : ""}
-          </div>
-        </li>`;
-        })}
-    </ul>
-    <p class="hh-empty" role="status"${shown ? raw(" hidden") : ""}>${view === "developing" && !rows.length ? t.noDevelopment : view === "released" && !rows.length ? t.imageUnavailable : t.none}</p>
-  </div>
-  ${pages > 1 ? html`<nav class="catalog-pages" aria-label="${t.pagination}">
-    ${page > 1 ? html`<a class="btn small" rel="prev" href="${href(view, page - 1)}">${icon("arrow-left")}${t.previous}</a>` : ""}
-    <span>${t.pageNumber(page, pages)}</span>
-    ${page < pages ? html`<a class="btn small" rel="next" href="${href(view, page + 1)}">${t.next}${icon("arrow-right")}</a>` : ""}
-  </nav>` : ""}
-</div>`;
-  if (query.fragment) return results;
-  return html`<section class="band">
-  <div class="wrap">
-    <h1 class="display">${t.title}</h1>
-    <p class="lede">${t.lede}</p>
-  </div>
-</section>
-
-<div class="wrap devices">
-<h2 class="section-title">${t.desktopTitle}</h2>
-<div class="platforms">
-  <div class="platform mac" id="macos">
-    ${icon("laptop")}
-    <div class="txt"><h3>${t.mac}</h3><p>${t.macNote}</p></div>
-    <div class="btns">
-      <a class="btn cobalt" href="/assets/macos/download/arm64">${t.download} · ${t.macAppleSilicon}</a>
-      <a class="btn" href="/assets/macos/download/x86_64">${t.download} · Intel</a>
-    </div>
-  </div>
-  <div class="platform win">
-    ${icon("desktop")}
-    <div class="txt"><h3>${t.win}</h3><p>${t.winNote}</p></div>
-    <div class="btns">${DESKTOP.win.map((f, i) => html`<a class="btn${i === 0 ? " cobalt" : ""}" href="${f.href}">${t.download} ${f.label}</a>`)}</div>
-  </div>
-</div>
-
-<section class="handhelds" id="handhelds">
-  <div class="row-head"><h2 class="section-title">${t.handheldsTitle}</h2><p class="count">${t.count(SUPPORTED.length, catalog.length)}</p></div>
-  <div class="table-tools">
-    <form class="search" action="/install#handhelds" method="get" role="search">
-      <label for="device-q" class="visually-hidden">${t.searchLabel}</label>
-      <div class="addr">
-        ${icon("magnifying-glass")}
-        <input id="device-q" name="q" type="search" value="${q}" placeholder="${t.placeholder}" autocomplete="off">
-        ${view !== "released" ? html`<input type="hidden" name="status" value="${view}">` : ""}
-        <button type="submit">${t.search}</button>
-      </div>
-    </form>
-    <nav class="tabs" aria-label="${t.handheldsTitle}">${tab("released", t.filters.released)}${tab("developing", t.filters.developing)}${tab("voting", t.filters.voting)}${tab("unpicked", t.filters.unpicked)}</nav>
-  </div>
-  ${results}
-  ${canVote ? html`<p class="table-note">${t.wantText}</p>` : ""}
-  ${canVote ? html`<p id="want-message" class="table-note" role="status"></p>` : ""}
-  <section class="catalog-credits" aria-labelledby="catalog-credits-title">
-    <h3 id="catalog-credits-title">${t.creditsTitle}</h3>
-    <p>${t.creditsText}</p>
-    <ul>
-      <li><a href="https://handhelds.wiki/Category:Handheld">Handhelds Wiki</a> (<a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>)</li>
-      <li><a href="https://handhelds.space/">Handhelds Space</a></li>
-      <li><a href="https://rocknix.org/devices/">ROCKNIX</a></li>
-      <li><a href="https://knulli.org/devices/">KNULLI</a></li>
-    </ul>
-  </section>
-  ${canVote ? html`<dialog id="want-signin" class="modal" aria-labelledby="want-signin-title">
-    <div class="modal-body">
-      <h2 id="want-signin-title">${t.signInTitle}</h2>
-      <p>${t.signInText}</p>
-      <form method="dialog" class="btns">
-        <a class="btn sun" href="/login?next=${encodeURIComponent(href(view))}">${t.signIn}</a>
-        <button class="btn" value="cancel">${t.notNow}</button>
-      </form>
-    </div>
-  </dialog>` : ""}
-</section>
-</div>`;
 }
 
-/** One supported handheld: what it is and how to flash Gizlet OS to its card. */
-export function devicePage(lang: Locale, id: string, release: R36sRelease | null) {
+/** One supported handheld's page (public/static/app/views/handheld.js); null for any other. */
+export function handheldData(id: string, release: R36sRelease | null) {
   const d = SUPPORTED.find((s) => s.id === id);
   if (!d) return null;
-  const t = MESSAGES[lang].devices;
-  const keys = Object.keys(d.specs) as (keyof Supported["specs"])[];
-  const sh = release && `curl -fsSL ${release.shell} | bash -s -- --board ${d.board} --release ${release.base}`;
-  const ps1 = release && `& ([scriptblock]::Create((irm ${release.powershell}))) -Board ${d.board} -Release ${release.base}`;
-  const cmd = (label: string, prompt: string, line: string) => html`<div class="cmd">
-        <div class="cmd-head"><span>${label}</span><button type="button" class="copy-btn" data-copy="${line}" data-done="${t.copied}" hidden>${t.copy}</button></div>
-        <pre><code><span class="p" aria-hidden="true">${prompt}</span>${line}</code></pre>
-      </div>`;
-  const step = (n: number, s: { title: string; text: string }, extra: unknown = "", cls = "") =>
-    html`<li${cls ? raw(` class="${cls}"`) : ""}><span class="num">${n}</span><div><h3>${s.title}</h3><p>${rich(s.text)}</p>${extra}</div></li>`;
   return {
+    id: d.id,
     name: d.name,
-    body: html`<section class="band device-band">
-  <div class="wrap device-hero">
-    <div class="copy">
-      <a class="back" href="/install#handhelds">${icon("arrow-left")} ${t.back}</a>
-      <p class="kicker">${d.maker}</p>
-      <h1 class="display">${d.name}</h1>
-      <p class="lede">${t.detailLede}</p>
-      <div class="btns"><a class="btn sun" href="#flash">${t.flash}</a></div>
-    </div>
-    <div class="device-art">${handheld(bootScreen, d.body, "big")}</div>
-  </div>
-</section>
-
-<div class="wrap device-page">
-<h2 class="section-title">${t.specsTitle}</h2>
-<div class="specs-card"><dl class="spec-grid">${keys.map((k) => html`<div><dt>${t.specs[k]}</dt><dd>${d.specs[k]}</dd></div>`)}</dl></div>
-
-<section id="flash" class="flash-guide">
-  <h2 class="section-title">${t.flashTitle}</h2>
-  ${release && sh && ps1 ? html`
-  <p>${t.release} <b>${release.tag}</b></p>
-  <p class="lede">${t.flashLede}</p>
-  <ol class="flash-steps">
-    ${step(1, t.steps[0]!)}
-    ${step(2, t.steps[1]!, html`<div class="cmds">${cmd(t.macLinux, "$", sh)}${cmd(t.windows, ">", ps1)}</div>`, "run")}
-    ${step(3, t.steps[2]!)}
-    ${step(4, t.steps[3]!)}
-  </ol>
-  <div class="flash-aside">
-    <div>
-      <h3>${t.panelsTitle}</h3>
-      <ul class="panel-list">${d.panels.map((panel) => html`<li>${t.panels[panel] ?? panel}</li>`)}</ul>
-      <p>${rich(t.panelHelp)}</p>
-    </div>
-    <div>
-      <h3>${t.updateTitle}</h3>
-      <p>${t.updateText}</p>
-    </div>
-  </div>
-  <details class="manual">
-    <summary>${icon("caret-down")} ${t.manual}</summary>
-    <p>${t.manualText} ${t.manualPanel}</p>
-    <div class="images"><div class="image"><div><b>${t.panels.original}</b><code>${release.filename}</code></div><a class="btn small" href="${release.image}">${t.download}</a></div></div>
-    <p class="note"><a href="${release.checksum}">${t.checksums}</a></p>
-  </details>
-  ` : html`<p role="status">${t.releaseUnavailable}</p>`}
-</section>
-</div>`,
+    maker: d.maker,
+    body: d.body,
+    specs: d.specs,
+    panels: d.panels,
+    board: d.board,
+    release: release && { tag: release.tag, base: release.base, shell: release.shell, powershell: release.powershell, filename: release.filename, image: release.image, checksum: release.checksum },
   };
 }

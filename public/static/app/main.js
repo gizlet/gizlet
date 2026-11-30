@@ -1,0 +1,423 @@
+// The browser side of the site: one page that changes in place.
+//
+// The Worker sends whichever page is opened whole, rendered by the views in ./views. From then on
+// this script handles the site's links, its search forms and the back and forward buttons: it asks
+// for the next page's data (/_data/<lang>/<path>?<query>, src/site.ts) and renders it with the same
+// views, keeping the current page on screen, under a progress bar, until the next one is ready.
+// A failed load leaves the page as it was and offers to try again.
+//
+// Pages seen before show at once from what was kept of them (here, and in the service worker's
+// caches, ./sw.js), then are brought up to date if they changed. Offline, the service worker opens
+// kept pages; ones never seen say so, with a button to try again.
+import { readMessages, t } from "./auth.js";
+import { matchLocale } from "./locales.js";
+import { router } from "./nav.js";
+
+const APP = new URL("./", import.meta.url).href;
+/** This deploy (src/version.ts): the data of another deploy's pages is rendered by a fresh load instead. */
+const VERSION = /\/static\/v-([a-z0-9]+)\//.exec(import.meta.url)?.[1] ?? "dev";
+const DATA_CACHE = `gizlet-data-${VERSION}`;
+/** What each view does once on screen (./behaviors). */
+const BEHAVIORS = {
+  home: ["ticker", "sheet", "community"],
+  explore: ["sheet", "community"],
+  developer: ["sheet", "community"],
+  gizlet: ["devices", "community"],
+  install: ["devices"],
+  handheld: ["devices"],
+  login: ["login"],
+  device: ["device"],
+  account: ["account"],
+};
+/** Paths that are not pages of this site: downloads, the API, files, redirects elsewhere. */
+const NOT_PAGES = /^\/(?:assets|api|static|_[a-z]|status(?:$|[/?])|flash\/|sw\.js|favicon\.ico)/;
+/** Kept data newer than this is shown without asking again; older data is shown and then refreshed. */
+const FRESH_MS = 15_000;
+const LOAD_TIMEOUT_MS = 30_000;
+
+const main = document.querySelector("main");
+let here = location.pathname + location.search;
+let seq = 0;
+let mounted = null;
+const memory = new Map();
+
+// --- Loading ---------------------------------------------------------------------------------------
+
+const langOf = (url) => matchLocale(url.searchParams.get("lang")) ?? document.documentElement.lang ?? "en";
+const dataUrl = (url, lang = langOf(url)) => `/_data/${lang}${url.pathname}${url.search}`;
+
+const imports = new Map();
+const load = (path) => {
+  if (!imports.has(path)) imports.set(path, import(`${APP}${path}`).catch((e) => (imports.delete(path), Promise.reject(e))));
+  return imports.get(path);
+};
+const viewModule = (name) => load(`views/${name}.js`);
+const messages = (lang) => load(`i18n/${lang}.js`).then((m) => m.default);
+
+async function cached(key) {
+  const kept = memory.get(key);
+  if (kept) return kept;
+  try {
+    const res = await (await caches.open(DATA_CACHE)).match(key);
+    if (res) return { text: await res.text(), at: Date.parse(res.headers.get("date") ?? "") || 0 };
+  } catch {
+    // No Cache API (an insecure origin): only what this page kept.
+  }
+  return null;
+}
+
+class LoadError extends Error {
+  constructor(kind) {
+    super(kind);
+    this.kind = kind;
+  }
+}
+
+/** A page's data from the network (through the service worker, which keeps a copy). */
+async function fetchData(key) {
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), LOAD_TIMEOUT_MS);
+  try {
+    const res = await fetch(key, { headers: { accept: "application/json" }, credentials: "same-origin", cache: "no-cache", signal: abort.signal });
+    if (!(res.headers.get("content-type") ?? "").startsWith("application/json")) throw new LoadError(res.status >= 500 ? "failed" : "page");
+    const text = await res.text();
+    const kept = { text, at: Date.now() };
+    // Someone's own page (the account page's data is `no-store`) is shown, never kept.
+    if (!/no-store/.test(res.headers.get("cache-control") ?? "")) {
+      memory.set(key, kept);
+      if (memory.size > 60) memory.delete(memory.keys().next().value);
+    }
+    return kept;
+  } catch (e) {
+    if (e instanceof LoadError) throw e;
+    throw new LoadError(navigator.onLine === false ? "offline" : "failed");
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// --- Progress and errors ---------------------------------------------------------------------------
+
+const bar = document.createElement("div");
+bar.className = "nav-progress";
+bar.setAttribute("aria-hidden", "true");
+document.body.append(bar);
+let barTimer;
+function busy(on) {
+  clearTimeout(barTimer);
+  if (on) barTimer = setTimeout(() => bar.classList.add("on"), 120);
+  else bar.classList.remove("on");
+}
+
+const notice = document.createElement("div");
+notice.className = "nav-error";
+notice.setAttribute("role", "alert");
+notice.hidden = true;
+document.body.append(notice);
+let retry = null;
+function fail(kind, again) {
+  retry = again;
+  const s = t.nav ?? {};
+  notice.replaceChildren(Object.assign(document.createElement("span"), { textContent: kind === "offline" ? s.offline : s.failed }));
+  const button = Object.assign(document.createElement("button"), { type: "button", textContent: s.retry, className: "small" });
+  button.addEventListener("click", () => retry?.());
+  notice.append(button);
+  notice.hidden = false;
+}
+function clearFailure() {
+  notice.hidden = true;
+  retry = null;
+}
+addEventListener("online", () => retry?.());
+
+// --- Rendering ---------------------------------------------------------------------------------------
+
+/** Link the page's stylesheets (gizlets' colours and patterns) and wait for them, so nothing shows unstyled. */
+function linkStyles(hrefs) {
+  const have = new Map([...document.head.querySelectorAll("link[data-page]")].map((l) => [l.getAttribute("href"), l]));
+  const waits = [];
+  for (const href of hrefs) {
+    if (have.has(href)) continue;
+    const link = Object.assign(document.createElement("link"), { rel: "stylesheet", href });
+    link.dataset.page = "";
+    waits.push(new Promise((done) => {
+      link.onload = link.onerror = done;
+      setTimeout(done, 3000);
+    }));
+    document.head.append(link);
+  }
+  return Promise.all(waits);
+}
+function unlinkStyles(hrefs) {
+  for (const link of document.head.querySelectorAll("link[data-page]")) if (!hrefs.includes(link.getAttribute("href"))) link.remove();
+}
+
+function unmount() {
+  mounted?.abort();
+  mounted = null;
+}
+async function mount(view) {
+  unmount();
+  const controller = new AbortController();
+  mounted = controller;
+  for (const name of BEHAVIORS[view] ?? []) {
+    try {
+      const behavior = await load(`behaviors/${name}.js`);
+      if (!controller.signal.aborted) await behavior.mount(main, controller.signal);
+    } catch (e) {
+      console.error("page script failed", name, e);
+    }
+  }
+}
+
+function scrollFor(url, scroll) {
+  if (scroll != null) return scrollTo(0, scroll);
+  const id = decodeURIComponent(url.hash.slice(1));
+  const target = id && document.getElementById(id);
+  if (target) target.scrollIntoView();
+  else scrollTo(0, 0);
+}
+
+/** Show a page's data: `how.history` is "push", "replace" or "none" (back and forward, refreshes). */
+async function show(url, page, how, n) {
+  const langChanged = document.documentElement.lang !== page.lang;
+  const [view, layout, strings, community] = await Promise.all([viewModule(page.view), load("layout.js"), messages(page.lang), langChanged ? load("behaviors/community.js") : null]);
+  const ctx = { lang: page.lang, t: strings, path: url.pathname, search: url.search.slice(1), origin: location.origin, version: VERSION };
+  const styles = view.styles?.(page.data) ?? [];
+  await linkStyles(styles);
+  if (n !== seq) return;
+  const keepScroll = how.history === "none" && how.scroll === "keep" ? scrollY : null;
+  unmount();
+  // A gizlet's sheet (behaviors/sheet.js) is not a page of its own: what opens from it takes its place.
+  if (how.history === "push" && !history.state?.sheet) {
+    history.replaceState({ ...history.state, scroll: scrollY }, "");
+    history.pushState({ scroll: 0 }, "", url);
+  } else if (how.history !== "none") history.replaceState({ scroll: 0 }, "", url);
+  here = location.pathname + location.search;
+  document.title = view.title(page.data, strings, page.lang);
+  if (langChanged) {
+    document.documentElement.lang = page.lang;
+    document.querySelector("#i18n").textContent = JSON.stringify(strings.js);
+    document.querySelector("#community-i18n").textContent = JSON.stringify(strings.community.js);
+    readMessages();
+    community.readMessages();
+    document.querySelector("body > footer").outerHTML = layout.footer(ctx).toString();
+    navigator.serviceWorker?.controller?.postMessage({ type: "language" });
+  }
+  document.querySelector("body > header").outerHTML = layout.header(ctx).toString();
+  document.body.classList.toggle("home", Boolean(view.wide));
+  main.dataset.view = page.view;
+  main.dataset.rendered = String(Date.now());
+  main.innerHTML = layout.mainContent(view, view.render(page.data, ctx)).toString();
+  unlinkStyles(styles);
+  scrollFor(url, keepScroll ?? how.scroll ?? null);
+  mount(page.view);
+}
+
+/**
+ * Open a page of the site in place. Kept data shows at once (then is refreshed if old); otherwise the
+ * current page stays until the new one arrives. `how.history`: "push" (a link), "replace" or "none".
+ */
+async function go(href, how = { history: "push" }) {
+  const url = new URL(href, location.href);
+  const key = dataUrl(url, how.lang);
+  const n = ++seq;
+  clearFailure();
+  busy(false);
+  // Choosing a language is remembered as the server remembers it, even when the page comes from what was kept.
+  const chosen = matchLocale(url.searchParams.get("lang"));
+  if (chosen) document.cookie = `lang=${chosen}; Path=/; Max-Age=31536000; SameSite=Lax${location.protocol === "https:" ? "; Secure" : ""}`;
+  const kept = how.fresh ? null : await cached(key);
+  const keptPage = kept && JSON.parse(kept.text);
+  // A kept redirect may be stale (one to sign in, say): ask again.
+  if (keptPage && !keptPage.redirect) {
+    if (n !== seq) return;
+    try {
+      await open(url, keptPage, how, n);
+    } catch (e) {
+      console.error(e);
+      return location.assign(url);
+    }
+    if (Date.now() - kept.at > FRESH_MS || memory.get(key) !== kept) refresh(url, key, kept.text, n);
+    return;
+  }
+  busy(true);
+  try {
+    const fresh = await fetchData(key);
+    if (n !== seq) return;
+    await open(url, JSON.parse(fresh.text), how, n);
+  } catch (e) {
+    if (n !== seq) return;
+    if (e instanceof LoadError && e.kind !== "page") return fail(e.kind, () => go(href, how));
+    // Not a page this script can show (or this deploy's views failed): load it the ordinary way.
+    if (!(e instanceof LoadError)) console.error(e);
+    location.assign(url);
+  } finally {
+    if (n === seq) busy(false);
+  }
+}
+
+async function open(url, page, how, n) {
+  if (page.redirect) {
+    const to = new URL(page.redirect, url);
+    if (to.origin !== location.origin || NOT_PAGES.test(to.pathname)) return location.assign(to);
+    // Keep the hash the link asked for, as a browser does through a redirect.
+    if (!to.hash && url.hash) to.hash = url.hash;
+    return go(to.href, { ...how, history: how.history === "none" ? "replace" : how.history });
+  }
+  if (page.version !== VERSION) return location.assign(url);
+  await show(url, page, how, n);
+}
+
+/** Bring a page shown from kept data up to date; it is shown again only if it changed and nobody is typing. */
+async function refresh(url, key, text, n) {
+  try {
+    const fresh = await fetchData(key);
+    if (n !== seq || fresh.text === text || here !== url.pathname + url.search) return;
+    const typing = main.contains(document.activeElement) && document.activeElement.matches("input, textarea, select");
+    if (typing || document.querySelector("dialog[open]")) return;
+    await open(url, JSON.parse(fresh.text), { history: "none", scroll: "keep" }, n);
+  } catch {
+    // Offline, or the data could not be had: what was shown stays.
+  }
+}
+
+// --- Links, forms and history --------------------------------------------------------------------------
+
+const ours = (url) => url.origin === location.origin && !NOT_PAGES.test(url.pathname);
+
+document.addEventListener("click", (e) => {
+  if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+  const a = e.target.closest?.("a[href]");
+  if (!a || (a.target && a.target !== "_self") || a.hasAttribute("download")) return;
+  const url = new URL(a.href, location.href);
+  if (!ours(url)) return;
+  const same = url.pathname + url.search === here;
+  // A link within the page scrolls, as the browser does it.
+  if (same && url.hash) return;
+  e.preventDefault();
+  a.closest("details[open]")?.removeAttribute("open");
+  go(url.href, { history: same ? "replace" : "push" });
+});
+
+document.addEventListener("submit", (e) => {
+  if (e.defaultPrevented) return;
+  const form = e.target;
+  const method = (e.submitter?.getAttribute("formmethod") ?? form.getAttribute("method") ?? "").toLowerCase();
+  if (method === "dialog") return;
+  // Only forms that say they are searches open a page. The others (signing in, the account) are sent
+  // by their page scripts; one sent before its script is attached waits for it, and never puts what
+  // was typed into an address.
+  if (method !== "get") return e.preventDefault();
+  const url = new URL(e.submitter?.getAttribute("formaction") ?? form.getAttribute("action") ?? here, location.href);
+  if (!ours(url)) return;
+  e.preventDefault();
+  url.search = new URLSearchParams(new FormData(form, e.submitter)).toString();
+  go(url.href, { history: url.pathname + url.search === here ? "replace" : "push" });
+});
+
+addEventListener("popstate", (e) => {
+  // Only the hash changed (the browser has scrolled already), a sheet over this page opened or closed,
+  // or Forward came back here before the page Back asked for arrived: this page stays, and that one is dropped.
+  if (location.pathname + location.search === here || (e.state?.sheet && e.state.under === here)) {
+    seq++;
+    busy(false);
+    clearFailure();
+    return;
+  }
+  go(location.href, { history: "none", scroll: e.state?.scroll ?? 0 });
+});
+
+// Ask for a page's data as soon as its link is pointed at, so it is there by the time it is pressed.
+const asked = new Map();
+function prefetch(a) {
+  if (navigator.connection?.saveData) return;
+  const url = new URL(a.href, location.href);
+  // A language link chooses the language (the server remembers it) only when it is followed.
+  if (!ours(url) || url.pathname + url.search === here || url.searchParams.has("lang")) return;
+  const key = dataUrl(url);
+  if (Date.now() - (asked.get(key) ?? 0) < FRESH_MS) return;
+  asked.set(key, Date.now());
+  fetchData(key)
+    .then((kept) => {
+      const { view } = JSON.parse(kept.text);
+      if (view) return viewModule(view);
+    })
+    .catch(() => asked.delete(key));
+}
+let hover;
+document.addEventListener("pointerover", (e) => {
+  const a = e.target.closest?.("a[href]");
+  clearTimeout(hover);
+  if (a) hover = setTimeout(() => prefetch(a), 80);
+});
+document.addEventListener("touchstart", (e) => {
+  const a = e.target.closest?.("a[href]");
+  if (a) prefetch(a);
+}, { passive: true });
+document.addEventListener("focusin", (e) => {
+  if (e.target.matches?.("a[href]")) prefetch(e.target);
+});
+
+// --- Starting ------------------------------------------------------------------------------------------
+
+router.navigate = (url, { replace = false } = {}) => go(url, { history: replace ? "replace" : "push" });
+router.reload = () => go(location.href, { history: "none", scroll: "keep", fresh: true });
+router.forget = async () => {
+  for (const key of memory.keys()) if (/^\/_data\/[^/]+\/account\b/.test(key)) memory.delete(key);
+  try {
+    const cache = await caches.open(DATA_CACHE);
+    for (const req of await cache.keys()) if (/^\/_data\/[^/]+\/account\b/.test(new URL(req.url).pathname)) await cache.delete(req);
+  } catch {
+    // No Cache API.
+  }
+};
+
+history.scrollRestoration = "manual";
+if (!history.state) history.replaceState({ scroll: 0 }, "");
+// Where each history entry was scrolled to, for back and forward.
+let scrolled;
+addEventListener("scroll", () => {
+  clearTimeout(scrolled);
+  scrolled = setTimeout(() => history.replaceState({ ...history.state, scroll: scrollY }, ""), 200);
+}, { passive: true });
+
+if (main.dataset.view === "shell") {
+  // The service worker had no copy of this page and the network did not answer: show what is kept.
+  go(location.href, { history: "none" });
+} else {
+  mount(main.dataset.view);
+  // A copy the service worker kept, or one from before the language changed elsewhere: bring it up to date.
+  const cookieLang = matchLocale(/(?:^|;\s*)lang=([^;]+)/.exec(document.cookie)?.[1]);
+  const stale = Date.now() - Number(main.dataset.rendered) > FRESH_MS;
+  if (cookieLang && cookieLang !== document.documentElement.lang && !new URL(location.href).searchParams.has("lang")) {
+    go(location.href, { history: "none", scroll: "keep", fresh: true, lang: cookieLang });
+  } else if (stale) {
+    const url = new URL(location.href);
+    refresh(url, dataUrl(url), "", seq);
+  }
+}
+
+/**
+ * This page loaded before the service worker took over (a first visit): once it has, have it keep the
+ * page and its data like any page opened since, so it opens offline too.
+ */
+async function keepFirstPage() {
+  const sw = navigator.serviceWorker;
+  if (!sw || sw.controller || main.dataset.view === "shell") return;
+  await new Promise((done) => sw.addEventListener("controllerchange", done, { once: true }));
+  sw.controller?.postMessage({ type: "keep", url: location.href });
+  const url = new URL(location.href);
+  fetchData(dataUrl(url)).catch(() => {});
+}
+
+addEventListener("load", () => {
+  keepFirstPage();
+  navigator.serviceWorker?.register(`/sw.js?v=${VERSION}`).catch(() => {});
+  // Fetch the views and strings the next page needs while nothing else is loading.
+  const idle = globalThis.requestIdleCallback ?? ((f) => setTimeout(f, 1500));
+  idle(() => {
+    for (const path of ["layout.js", "views/home.js", "views/explore.js", "views/gizlet.js", "views/install.js", "views/os.js"]) load(path).catch(() => {});
+    messages(document.documentElement.lang).catch(() => {});
+  });
+});

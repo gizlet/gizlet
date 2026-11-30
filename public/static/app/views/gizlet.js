@@ -1,0 +1,171 @@
+// A gizlet's page, gizlet.io/github.com/<owner>/<repo>: a band in the gizlet's own colour with its
+// cartridge going into a handheld, the link to install it and a like button, screenshots, the about
+// page from its repository, comments, its controls, its developer with their links and its details.
+// `sheet` is the same gizlet in short, which Explore, the home page and developer pages open over
+// themselves (behaviors/sheet.js). Everything comes from the Worker and its download paths, so the
+// page works the same through a mirror that cannot reach GitHub. Data: src/pages.ts (gizletData).
+import { commentsSection, developerCard, developerChip, likeButton, signInDialog } from "../community.js";
+import { html, raw } from "../html.js";
+import { day, localized, plural, rich } from "../text.js";
+import { gizletStyles, patternClasses, themeClass } from "../theme.js";
+import { art, cart, handheld, icon, shell } from "../ui.js";
+
+export const wide = true;
+
+export const title = (d, t, lang) => `${localized(d.names, d.name, lang)} · Gizlet`;
+
+export const styles = (d) => gizletStyles([d, ...(d.more ?? [])]);
+
+const size = (n) => (n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
+
+/** A button as the handheld labels it: face buttons by letter, the D-pad as a cross. */
+function glyph(b, t) {
+  if (b === "dpad") return html`<span class="key dpad" role="img" aria-label="${t.share.buttons.dpad}">${icon("plus")}</span>`;
+  if (b === "start" || b === "select") return html`<span class="key wide">${t.share.buttons[b]}</span>`;
+  if (b === "l" || b === "r") return html`<span class="key shoulder">${b.toUpperCase()}</span>`;
+  return html`<span class="key face${b === "a" ? " a" : ""}">${b.toUpperCase()}</span>`;
+}
+
+/** What to type on a device: the repository address; the launcher's GitHub source fills in github.com/. */
+function installBox(d, t) {
+  const [source, path] = [d.repo.slice(0, d.repo.indexOf("/")), d.repo.slice(d.repo.indexOf("/") + 1)];
+  return html`<div class="cmd gz-get">
+        <div class="cmd-head"><span>${t.share.installText}</span><button type="button" class="copy-btn" data-copy="${d.repo}" data-done="${t.devices.copied}" hidden>${t.devices.copy}</button></div>
+        <pre><code><span class="p">${source}/</span>${path}</code></pre>
+      </div>`;
+}
+
+/** Listed in the handheld Store, published on the web only and why not listed yet, or kept out of the lists by its developer. */
+function status(d, t) {
+  const c = t.community.gizlet;
+  if (!d.publish) return html`<p class="gz-status"><span class="pill wait">${icon("circle")}${c.optedOut}</span>${c.optedOutText}</p>`;
+  if (d.visibility === "listed") return html`<p class="gz-status"><span class="pill ok">${icon("storefront")}${c.pick}</span>${c.pickText}</p>`;
+  const why = d.why ? html` <code>${d.why}</code>` : "";
+  return html`<p class="gz-status"><span class="pill wait">${icon("circle")}${c.published}</span>${c.publishedText}${why}</p>`;
+}
+
+const commentsLink = (t, lang, d, href) => html`<a class="gz-comments" href="${href}">${icon("chat-circle")}${plural(lang, t.community.gizlet.comments, d.comments)}</a>`;
+
+export function render(d, { t, lang }) {
+  const s = t.share;
+  const c = t.community;
+  const shortShown = d.short ? `${d.host}/${d.short}` : null;
+  const name = localized(d.names, d.name, lang);
+  const description = localized(d.descriptions, d.description, lang);
+  const installable = d.packages.some((p) => p.url);
+  const updated = day(lang, d.updated_at);
+  const category = t.home.category[d.category ?? d.kind] ?? t.home.category.app;
+  const theme = themeClass(d.color) ? ` ${themeClass(d.color)}` : "";
+  const screen = d.screenshots[0] ? html`<img class="shot" src="${d.screenshots[0].src}" alt="">` : html`<span class="now">${art(d, true)}</span>`;
+  const dev = d.developer;
+
+  return html`<section class="band gz-band${theme}${patternClasses(d)}">
+  <div class="wrap gz-hero">
+    <div class="copy">
+      <a class="back" href="/explore">${icon("arrow-left")} ${t.explore.title}</a>
+      <p class="kicker">${category}</p>
+      <h1 class="display">${name}</h1>
+      <p class="gz-by">${developerChip(dev)}</p>
+      ${description ? html`<p class="lede">${description}</p>` : ""}
+      ${installBox(d, t)}
+      ${installable ? "" : html`<p class="gz-wait">${s.checking}</p>`}
+      <div class="gz-social">${likeButton(t, lang, d.repo, name, d.likes, true)}${commentsLink(t, lang, d, "#comments")}</div>
+      <p class="gz-facts">${shortShown ? html`<a class="gz-short" href="/${d.short}">${shortShown}</a>` : ""}${d.version ? html`<span>${s.version(d.version)}</span>` : ""}${d.license ? html`<span>${d.license}</span>` : ""}<span>${updated}</span></p>
+    </div>
+    <div class="rig gz-rig">
+      <span class="cart rig-cart ${shell(d)}${patternClasses(d)}" aria-hidden="true"><span class="grip"></span><span class="label">${art(d)}</span></span>
+      ${handheld(screen, "body-smoke", "big")}
+    </div>
+  </div>
+</section>
+
+<div class="wrap gz-page">
+${status(d, t)}
+
+${d.screenshots.length
+  ? html`<h2 class="section-title">${s.screenshots}</h2>
+<div class="gz-shots">${d.screenshots.map((u) => html`<a href="${u.full}"><img src="${u.src}" alt="" width="640" height="480" loading="lazy" decoding="async"></a>`)}</div>`
+  : ""}
+
+<div class="gz-body">
+  <div class="gz-main">
+    <section class="gz-about">
+      <h2 class="section-title">${s.about}</h2>
+      <div class="prose">${d.about ? raw(d.about) : html`<p>${description ?? ""}</p>`}</div>
+    </section>
+    ${commentsSection(t, lang, d.repo, name, d.comments, d.thread)}
+  </div>
+  <aside class="gz-side">
+    ${developerCard(t, lang, dev, d.links, d.private ? null : d.github_url)}
+    ${d.controls.length
+      ? html`<section class="gz-card">
+      <h3>${s.controls}</h3>
+      <ul class="gz-controls">${d.controls.map((ctl) => html`<li>${glyph(ctl.button, t)}<span>${localized(ctl.actions, ctl.action, lang)}</span></li>`)}</ul>
+    </section>`
+      : ""}
+    <section class="gz-card">
+      <h3>${s.details}</h3>
+      <dl class="gz-details">
+        ${d.version ? html`<div><dt>${s.versionTitle}</dt><dd>${d.version}</dd></div>` : ""}
+        <div><dt>${s.updated}</dt><dd>${updated}</dd></div>
+        ${d.license ? html`<div><dt>${s.license}</dt><dd>${d.license}</dd></div>` : ""}
+        <div><dt>${s.downloads}</dt><dd>${d.downloads}</dd></div>
+        ${d.tags.length ? html`<div><dt>${s.tags}</dt><dd class="gz-tags">${d.tags.map((tag) => html`<span>${tag}</span>`)}</dd></div>` : ""}
+        <div><dt>${s.source}</dt><dd><a href="${d.github_url}">${d.repo.replace(/^github\.com\//, "")}</a></dd></div>
+        ${shortShown ? html`<div><dt>${s.shortLink}</dt><dd><a href="/${d.short}">${shortShown}</a></dd></div>` : ""}
+      </dl>
+    </section>
+    <section class="gz-card">
+      <h3>${s.packages}</h3>
+      <ul class="gz-pkgs">${d.packages.map(
+        (p) => html`<li>${p.url ? html`<a href="${p.url}">${p.target}</a>` : html`<span>${p.target}</span>`}<small>${s.tier[p.tier] ?? p.tier}${p.size ? ` · ${size(p.size)}` : ""}</small></li>`,
+      )}</ul>
+      <p class="note">${rich(s.packagesText)}</p>
+    </section>
+  </aside>
+</div>
+
+${d.more.length
+  ? html`<section class="gz-more">
+  <div class="row-head"><h2>${c.developer.more.replace("{name}", dev.name ?? dev.login)}</h2><a href="/github.com/${dev.login}">${c.developer.seeAll}</a></div>
+  <div class="carts">${d.more.map((m) => cart(m, t, lang))}</div>
+</section>`
+  : ""}
+</div>
+${signInDialog(t)}`;
+}
+
+/**
+ * The gizlet in short, in a sheet over Explore, the home page or a developer's page: what it is, who
+ * made it and where to follow them, a like button, how to install it and a few screenshots, with the
+ * way to its full page and comments. Data: src/pages.ts (sheetData).
+ */
+export function sheet(d, { t, lang }) {
+  const c = t.community;
+  const name = localized(d.names, d.name, lang);
+  const description = localized(d.descriptions, d.description, lang);
+  const category = t.home.category[d.category ?? d.kind] ?? t.home.category.app;
+  const theme = themeClass(d.color) ? ` ${themeClass(d.color)}` : "";
+  const dev = d.developer;
+  const page = `/${d.repo}`;
+  return html`<article class="sheet-body" data-repo="${d.repo}" aria-labelledby="sheet-title">
+  <header class="sheet-head gz-band${theme}${patternClasses(d)}">
+    ${d.cover_url ? html`<img class="sheet-cover" src="${d.cover_url}" alt="" loading="lazy" decoding="async">` : ""}
+    <div class="sheet-id">
+      <span class="cart sheet-cart ${shell(d)}${patternClasses(d)}" aria-hidden="true"><span class="label">${art(d)}</span></span>
+      <div>
+        <p class="kicker">${category}${d.visibility === "listed" ? html` · ${c.gizlet.pick}` : ""}</p>
+        <h2 id="sheet-title" class="display">${name}</h2>
+        <p class="gz-by">${developerChip(dev)}</p>
+      </div>
+    </div>
+  </header>
+  <div class="sheet-main">
+    <div class="sheet-social">${likeButton(t, lang, d.repo, name, d.likes, true)}${commentsLink(t, lang, d, `${page}?view=page#comments`)}<a class="btn small sheet-open" href="${page}">${c.gizlet.openPage}${icon("arrow-right")}</a></div>
+    ${description ? html`<p class="sheet-text">${description}</p>` : ""}
+    ${d.screenshots.length ? html`<div class="sheet-shots">${d.screenshots.slice(0, 3).map((u) => html`<img src="${u.src}" alt="" width="640" height="480" loading="lazy" decoding="async">`)}</div>` : ""}
+    ${installBox(d, t)}
+    ${developerCard(t, lang, dev, d.links, d.private ? null : d.github_url)}
+  </div>
+</article>`;
+}

@@ -1,0 +1,186 @@
+/**
+ * What the site's views (public/static/app/views) render, as plain data: the Worker renders it into
+ * a page (src/site.ts), or sends it as JSON to the browser, which renders the same views. Art comes
+ * sized for the web (src/device-art.ts, `~web`).
+ */
+import { findGenre, genrePlace, GENRES, inGenre, type Genre } from "./categories";
+import { listComments } from "./community";
+import { exploreFacets, featured, gizletDetail, listGizlets, parse, summary, type GizletRow, type ListSort } from "./db";
+import { webArtUrl } from "./device-art";
+import { developerFor, developerJson, gizletLinks, mergeLinks } from "./developers";
+import type { Env, Waiter } from "./env";
+import type { Locale } from "./i18n";
+import { artKey } from "./mirror";
+import { renderMarkdown } from "./markdown";
+import { AWAITING_APPROVAL } from "./registry";
+import { BUTTONS, CATEGORIES, KINDS, type Category, type Control, type Kind } from "./schema";
+import { localized } from "../public/static/app/text.js";
+import { SORTS } from "../public/static/app/views/explore.js";
+
+type Summary = ReturnType<typeof summary>;
+type Detail = Awaited<ReturnType<typeof gizletDetail>>;
+
+/** A gizlet as a cartridge shows it. */
+export function card(env: Env, g: Summary) {
+  const art = (url: string | null, name: string) => (url && g.tag ? webArtUrl(env, g.repo, g.tag, name) : null);
+  return {
+    repo: g.repo,
+    name: g.name,
+    names: g.names,
+    kind: g.kind,
+    category: g.category,
+    color: g.color,
+    version: g.version,
+    tag: g.tag,
+    icon_url: art(g.icon_url, "icon.webp"),
+    cover_url: art(g.cover_url, "cover.webp"),
+    pattern_url: g.pattern_url,
+    fame: g.fame,
+  };
+}
+
+export async function homeData(env: Env, badUrl?: string) {
+  const { hero, sections: all } = await featured(env);
+  // The automatic sections overlap; while the shelf is small, skip one that would only repeat carts.
+  const shown = new Set<string>();
+  const sections = all.filter((s) => {
+    const fresh = s.gizlets.slice(0, 8).some((g) => !shown.has(g.repo));
+    for (const g of s.gizlets.slice(0, 8)) shown.add(g.repo);
+    return fresh;
+  });
+  return {
+    star: hero[0] ? card(env, hero[0]) : null,
+    sections: sections.map((s) => ({ id: s.id, title: s.title, titles: s.titles, gizlets: s.gizlets.slice(0, 8).map((g) => card(env, g)) })),
+    badUrl,
+  };
+}
+
+/** Explore's orders (views/explore.js), the first the default. */
+type Sort = Extract<ListSort, "likes" | "updated" | "downloads" | "comments">;
+
+/** Explore's filters from its query; anything it does not know is left out. */
+function exploreFilters(query: Record<string, string | undefined>) {
+  const q = query.q?.trim().slice(0, 100) || undefined;
+  const genre = findGenre(query.genre);
+  const place = genre ? genrePlace(genre) : undefined;
+  const asKind = place?.kind ?? (KINDS.includes(query.kind as Kind) ? (query.kind as Kind) : undefined);
+  // A category is an app's; asking for one (as links from before kinds did) asks for apps.
+  const category = place ? place.category : asKind !== "service" && CATEGORIES.includes(query.category as Category) ? (query.category as Category) : undefined;
+  const kind = asKind ?? (category ? "app" : undefined);
+  const sorts = SORTS as readonly Sort[];
+  const sort: Sort = sorts.includes(query.sort as Sort) ? (query.sort as Sort) : sorts[0]!;
+  return { q, kind, category, genre, sort, picks: query.picks === "1" };
+}
+
+/** Explore (public/static/app/views/explore.js): a page of gizlets, and how many each choice of the sidebar has. */
+export async function exploreData(env: Env, lang: Locale, query: Record<string, string | undefined>) {
+  const pageSize = Math.min(Math.max(Number.parseInt(env.EXPLORE_PAGE_SIZE ?? "", 10) || 24, 1), 100);
+  const f = exploreFilters(query);
+  const offset = Math.max(Number.parseInt(query.cursor ?? "0", 10) || 0, 0);
+  const [rows, facets] = await Promise.all([
+    listGizlets(env, { q: f.q, kind: f.kind, category: f.category, genres: f.genre ? [f.genre] : undefined, sort: f.sort, scope: f.picks ? "device" : "web", limit: pageSize + 1, offset }),
+    exploreFacets(env, { q: f.q, picks: f.picks }),
+  ]);
+  const count = (where: { kind?: Kind; category?: Category; genre?: Genre }) =>
+    facets.filter((g) => (!where.kind || g.kind === where.kind) && (!where.category || (g.kind === "app" && g.category === where.category)) && (!where.genre || inGenre(where.genre, g.tags))).length;
+  const genres = (under: Genre["under"]) =>
+    GENRES.filter((g) => g.under === under)
+      .map((g) => ({ g, n: count({ genre: g, ...genrePlace(g) }) }))
+      .filter(({ g, n }) => n > 0 || g === f.genre)
+      .map(({ g, n }) => ({ id: g.id, name: g.names[lang], n, ...genrePlace(g) }));
+  return {
+    f: { q: f.q, kind: f.kind, category: f.category, genre: f.genre?.id, sort: f.sort, picks: f.picks },
+    offset,
+    pageSize,
+    more: rows.length > pageSize,
+    counts: {
+      shown: f.genre ? count({ genre: f.genre, ...genrePlace(f.genre) }) : count({ kind: f.kind, category: f.category }),
+      all: count({}),
+      games: count({ kind: "app", category: "game" }),
+      apps: count({ kind: "app", category: "app" }),
+      services: count({ kind: "service" }),
+    },
+    genres: { game: genres("game"), app: genres("app"), service: genres("service") },
+    gizlets: rows.slice(0, pageSize).map((g) => card(env, summary(env, g))),
+  };
+}
+
+const MAX_ABOUT_BYTES = 64 * 1024;
+
+/** The about page in this language, rendered from the mirrored Markdown; null without one. */
+async function aboutHtml(env: Env, g: GizletRow, lang: Locale): Promise<string | null> {
+  const about = parse<Record<string, string>>(g.about, {});
+  const path = localized(about, about.en ?? Object.values(about)[0] ?? null, lang);
+  if (!path || !g.latest_tag) return null;
+  const obj = await env.BUCKET.get(artKey(g.repo, g.latest_tag, path));
+  if (!obj || obj.size > MAX_ABOUT_BYTES) return null;
+  return renderMarkdown(await obj.text());
+}
+
+/** Who made a gizlet, and the gizlet's links then theirs. */
+async function around(env: Env, g: GizletRow, d: Detail, ctx: Waiter) {
+  const developer = developerJson(env, g.owner, await developerFor(env, g.owner, ctx), g.private === 1);
+  return { developer, links: mergeLinks(gizletLinks(d.links), developer.links) };
+}
+
+/** What a gizlet's page and its sheet both show. */
+function gizletBasics(env: Env, g: GizletRow, d: Detail) {
+  const tag = d.tag;
+  return {
+    ...card(env, d),
+    description: d.description,
+    descriptions: d.descriptions,
+    github_url: d.github_url,
+    private: d.private,
+    visibility: d.visibility,
+    publish: d.publish,
+    likes: d.likes,
+    comments: d.comments,
+    // Thumbnails sized for the page; the full picture opens when one is pressed.
+    screenshots: d.screenshots.map((full, i) => ({ full, src: tag ? webArtUrl(env, g.repo, tag, `screenshot-${i + 1}.webp`) : full })),
+  };
+}
+
+/** A gizlet in short, for its sheet over Explore, the home page and developer pages. */
+export async function sheetData(env: Env, g: GizletRow, ctx: Waiter) {
+  const d = await gizletDetail(env, g);
+  return { ...gizletBasics(env, g, d), ...(await around(env, g, d, ctx)) };
+}
+
+/** A gizlet's page. `short` is its short link id (src/links.ts), if it has one. */
+export async function gizletData(env: Env, g: GizletRow, lang: Locale, short: string | null, ctx: Waiter) {
+  const d = await gizletDetail(env, g);
+  const [who, thread, mine, about] = await Promise.all([
+    around(env, g, d, ctx),
+    listComments(env, g.repo, null),
+    listGizlets(env, { owner: g.owner, scope: "web", sort: "likes", limit: 5, offset: 0 }),
+    aboutHtml(env, g, lang),
+  ]);
+  return {
+    ...gizletBasics(env, g, d),
+    ...who,
+    owner: d.owner,
+    license: d.license,
+    updated_at: d.updated_at,
+    downloads: d.downloads,
+    tags: d.tags,
+    why: g.visibility_reason && g.visibility_reason !== AWAITING_APPROVAL ? g.visibility_reason : null,
+    controls: d.controls.slice().sort((a: Control, b: Control) => BUTTONS.indexOf(a.button) - BUTTONS.indexOf(b.button)),
+    packages: d.packages.map((p) => ({ target: p.target, tier: p.tier, url: p.url, size: p.size })),
+    about,
+    thread,
+    // Other gizlets by the same developer that Explore shows.
+    more: mine.filter((m) => m.repo !== g.repo).slice(0, 4).map((m) => card(env, summary(env, m))),
+    short,
+    host: new URL(env.SITE_ORIGIN).host,
+  };
+}
+
+/** A developer's page: their GitHub profile and links, and their gizlets; null for one without a gizlet on the site. */
+export async function developerData(env: Env, owner: string, ctx: Waiter) {
+  if (!/^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(owner)) return null;
+  const rows = await listGizlets(env, { owner, scope: "developer", sort: "likes", limit: 96, offset: 0 });
+  if (!rows.length) return null;
+  const developer = developerJson(env, rows[0]!.owner, await developerFor(env, rows[0]!.owner, ctx));
+  return { developer, gizlets: rows.map((g) => card(env, summary(env, g))) };
+}

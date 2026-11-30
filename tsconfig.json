@@ -5,6 +5,7 @@
     "module": "esnext",
     "moduleResolution": "bundler",
     "strict": true,
+    "allowJs": true,
     "noUncheckedIndexedAccess": true,
     "noEmit": true,
     "allowImportingTsExtensions": true,
