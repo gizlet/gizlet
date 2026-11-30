@@ -114,15 +114,15 @@ export function cleanComment(body: string): string {
     .trim();
 }
 
+/**
+ * Post a comment. The limits are checked in the statement that inserts it, so comments posted at
+ * the same moment cannot all pass them: D1 runs one write at a time.
+ */
 export async function addComment(env: Env, c: NewComment): Promise<{ comment: Comment } | { problem: CommentProblem }> {
   const body = cleanComment(c.body);
   if (!body) return { problem: "empty" };
   if ([...body].length > MAX_COMMENT_CHARS) return { problem: "too_long" };
   const now = Date.now();
-  const recent = await env.DB.prepare("SELECT SUM(created_at > ?2) AS burst, COUNT(*) AS day FROM comments WHERE user_id = ?1 AND created_at > ?3")
-    .bind(c.userId, now - BURST.windowMs, now - DAILY.windowMs)
-    .first<{ burst: number | null; day: number }>();
-  if ((recent?.burst ?? 0) >= BURST.max || (recent?.day ?? 0) >= DAILY.max) return { problem: "rate_limited" };
   let parent: number | null = null;
   if (c.parentId !== null) {
     const p = await env.DB.prepare("SELECT id, parent_id FROM comments WHERE id = ? AND repo = ? AND deleted_at IS NULL").bind(c.parentId, c.repo).first<{ id: number; parent_id: number | null }>();
@@ -132,11 +132,15 @@ export async function addComment(env: Env, c: NewComment): Promise<{ comment: Co
   const [inserted] = await env.DB.batch<CommentRow>([
     env.DB.prepare(
       `INSERT INTO comments (repo, parent_id, user_id, author_name, author_image, author_github, developer, body, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
-    ).bind(c.repo, parent, c.userId, c.name.slice(0, 80) || "?", c.image, c.github, c.developer ? 1 : 0, body, now),
+       SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9
+        WHERE (SELECT COUNT(*) FROM comments WHERE user_id = ?3 AND created_at > ?10) < ?11
+          AND (SELECT COUNT(*) FROM comments WHERE user_id = ?3 AND created_at > ?12) < ?13
+       RETURNING *`,
+    ).bind(c.repo, parent, c.userId, c.name.slice(0, 80) || "?", c.image, c.github, c.developer ? 1 : 0, body, now, now - BURST.windowMs, BURST.max, now - DAILY.windowMs, DAILY.max),
     recountComments(env, c.repo),
   ]);
-  return { comment: commentJson(inserted!.results[0]!) };
+  const row = inserted?.results[0];
+  return row ? { comment: commentJson(row) } : { problem: "rate_limited" };
 }
 
 /**

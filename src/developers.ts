@@ -85,7 +85,12 @@ export function gizletLinks(links: Record<string, string>): Link[] {
   });
 }
 
-const sameUrl = (url: string) => url.toLowerCase().replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "");
+/** Where a URL leads, as two links to the same place share it: its host without case, its path and query with it. */
+function sameUrl(url: string): string {
+  const rest = url.replace(/^https?:\/\/(www\.)?/i, "").replace(/\/$/, "");
+  const slash = rest.indexOf("/");
+  return slash < 0 ? rest.toLowerCase() : rest.slice(0, slash).toLowerCase() + rest.slice(slash);
+}
 
 /** The gizlet's links, then its developer's that are not among them. */
 export function mergeLinks(...lists: Link[][]): Link[] {

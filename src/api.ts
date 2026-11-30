@@ -736,13 +736,18 @@ const COMMENT_PROBLEMS: Record<CommentProblem, [400 | 404 | 429, string]> = {
   no_parent: [404, "the comment to reply to is gone"],
 };
 
-/** Whether the user develops the gizlet: its owner on GitHub, or an admin or maintainer of its repository. */
-async function develops(c: C, u: MeUser, pool: AuthPool, g: GizletRow): Promise<boolean> {
-  if (!u.githubLogin) return false;
-  if (u.githubLogin.toLowerCase() === g.owner.toLowerCase()) return true;
-  const account = await githubAccount(pool, u.id);
+/**
+ * Whether the user develops the gizlet: its owner on GitHub, or an admin or maintainer of its
+ * repository. GitHub is asked each time with the linked account's token, and the account it answers
+ * for must be the linked one by its id: logins change hands, so a stored one proves nothing.
+ */
+async function develops(c: C, pool: AuthPool, userId: string, g: GizletRow): Promise<boolean> {
+  const account = await githubAccount(pool, userId);
   if (!account) return false;
   try {
+    const me = await githubUser(c.env, account.token);
+    if (String(me.id) !== account.githubId) return false;
+    if (me.login.toLowerCase() === g.owner.toLowerCase()) return true;
     return (await canManage(c.env, account.token, { owner: g.owner, name: g.name_repo, key: g.repo }, g.repository_id ?? null)) !== null;
   } catch {
     return false;
@@ -769,7 +774,7 @@ api.post(MY_COMMENTS, (c) =>
       name: u.name || u.githubLogin || "?",
       image: u.image ?? null,
       github: u.githubLogin ?? null,
-      developer: await develops(c, u, pool, r.gizlet),
+      developer: await develops(c, pool, u.id, r.gizlet),
       body: b.body,
       parentId,
     });

@@ -1,8 +1,9 @@
 -- Publication states. `published` (it was `unlisted`) is where every gizlet starts: its page is
 -- on the web, Explore shows it, people like it and comment on it, and it installs by link.
 -- `listed` adds it to the lists handhelds browse. `unpublished` takes it down for its content and
--- `blocked` for malware, whose mirrored files are deleted too.
-UPDATE gizlets SET visibility = 'published' WHERE visibility = 'unlisted';
+-- `blocked` for malware, whose mirrored files are deleted too. An `unlisted` gizlet an admin
+-- locked was unpublished (0013_gizlet_votes.sql) and stays so.
+UPDATE gizlets SET visibility = CASE WHEN visibility_locked = 1 THEN 'unpublished' ELSE 'published' END WHERE visibility = 'unlisted';
 
 ALTER TABLE gizlets ADD COLUMN like_count INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE gizlets ADD COLUMN comment_count INTEGER NOT NULL DEFAULT 0;

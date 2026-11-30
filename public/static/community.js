@@ -134,9 +134,10 @@ function commentNode(c, fresh = false) {
   return li;
 }
 
-/** Offer to delete the user's own comments. */
+/** Offer to delete the user's own comments: `root` and those in it. */
 function markMine(root, mine) {
-  for (const li of root.querySelectorAll(".comment[data-id]:not(.deleted)")) {
+  const own = ".comment[data-id]:not(.deleted)";
+  for (const li of [...(root.matches?.(own) ? [root] : []), ...root.querySelectorAll(own)]) {
     if (!mine.has(Number(li.dataset.id)) || li.querySelector(":scope > .comment-actions .delete")) continue;
     const b = el("button", "link delete", t.delete);
     b.type = "button";

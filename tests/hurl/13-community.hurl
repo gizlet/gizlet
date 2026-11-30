@@ -372,6 +372,80 @@ HTTP 200
 jsonpath "$.count" == 0
 jsonpath "$.comments" count == 0
 
+# A developer's comments are marked as theirs: GitHub is asked whether the linked account manages
+# the repository. Fan links GitHub as fan-dev, who administers fan-favourite only.
+POST {{base}}/api/v1/auth/link-social
+Origin: {{site}}
+Authorization: Bearer {{fan}}
+{"provider": "github", "callbackURL": "/account"}
+HTTP 200
+[Captures]
+fan_authorize: jsonpath "$.url"
+fan_state_cookie: cookie "better-auth.state"
+
+GET {{fan_authorize}}&fixture_login=fan-dev
+HTTP 302
+[Captures]
+fan_code: header "Location" regex "code=([^&]+)"
+fan_state: header "Location" regex "state=([^&]+)"
+
+# One Cookie header with the lang cookie Explore set: as two, the Worker would read them joined by a comma.
+GET {{base}}/api/v1/auth/callback/github?code={{fan_code}}&state={{fan_state}}
+[Cookies]
+better-auth.state: {{fan_state_cookie}}
+HTTP 302
+[Asserts]
+header "Location" not contains "error"
+
+POST {{base}}/api/v1/me/comments/github.com/fixture-org/fan-favourite
+Authorization: Bearer {{fan}}
+Content-Type: application/json
+{"body": "Thanks for playing!"}
+HTTP 201
+[Asserts]
+jsonpath "$.author.developer" == true
+jsonpath "$.author.github_login" == "fan-dev"
+
+POST {{base}}/api/v1/me/comments/github.com/fixture-org/rocket-snail
+Authorization: Bearer {{fan}}
+Content-Type: application/json
+{"body": "Nice snail."}
+HTTP 201
+[Asserts]
+jsonpath "$.author.developer" == false
+
+# At most 8 comments an account in 10 minutes, deleted ones included: this is the 9th.
+POST {{base}}/api/v1/me/comments/github.com/fixture-org/fan-favourite
+Authorization: Bearer {{fan}}
+Content-Type: application/json
+{"body": "Six."}
+HTTP 201
+
+POST {{base}}/api/v1/me/comments/github.com/fixture-org/fan-favourite
+Authorization: Bearer {{fan}}
+Content-Type: application/json
+{"body": "Seven."}
+HTTP 201
+
+POST {{base}}/api/v1/me/comments/github.com/fixture-org/fan-favourite
+Authorization: Bearer {{fan}}
+Content-Type: application/json
+{"body": "Eight."}
+HTTP 201
+
+POST {{base}}/api/v1/me/comments/github.com/fixture-org/fan-favourite
+Authorization: Bearer {{fan}}
+Content-Type: application/json
+{"body": "Nine."}
+HTTP 429
+[Asserts]
+jsonpath "$.error.code" == "rate_limited"
+
+GET {{base}}/api/v1/gizlets/github.com/fixture-org/fan-favourite/comments
+HTTP 200
+[Asserts]
+jsonpath "$.count" == 4
+
 # --- Unpublished: taken down for its content -----------------------------------------------------
 
 GET {{base}}/api/v1/gizlets/github.com/fixture-org/taken-down
