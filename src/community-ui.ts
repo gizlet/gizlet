@@ -46,8 +46,14 @@ export const devName = (d: Pick<Developer, "name" | "login">) => d.name ?? d.log
 const AVATAR_PX = { s: 28, m: 56, l: 112 } as const;
 
 /** A developer's picture, or their initial on a plain disc. */
-export function avatar(d: Pick<Developer, "login" | "name" | "avatar_url">, size: keyof typeof AVATAR_PX) {
+export function avatar(
+  d: Pick<Developer, "login" | "name" | "avatar_url"> & Partial<Pick<Developer, "kind">>,
+  size: keyof typeof AVATAR_PX,
+) {
   const px = AVATAR_PX[size];
+  if (d.kind === "organization" && d.login.toLowerCase() === "gizlet") {
+    return html`<img class="dev-avatar ${size} dev-avatar-gizlet" src="/static/icon.svg" alt="" width="${px}" height="${px}" loading="lazy" decoding="async">`;
+  }
   if (d.avatar_url) return html`<img class="dev-avatar ${size}" src="${d.avatar_url}" alt="" width="${px}" height="${px}" loading="lazy" decoding="async">`;
   return html`<span class="dev-avatar ${size} ini" aria-hidden="true">${[...devName(d)][0]?.toUpperCase() ?? "?"}</span>`;
 }
