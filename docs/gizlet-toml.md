@@ -119,6 +119,7 @@ entry = "bin/rocket-snail"
 | `target` | A target triple: `aarch64-unknown-linux-gnu`, `aarch64-unknown-linux-musl`, `x86_64-unknown-linux-gnu`, `aarch64-apple-darwin`, ... |
 | `tier` | `lite` (runs on every device) or `full` (needs a full-tier device) |
 | `entry` | The executable's path inside the package, a canonical relative path |
+| `settings` | Services only, optional: the path inside the package of a program that fills the service's page in the launcher with its own settings, such as signing in. From Gizlet OS v0.4.27 the launcher runs it; earlier releases ignore it. The protocol is in [Service settings](https://github.com/gizlet/os/blob/main/launcher/README.md#service-settings) |
 
 Each `target` and `tier` pair appears once. Its package is the release asset named
 
@@ -130,7 +131,7 @@ for example `io.gizlet.rocket-snail-0.1.0-aarch64-unknown-linux-gnu-lite.gzl`. T
 
 ## manifest.json
 
-The build writes it at the root of each `.gzl`, beside `CHECKSUMS` (the SHA-256 of every other file in the package, one `<hex>  <path>` line each). It is `gizlet.toml`'s device-facing fields plus the package's own `target`, `tier` and `entry`, under a `schema` number that says how to read it.
+The build writes it at the root of each `.gzl`, beside `CHECKSUMS` (the SHA-256 of every other file in the package, one `<hex>  <path>` line each). It is `gizlet.toml`'s device-facing fields plus the package's own `target`, `tier`, `entry` and, for a service that has one, `settings`, under a `schema` number that says how to read it.
 
 ### Schemas
 
@@ -179,7 +180,7 @@ A service, schema 2:
 
 `icon` is a path inside the package (the build copies `gizlet.toml`'s icon there); the other fields have the same names and rules as in `gizlet.toml`. Store-only fields (`category`, `subcategories`, `tags`, `cover`, `screenshots`, `about`, `controls`, `license`, `publish`) are left out.
 
-The registry fails a package whose `manifest.json` is missing, is not a JSON object, has a schema or kind it cannot read (above), or differs from `gizlet.toml` in `kind`, `id`, `name`, `version`, `runtime`, `target`, `tier` or `entry`, and one whose `entry` is not an executable for its target.
+The registry fails a package whose `manifest.json` is missing, is not a JSON object, has a schema or kind it cannot read (above), or differs from `gizlet.toml` in `kind`, `id`, `name`, `version`, `runtime`, `target`, `tier`, `entry` or `settings`, one whose `entry` is not an executable for its target, and one without its `settings` file.
 
 ## Listing
 

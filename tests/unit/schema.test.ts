@@ -112,6 +112,17 @@ test("gizlet.toml: legacy tags only provide recognised subcategories", () => {
   assert.ok(!sameSpec(legacy, { ...parsed, tags: ["adventure"] }));
 });
 
+test("gizlet.toml: a service's settings program", () => {
+  const withSettings = `kind = "service"\n${minimal}\nsettings = "bin/settings"`;
+  assert.equal(parseGizletToml(withSettings).packages[0]!.settings, "bin/settings");
+  assert.ok(!("settings" in parseGizletToml(`kind = "service"\n${minimal}`).packages[0]!), "left out when not declared");
+  assert.throws(() => parseGizletToml(`${minimal}\nsettings = "bin/settings"`), /packages\[0\]\.settings is for services/);
+  assert.throws(() => parseGizletToml(`kind = "service"\n${minimal}\nsettings = "../settings"`), /canonical path inside the package/);
+  const spec = parseGizletToml(`kind = "service"\n${minimal}`);
+  assert.ok(sameSpec(JSON.stringify(spec), spec), "a service without settings is not indexed again");
+  assert.ok(!sameSpec(JSON.stringify(spec), parseGizletToml(withSettings)), "adding settings is a change");
+});
+
 test("gizlet.toml: releases stored before kinds were apps", () => {
   const spec = parseGizletToml(minimal);
   const { kind: _, ...before } = spec;

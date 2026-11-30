@@ -21,6 +21,8 @@ export interface Expected {
   target: string;
   tier: string;
   entry: string;
+  /** A service's settings program, or none. */
+  settings?: string | null;
 }
 const EXPECTED_KEYS = ["id", "name", "version", "runtime", "target", "tier", "entry"] as const;
 
@@ -282,6 +284,9 @@ export function manifestMismatches(manifest: Record<string, unknown>, expected: 
   const out = EXPECTED_KEYS.filter((k) => (k === "runtime" ? (manifest.runtime ?? 1) : manifest[k]) !== expected[k]).map(
     (k) => `manifest.json has ${k} ${JSON.stringify(manifest[k] ?? null)}, gizlet.toml says ${JSON.stringify(expected[k])}`,
   );
+  if ((manifest.settings ?? null) !== (expected.settings ?? null)) {
+    out.push(`manifest.json has settings ${JSON.stringify(manifest.settings ?? null)}, gizlet.toml says ${JSON.stringify(expected.settings ?? null)}`);
+  }
   if (kind !== expected.kind) out.push(`manifest.json is ${kind === "app" ? "an app" : "a service"}, gizlet.toml says kind ${JSON.stringify(expected.kind)}`);
   return out;
 }
@@ -443,6 +448,11 @@ export async function checkPackage(env: Env, key: string, file: string, size: nu
       else throw e;
     }
     if (exe.mode !== null && !(exe.mode & 0o111)) warnings.push(`${file} entry ${JSON.stringify(entry.slice(0, 120))} is not executable`);
+  }
+  if (expected.settings) {
+    const program = names.get(expected.settings);
+    if (!program) fail(`has no settings file ${JSON.stringify(expected.settings.slice(0, 120))}`);
+    else if (program.mode !== null && !(program.mode & 0o111)) warnings.push(`${file} settings ${JSON.stringify(expected.settings.slice(0, 120))} is not executable`);
   }
   return { errors, warnings };
 }

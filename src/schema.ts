@@ -18,6 +18,8 @@ export interface PackageSpec {
   tier: Tier;
   /** The executable's path inside the package. */
   entry: string;
+  /** A service's settings program inside the package, which the launcher's page for it runs; only when declared. */
+  settings?: string;
   /** The release asset: `<id>-<version>-<target>-<tier>.gzl`. */
   file: string;
 }
@@ -260,17 +262,24 @@ export function parseSpec(o: Table): GizletToml {
   const packages = pkgs.map((p, i): PackageSpec => {
     const f = `packages[${i}]`;
     if (!isTable(p)) throw new IndexError(`${f} must be a table`);
-    only(p, f, ["target", "tier", "entry"]);
+    only(p, f, ["target", "tier", "entry", "settings"]);
     const target = str(p.target, `${f}.target`, 64);
     if (!TARGET.test(target)) throw new IndexError(`${f}.target is not a target triple`);
     if (p.tier !== "lite" && p.tier !== "full") throw new IndexError(`${f}.tier must be lite or full`);
     const entry = str(p.entry, `${f}.entry`);
     if (!isPackagePath(entry)) throw new IndexError(`${f}.entry ${JSON.stringify(entry)} is not a canonical path inside the package`);
+    let settings: string | undefined;
+    if (p.settings !== undefined) {
+      if (kind !== "service") throw new IndexError(`${f}.settings is for services; an app has its own screen`);
+      settings = str(p.settings, `${f}.settings`);
+      if (!isPackagePath(settings)) throw new IndexError(`${f}.settings ${JSON.stringify(settings)} is not a canonical path inside the package`);
+    }
     if (seen.has(`${target} ${p.tier}`)) throw new IndexError(`${f}: ${target} (${p.tier}) is listed twice`);
     seen.add(`${target} ${p.tier}`);
     const file = packageFile(id, version, target, p.tier);
     if (!isAssetName(file)) throw new IndexError(`${f}: the package name ${file} is too long`);
-    return { target, tier: p.tier, entry, file };
+    // Left out when not declared, so releases indexed before settings existed keep the same spec.
+    return settings === undefined ? { target, tier: p.tier, entry, file } : { target, tier: p.tier, entry, settings, file };
   });
   return {
     id,

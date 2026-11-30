@@ -22,6 +22,14 @@ test("manifest.json: must match gizlet.toml, runtime defaulting to 1", () => {
   assert.equal(manifestMismatches({}, expected).length, 6);
 });
 
+test("manifest.json: a service's settings must match gizlet.toml", () => {
+  const service = { ...expected, schema: 2, kind: "service" as const };
+  assert.deepEqual(manifestMismatches({ ...service, settings: "bin/settings" }, { ...service, settings: "bin/settings" }), []);
+  assert.deepEqual(manifestMismatches(service, { ...service, settings: null }), []);
+  assert.deepEqual(manifestMismatches(service, { ...service, settings: "bin/settings" }), ['manifest.json has settings null, gizlet.toml says "bin/settings"']);
+  assert.deepEqual(manifestMismatches({ ...service, settings: "bin/other" }, service), ['manifest.json has settings "bin/other", gizlet.toml says null']);
+});
+
 test("manifest.json: schema 1 (or none) is an app, schema 2 names its kind", () => {
   assert.equal(manifestKind({}), "app");
   assert.equal(manifestKind({ schema: 1 }), "app");
