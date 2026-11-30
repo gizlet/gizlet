@@ -1,0 +1,55 @@
+/**
+ * Explore's sidebar: kinds and categories from gizlet.toml, and under each a few genres read from
+ * its `tags`. A gizlet appears in a genre when it has any of the genre's tags, so developers
+ * choose genres with the tags they already write; nothing else in gizlet.toml changes.
+ */
+import type { Locale } from "./i18n";
+import type { Category, Kind } from "./schema";
+
+export interface Genre {
+  id: string;
+  /** Where it sits: a category of apps, or services. */
+  under: Category | "service";
+  tags: readonly string[];
+  names: Record<Locale, string>;
+}
+
+const g = (id: string, under: Genre["under"], tags: string[], en: string, zhCN: string, zhTW: string, ja: string): Genre => ({
+  id,
+  under,
+  tags: [id, ...tags],
+  names: { en, "zh-CN": zhCN, "zh-TW": zhTW, ja },
+});
+
+export const GENRES: readonly Genre[] = [
+  g("action", "game", ["fighting", "beat-em-up", "hack-and-slash"], "Action", "动作", "動作", "アクション"),
+  g("adventure", "game", ["story", "exploration", "narrative"], "Adventure", "冒险", "冒險", "アドベンチャー"),
+  g("arcade", "game", ["retro", "classic", "highscore"], "Arcade & retro", "街机与复古", "街機與復古", "アーケード・レトロ"),
+  g("puzzle", "game", ["logic", "match-3", "word"], "Puzzle", "益智", "益智", "パズル"),
+  g("platformer", "game", ["platform", "jump"], "Platformer", "平台跳跃", "平台跳躍", "プラットフォーマー"),
+  g("rpg", "game", ["role-playing", "roguelike", "roguelite", "dungeon"], "RPG & roguelike", "角色扮演与肉鸽", "角色扮演與肉鴿", "RPG・ローグライク"),
+  g("racing", "game", ["driving", "cars", "kart"], "Racing", "竞速", "競速", "レース"),
+  g("shooter", "game", ["shmup", "shoot-em-up", "fps", "bullet-hell"], "Shooter", "射击", "射擊", "シューティング"),
+  g("strategy", "game", ["tactics", "tower-defense", "card", "board"], "Strategy & cards", "策略与卡牌", "策略與卡牌", "ストラテジー・カード"),
+  g("sports", "game", ["football", "soccer", "golf", "tennis"], "Sports", "体育", "體育", "スポーツ"),
+  g("simulation", "game", ["sim", "management", "farming", "sandbox"], "Simulation", "模拟经营", "模擬經營", "シミュレーション"),
+  g("casual", "game", ["party", "relaxing", "idle", "kids"], "Casual & family", "休闲与亲子", "休閒與親子", "カジュアル・ファミリー"),
+  g("emulator", "app", ["emulators", "emulation", "retroarch", "libretro"], "Emulators", "模拟器", "模擬器", "エミュレーター"),
+  g("media", "app", ["music", "video", "audio", "player", "podcast", "photo"], "Music & media", "音乐与影音", "音樂與影音", "音楽・メディア"),
+  g("reading", "app", ["books", "ebook", "comics", "manga", "news", "rss"], "Reading", "阅读", "閱讀", "読書"),
+  g("productivity", "app", ["notes", "calendar", "todo", "office"], "Productivity", "效率", "效率", "仕事効率化"),
+  g("education", "app", ["learning", "language", "math", "science"], "Education", "教育", "教育", "教育"),
+  g("utility", "app", ["utilities", "tool", "tools", "files", "system", "settings"], "Utilities", "实用工具", "實用工具", "ユーティリティ"),
+  g("developer", "app", ["development", "programming", "terminal", "code", "shell"], "Developer tools", "开发者工具", "開發者工具", "開発ツール"),
+  g("network", "service", ["vpn", "networking", "proxy", "dns", "remote"], "Network & remote", "网络与远程", "網路與遠端", "ネットワーク・リモート"),
+  g("sync", "service", ["backup", "cloud", "saves", "syncing"], "Sync & backup", "同步与备份", "同步與備份", "同期・バックアップ"),
+  g("server", "service", ["web", "http", "media-server", "streaming"], "Servers", "服务器", "伺服器", "サーバー"),
+];
+
+export const findGenre = (id: string | undefined) => GENRES.find((x) => x.id === id);
+
+/** Where a genre is in Explore: its kind and, for apps, its category. */
+export const genrePlace = (x: Genre): { kind: Kind; category?: Category } => (x.under === "service" ? { kind: "service" } : { kind: "app", category: x.under });
+
+/** Whether tags put a gizlet in a genre. */
+export const inGenre = (x: Genre, tags: readonly string[]) => tags.some((t) => x.tags.includes(t));

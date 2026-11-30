@@ -436,6 +436,11 @@ export async function repositoryById(env: Env, id: number): Promise<RepoInfo | n
 
 /** A repository from the API, as the app (or anyone, without the app): null for a 404, undefined when GitHub did not say. */
 async function appGet(env: Env, path: string, what: string): Promise<{ id: number; name: string; private: boolean; owner: { login: string } } | null | undefined> {
+  return publicGet(env, path, what);
+}
+
+/** A public API resource, read as the app (or anyone, without the app): null for a 404, undefined when GitHub did not say. */
+async function publicGet<T>(env: Env, path: string, what: string): Promise<T | null | undefined> {
   try {
     const installation = appConfigured(env) ? await anyInstallation(env) : null;
     const headers = installation === null ? new Headers({ accept: "application/vnd.github+json" }) : await appHeaders(env, installation);
@@ -444,11 +449,40 @@ async function appGet(env: Env, path: string, what: string): Promise<{ id: numbe
       await res.body?.cancel();
       return res.status === 404 ? null : undefined;
     }
-    return (await res.json()) as { id: number; name: string; private: boolean; owner: { login: string } };
+    return (await res.json()) as T;
   } catch (e) {
-    console.error("repository lookup failed", what, e);
+    console.error("GitHub lookup failed", what, e);
     return undefined;
   }
+}
+
+/** A GitHub account's public profile. */
+export interface GithubProfile {
+  id: number;
+  login: string;
+  type: string;
+  name: string | null;
+  bio: string | null;
+  blog: string | null;
+  location: string | null;
+  twitter_username: string | null;
+  followers: number | null;
+  avatar_url: string | null;
+  /** Its social accounts, as the profile lists them. */
+  social: { provider: string; url: string }[];
+}
+
+/**
+ * A user's or organization's profile and the social accounts it lists: null when GitHub has no
+ * such account, undefined when GitHub did not say.
+ */
+export async function githubProfile(env: Env, login: string): Promise<GithubProfile | null | undefined> {
+  if (!/^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(login)) return null;
+  const user = await publicGet<Omit<GithubProfile, "social">>(env, `/users/${login}`, login);
+  if (!user) return user;
+  // Organizations list none; a failure leaves the profile without them rather than unknown.
+  const social = user.type === "User" ? await publicGet<{ provider: string; url: string }[]>(env, `/users/${login}/social_accounts`, login) : [];
+  return { ...user, social: Array.isArray(social) ? social : [] };
 }
 
 /**

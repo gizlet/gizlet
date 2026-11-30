@@ -29,7 +29,7 @@ jsonpath "$.mirrored" == true
 jsonpath "$.packages" count == 3
 jsonpath "$.packages[0].sha256" matches /^[0-9a-f]{64}$/
 jsonpath "$.packages[0].size" > 0
-jsonpath "$.visibility" == "unlisted"
+jsonpath "$.visibility" == "published"
 jsonpath "$.visibility_reason" == "awaiting editorial approval"
 header "cache-control" == "no-store"
 
@@ -243,7 +243,7 @@ HTTP 404
 jsonpath "$.error.code" == "failed_checks"
 jsonpath "$.error.message" contains "symbolic link"
 
-# A gizlet without an icon or description is installable but stays unlisted.
+# A gizlet without an icon or description is installable and published, but Explore leaves it out.
 GET {{base}}/api/v1/gizlets/github.com/fixture-org/on-demand
 HTTP 200
 
@@ -255,7 +255,7 @@ HTTP 200
 [Asserts]
 jsonpath "$.status" == "ready"
 jsonpath "$.warnings" contains "gizlet.toml names no icon"
-jsonpath "$.visibility" == "unlisted"
+jsonpath "$.visibility" == "published"
 jsonpath "$.visibility_reason" contains "no description"
 
 GET {{base}}/api/v1/gizlets?q=on-demand

@@ -87,6 +87,25 @@ const USERS = {
   "fixture-viewer": { id: 7003, name: "Vi Ewer", email: "vi@fixture.test", orgs: ["fixture-org"], perm: () => "pull" },
   "fixture-loner": { id: 7004, name: "Lone Wolf", email: "lone@fixture.test", orgs: [], perm: () => null },
 };
+/** Public profiles (GET /users/<login>, /users/<login>/social_accounts), as anyone reads them. */
+const PROFILES = {
+  "fixture-org": { id: 9001, login: "fixture-org", type: "Organization", name: "Fixture Org", bio: "Tiny games for pocket computers.", blog: "fixture-org.example", location: "Pocket City", twitter_username: "fixtureorg", followers: 1234 },
+  "fixture-dev": {
+    id: 7001,
+    login: "fixture-dev",
+    type: "User",
+    name: "Fixture Dev",
+    bio: "Makes things.",
+    blog: "https://fixture-dev.example",
+    twitter_username: null,
+    followers: 1,
+    social: [
+      { provider: "bluesky", url: "https://bsky.app/profile/fixture.dev" },
+      { provider: "mastodon", url: "https://mastodon.example/@fixture" },
+      { provider: "generic", url: "https://fixture-dev.example/" },
+    ],
+  },
+};
 const ROLES = ["pull", "triage", "push", "maintain", "admin"];
 const permissions = (role) => Object.fromEntries(ROLES.map((r) => [r, ROLES.indexOf(r) <= ROLES.indexOf(role)]));
 /** One-time codes and access tokens of the OAuth app: code -> login, token -> login. */
@@ -256,7 +275,7 @@ function addTag(repo, tag, assets, files, spec = null) {
 }
 
 /** A release of a generated fixture gizlet: gizlet.toml and its art in the repository, packages in the release. */
-function addRelease(repo, version, { kind, category = kind === "service" ? undefined : "game", targets, page = true, problem, manifest, literal, extra = [], icon = true, iconPath = "store/icon.png", description = true, missing = false } = {}) {
+function addRelease(repo, version, { kind, category = kind === "service" ? undefined : "game", targets, page = true, problem, manifest, literal, extra = [], icon = true, iconPath = "store/icon.png", description = true, missing = false, tags = ["fixture", "arcade"] } = {}) {
   const hello = repo === "fixture-org/hello-gizlet";
   const files = new Map();
   if (icon) files.set("store/icon.png", PNG);
@@ -270,7 +289,7 @@ function addRelease(repo, version, { kind, category = kind === "service" ? undef
     kind,
     category,
     description: description ? "A fixture gizlet for the tests." : undefined,
-    tags: ["fixture", "arcade"],
+    tags,
     color: "#2fa37a",
     icon: icon ? iconPath : undefined,
     cover: page ? "store/cover.png" : undefined,
@@ -376,6 +395,9 @@ addRelease("fixture-org/infected", "1.0.0", { targets: [["aarch64-unknown-linux-
 addRelease("fixture-org/suspended", "1.0.0", { targets: [["aarch64-unknown-linux-gnu", "lite"]] });
 // The same files released in two repositories; 08-marks.hurl reports twin-a infected.
 addRelease("fixture-org/twin-a", "1.0.0", { targets: [["aarch64-unknown-linux-gnu", "lite"]] });
+// Published on the web for likes and comments (13-community), and one taken down there.
+addRelease("fixture-org/fan-favourite", "1.0.0", { tags: ["puzzle", "logic"], category: "game", targets: handheld });
+addRelease("fixture-org/taken-down", "1.0.0", { tags: ["action"], targets: handheld });
 {
   const src = repos.get("fixture-org/twin-a").tags["v1.0.0"];
   addTag("fixture-org/twin-b", "v1.0.0", new Map(src.assets), new Map(src.files), src.spec);
@@ -534,6 +556,17 @@ createServer(async (req, res) => {
     }
     return json(404, { message: "Not Found" });
   }
+
+  // Public profiles and their pictures, with a token or without one.
+  if (parts[0] === "users" && (parts.length === 2 || (parts.length === 3 && parts[2] === "social_accounts"))) {
+    hit(`profile:${parts[1].toLowerCase()}`);
+    const p = PROFILES[parts[1].toLowerCase()];
+    if (!p) return json(404, { message: "Not Found" });
+    if (parts[2]) return json(200, p.social ?? []);
+    const { social, ...profile } = p;
+    return json(200, { location: null, ...profile, avatar_url: `${issuer}/_avatars/u/${p.id}?v=4` });
+  }
+  if (parts[0] === "_avatars") return send(200, PNG, { "content-type": "image/png", "content-length": String(PNG.length) });
 
   // api.github.com as the app sees it.
   const bearer = /^Bearer (.+)$/.exec(req.headers.authorization ?? "")?.[1];

@@ -1,0 +1,497 @@
+# The community: published gizlets on the web with their developers, likes and comments, Explore's
+# sidebar and sheets, and taking a gizlet down (unpublished) or removing it for malware (blocked).
+
+# --- Published: on the web and installable by link, but not in the lists handhelds browse --------
+
+GET {{base}}/api/v1/gizlets/github.com/fixture-org/fan-favourite
+HTTP 200
+[Asserts]
+jsonpath "$.visibility" == "published"
+jsonpath "$.likes" == 0
+jsonpath "$.comments" == 0
+jsonpath "$.owner" == "fixture-org"
+# Its developer, as GitHub describes them, read on first sight.
+jsonpath "$.developer.login" == "fixture-org"
+jsonpath "$.developer.kind" == "organization"
+jsonpath "$.developer.name" == "Fixture Org"
+jsonpath "$.developer.bio" == "Tiny games for pocket computers."
+jsonpath "$.developer.followers" == 1234
+jsonpath "$.developer.github_url" == "https://github.com/fixture-org"
+jsonpath "$.developer.page_url" == "{{site}}/github.com/fixture-org"
+jsonpath "$.developer.avatar_url" matches /^https:\/\/gizlet\.io\/assets\/developers\/github\.com\/fixture-org\/[0-9a-f]{16}\.png$/
+jsonpath "$.developer.links" count == 2
+jsonpath "$.developer.links[0].kind" == "website"
+jsonpath "$.developer.links[0].url" == "https://fixture-org.example/"
+jsonpath "$.developer.links[1].kind" == "x"
+jsonpath "$.developer.links[1].url" == "https://x.com/fixtureorg"
+
+GET {{base}}/api/v1/gizlets/github.com/fixture-org/fan-favourite/releases/v1.0.0
+[Options]
+retry: 40
+retry-interval: 250ms
+HTTP 200
+[Asserts]
+jsonpath "$.status" == "ready"
+
+GET {{base}}/api/v1/gizlets/github.com/fixture-org/fan-favourite
+HTTP 200
+[Captures]
+avatar: jsonpath "$.developer.avatar_url" regex "/assets(/developers/.+)$"
+
+# The picture is a PNG from Gizlet, so handhelds and mirrors load it too.
+GET {{base}}/assets{{avatar}}
+HTTP 200
+[Asserts]
+header "content-type" == "image/png"
+header "cache-control" contains "immutable"
+
+GET {{base}}/assets/developers/github.com/fixture-org/0000000000000000.png
+HTTP 404
+
+# Handhelds browse listed gizlets only; Explore on the web shows published ones too.
+GET {{base}}/api/v1/gizlets?q=fan-favourite
+HTTP 200
+[Asserts]
+jsonpath "$.gizlets" count == 0
+
+GET {{base}}/api/v1/gizlets?q=fan-favourite&scope=web
+HTTP 200
+[Asserts]
+jsonpath "$.gizlets" count == 1
+jsonpath "$.gizlets[0].visibility" == "published"
+
+GET {{base}}/api/v1/gizlets?scope=everything
+HTTP 400
+
+GET {{base}}/explore?q=fan-favourite&lang=en
+HTTP 200
+[Asserts]
+body contains "href=\"/github.com/fixture-org/fan-favourite\""
+xpath "string(//p[@class='explore-count'])" == "1 gizlet"
+# The sidebar counts what the search found, by kind and genre (from tags).
+xpath "string(//nav[@aria-label='Browse']//a[@href='/explore?q=fan-favourite&kind=app&category=game']/span[@class='n'])" == "1"
+xpath "string(//nav[@aria-label='Browse']//a[@href='/explore?q=fan-favourite&genre=puzzle']/span[@class='n'])" == "1"
+xpath "count(//nav[@aria-label='Browse']//a[@href='/explore?q=fan-favourite&genre=action'])" == 0
+# Cartridges open in a sheet over the page.
+xpath "count(//script[@src='/static/sheet.js'])" == 1
+xpath "count(//script[@id='community-i18n'])" == 1
+
+GET {{base}}/explore?genre=puzzle&lang=en
+HTTP 200
+[Asserts]
+xpath "string(//nav[@aria-label='Browse']//a[@aria-current='page']/span[1])" == "Puzzle"
+body contains "href=\"/github.com/fixture-org/fan-favourite\""
+body not contains "href=\"/github.com/fixture-org/rocket-snail\""
+xpath "string(//form[@role='search']//input[@name='genre']/@value)" == "puzzle"
+
+# Store picks only: what handhelds browse.
+GET {{base}}/explore?q=fan-favourite&picks=1&lang=en
+HTTP 200
+[Asserts]
+xpath "count(//a[contains(@class, 'cart')])" == 0
+xpath "string(//nav[@aria-label='Show']//a[@aria-current='page'])" == "Store picks only"
+
+GET {{base}}/explore?genre=nonsense&sort=sideways&lang=en
+HTTP 200
+[Asserts]
+xpath "string(//nav[@aria-label='Browse']//a[@aria-current='page']/span[1])" == "Everything"
+xpath "string(//nav[@aria-label='Sort by']//a[@aria-current='page'])" == "Most liked"
+
+# The sheet: the gizlet in short, without the page around it.
+GET {{base}}/github.com/fixture-org/fan-favourite?view=sheet&lang=en
+HTTP 200
+[Asserts]
+body not contains "<html"
+xpath "string(//article[@class='sheet-body']/@data-repo)" == "github.com/fixture-org/fan-favourite"
+xpath "string(//h2[@id='sheet-title'])" == "fan-favourite"
+xpath "string(//button[contains(@class, 'like')]/@data-like)" == "github.com/fixture-org/fan-favourite"
+xpath "string(//a[@class='dev-chip']/@href)" == "/github.com/fixture-org"
+xpath "string(//a[contains(@class, 'sheet-open')]/@href)" == "/github.com/fixture-org/fan-favourite"
+xpath "count(//ul[@class='dev-links']/li)" == 2
+xpath "string(//div[@class='dev-follow']/a[2]/@href)" == "https://github.com/fixture-org/fan-favourite"
+
+# The developer's page: their profile, links and gizlets.
+GET {{base}}/github.com/fixture-org?lang=en
+HTTP 200
+[Asserts]
+xpath "string(//h1)" == "Fixture Org"
+xpath "string(//p[@class='dev-facts'])" contains "1,234 followers"
+xpath "string(//img[contains(@class, 'dev-avatar')]/@src)" startsWith "https://gizlet.io/assets/developers/github.com/fixture-org/"
+body contains "href=\"/github.com/fixture-org/fan-favourite\""
+body contains "href=\"https://x.com/fixtureorg\""
+
+GET {{base}}/github.com/nobody-here
+HTTP 404
+
+GET {{base}}/api/v1/developers/github.com/fixture-org
+HTTP 200
+[Asserts]
+jsonpath "$.developer.login" == "fixture-org"
+jsonpath "$.gizlets[?(@.repo == 'github.com/fixture-org/fan-favourite')]" exists
+
+GET {{base}}/api/v1/developers/github.com/nobody-here
+HTTP 404
+
+# --- Likes ---------------------------------------------------------------------------------------
+
+GET {{base}}/api/v1/gizlets/github.com/fixture-org/rocket-snail
+HTTP 200
+
+GET {{base}}/api/v1/me/likes
+HTTP 401
+
+PUT {{base}}/api/v1/me/likes/github.com/fixture-org/fan-favourite
+HTTP 401
+
+# Better Auth allows 3 sign-ups from one address within 10 s of the last one.
+POST {{base}}/api/v1/auth/sign-up/email
+Origin: {{site}}
+[Options]
+delay: 10000
+{"email": "fan-{{run}}@example.com", "password": "correct horse battery", "name": "Fan", "callbackURL": "/account"}
+HTTP 200
+
+GET {{base}}/api/v1/dev/mail?to=fan-{{run}}@example.com
+HTTP 200
+[Captures]
+fan_verify: jsonpath "$.link" regex "token=([^&]+)"
+
+GET {{base}}/api/v1/auth/verify-email?token={{fan_verify}}&callbackURL=%2Faccount
+HTTP 302
+[Captures]
+fan: header "set-auth-token"
+
+PUT {{base}}/api/v1/me/likes/github.com/fixture-org/fan-favourite
+Authorization: Bearer {{fan}}
+HTTP 200
+[Asserts]
+header "Cache-Control" == "no-store"
+jsonpath "$.liked" == true
+jsonpath "$.likes" == 1
+
+# Liking twice changes nothing.
+PUT {{base}}/api/v1/me/likes/github.com/fixture-org/fan-favourite
+Authorization: Bearer {{fan}}
+HTTP 200
+[Asserts]
+jsonpath "$.likes" == 1
+
+PUT {{base}}/api/v1/me/likes/github.com/fixture-org/rocket-snail
+Authorization: Bearer {{fan}}
+HTTP 200
+
+GET {{base}}/api/v1/me/likes
+Authorization: Bearer {{fan}}
+HTTP 200
+[Asserts]
+jsonpath "$.likes" count == 2
+jsonpath "$.likes" includes "github.com/fixture-org/fan-favourite"
+
+PUT {{base}}/api/v1/me/likes/github.com/fixture-org/not-a-gizlet
+Authorization: Bearer {{fan}}
+HTTP 404
+
+GET {{base}}/api/v1/gizlets/github.com/fixture-org/fan-favourite
+HTTP 200
+[Asserts]
+jsonpath "$.likes" == 1
+
+GET {{base}}/api/v1/gizlets?q=fan-favourite&scope=web&sort=likes
+HTTP 200
+[Asserts]
+jsonpath "$.gizlets[0].likes" == 1
+# Fame: downloads, plus 10 a like and 5 a comment.
+jsonpath "$.gizlets[0].fame" == 10
+
+# Its cartridge shows its fame with a flame.
+GET {{base}}/explore?q=fan-favourite&lang=en
+HTTP 200
+[Asserts]
+xpath "string(//a[@href='/github.com/fixture-org/fan-favourite']//span[@class='fame'])" == "10"
+xpath "count(//a[@href='/github.com/fixture-org/fan-favourite']//span[@class='fame']/span[contains(@class, 'ph-fire')])" == 1
+
+DELETE {{base}}/api/v1/me/likes/github.com/fixture-org/rocket-snail
+Authorization: Bearer {{fan}}
+HTTP 200
+[Asserts]
+jsonpath "$.liked" == false
+jsonpath "$.likes" == 0
+
+# --- Comments ------------------------------------------------------------------------------------
+
+GET {{base}}/api/v1/gizlets/github.com/fixture-org/fan-favourite/comments
+HTTP 200
+[Asserts]
+jsonpath "$.count" == 0
+jsonpath "$.comments" count == 0
+jsonpath "$.next_cursor" == null
+
+POST {{base}}/api/v1/me/comments/github.com/fixture-org/fan-favourite
+Content-Type: application/json
+{"body": "Hello"}
+HTTP 401
+
+# JSON only, so another site's form cannot post one.
+POST {{base}}/api/v1/me/comments/github.com/fixture-org/fan-favourite
+Authorization: Bearer {{fan}}
+Content-Type: text/plain
+`{"body": "Hello"}`
+HTTP 400
+
+POST {{base}}/api/v1/me/comments/github.com/fixture-org/fan-favourite
+Authorization: Bearer {{fan}}
+Content-Type: application/json
+{"body": "   \n  "}
+HTTP 400
+[Asserts]
+jsonpath "$.error.code" == "empty"
+
+POST {{base}}/api/v1/me/comments/github.com/fixture-org/fan-favourite
+Authorization: Bearer {{fan}}
+Content-Type: application/json
+{"body": "  Love the <b>puzzles</b>!\r\n\r\n\r\n\r\nMore levels please.  "}
+HTTP 201
+[Captures]
+first: jsonpath "$.id"
+[Asserts]
+jsonpath "$.body" == "Love the <b>puzzles</b>!\n\nMore levels please."
+jsonpath "$.author.name" == "Fan"
+jsonpath "$.author.developer" == false
+jsonpath "$.parent_id" == null
+
+POST {{base}}/api/v1/me/comments/github.com/fixture-org/fan-favourite
+Authorization: Bearer {{fan}}
+Content-Type: application/json
+{"body": "Me again.", "parent_id": {{first}}}
+HTTP 201
+[Captures]
+reply: jsonpath "$.id"
+[Asserts]
+jsonpath "$.parent_id" == {{first}}
+
+# A reply to a reply answers the comment.
+POST {{base}}/api/v1/me/comments/github.com/fixture-org/fan-favourite
+Authorization: Bearer {{fan}}
+Content-Type: application/json
+{"body": "And again.", "parent_id": {{reply}}}
+HTTP 201
+[Captures]
+reply2: jsonpath "$.id"
+[Asserts]
+jsonpath "$.parent_id" == {{first}}
+
+POST {{base}}/api/v1/me/comments/github.com/fixture-org/fan-favourite
+Authorization: Bearer {{fan}}
+Content-Type: application/json
+{"body": "Lost.", "parent_id": 999999}
+HTTP 404
+[Asserts]
+jsonpath "$.error.code" == "no_parent"
+
+GET {{base}}/api/v1/gizlets/github.com/fixture-org/fan-favourite/comments
+HTTP 200
+[Asserts]
+jsonpath "$.count" == 3
+jsonpath "$.comments" count == 1
+jsonpath "$.comments[0].replies" count == 2
+jsonpath "$.comments[0].replies[0].body" == "Me again."
+
+GET {{base}}/api/v1/me/comments/github.com/fixture-org/fan-favourite
+Authorization: Bearer {{fan}}
+HTTP 200
+[Asserts]
+jsonpath "$.comments" count == 3
+
+# The page renders them as text, with the form for the signed in and sign-in for the rest.
+GET {{base}}/github.com/fixture-org/fan-favourite?lang=en
+HTTP 200
+[Asserts]
+xpath "string(//section[@id='comments']//span[@class='comment-count'])" == "3"
+xpath "string(//ol[@class='comment-list']/li[1]/p[@class='comment-body'])" == "Love the <b>puzzles</b>!\n\nMore levels please."
+xpath "count(//ol[@class='comment-list']/li[1]/ol[@class='replies']/li)" == 2
+xpath "count(//section[@id='comments']//b[text()='puzzles'])" == 0
+xpath "string(//button[contains(@class, 'like')]/@data-likes)" == "1"
+xpath "string(//section[contains(@class, 'dev-card')]//a[@class='dev-head']/@href)" == "/github.com/fixture-org"
+xpath "count(//dialog[@id='community-signin'])" == 1
+xpath "count(//script[@src='/static/community.js'])" == 1
+
+# Someone else cannot delete it; its author can, and its replies keep it in place.
+DELETE {{base}}/api/v1/me/comments/{{first}}
+HTTP 401
+
+DELETE {{base}}/api/v1/me/comments/{{first}}
+Authorization: Bearer {{fan}}
+HTTP 204
+
+DELETE {{base}}/api/v1/me/comments/{{first}}
+Authorization: Bearer {{fan}}
+HTTP 404
+
+GET {{base}}/api/v1/gizlets/github.com/fixture-org/fan-favourite/comments
+HTTP 200
+[Asserts]
+jsonpath "$.count" == 2
+jsonpath "$.comments[0].deleted" == true
+jsonpath "$.comments[0].body" == null
+jsonpath "$.comments[0].author.name" == ""
+jsonpath "$.comments[0].replies" count == 2
+
+# Admins delete anyone's; once no reply is left, the deleted comment goes too.
+DELETE {{base}}/api/v1/admin/comments/{{reply}}
+Authorization: Bearer {{admin_token}}
+HTTP 204
+
+DELETE {{base}}/api/v1/admin/comments/{{reply2}}
+Authorization: Bearer {{admin_token}}
+HTTP 204
+
+DELETE {{base}}/api/v1/admin/comments/{{reply2}}
+Authorization: Bearer {{admin_token}}
+HTTP 404
+
+GET {{base}}/api/v1/gizlets/github.com/fixture-org/fan-favourite/comments
+HTTP 200
+[Asserts]
+jsonpath "$.count" == 0
+jsonpath "$.comments" count == 0
+
+# --- Unpublished: taken down for its content -----------------------------------------------------
+
+GET {{base}}/api/v1/gizlets/github.com/fixture-org/taken-down
+HTTP 200
+
+GET {{base}}/api/v1/gizlets/github.com/fixture-org/taken-down/install?target=aarch64-unknown-linux-gnu&tier=lite
+[Options]
+retry: 40
+retry-interval: 250ms
+HTTP 200
+[Captures]
+taken_url: jsonpath "$.package.url" regex "/assets(/.+)$"
+taken_path: jsonpath "$.package.url" regex "/assets(/[^?]+)"
+taken_sha: jsonpath "$.package.sha256"
+
+PUT {{base}}/api/v1/me/likes/github.com/fixture-org/taken-down
+Authorization: Bearer {{fan}}
+HTTP 200
+
+POST {{base}}/api/v1/admin/gizlets/github.com/fixture-org/taken-down/visibility
+Authorization: Bearer {{admin_token}}
+{"visibility": "unpublished", "reason": "safety review"}
+HTTP 200
+[Asserts]
+jsonpath "$.visibility" == "unpublished"
+jsonpath "$.locked" == true
+
+# No page, no sheet, no API, no download, no likes or comments.
+GET {{base}}/github.com/fixture-org/taken-down?lang=en
+HTTP 403
+[Asserts]
+xpath "string(//h1)" == "Taken down"
+body not contains "safety review"
+
+GET {{base}}/github.com/fixture-org/taken-down?view=sheet
+HTTP 403
+
+GET {{base}}/api/v1/gizlets/github.com/fixture-org/taken-down
+HTTP 403
+[Asserts]
+jsonpath "$.error.code" == "unpublished"
+
+GET {{base}}/api/v1/gizlets/github.com/fixture-org/taken-down/install?target=aarch64-unknown-linux-gnu&tier=lite
+HTTP 403
+
+GET {{base}}/assets{{taken_url}}
+HTTP 403
+
+PUT {{base}}/api/v1/me/likes/github.com/fixture-org/taken-down
+Authorization: Bearer {{fan}}
+HTTP 403
+[Asserts]
+jsonpath "$.error.code" == "unpublished"
+
+POST {{base}}/api/v1/me/comments/github.com/fixture-org/taken-down
+Authorization: Bearer {{fan}}
+Content-Type: application/json
+{"body": "Hello?"}
+HTTP 403
+
+GET {{base}}/explore?q=taken-down&lang=en
+HTTP 200
+[Asserts]
+body not contains "href=\"/github.com/fixture-org/taken-down\""
+
+# Devices that have it are told it was taken down.
+POST {{base}}/api/v1/updates
+{"target": "aarch64-unknown-linux-gnu", "tier": "lite", "installed": [{"repo": "github.com/fixture-org/taken-down", "repository_id": 1, "id": "dev.fixture.takendown", "version": "1.0.0"}]}
+HTTP 200
+[Asserts]
+jsonpath "$.gizlets[0].status" == "unpublished"
+
+# Its files stay, so it can come back: the package is still served from R2 then.
+POST {{base}}/api/v1/admin/gizlets/github.com/fixture-org/taken-down/visibility
+Authorization: Bearer {{admin_token}}
+{"visibility": "published"}
+HTTP 200
+[Asserts]
+jsonpath "$.visibility" == "published"
+
+GET {{base}}/assets{{taken_url}}
+HTTP 200
+[Asserts]
+header "x-checksum-sha256" == "{{taken_sha}}"
+
+GET {{base}}/assets{{taken_path}}
+HTTP 200
+[Asserts]
+header "x-checksum-sha256" == "{{taken_sha}}"
+
+# --- Blocked: malware, and every mirrored file deleted --------------------------------------------
+
+POST {{base}}/api/v1/admin/gizlets/github.com/fixture-org/taken-down/visibility
+Authorization: Bearer {{admin_token}}
+{"visibility": "blocked", "reason": "malware"}
+HTTP 200
+[Asserts]
+jsonpath "$.visibility" == "blocked"
+
+GET {{base}}/github.com/fixture-org/taken-down?lang=en
+HTTP 403
+[Asserts]
+body contains "contained malware"
+
+POST {{base}}/api/v1/updates
+{"target": "aarch64-unknown-linux-gnu", "tier": "lite", "installed": [{"repo": "github.com/fixture-org/taken-down", "repository_id": 1, "id": "dev.fixture.takendown", "version": "1.0.0"}]}
+HTTP 200
+[Asserts]
+jsonpath "$.gizlets[0].status" == "blocked"
+
+GET {{base}}/assets{{taken_url}}
+HTTP 403
+
+# Handed back, the package is no longer in R2: the download host hands off to GitHub.
+POST {{base}}/api/v1/admin/gizlets/github.com/fixture-org/taken-down/visibility
+Authorization: Bearer {{admin_token}}
+{"visibility": "auto"}
+HTTP 200
+[Asserts]
+jsonpath "$.visibility" == "published"
+
+GET {{base}}/assets{{taken_path}}
+HTTP 302
+[Asserts]
+header "Location" contains "/fixture-org/taken-down/releases/download/v1.0.0/"
+
+# Old names of the states still work.
+POST {{base}}/api/v1/admin/gizlets/github.com/fixture-org/taken-down/visibility
+Authorization: Bearer {{admin_token}}
+{"visibility": "listing"}
+HTTP 200
+[Asserts]
+jsonpath "$.visibility" == "listed"
+
+POST {{base}}/api/v1/admin/gizlets/github.com/fixture-org/taken-down/visibility
+Authorization: Bearer {{admin_token}}
+{"visibility": "unlisted"}
+HTTP 200
+[Asserts]
+jsonpath "$.visibility" == "published"

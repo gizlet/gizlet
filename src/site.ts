@@ -7,12 +7,17 @@ import { html, raw } from "hono/html";
 import type { HtmlEscapedString } from "hono/utils/html";
 import { accountData, accountPage, type AccountUser } from "./account";
 import { siteHosts, withAuth } from "./api";
-import { dlUrl, gizletDetail } from "./db";
+import { listComments } from "./community";
+import { COMMUNITY, communityScriptMessages } from "./community-i18n";
+import { signInDialog } from "./community-ui";
+import { dlUrl, gizletDetail, isRemoved, listGizlets, summary, type GizletRow } from "./db";
+import { developerFor, developerJson, gizletLinks, mergeLinks } from "./developers";
+import { developerPage } from "./developer-page";
 import type { Env } from "./env";
 import { devicePage, devicesPage, findHandheld, portProgress, wantCounts } from "./devices";
 import { availableR36sRelease, latestOsTag } from "./os-release";
 import { explorePage } from "./explore";
-import { gizletPage } from "./gizlet-page";
+import { gizletPage, gizletSheet } from "./gizlet-page";
 import { MAX_THEMES, patternHref, patternRule, THEME_FILE, THEME_VERSION, themeCss, themeHref } from "./theme";
 import { homePage } from "./home";
 import { mark } from "./mark";
@@ -59,15 +64,19 @@ function langMenu(c: C) {
 }
 
 interface PageOptions {
-  script?: string;
+  /** Scripts of this site, by file name in /static/. */
+  script?: string | string[];
+  /** Likes and comments: their scripts' strings and the sign-in dialog (community.js). */
+  community?: boolean;
   /** Extra stylesheets from this site. */
   styles?: string[];
   /** Pages that lay out their own `.wrap` containers (the home page); others get a narrow column. */
   wide?: boolean;
 }
 
-function page(c: C, title: string, body: HtmlEscapedString | Promise<HtmlEscapedString>, { script, styles = [], wide = false }: PageOptions = {}) {
+function page(c: C, title: string, body: HtmlEscapedString | Promise<HtmlEscapedString>, { script, styles = [], wide = false, community = false }: PageOptions = {}) {
   const lang = langOf(c);
+  const scripts = script === undefined ? [] : [script].flat();
   const t = MESSAGES[lang];
   const here = `${c.env.SITE_ORIGIN}${c.req.path}`;
   return html`<!doctype html>
@@ -84,12 +93,13 @@ function page(c: C, title: string, body: HtmlEscapedString | Promise<HtmlEscaped
 ${lang === "en" ? raw('<link rel="preload" href="/static/fonts/schibsted-grotesk-latin.woff2" as="font" type="font/woff2" crossorigin>') : ""}
 ${LOCALES.map((l) => html`<link rel="alternate" hreflang="${l}" href="${here}?lang=${l}">\n`)}<link rel="alternate" hreflang="x-default" href="${here}">
 <link rel="stylesheet" href="/static/site.css">
-<link rel="preload" href="/static/fonts/phosphor-fill.woff2" as="font" type="font/woff2" crossorigin>
-${styles.map((s) => html`<link rel="stylesheet" href="${s}">\n`)}${script ? html`${scriptMessages(t)}\n${raw(`<script type="module" src="/static/${script}"></script>`)}` : ""}
+<link rel="preload" href="/static/fonts/phosphor-fill-2.woff2" as="font" type="font/woff2" crossorigin>
+${styles.map((s) => html`<link rel="stylesheet" href="${s}">\n`)}${scripts.length ? html`${scriptMessages(t)}\n${community ? html`${communityScriptMessages(lang)}\n` : ""}${raw(scripts.map((one) => `<script type="module" src="/static/${one}"></script>`).join("\n"))}` : ""}
 </head>
 <body${wide ? raw(' class="home"') : ""}>
 <header class="wrap"><a class="brand" href="/" aria-label="${t.nav.brand}">${mark}Gizlet</a><nav>${navLink(c, "/", t.nav.home)}${navLink(c, "/explore", t.nav.explore)}${navLink(c, "/os", t.nav.os)}${navLink(c, "/install", t.nav.devices)}</nav>${langMenu(c)}<a class="login" href="/account">${t.nav.account}</a></header>
 <main>${wide ? body : html`<div class="wrap narrow">${body}</div>`}</main>
+${community ? signInDialog(lang) : ""}
 <footer><div class="wrap">
   <span class="brand small">${mark}Gizlet</span><a href="https://github.com/gizlet/gizlet">${t.footer.source}</a><a href="https://github.com/gizlet/os">${t.footer.os}</a><a href="/status?lang=${lang}">${t.footer.status}</a><a href="https://github.com/gizlet/gizlet/blob/main/LICENSE">Apache-2.0</a>
 </div></footer>
@@ -114,7 +124,10 @@ site.use("*", async (c, next) => {
   }
 });
 
-site.get("/", async (c) => c.html(page(c, tr(c).meta.title, await homePage(c.env, langOf(c)), { wide: true })));
+/** Pages of cartridges, which open each gizlet in a sheet over the page (sheet.js). */
+const SHEETS: PageOptions = { wide: true, script: "sheet.js", community: true };
+
+site.get("/", async (c) => c.html(page(c, tr(c).meta.title, await homePage(c.env, langOf(c)), SHEETS)));
 
 site.get("/status", (c) => {
   const destination = new URL("https://status.gizlet.io/");
@@ -132,11 +145,11 @@ site.get("/open", async (c) => {
   const short = shortLinkIn(url, siteHosts(c.env));
   const found = short ? await resolveLink(c.env, short) : null;
   if (found) return c.redirect(`/${found.gizlet.repo}`, 302);
-  return c.html(page(c, tr(c).meta.title, await homePage(c.env, langOf(c), url), { wide: true }), 400);
+  return c.html(page(c, tr(c).meta.title, await homePage(c.env, langOf(c), url), SHEETS), 400);
 });
 
 site.get("/explore", async (c) =>
-  c.html(page(c, `${tr(c).explore.title} · Gizlet`, await explorePage(c.env, langOf(c), { q: c.req.query("q"), kind: c.req.query("kind"), category: c.req.query("category"), cursor: c.req.query("cursor") }), { wide: true })),
+  c.html(page(c, `${tr(c).explore.title} · Gizlet`, await explorePage(c.env, langOf(c), c.req.query()), SHEETS)),
 );
 
 /** The page was called Devices first; keep old links working. */
@@ -228,24 +241,55 @@ site.get("/account", async (c) => {
   return c.html(page(c, `${tr(c).account.title} · Gizlet`, body, { wide: true, styles, script: "account.js" }));
 });
 
-/** Share page: github.com/<owner>/<repo>. Opening it on a device installs the gizlet. */
+/** A taken-down gizlet has no page: only that it was taken down, and why for a blocked one. */
+function removedPage(c: C, g: GizletRow) {
+  const t = COMMUNITY[langOf(c)].removed;
+  const text = g.visibility === "blocked" ? t.blocked : t.unpublished;
+  return c.html(page(c, `${t.title} · Gizlet`, html`<h1>${t.title}</h1><p>${text}</p>`), 403);
+}
+
+/**
+ * Share page: github.com/<owner>/<repo>. Opening it on a device installs the gizlet. With
+ * `?view=sheet`, the gizlet in short, which Explore and the home page show over themselves.
+ */
 site.get("/github.com/:owner/:repo", async (c) => {
   const lang = langOf(c);
   const t = tr(c).share;
   const notFound = `${t.notFound} · Gizlet`;
+  const sheet = c.req.query("view") === "sheet";
   const r = repoRef(c.req.param("owner"), c.req.param("repo"));
   if (!r) return c.html(page(c, notFound, html`<h1>${t.notRepo}</h1>`), 404);
   const g = await ensureGizlet(c.env, r, c.executionCtx);
   if (!g) return c.html(page(c, notFound, html`<h1>${r.key}</h1><p>${rich(t.noIndex)}</p>`), 404);
-  if (g.visibility === "blocked") {
-    return c.html(page(c, `${t.blocked} · Gizlet`, html`<h1>${g.name}</h1><p>${t.removed(g.visibility_reason ?? t.brokeRules)}</p>`), 403);
-  }
+  if (isRemoved(g.visibility)) return sheet ? c.body(null, 403) : removedPage(c, g);
   const d = await gizletDetail(c.env, g);
+  const developer = developerJson(c.env, g.owner, await developerFor(c.env, g.owner, c.executionCtx));
+  const links = mergeLinks(gizletLinks(d.links), developer.links);
+  if (sheet) return c.html(gizletSheet(c.env, d, lang, { developer, links }), 200, { "cache-control": "private, max-age=30" });
+  const [comments, mine, short] = await Promise.all([
+    listComments(c.env, g.repo, null),
+    listGizlets(c.env, { owner: g.owner, scope: "web", sort: "likes", limit: 5, offset: 0 }),
+    currentLink(c.env, g),
+  ]);
+  const more = mine.filter((m) => m.repo !== g.repo).slice(0, 4).map((m) => summary(c.env, m));
   const name = localized(d.names, d.name, lang);
-  const href = themeHref([d.color]);
-  const styles = [href, patternHref([d])].filter((s): s is string => !!s);
-  const short = await currentLink(c.env, g);
-  return c.html(page(c, `${name} · Gizlet`, await gizletPage(c.env, g, d, lang, short), { wide: true, styles, script: "devices.js" }));
+  const styles = [themeHref([d.color, ...more.map((m) => m.color)]), patternHref([d, ...more])].filter((s): s is string => !!s);
+  const body = await gizletPage(c.env, g, d, lang, short, { developer, links, comments, more });
+  return c.html(page(c, `${name} · Gizlet`, body, { wide: true, styles, script: ["devices.js", "community.js"], community: true }));
+});
+
+/** A developer's page: their GitHub profile and links, and their gizlets. Only developers with a gizlet on the site have one. */
+site.get("/github.com/:owner", async (c) => {
+  const lang = langOf(c);
+  const owner = c.req.param("owner");
+  const notFound = () => c.html(page(c, `${tr(c).share.notFound} · Gizlet`, html`<h1>${tr(c).share.notFound}</h1>`), 404);
+  if (!/^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(owner)) return notFound();
+  const rows = await listGizlets(c.env, { owner, scope: "developer", sort: "likes", limit: 96, offset: 0 });
+  if (!rows.length) return notFound();
+  const gizlets = rows.map((g) => summary(c.env, g));
+  const developer = developerJson(c.env, rows[0]!.owner, await developerFor(c.env, rows[0]!.owner, c.executionCtx));
+  const body = developerPage(lang, developer, gizlets);
+  return c.html(page(c, `${developer.name ?? developer.login} · Gizlet`, body, SHEETS));
 });
 
 /** Pattern tiles (gizlet.toml `pattern`) of the gizlets a page shows: ?r=github.com/<owner>/<repo>, repeated (src/theme.ts). */
@@ -253,7 +297,7 @@ site.get("/_patterns.css", async (c) => {
   const repos = [...new Set(c.req.queries("r") ?? [])].filter((r) => /^github\.com\/[a-z0-9_.-]+\/[a-z0-9_.-]+$/.test(r)).slice(0, MAX_THEMES);
   if (!repos.length) return c.notFound();
   const { results } = await c.env.DB.prepare(
-    `SELECT repo, latest_tag, pattern FROM gizlets WHERE repo IN (${repos.map(() => "?").join(", ")}) AND visibility != 'blocked' AND pattern IS NOT NULL AND latest_tag IS NOT NULL`,
+    `SELECT repo, latest_tag, pattern FROM gizlets WHERE repo IN (${repos.map(() => "?").join(", ")}) AND visibility NOT IN ('unpublished', 'blocked') AND pattern IS NOT NULL AND latest_tag IS NOT NULL`,
   )
     .bind(...repos)
     .all<{ repo: string; latest_tag: string; pattern: string }>();

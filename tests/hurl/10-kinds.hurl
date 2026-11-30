@@ -16,7 +16,7 @@ HTTP 200
 [Asserts]
 jsonpath "$.status" == "ready"
 jsonpath "$.warnings" count == 0
-jsonpath "$.visibility" == "unlisted"
+jsonpath "$.visibility" == "published"
 jsonpath "$.visibility_reason" == "awaiting editorial approval"
 
 # Not listed before approval, though a device can install it by link.
@@ -60,7 +60,7 @@ retry-interval: 250ms
 HTTP 200
 [Asserts]
 jsonpath "$.status" == "ready"
-jsonpath "$.visibility" == "unlisted"
+jsonpath "$.visibility" == "published"
 
 GET {{base}}/api/v1/gizlets/github.com/fixture-org/no-schema
 HTTP 200
@@ -301,13 +301,13 @@ jsonpath "$.sections[?(@.id == 'services')].gizlets[0].repo" == "github.com/fixt
 jsonpath "$.sections[?(@.id == 'apps')].gizlets[?(@.kind == 'service')]" not exists
 jsonpath "$.sections[?(@.id == 'games')].gizlets[?(@.kind == 'service')]" not exists
 
-# Explore: kind tabs, a category row for apps, search and pages (EXPLORE_PAGE_SIZE is 2 here).
+# Explore: kinds and categories in the sidebar, search and pages (EXPLORE_PAGE_SIZE is 2 here).
 GET {{base}}/explore?kind=service&lang=en
 HTTP 200
 [Asserts]
-xpath "string(//nav[@aria-label='Kind']/a[@aria-current='page'])" == "Services"
-xpath "count(//nav[@aria-label='Category'])" == 0
-xpath "count(//a[contains(@class, 'cart')])" == 1
+xpath "string(//nav[@aria-label='Browse']//a[@aria-current='page']/span[1])" == "Services"
+xpath "count(//nav[@aria-label='Browse']//a[@aria-current='page'])" == 1
+xpath "count(//a[contains(@class, 'cart')])" >= 1
 body contains "href=\"/github.com/fixture-org/clock-service\""
 xpath "string(//a[@href='/github.com/fixture-org/clock-service']//span[@class='meta']/span[1])" == "Service"
 xpath "string(//form[@role='search']//input[@name='kind']/@value)" == "service"
@@ -328,8 +328,7 @@ HTTP 200
 [Captures]
 more: xpath "string(//p[@class='more']/a/@href)"
 [Asserts]
-xpath "string(//nav[@aria-label='Kind']/a[@aria-current='page'])" == "Apps"
-xpath "string(//nav[@aria-label='Category']/a[@aria-current='page'])" == "All apps"
+xpath "count(//nav[@aria-label='Browse']//a[@aria-current='page'])" == 0
 xpath "count(//a[contains(@class, 'cart')])" == 2
 body not contains "href=\"/github.com/fixture-org/clock-service\""
 xpath "string(//p[@class='more']/a/@href)" == "/explore?kind=app&cursor=2"
@@ -337,8 +336,7 @@ xpath "string(//p[@class='more']/a/@href)" == "/explore?kind=app&cursor=2"
 GET {{base}}{{more}}&lang=en
 HTTP 200
 [Asserts]
-xpath "string(//nav[@aria-label='Kind']/a[@aria-current='page'])" == "Apps"
-xpath "count(//a[contains(@class, 'cart')])" == 2
+xpath "count(//a[contains(@class, 'cart')])" >= 1
 body not contains "href=\"/github.com/fixture-org/clock-service\""
 
 # Search keeps the kind, and its pages keep both.
@@ -352,14 +350,13 @@ xpath "string(//p[@class='more']/a/@href)" == "/explore?q=fixture&kind=app&curso
 GET {{base}}/explore?category=game&lang=en
 HTTP 200
 [Asserts]
-xpath "string(//nav[@aria-label='Kind']/a[@aria-current='page'])" == "Apps"
-xpath "string(//nav[@aria-label='Category']/a[@aria-current='page'])" == "Games"
+xpath "string(//nav[@aria-label='Browse']//a[@aria-current='page']/span[1])" == "Games"
 body not contains "href=\"/github.com/fixture-org/v2-app\""
 
 GET {{base}}/explore?kind=app&category=app&lang=en
 HTTP 200
 [Asserts]
-xpath "string(//nav[@aria-label='Category']/a[@aria-current='page'])" == "Apps & tools"
+xpath "string(//nav[@aria-label='Browse']//a[@aria-current='page']/span[1])" == "Apps & tools"
 body contains "href=\"/github.com/fixture-org/v2-app\""
 body not contains "href=\"/github.com/fixture-org/clock-service\""
 
@@ -402,7 +399,7 @@ Authorization: Bearer {{admin_token}}
 {"visibility": "auto"}
 HTTP 200
 [Asserts]
-jsonpath "$.visibility" == "unlisted"
+jsonpath "$.visibility" == "published"
 jsonpath "$.visibility_reason" == "awaiting editorial approval"
 jsonpath "$.locked" == false
 

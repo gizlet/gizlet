@@ -62,7 +62,7 @@ entry = "bin/rocket-snail"
 | `kind` | no | `app` or `service`; `app` if left out. See [Kinds](#kinds) |
 | `category` | no | For apps only: `game` or `app`, how the store presents it; `app` if left out. A service has none, and naming one is an error |
 | `description` | no | One or two sentences, at most 500 characters. Without one the gizlet stays unlisted |
-| `tags` | no | At most 12, each at most 32 characters, stored lowercase |
+| `tags` | no | At most 12, each at most 32 characters, stored lowercase. Explore files a gizlet under genres by its tags: `puzzle` or `logic` under Puzzle, `emulator` under Emulators, and so on ([src/categories.ts](../src/categories.ts)) |
 | `color` | no | `#RRGGBB`: the gizlet's own colour, for its cartridge on the store's shelves, its page and the launcher. Without one, the store picks one of five shell colours per repository |
 | `license` | no | An SPDX expression (`MIT`, `Apache-2.0 OR MIT`), at most 64 characters |
 | `runtime` | no | The Gizlet runtime a dynamically linked entry needs; `1`, the only one today, if left out |
@@ -71,7 +71,7 @@ entry = "bin/rocket-snail"
 | `pattern` | no | Repository path of a square PNG or WebP tile with transparency, 512×512, repeated over `color` across the top of the gizlet's page (every 256 CSS pixels) and on its cartridge's shell (every 128). Keep it faint and light (a few tens of KB): the page's text sits on the left, over a scrim |
 | `screenshots` | no | Up to 8 repository paths of 4:3 images: real captures of the game, at the handheld's own 640×480 (or 1280×960 from a desktop build). Not renders or key art; that belongs in `cover` |
 | `[names]`, `[descriptions]` | no | `name` and `description` per language tag (`zh-CN`, `ja`, ...) |
-| `[links]` | no | The developer's site and accounts, shown on the gizlet's page: `website`, `x`, `bluesky`, `mastodon`, `youtube`, `twitch`, `discord`, `bilibili`, `weibo`, `xiaohongshu`, `itch`, `steam`, `patreon`, `kofi`, `afdian`. Each is an `https://` URL of at most 300 characters; except for `website` and `mastodon`, it must be on that service's own domain (`x` on x.com or twitter.com, `discord` on discord.gg or discord.com, ...) |
+| `[links]` | no | The gizlet's site and accounts, shown on its page before the website and social accounts of its developer's GitHub profile: `website`, `x`, `bluesky`, `mastodon`, `youtube`, `twitch`, `discord`, `bilibili`, `weibo`, `xiaohongshu`, `itch`, `steam`, `patreon`, `kofi`, `afdian`. Each is an `https://` URL of at most 300 characters; except for `website` and `mastodon`, it must be on that service's own domain (`x` on x.com or twitter.com, `discord` on discord.gg or discord.com, ...) |
 | `[about]` | no | Per language tag, the repository path of a Markdown file: the long description on the store page |
 | `[[controls]]` | no | Up to 12: `button` (`dpad`, `a`, `b`, `x`, `y`, `l`, `r`, `start`, `select`), `action` (at most 60 characters) and `actions` per language |
 | `[[packages]]` | yes | 1 to 32 packages, below |
@@ -169,4 +169,4 @@ The registry fails a package whose `manifest.json` is missing, is not a JSON obj
 
 ## Listing
 
-Passing the checks makes a release installable by its link, by anyone, on any device. Listing it in search, Explore and the featured lists is an editorial decision: an admin lists it through `POST /api/v1/admin/gizlets/github.com/{owner}/{repo}/visibility` (see the [README](../README.md#api)). Until then the API gives it `visibility` `unlisted` and a `visibility_reason`: its check warnings, or `awaiting editorial approval`.
+Passing the checks makes a release installable by its link, by anyone, on any device, and publishes the gizlet on the web: its page, and Explore once it passes them with no warnings, where people like it and comment on it. Listing it in the Store on handhelds and the featured lists is an editorial decision, which those likes and comments inform: an admin lists it through `POST /api/v1/admin/gizlets/github.com/{owner}/{repo}/visibility` (see the [README](../README.md#api)). Until then the API gives it `visibility` `published` and a `visibility_reason`: its check warnings, or `awaiting editorial approval`. A gizlet taken down for its content is `unpublished`, and one with malware `blocked`; neither has a page or installs.

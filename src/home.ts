@@ -9,6 +9,7 @@ import { bootScreen, handheld } from "./devices";
 import type { Env } from "./env";
 import { patternClasses, patternLink, themeClass, themeLink } from "./theme";
 import { heroTitle, localized, MESSAGES, rich, type Locale, type Messages } from "./i18n";
+import { COMMUNITY } from "./community-i18n";
 import { icon } from "./icons";
 
 /** Where share pages live. */
@@ -29,6 +30,9 @@ export const shell = (g: { repo: string; color: string | null }) => themeClass(g
 
 const nameOf = (g: Summary, lang: Locale) => localized(g.names, g.name, lang);
 
+/** A gizlet's fame as a cartridge shows it: 980, 1.2K, 3.4万. */
+const famed = (lang: Locale, n: number) => new Intl.NumberFormat(lang, { notation: "compact", maximumFractionDigits: 1 }).format(n);
+
 export function art(g: Summary, big = false) {
   const src = big ? (g.cover_url ?? g.icon_url) : (g.icon_url ?? g.cover_url);
   return src ? html`<img class="pic" src="${src}" alt="" loading="lazy" decoding="async">` : html`<span class="pic ${pattern(g.repo)}"></span>`;
@@ -40,7 +44,7 @@ export function cart(g: Summary, t: Messages, lang: Locale) {
   <span class="label">${art(g)}</span>
   <span class="name">${nameOf(g, lang)}</span>
   <span class="repo">${g.repo.replace(/^github\.com\//, "")}</span>
-  <span class="meta"><span>${t.home.category[g.category ?? g.kind] ?? t.home.category.app}</span>${g.version ? html`<span>v${g.version}</span>` : ""}</span>
+  <span class="meta"><span>${t.home.category[g.category ?? g.kind] ?? t.home.category.app}</span>${g.version ? html`<span>v${g.version}</span>` : ""}${g.fame ? html`<span class="fame" title="${COMMUNITY[lang].gizlet.fame}">${icon("fire")}${famed(lang, g.fame)}</span>` : ""}</span>
 </a>`;
 }
 

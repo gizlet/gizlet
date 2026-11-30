@@ -2,7 +2,9 @@ import { Hono, type Context } from "hono";
 import { cors } from "hono/cors";
 import { githubAccount, myDevices, myGizlets, myWants, signInMethods, signOutDevice, type AccountUser } from "./account";
 import { createAuth, devGithubUrl, devOutbox, siteDomains } from "./auth";
-import { featured, getGizlet, gizletDetail, LIST_SORTS, listGizlets, listReleases, packageJson, pickInstall, releaseJson, summary, VISIBILITIES, type GizletRow, type ListSort, type PackageRow, type ReleaseRow } from "./db";
+import { addComment, deleteComment, listComments, myComments, myLikes, setLike, type CommentProblem } from "./community";
+import { featured, getGizlet, gizletDetail, isRemoved, LIST_SORTS, listGizlets, listReleases, packageJson, pickInstall, releaseJson, summary, VISIBILITIES, type GizletRow, type ListSort, type PackageRow, type ReleaseRow, type Visibility } from "./db";
+import { developerFor, developerJson } from "./developers";
 import { deviceView, findCatalogHandheld, findHandheld, handheldImage, handheldJson, listHandhelds, portProgress, wantCounts } from "./devices";
 import type { Env } from "./env";
 import { appCanManage, canManage, githubUser, NotFound, repositoryIdAt, reader, UpstreamError, UserTokenRejected } from "./github";
@@ -16,12 +18,12 @@ import { ADMIN_MARKS, MARKS, ratingAverage, rescore, type Mark } from "./score";
 import { parseRepoAddress, repoRef, type RepoRef } from "./repo";
 import { CATEGORIES, compareVersions, IndexError, KINDS, type Category, type Kind, type Tier } from "./schema";
 
-export const VERSION = "2.2.0";
+export const VERSION = "2.3.0";
 
 type App = { Bindings: Env };
 type C = Context<App>;
 
-export function apiError(c: C, status: 400 | 401 | 403 | 404 | 409 | 422 | 429 | 502 | 503, code: string, message: string, extra: Record<string, unknown> = {}) {
+export function apiError(c: C, status: 400 | 401 | 403 | 404 | 409 | 410 | 422 | 429 | 502 | 503, code: string, message: string, extra: Record<string, unknown> = {}) {
   return c.json({ error: { code, message, ...extra } }, status);
 }
 
@@ -100,7 +102,7 @@ api.get("/api/v1", (c) =>
     source: "https://github.com/gizlet/gizlet",
     endpoints: [
       "GET /api/v1/featured",
-      "GET /api/v1/gizlets?q=&kind=&category=&target=&tier=&mark=&sort=&limit=&cursor=",
+      "GET /api/v1/gizlets?q=&kind=&category=&tag=&target=&tier=&mark=&sort=&scope=&limit=&cursor=",
       "GET /api/v1/gizlets/github.com/{owner}/{repo}",
       "GET /api/v1/gizlets/github.com/{owner}/{repo}/releases",
       "GET /api/v1/gizlets/github.com/{owner}/{repo}/releases/{tag}",
@@ -121,6 +123,12 @@ api.get("/api/v1", (c) =>
       "PUT|DELETE /api/v1/me/ratings/github.com/{owner}/{repo}",
       "GET /api/v1/me/wants",
       "PUT|DELETE /api/v1/me/wants/{handheld}",
+      "GET /api/v1/me/likes",
+      "PUT|DELETE /api/v1/me/likes/github.com/{owner}/{repo}",
+      "GET /api/v1/gizlets/github.com/{owner}/{repo}/comments?cursor=",
+      "GET|POST /api/v1/me/comments/github.com/{owner}/{repo}",
+      "DELETE /api/v1/me/comments/{id}",
+      "GET /api/v1/developers/github.com/{owner}",
     ],
   }),
 );
@@ -166,20 +174,27 @@ api.get("/api/v1/gizlets", async (c) => {
   const category = c.req.query("category") || undefined;
   const mark = c.req.query("mark") || undefined;
   const sort = (c.req.query("sort") || "updated") as ListSort;
+  const scope = c.req.query("scope") || "device";
+  const tag = c.req.query("tag")?.trim().toLowerCase() || undefined;
   const filter = deviceFilter(c);
   if ("error" in filter) return filter.error;
   const { kind, target, tier } = filter;
   if (mark && !MARKS.includes(mark as Mark)) return apiError(c, 400, "bad_request", `mark must be ${MARKS.join(" or ")}`);
   if (!LIST_SORTS.includes(sort)) return apiError(c, 400, "bad_request", `sort must be ${LIST_SORTS.join(", ")}`);
+  if (scope !== "device" && scope !== "web") return apiError(c, 400, "bad_request", "scope must be device or web");
   if (category && !CATEGORIES.includes(category as Category)) return apiError(c, 400, "bad_request", "category must be game or app");
   if (category && kind === "service") return apiError(c, 400, "bad_request", "category is for apps; services have none");
   const limit = Math.min(Math.max(Number.parseInt(c.req.query("limit") ?? "24", 10) || 24, 1), 100);
   const offset = Math.max(Number.parseInt(c.req.query("cursor") ?? "0", 10) || 0, 0);
-  const rows = await listGizlets(c.env, { q, kind, category, target, tier, mark, sort, limit: limit + 1, offset });
+  const rows = await listGizlets(c.env, { q, kind, category, target, tier, mark, sort, scope, tags: tag ? [tag] : undefined, limit: limit + 1, offset });
   return c.json({ gizlets: rows.slice(0, limit).map((g) => summary(c.env, g)), next_cursor: rows.length > limit ? String(offset + limit) : null });
 });
 
-/** The gizlet named by the route, indexing it on first sight; any visibility but blocked. */
+/** Why a taken-down gizlet is not served: 403 `unpublished` or `blocked`. */
+const removedError = (c: C, g: GizletRow) =>
+  apiError(c, 403, g.visibility, `${g.repo} is ${g.visibility === "blocked" ? "blocked" : "taken down"}: ${g.visibility_reason ?? (g.visibility === "blocked" ? "removed by Gizlet" : "it broke the rules")}`);
+
+/** The gizlet named by the route, indexing it on first sight; published or listed. */
 async function gizletOr404(c: C): Promise<{ gizlet: GizletRow } | { error: Response }> {
   const r = ref(c);
   if (!r) return { error: apiError(c, 400, "bad_request", "not a GitHub repository") };
@@ -191,7 +206,7 @@ async function gizletOr404(c: C): Promise<{ gizlet: GizletRow } | { error: Respo
     if (failed) return { error: apiError(c, 404, "failed_checks", `${r.key} has no release that passed its checks; ${failed.tag}: ${failed.error ?? "failed"}`) };
     return { error: apiError(c, 404, "not_found", `${r.key} has no release with a gizlet.toml`) };
   }
-  if (g.visibility === "blocked") return { error: apiError(c, 403, "blocked", `${r.key} is blocked: ${g.visibility_reason ?? "removed by Gizlet"}`) };
+  if (isRemoved(g.visibility)) return { error: removedError(c, g) };
   return { gizlet: g };
 }
 
@@ -200,7 +215,26 @@ const GIZLET = "/api/v1/gizlets/github.com/:owner/:repo";
 api.get(GIZLET, async (c) => {
   const r = await gizletOr404(c);
   if ("error" in r) return r.error;
-  return c.json({ ...(await gizletDetail(c.env, r.gizlet)), visibility_reason: r.gizlet.visibility_reason });
+  const developer = developerJson(c.env, r.gizlet.owner, await developerFor(c.env, r.gizlet.owner, c.executionCtx));
+  return c.json({ ...(await gizletDetail(c.env, r.gizlet)), developer, visibility_reason: r.gizlet.visibility_reason });
+});
+
+/** A page of the gizlet's comments, newest first, each with its replies. */
+api.get(`${GIZLET}/comments`, async (c) => {
+  const r = await gizletOr404(c);
+  if ("error" in r) return r.error;
+  const cursor = Number.parseInt(c.req.query("cursor") ?? "", 10);
+  const page = await listComments(c.env, r.gizlet.repo, Number.isSafeInteger(cursor) && cursor > 0 ? cursor : null);
+  return c.json({ repo: r.gizlet.repo, count: r.gizlet.comment_count, ...page }, 200, { "cache-control": "no-store" });
+});
+
+/** A developer, as GitHub describes them, and their gizlets that have a page. */
+api.get("/api/v1/developers/github.com/:owner", async (c) => {
+  const owner = c.req.param("owner");
+  const rows = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(owner) ? await listGizlets(c.env, { owner, scope: "developer", sort: "likes", limit: 100, offset: 0 }) : [];
+  if (!rows.length) return apiError(c, 404, "not_found", `${owner} has no gizlets`);
+  const developer = developerJson(c.env, rows[0]!.owner, await developerFor(c.env, rows[0]!.owner, c.executionCtx));
+  return c.json({ developer, gizlets: rows.map((g) => summary(c.env, g)) });
 });
 
 api.get(`${GIZLET}/releases`, async (c) => {
@@ -259,7 +293,7 @@ const MAX_UPDATES = 200;
  * holds another one), and only with a package whose id is the installed one: another repository
  * claiming the same id, or the repository moving to another id, never replaces an app and
  * reaches its saves. Each `status` is `update` (with the package and the `repository_id` to keep),
- * `current`, `not_found`, `blocked`, `unverified` (installed without a `repository_id`: install it
+ * `current`, `not_found`, `unpublished` or `blocked` (taken down), `unverified` (installed without a `repository_id`: install it
  * again to update it), `repository_changed`, `no_package` (nothing for this target
  * and tier any more) or `id_changed`. Stale gizlets are refreshed in the background, as views
  * refresh them.
@@ -286,8 +320,8 @@ api.post("/api/v1/updates", async (c) => {
     const base = { repo: r?.key ?? one.repo, repository_id: one.repository_id, id: one.id, installed: one.version };
     // Only gizlets the registry knows: a device installed each from one, so nothing is indexed here.
     const known = r ? await getGizlet(c.env, r.key) : null;
-    if (known?.visibility === "blocked") {
-      gizlets.push({ ...base, status: "blocked" });
+    if (known && isRemoved(known.visibility)) {
+      gizlets.push({ ...base, status: known.visibility });
       continue;
     }
     const g = r && known?.latest_tag ? await ensureGizlet(c.env, r, c.executionCtx) : null;
@@ -295,8 +329,8 @@ api.post("/api/v1/updates", async (c) => {
       gizlets.push({ ...base, status: "not_found" });
       continue;
     }
-    if (g.visibility === "blocked") {
-      gizlets.push({ ...base, status: "blocked" });
+    if (isRemoved(g.visibility)) {
+      gizlets.push({ ...base, status: g.visibility });
       continue;
     }
     // Installed without GitHub's id for its repository: nothing says the path still holds it, so
@@ -538,7 +572,7 @@ async function managedGizlet(c: C, u: MeUser, pool: AuthPool): Promise<{ gizlet:
   if (!r) return { error: apiError(c, 400, "bad_request", "not a GitHub repository") };
   const g = await getGizlet(c.env, r.key);
   if (!g) return { error: apiError(c, 404, "not_found", `${r.key} is not a gizlet`) };
-  if (g.visibility === "blocked") return { error: apiError(c, 403, "blocked", `${r.key} is blocked`) };
+  if (isRemoved(g.visibility)) return { error: removedError(c, g) };
   const account = u.githubLogin ? await githubAccount(pool, u.id) : null;
   if (!account) return { error: apiError(c, 403, "github_not_linked", "link GitHub first") };
   let id: number | null;
@@ -609,7 +643,7 @@ async function rateable(c: C): Promise<{ gizlet: GizletRow } | { error: Response
   if (!r) return { error: apiError(c, 400, "bad_request", "not a GitHub repository") };
   const g = await getGizlet(c.env, r.key);
   if (!g?.latest_tag) return { error: apiError(c, 404, "not_found", `${r.key} is not a gizlet`) };
-  if (g.visibility === "blocked") return { error: apiError(c, 403, "blocked", `${r.key} is blocked`) };
+  if (isRemoved(g.visibility)) return { error: removedError(c, g) };
   return { gizlet: g };
 }
 
@@ -649,6 +683,105 @@ api.delete(RATING, (c) =>
     if (!r) return apiError(c, 400, "bad_request", "not a GitHub repository");
     await c.env.DB.prepare("DELETE FROM ratings WHERE repo = ? AND user_id = ?").bind(r.key, u.id).run();
     await rescore(c.env, r.key);
+    return c.body(null, 204);
+  }),
+);
+
+// --- Likes and comments (src/community.ts) ----------------------------------------------------
+
+/** The user's likes, newest first: the repositories. */
+api.get("/api/v1/me/likes", (c) => signedIn(c, async (u) => c.json({ likes: await myLikes(c.env, u.id) }, 200, noStore)));
+
+const LIKE = "/api/v1/me/likes/github.com/:owner/:repo";
+
+/** Like a gizlet that is not taken down; liking it again changes nothing. Answered with its likes. */
+api.put(LIKE, (c) =>
+  signedIn(c, async (u) => {
+    const r = await rateable(c);
+    if ("error" in r) return r.error;
+    const likes = await setLike(c.env, r.gizlet.repo, u.id, true);
+    return c.json({ repo: r.gizlet.repo, liked: true, likes }, 200, noStore);
+  }),
+);
+
+/** Take a like back, also of a gizlet taken down since. */
+api.delete(LIKE, (c) =>
+  signedIn(c, async (u) => {
+    const r = ref(c);
+    if (!r) return apiError(c, 400, "bad_request", "not a GitHub repository");
+    const likes = await setLike(c.env, r.key, u.id, false);
+    return c.json({ repo: r.key, liked: false, likes }, 200, noStore);
+  }),
+);
+
+const MY_COMMENTS = "/api/v1/me/comments/github.com/:owner/:repo";
+
+/** Ids of the user's comments on a gizlet, which they may delete. */
+api.get(MY_COMMENTS, (c) =>
+  signedIn(c, async (u) => {
+    const r = ref(c);
+    if (!r) return apiError(c, 400, "bad_request", "not a GitHub repository");
+    return c.json({ repo: r.key, comments: await myComments(c.env, r.key, u.id) }, 200, noStore);
+  }),
+);
+
+const COMMENT_PROBLEMS: Record<CommentProblem, [400 | 404 | 429, string]> = {
+  empty: [400, "write something"],
+  too_long: [400, "a comment has at most 2000 characters"],
+  rate_limited: [429, "too many comments; try again in a few minutes"],
+  no_parent: [404, "the comment to reply to is gone"],
+};
+
+/** Whether the user develops the gizlet: its owner on GitHub, or an admin or maintainer of its repository. */
+async function develops(c: C, u: MeUser, pool: AuthPool, g: GizletRow): Promise<boolean> {
+  if (!u.githubLogin) return false;
+  if (u.githubLogin.toLowerCase() === g.owner.toLowerCase()) return true;
+  const account = await githubAccount(pool, u.id);
+  if (!account) return false;
+  try {
+    return (await canManage(c.env, account.token, { owner: g.owner, name: g.name_repo, key: g.repo }, g.repository_id ?? null)) !== null;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Comment on a gizlet that is not taken down. Body: {"body": "...", "parent_id"?: n}, sent as
+ * application/json (so another site's form cannot post one). Comments by the gizlet's developers
+ * are marked as theirs.
+ */
+api.post(MY_COMMENTS, (c) =>
+  signedIn(c, async (u, pool) => {
+    if (!(c.req.header("content-type") ?? "").toLowerCase().startsWith("application/json")) return apiError(c, 400, "bad_request", "send application/json");
+    const r = await rateable(c);
+    if ("error" in r) return r.error;
+    const b = await c.req.json<{ body?: unknown; parent_id?: unknown }>().catch(() => null);
+    if (typeof b?.body !== "string") return apiError(c, 400, "bad_request", 'body must be {"body": "<text>", "parent_id"?: <id>}');
+    const parentId = b.parent_id === undefined || b.parent_id === null ? null : Number(b.parent_id);
+    if (parentId !== null && !Number.isSafeInteger(parentId)) return apiError(c, 400, "bad_request", "parent_id must be a comment id");
+    const res = await addComment(c.env, {
+      repo: r.gizlet.repo,
+      userId: u.id,
+      name: u.name || u.githubLogin || "?",
+      image: u.image ?? null,
+      github: u.githubLogin ?? null,
+      developer: await develops(c, u, pool, r.gizlet),
+      body: b.body,
+      parentId,
+    });
+    if ("problem" in res) {
+      const [status, message] = COMMENT_PROBLEMS[res.problem];
+      return apiError(c, status, res.problem, message);
+    }
+    return c.json(res.comment, 201, noStore);
+  }),
+);
+
+/** Delete one of the user's comments. */
+api.delete("/api/v1/me/comments/:id", (c) =>
+  signedIn(c, async (u) => {
+    const id = Number(c.req.param("id"));
+    if (!Number.isSafeInteger(id) || !(await deleteComment(c.env, id, u.id))) return apiError(c, 404, "not_found", "no such comment of yours");
     return c.body(null, 204);
   }),
 );
@@ -732,20 +865,33 @@ function isCalendarDate(value: unknown): value is string {
   return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
 }
 
-/** Body: {"visibility": "listed" | "unlisted" | "blocked" | "auto", "reason"?: string}. */
+/** Older names of visibilities: `listing` is listed, and `unlisted` is what is now published. */
+const VISIBILITY_ALIASES: Record<string, Visibility> = { listing: "listed", unlisted: "published" };
+
+/**
+ * Body: {"visibility": "published" | "listed" | "unpublished" | "blocked" | "auto", "reason"?: string}.
+ * Unpublishing takes a gizlet down for its content; blocking, for malware, also deletes its files.
+ */
 api.post("/api/v1/admin/gizlets/github.com/:owner/:repo/visibility", async (c) => {
   const r = ref(c);
   if (!r || !(await getGizlet(c.env, r.key))) return apiError(c, 404, "not_found", "gizlet is not indexed");
   const b = await c.req.json<{ visibility?: string; reason?: unknown }>().catch(() => null);
-  const v = b?.visibility;
-  if (v !== "auto" && !VISIBILITIES.includes(v as (typeof VISIBILITIES)[number])) return apiError(c, 400, "bad_request", "visibility must be listed, unlisted, blocked or auto");
+  const v = VISIBILITY_ALIASES[b?.visibility ?? ""] ?? b?.visibility;
+  if (v !== "auto" && !VISIBILITIES.includes(v as Visibility)) return apiError(c, 400, "bad_request", `visibility must be ${VISIBILITIES.join(", ")} or auto`);
   const reason = typeof b?.reason === "string" && b.reason.trim() ? b.reason.trim().slice(0, 500) : null;
-  await setVisibility(c.env, r.key, v as "listed" | "unlisted" | "blocked" | "auto", reason);
+  await setVisibility(c.env, r.key, v as Visibility | "auto", reason);
   const g = (await getGizlet(c.env, r.key))!;
   return c.json({ repo: g.repo, visibility: g.visibility, visibility_reason: g.visibility_reason, locked: g.visibility_locked === 1 });
 });
 
 const ADMIN_GIZLET = "/api/v1/admin/gizlets/github.com/:owner/:repo";
+
+/** Delete anyone's comment. */
+api.delete("/api/v1/admin/comments/:id", async (c) => {
+  const id = Number(c.req.param("id"));
+  if (!Number.isSafeInteger(id) || !(await deleteComment(c.env, id, null))) return apiError(c, 404, "not_found", "no such comment");
+  return c.body(null, 204);
+});
 
 /**
  * Set a short link by hand. Body: {"repo": "<GitHub repository address>"}. Any valid id, of any
@@ -826,6 +972,7 @@ api.delete(`${ADMIN_GIZLET}/marks/:mark`, async (c) => {
  * A malware scan of a release's packages, from a scanner. Body: {"result": "clean" | "infected",
  * "revision"?: n, "engine"?, "report_url"?, "note"?}. A clean scan of the newest ready release
  * marks the gizlet `scanned`; an infected one fails the release, so nothing of it is served.
+ * Blocking the gizlet as well (`visibility`) deletes all its files.
  * A re-index of the tag (a new revision) clears the scan.
  */
 api.post(`${ADMIN_GIZLET}/releases/:tag/scan`, async (c) => {

@@ -159,8 +159,9 @@ export async function mirrorRelease(env: Env, job: MirrorJob, attempt: number): 
   if (!rel || rel.revision !== job.revision) return;
   // Already decided: a retry (the follow-up work threw last time) redoes only that work.
   if (rel.status === "ready" || rel.status === "failed") return settle(env, job, rel.status);
-  const g = await env.DB.prepare("SELECT owner, name_repo FROM gizlets WHERE repo = ?").bind(job.repo).first<{ owner: string; name_repo: string }>();
-  if (!g) return;
+  const g = await env.DB.prepare("SELECT owner, name_repo, visibility FROM gizlets WHERE repo = ?").bind(job.repo).first<{ owner: string; name_repo: string; visibility: string }>();
+  // A blocked gizlet's files were deleted; nothing of it is mirrored again.
+  if (!g || g.visibility === "blocked") return;
   const spec = storedSpec(rel.spec_json);
   const { results: pkgs } = await env.DB.prepare("SELECT * FROM packages WHERE repo = ? AND tag = ? AND revision = ?").bind(job.repo, job.tag, job.revision).all<PackageRow>();
   const warnings: string[] = [];
