@@ -74,6 +74,7 @@ test("gizlet.toml: mistakes are refused", () => {
   bad("runtime = 2", /runtime must be one of 1/);
   bad('color = "red"', /color must be #RRGGBB/);
   bad('category = "tool"', /category must be game or app/);
+  bad('publish = "no"', /publish must be true or false/);
   assert.throws(() => parseGizletToml(minimal.replace('id = "dev.test.game"', 'id = "Game"')), /reverse-DNS/);
   assert.throws(() => parseGizletToml(minimal.replace('entry = "bin/game"', 'entry = "../game"')), /canonical path inside the package/);
   assert.throws(() => parseGizletToml(`${minimal}\nexec = "game"`), /packages\[0\]\.exec is not a gizlet.toml field/);
@@ -101,6 +102,16 @@ test("gizlet.toml: releases stored before kinds were apps", () => {
   assert.ok(!sameSpec(old, parseGizletToml(`kind = "service"\n${minimal}`)), "becoming a service is a change");
   assert.ok(!sameSpec(old, parseGizletToml(minimal.replace('name = "Game"', 'name = "Other"'))));
   assert.ok(!sameSpec("not json", spec));
+});
+
+test("gizlet.toml: publish", () => {
+  const spec = parseGizletToml(minimal);
+  assert.equal(spec.publish, undefined);
+  assert.ok(sameSpec(JSON.stringify(spec), parseGizletToml(`publish = true\n${minimal}`)), "publish = true is the default, not a change");
+  const hidden = parseGizletToml(`publish = false\n${minimal}`);
+  assert.equal(hidden.publish, false);
+  assert.equal(storedSpec(JSON.stringify(hidden)).publish, false);
+  assert.ok(!sameSpec(JSON.stringify(spec), hidden), "opting out is a change");
 });
 
 test("gizlet.toml: links", () => {

@@ -103,21 +103,27 @@ export async function indexRelease(env: Env, ref: RepoRef, tag: string, opts: In
 /**
  * Copy the newest release's metadata onto the gizlet: the newest ready release, or while none
  * is ready yet, the newest one still being mirrored or checked. Then update the visibility.
+ * `publish = false` in the shown release or in the newest one, whether it is still being checked
+ * or failed, keeps the gizlet out of discovery: opting out takes effect as soon as its tag is
+ * indexed, and a release that then fails does not bring back an older release's listing.
  */
 export async function refreshLatest(env: Env, repo: string): Promise<void> {
-  const { results } = await env.DB.prepare("SELECT * FROM releases WHERE repo = ? AND status != 'failed'").bind(repo).all<ReleaseRow>();
+  const { results: all } = await env.DB.prepare("SELECT * FROM releases WHERE repo = ?").bind(repo).all<ReleaseRow>();
   const byVersion = (a: ReleaseRow, b: ReleaseRow) => compareVersions(b.version, a.version) || b.published_at - a.published_at;
+  const results = all.filter((r) => r.status !== "failed");
   const ready = results.filter((r) => r.status === "ready").sort(byVersion);
-  const latest = ready[0] ?? results.sort(byVersion)[0];
+  const latest = ready[0] ?? [...results].sort(byVersion)[0];
+  const newest = [...all].sort(byVersion)[0];
   if (!latest) {
     await env.DB.prepare("UPDATE gizlets SET latest_tag = NULL, version = NULL WHERE repo = ?").bind(repo).run();
   } else {
     const idx = storedSpec(latest.spec_json);
+    const publish = idx.publish !== false && optedIn(newest!);
     const targets = [...new Set(idx.packages.map((p) => p.target))].sort();
     const tiers = [...new Set(idx.packages.map((p) => p.tier))].sort();
     await env.DB.prepare(
       `UPDATE gizlets SET app_id = ?, name = ?, names = ?, description = ?, descriptions = ?, kind = ?, category = ?, tags = ?, color = ?, license = ?, links = ?,
-         icon = ?, cover = ?, pattern = ?, screenshots = ?, about = ?, controls = ?, targets = ?, tiers = ?, version = ?,
+         icon = ?, cover = ?, pattern = ?, screenshots = ?, about = ?, controls = ?, targets = ?, tiers = ?, version = ?, publish = ?,
          updated_at = CASE WHEN latest_tag IS ? THEN updated_at ELSE ? END, latest_tag = ?
        WHERE repo = ?`,
     )
@@ -142,6 +148,7 @@ export async function refreshLatest(env: Env, repo: string): Promise<void> {
         JSON.stringify(targets),
         JSON.stringify(tiers),
         idx.version,
+        publish ? 1 : 0,
         latest.tag,
         latest.published_at,
         latest.tag,
@@ -151,6 +158,15 @@ export async function refreshLatest(env: Env, repo: string): Promise<void> {
   }
   await updateVisibility(env, repo, ready[0] ?? null);
   await rescore(env, repo);
+}
+
+/** Whether a release's gizlet.toml leaves `publish` at its default. */
+function optedIn(release: ReleaseRow): boolean {
+  try {
+    return storedSpec(release.spec_json).publish !== false;
+  } catch {
+    return true;
+  }
 }
 
 /**
@@ -167,8 +183,13 @@ async function updateVisibility(env: Env, repo: string, newestReady: ReleaseRow 
     const warnings = parse<string[]>(newestReady.warnings, []);
     reason = warnings.length ? `${newestReady.tag}: ${warnings.join("; ")}` : AWAITING_APPROVAL;
   }
-  await env.DB.prepare("UPDATE gizlets SET visibility = 'published', visibility_reason = ? WHERE repo = ? AND visibility_locked = 0").bind(reason, repo).run();
+  await env.DB.prepare(
+    "UPDATE gizlets SET visibility = 'published', visibility_reason = CASE WHEN publish = 0 THEN ? ELSE ? END WHERE repo = ? AND visibility_locked = 0",
+  ).bind(NOT_PUBLISHED, reason, repo).run();
 }
+
+/** Why a gizlet whose gizlet.toml opts out of the Store is not listed. */
+export const NOT_PUBLISHED = "publish = false in gizlet.toml";
 
 /**
  * Set by an admin: `listed` is the editorial approval, `unpublished` takes a gizlet down for its

@@ -18,6 +18,16 @@ export const isRemoved = (visibility: string) => visibility === "unpublished" ||
 /** SQL: the gizlets table `g` holds a gizlet that is not taken down. */
 export const notRemoved = (g: string) => `${g}.visibility NOT IN ('unpublished', 'blocked')`;
 
+/**
+ * The visibility the API reports. A gizlet whose gizlet.toml says `publish = false` is reported
+ * `unpublished` whatever an admin listed, yet is still served: its page, its API answer, installs
+ * and updates. An admin's `unpublished` is a take-down and is never served, so a served gizlet
+ * that reads `unpublished` is always one that opted out.
+ */
+export function shownVisibility(g: Pick<GizletRow, "visibility" | "publish">): Visibility {
+  return g.publish === 0 && !isRemoved(g.visibility) ? "unpublished" : g.visibility;
+}
+
 export interface GizletRow {
   repo: string;
   owner: string;
@@ -49,6 +59,8 @@ export interface GizletRow {
   visibility: Visibility;
   visibility_reason: string | null;
   visibility_locked: number;
+  /** 0 when the shown or the newest release's gizlet.toml says `publish = false`: out of every list. */
+  publish: number;
   /** 1 for a private repository, read through the GitHub App. */
   private: number;
   /** JSON array of marks: awesome, scanned (src/score.ts). */
@@ -160,7 +172,9 @@ export function summary(env: Env, g: GizletRow) {
     /** Its fame: downloads, plus 10 a like and 5 a comment, which take more than a download. */
     fame: fame(g),
     private: g.private === 1,
-    visibility: g.visibility,
+    visibility: shownVisibility(g),
+    /** False when its gizlet.toml says `publish = false`: served, but out of every list. */
+    publish: g.publish !== 0,
     share_url: `${env.SITE_ORIGIN}/${g.repo}`,
     api_url: `${env.SITE_ORIGIN}/api/v1/gizlets/${g.repo}`,
   };
@@ -302,7 +316,7 @@ const readyRelease = (table: string) =>
  * gizlets whose shown release passed its checks. An approval outlives releases, so a gizlet whose
  * only ready release is being indexed again drops out of the lists until it is ready again.
  */
-export const publicListed = (table: string) => `${table}.visibility = 'listed' AND ${readyRelease(table)}`;
+export const publicListed = (table: string) => `${table}.visibility = 'listed' AND ${table}.publish = 1 AND ${readyRelease(table)}`;
 
 /**
  * What Explore on the web shows of the gizlets table `g`: listed gizlets, and published ones of
@@ -310,12 +324,12 @@ export const publicListed = (table: string) => `${table}.visibility = 'listed' A
  * description). Their likes and comments are how editors find the ones to list.
  */
 export const webListed = (g: string) =>
-  `(${g}.visibility = 'listed' OR (${g}.visibility = 'published' AND ${g}.private = 0)) AND ${g}.latest_tag IS NOT NULL
+  `(${g}.visibility = 'listed' OR (${g}.visibility = 'published' AND ${g}.private = 0)) AND ${g}.publish = 1 AND ${g}.latest_tag IS NOT NULL
    AND EXISTS (SELECT 1 FROM releases lr WHERE lr.repo = ${g}.repo AND lr.tag = ${g}.latest_tag AND lr.status = 'ready' AND (${g}.visibility = 'listed' OR lr.warnings = '[]'))`;
 
 /** A developer's gizlets on their page: not taken down, of a public repository, with a ready release. */
 const developerListed = (g: string) =>
-  `${notRemoved(g)} AND ${g}.private = 0 AND ${g}.latest_tag IS NOT NULL AND EXISTS (SELECT 1 FROM releases lr WHERE lr.repo = ${g}.repo AND lr.tag = ${g}.latest_tag AND lr.status = 'ready')`;
+  `${notRemoved(g)} AND ${g}.publish = 1 AND ${g}.private = 0 AND ${g}.latest_tag IS NOT NULL AND EXISTS (SELECT 1 FROM releases lr WHERE lr.repo = ${g}.repo AND lr.tag = ${g}.latest_tag AND lr.status = 'ready')`;
 
 const SCOPES = { device: publicListed, web: webListed, developer: developerListed };
 

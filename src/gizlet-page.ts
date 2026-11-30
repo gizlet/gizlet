@@ -66,9 +66,10 @@ function installBox(d: Detail, t: Messages) {
       </div>`;
 }
 
-/** Listed in the handheld Store, or published on the web only, and why not listed yet. */
+/** Listed in the handheld Store, published on the web only and why not listed yet, or kept out of the lists by its developer. */
 function status(d: Detail, g: GizletRow, lang: Locale) {
   const c = COMMUNITY[lang].gizlet;
+  if (!d.publish) return html`<p class="gz-status"><span class="pill wait">${icon("circle")}${c.optedOut}</span>${c.optedOutText}</p>`;
   if (d.visibility === "listed") return html`<p class="gz-status"><span class="pill ok">${icon("storefront")}${c.pick}</span>${c.pickText}</p>`;
   const why = g.visibility_reason && g.visibility_reason !== AWAITING_APPROVAL ? html` <code>${g.visibility_reason}</code>` : "";
   return html`<p class="gz-status"><span class="pill wait">${icon("circle")}${c.published}</span>${c.publishedText}${why}</p>`;

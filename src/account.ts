@@ -242,7 +242,7 @@ export function accountPage(env: Env, lang: Locale, d: AccountData, githubEnable
   <span class="label">${art(g)}</span>
   <span class="name">${nameOf(g)}</span>
   <span class="repo">${g.repo.replace(/^github\.com\//, "")}</span>
-  <span class="meta">${g.version ? html`<span>v${g.version}</span>` : ""}<span>${t.visibility[g.visibility] ?? g.visibility}</span></span>
+  <span class="meta">${g.version ? html`<span>v${g.version}</span>` : ""}<span>${t.visibility[g.publish ? g.visibility : "opted_out"] ?? g.visibility}</span></span>
   <span class="check check-${g.checks}"${g.release?.error ? html` title="${g.release.error}"` : ""}>${icon("circle")}${t.status[g.checks]}</span>
 </a>`;
 
