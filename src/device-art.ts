@@ -34,7 +34,12 @@ export interface DeviceArt {
   /** Device art fills its size; web art keeps its shape and is only ever made smaller. */
   fit?: "cover" | "scale-down";
   format?: "image/png" | "image/webp";
+  /** Lossy quality for web art: without one, Cloudflare Images may write lossless WebP, many times larger. */
+  quality?: number;
 }
+
+/** Web art's encoding; part of where it is kept, so art made another way is made again. */
+const WEB_QUALITY = 82;
 
 /** Device art of a release by file name: icon.png, cover.png, screenshot-1.png ... */
 export function deviceArt(spec: Pick<GizletToml, "icon" | "cover" | "screenshots">): Map<string, DeviceArt> {
@@ -48,7 +53,7 @@ export function deviceArt(spec: Pick<GizletToml, "icon" | "cover" | "screenshots
 /** Web art of a release by file name: icon.webp, cover.webp, screenshot-1.webp ... */
 export function webArt(spec: Pick<GizletToml, "icon" | "cover" | "screenshots">): Map<string, DeviceArt> {
   const art = new Map<string, DeviceArt>();
-  const web = { fit: "scale-down", format: "image/webp" } as const;
+  const web = { fit: "scale-down", format: "image/webp", quality: WEB_QUALITY } as const;
   if (spec.icon) art.set("icon.webp", { source: spec.icon, ...WEB_SIZES.icon, ...web });
   if (spec.cover) art.set("cover.webp", { source: spec.cover, ...WEB_SIZES.cover, ...web });
   spec.screenshots.forEach((source, i) => art.set(`screenshot-${i + 1}.webp`, { source, ...WEB_SIZES.screenshot, ...web }));
@@ -62,7 +67,7 @@ export const deviceRoot = (repo: string, tag: string) => `${repo}/${tag}/device/
 export const webRoot = (repo: string, tag: string) => `${repo}/${tag}/web/`;
 
 /** R2 key of a web art file of one release revision. */
-export const webArtKey = (repo: string, tag: string, revision: number, name: string) => `${webRoot(repo, tag)}r${revision}/${name}`;
+export const webArtKey = (repo: string, tag: string, revision: number, name: string) => `${webRoot(repo, tag)}r${revision}/q${WEB_QUALITY}-${name}`;
 
 export const webArtUrl = (env: Env, repo: string, tag: string, name: string) => `${env.DL_ORIGIN}/${repo}/${encodeURIComponent(tag)}/${WEB_DIR}/${name}`;
 
@@ -80,7 +85,7 @@ export async function renderDeviceArt(env: Env, bytes: Uint8Array | ReadableStre
   try {
     const out = await env.IMAGES.input(stream)
       .transform({ width: art.width, height: art.height, fit: art.fit ?? "cover" })
-      .output({ format: art.format ?? "image/png" });
+      .output({ format: art.format ?? "image/png", ...(art.quality ? { quality: art.quality } : {}) });
     return await out.response().arrayBuffer();
   } catch (e) {
     console.error("device art failed", art.source, e);
