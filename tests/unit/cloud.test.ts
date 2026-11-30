@@ -8,21 +8,29 @@ import { PGlite } from "@electric-sql/pglite";
 import { PGLiteSocketServer } from "@electric-sql/pglite-socket";
 import pg from "pg";
 import type { Env } from "../../src/env.ts";
-import { commitRevision, createProfile, deleteProfile, purgeProfile, putBlob, sweepCloud, usedBytes } from "../../src/cloud.ts";
+import { commitRevision, createProfile, deleteProfile, MAX_PROFILES, purgeProfile, putBlob, sweepCloud, usedBytes } from "../../src/cloud.ts";
 
 const DIR = new URL("../../migrations/pg/", import.meta.url);
 const sha = (data: string) => createHash("sha256").update(data).digest("hex");
 
-/** Just enough of an R2 bucket: put checks the sha256 as R2 does; deletes can be made to fail. */
+/** Just enough of an R2 bucket: put checks the sha256 as R2 does; puts and deletes can be made to fail. */
 function bucket() {
   const store = new Map<string, Uint8Array>();
   let failDeletes = 0;
+  let failPuts = 0;
   return {
     store,
     failNextDeletes(n: number) {
       failDeletes = n;
     },
+    failNextPuts(n: number) {
+      failPuts = n;
+    },
     async put(key: string, body: string | Uint8Array | ReadableStream, opts: { sha256?: string } = {}) {
+      if (failPuts > 0) {
+        failPuts--;
+        throw new Error("R2 is down");
+      }
       const bytes = typeof body === "string" ? new TextEncoder().encode(body) : body instanceof Uint8Array ? body : new Uint8Array(await new Response(body).arrayBuffer());
       if (opts.sha256 && createHash("sha256").update(bytes).digest("hex") !== opts.sha256) throw new Error("put: The SHA-256 checksum you specified did not match what we received.");
       store.set(key, bytes);
@@ -142,4 +150,42 @@ test("purging a deleted profile deletes its rows and every file under its prefix
   assert.deepEqual(await trash(), []);
   assert.equal((await pool.query(`SELECT count(*)::int AS n FROM cloud_blob WHERE "profileId" = $1`, [profileId])).rows[0].n, 0);
   assert.equal((await pool.query(`SELECT count(*)::int AS n FROM cloud_profile WHERE id = $1`, [profileId])).rows[0].n, 0);
+});
+
+test("profiles made at once cannot pass the account's limit", async () => {
+  const { userId } = await account();
+  for (let i = 2; i < MAX_PROFILES; i++) await createProfile(pool, userId, `P${i}`);
+  const made = await Promise.all([createProfile(pool, userId, "Last"), createProfile(pool, userId, "One more")]);
+  assert.deepEqual(made.map((p) => ("problem" in p ? p.problem : "made")).sort(), ["made", "too_many"]);
+  assert.equal((await pool.query(`SELECT count(*)::int AS n FROM cloud_profile WHERE "userId" = $1`, [userId])).rows[0].n, MAX_PROFILES);
+});
+
+test("a commit answers with the profile as it left it, and leaves nothing in the trash", async () => {
+  const { userId, profileId } = await account();
+  await upload(userId, profileId, "one");
+  const res = await commitRevision(env, pool, userId, profileId, { base: 0, files: [file("a", "one")], device: "R36S", clientId: null });
+  assert.ok(!("problem" in res));
+  assert.equal(res.profile.revision, res.revision);
+  assert.equal(res.profile.files, 1);
+  assert.equal(res.profile.device, "R36S");
+  assert.deepEqual(await trash(), []);
+  const again = await commitRevision(env, pool, userId, profileId, { base: 1, files: [file("a", "one")], device: null, clientId: null });
+  assert.ok(!("problem" in again) && !again.created && again.profile.revision === 1);
+  assert.deepEqual(await trash(), []);
+});
+
+test("a manifest whose commit failed stays in the trash until the sweep deletes it", async () => {
+  const { userId, profileId } = await account();
+  await upload(userId, profileId, "two");
+  r2.failNextPuts(1);
+  await assert.rejects(commitRevision(env, pool, userId, profileId, { base: 0, files: [file("b", "two")], device: null, clientId: null }));
+  const [planned] = await trash();
+  assert.ok(planned?.startsWith(`users/${userId}/profiles/${profileId}/blobs/`));
+  // As if the put had reached R2 before the Worker stopped.
+  r2.store.set(planned!, new Uint8Array([1]));
+  await pool.query(`UPDATE cloud_trash SET "createdAt" = now() - interval '10 minutes'`);
+  await sweepCloud(env, pool);
+  assert.deepEqual(await trash(), []);
+  assert.ok(!r2.store.has(planned!));
+  assert.equal((await pool.query(`SELECT revision FROM cloud_profile WHERE id = $1`, [profileId])).rows[0].revision, 0);
 });

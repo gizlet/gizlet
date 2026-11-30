@@ -621,7 +621,8 @@ function revisionParam(c: C, latest: number): number | null {
   return Number.isSafeInteger(n) && n >= 0 ? n : null;
 }
 
-function commitAnswer(c: C, u: MeUser, pool: AuthPool, id: string, res: CommitResult) {
+/** A commit's answer: the profile as the commit left it, which the device keeps as its base. */
+function commitAnswer(c: C, res: CommitResult) {
   if ("problem" in res) {
     switch (res.problem) {
       case "not_found":
@@ -639,7 +640,7 @@ function commitAnswer(c: C, u: MeUser, pool: AuthPool, id: string, res: CommitRe
     }
   }
   if (res.trashed.length) c.executionCtx.waitUntil(withCloudPool(c.env, (own) => emptyTrash(c.env, own, res.trashed)));
-  return getProfile(pool, u.id, id).then((profile) => c.json({ ...profile, created: res.created }, res.created ? 201 : 200, noStore));
+  return c.json({ ...res.profile, created: res.created }, res.created ? 201 : 200, noStore);
 }
 
 /** The account's storage: quota, use, and its profiles. */
@@ -725,7 +726,7 @@ api.post(`${CLOUD_PROFILE}/revisions`, (c) =>
     if ("problem" in parsed) return apiError(c, 400, "bad_manifest", parsed.problem);
     const id = c.req.param("id");
     const res = await commitRevision(c.env, pool, u.id, id, { base, files: parsed.files, device: deviceName(b.device), clientId: session.clientId ?? null });
-    return commitAnswer(c, u, pool, id, res);
+    return commitAnswer(c, res);
   }),
 );
 
@@ -748,7 +749,7 @@ api.post(`${CLOUD_PROFILE}/revisions/:revision/restore`, (c) =>
       clientId: session.clientId ?? null,
       restoredFrom: old.revision,
     });
-    return commitAnswer(c, u, pool, r.profile.id, res);
+    return commitAnswer(c, res);
   }),
 );
 

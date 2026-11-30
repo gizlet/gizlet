@@ -33,6 +33,8 @@ export const MAX_PATH_BYTES = 1024;
 export const MAX_NAME = 24;
 /** Revisions kept per profile, with the files they hold. */
 export const KEEP_REVISIONS = 20;
+/** The latest time a JavaScript date holds, in milliseconds since 1970. */
+const MAX_TIME = 8_640_000_000_000_000;
 /** Each account's storage when CLOUD_QUOTA_BYTES is unset. */
 export const DEFAULT_QUOTA_BYTES = 1024 * 1024 * 1024;
 
@@ -100,7 +102,7 @@ export function parseFiles(input: unknown): { files: ManifestFile[] } | { proble
     if (typeof f.sha256 !== "string" || !SHA256.test(f.sha256)) return { problem: `${path}: sha256 must be 64 lowercase hex digits` };
     const file: ManifestFile = { path, size: f.size, sha256: f.sha256 };
     if (f.mtime !== undefined && f.mtime !== null) {
-      if (typeof f.mtime !== "number" || !Number.isSafeInteger(f.mtime) || f.mtime < 0) return { problem: `${path}: mtime must be milliseconds since 1970` };
+      if (typeof f.mtime !== "number" || !Number.isSafeInteger(f.mtime) || f.mtime < 0 || f.mtime > MAX_TIME) return { problem: `${path}: mtime must be milliseconds since 1970, a date` };
       file.mtime = f.mtime;
     }
     if (f.mode !== undefined && f.mode !== null) {
@@ -194,12 +196,22 @@ export async function cloudSummary(env: Env, pool: Pool, userId: string) {
   return { quota_bytes: quotaOf(env), used_bytes: used, max_file_bytes: MAX_FILE_BYTES, max_profiles: MAX_PROFILES, keep_revisions: KEEP_REVISIONS, profiles };
 }
 
+/** A new, empty profile; counted and made under the account's lock, so requests at once cannot pass MAX_PROFILES. */
 export async function createProfile(pool: Pool, userId: string, name: string): Promise<CloudProfile | { problem: "too_many" }> {
-  const { rows } = await pool.query<{ n: string }>(`SELECT count(*) AS n FROM cloud_profile WHERE "userId" = $1 AND "deletedAt" IS NULL`, [userId]);
-  if (Number(rows[0]!.n) >= MAX_PROFILES) return { problem: "too_many" };
-  const id = newProfileId();
-  await pool.query(`INSERT INTO cloud_profile (id, "userId", name) VALUES ($1, $2, $3)`, [id, userId, name]);
-  return (await getProfile(pool, userId, id))!;
+  return transaction(pool, async (c) => {
+    await lockAccount(c, userId);
+    const { rows } = await c.query<{ n: string }>(`SELECT count(*) AS n FROM cloud_profile WHERE "userId" = $1 AND "deletedAt" IS NULL`, [userId]);
+    if (Number(rows[0]!.n) >= MAX_PROFILES) return { problem: "too_many" as const };
+    const id = newProfileId();
+    await c.query(`INSERT INTO cloud_profile (id, "userId", name) VALUES ($1, $2, $3)`, [id, userId, name]);
+    return snapshot(c, id);
+  });
+}
+
+/** A profile as it is in this transaction. */
+async function snapshot(c: PoolClient, id: string): Promise<CloudProfile> {
+  const { rows } = await c.query<ProfileRow>(`${PROFILE_SELECT} WHERE p.id = $1`, [id]);
+  return profileJson(rows[0]!);
 }
 
 export async function renameProfile(pool: Pool, userId: string, id: string, name: string): Promise<CloudProfile | null> {
@@ -393,7 +405,7 @@ export interface CommitInput {
 }
 
 export type CommitResult =
-  | { revision: number; created: boolean; trashed: string[] }
+  | { revision: number; created: boolean; trashed: string[]; profile: CloudProfile }
   | { problem: "not_found" }
   | { problem: "conflict"; revision: number }
   | { problem: "missing"; missing: string[] }
@@ -405,61 +417,68 @@ export type CommitResult =
  * Make `files` the profile's newest revision, if it still is at `base`. Committing what the newest
  * revision already holds changes nothing. A new manifest needs room in the quota like any file.
  * Revisions beyond KEEP_REVISIONS go, and the blobs only they held go to the trash; their keys are
- * returned, to be emptied once the transaction is committed.
+ * returned, to be emptied once the transaction is committed. So is the profile as this commit left
+ * it: read later, another device's commit could already be the newest.
+ *
+ * A new manifest is written to R2 under a key put in the trash beforehand, and the commit takes it
+ * out again; a commit cut short leaves it in the trash, for the sweep to delete.
  */
 export async function commitRevision(env: Env, pool: Pool, userId: string, profileId: string, input: CommitInput): Promise<CommitResult> {
   const manifest = manifestBytes(input.files);
   const manifestSha = await sha256Hex(manifest);
   const hashes = [...new Set(input.files.map((f) => f.sha256))];
-  // The manifest this call wrote to R2, deleted again unless its transaction is committed.
-  let written: string | null = null;
-  try {
-    const out = await transaction(pool, async (c): Promise<CommitResult> => {
-      await lockAccount(c, userId);
-      const p = await c.query<{ revision: number }>(`SELECT revision FROM cloud_profile WHERE id = $1 AND "userId" = $2 AND "deletedAt" IS NULL FOR UPDATE`, [profileId, userId]);
-      const current = p.rows[0]?.revision;
-      if (current === undefined) return { problem: "not_found" };
-      if (input.base !== null && input.base !== current) return { problem: "conflict", revision: current };
-      const head = await c.query<{ manifest: string }>(`SELECT manifest FROM cloud_revision WHERE "profileId" = $1 AND revision = $2`, [profileId, current]);
-      if (head.rows[0]?.manifest === manifestSha || (current === 0 && input.files.length === 0)) return { revision: current, created: false, trashed: [] };
-      const blobs = await c.query<{ sha256: string; size: string }>(
-        `SELECT sha256, size FROM cloud_blob WHERE "profileId" = $1 AND sha256 = ANY($2::text[]) AND "uploadedAt" IS NOT NULL`,
-        [profileId, hashes],
-      );
-      const sizes = new Map(blobs.rows.map((b) => [b.sha256, Number(b.size)]));
-      const missing = hashes.filter((h) => !sizes.has(h));
-      if (missing.length) return { problem: "missing", missing };
-      const wrong = input.files.find((f) => sizes.get(f.sha256) !== f.size);
-      if (wrong) return { problem: "size_mismatch", path: wrong.path };
-      const known = await c.query<{ uploadedAt: Date | null }>(`SELECT "uploadedAt" FROM cloud_blob WHERE "profileId" = $1 AND sha256 = $2`, [profileId, manifestSha]);
-      if (!known.rows[0]) {
-        const used = await usedBytes(c, userId);
-        const quota = quotaOf(env);
-        if (used + manifest.length > quota) return { problem: "quota", used, quota };
-        written = newBlobKey(userId, profileId, manifestSha);
-        await env.CLOUD.put(written, manifest, { sha256: manifestSha, httpMetadata: { contentType: "application/json" } });
-        await c.query(`INSERT INTO cloud_blob ("profileId", sha256, size, key, "uploadedAt") VALUES ($1, $2, $3, $4, now())`, [profileId, manifestSha, manifest.length, written]);
-      } else if (!known.rows[0].uploadedAt) {
-        return { problem: "busy" };
-      }
-      const next = current + 1;
-      const bytes = input.files.reduce((n, f) => n + f.size, 0);
-      await c.query(
-        `INSERT INTO cloud_revision ("profileId", revision, manifest, files, bytes, device, "clientId", "restoredFrom") VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-        [profileId, next, manifestSha, input.files.length, bytes, input.device, input.clientId, input.restoredFrom ?? null],
-      );
-      await c.query(`UPDATE cloud_blob SET "lastRevision" = $3 WHERE "profileId" = $1 AND sha256 = ANY($2::text[])`, [profileId, [...hashes, manifestSha], next]);
-      await c.query(`UPDATE cloud_profile SET revision = $2, "updatedAt" = now() WHERE id = $1`, [profileId, next]);
-      const oldest = next - KEEP_REVISIONS;
-      await c.query(`DELETE FROM cloud_revision WHERE "profileId" = $1 AND revision <= $2`, [profileId, oldest]);
-      const trashed = await c.query<{ key: string }>(trashing(`DELETE FROM cloud_blob WHERE "profileId" = $1 AND "lastRevision" <= $2`), [profileId, oldest]);
-      return { revision: next, created: true, trashed: trashed.rows.map((r) => r.key) };
-    });
-    written = null;
-    return out;
-  } finally {
-    if (written) await env.CLOUD.delete(written).catch(() => {});
-  }
+  const planned = newBlobKey(userId, profileId, manifestSha);
+  await pool.query(`INSERT INTO cloud_trash (key) VALUES ($1)`, [planned]);
+  // Whether this commit wrote the manifest, which its transaction then took out of the trash.
+  let written = false;
+  const out = await transaction(pool, async (c): Promise<CommitResult> => {
+    await lockAccount(c, userId);
+    const p = await c.query<{ revision: number }>(`SELECT revision FROM cloud_profile WHERE id = $1 AND "userId" = $2 AND "deletedAt" IS NULL FOR UPDATE`, [profileId, userId]);
+    const current = p.rows[0]?.revision;
+    if (current === undefined) return { problem: "not_found" };
+    if (input.base !== null && input.base !== current) return { problem: "conflict", revision: current };
+    const head = await c.query<{ manifest: string }>(`SELECT manifest FROM cloud_revision WHERE "profileId" = $1 AND revision = $2`, [profileId, current]);
+    if (head.rows[0]?.manifest === manifestSha || (current === 0 && input.files.length === 0)) {
+      return { revision: current, created: false, trashed: [], profile: await snapshot(c, profileId) };
+    }
+    const blobs = await c.query<{ sha256: string; size: string }>(
+      `SELECT sha256, size FROM cloud_blob WHERE "profileId" = $1 AND sha256 = ANY($2::text[]) AND "uploadedAt" IS NOT NULL`,
+      [profileId, hashes],
+    );
+    const sizes = new Map(blobs.rows.map((b) => [b.sha256, Number(b.size)]));
+    const missing = hashes.filter((h) => !sizes.has(h));
+    if (missing.length) return { problem: "missing", missing };
+    const wrong = input.files.find((f) => sizes.get(f.sha256) !== f.size);
+    if (wrong) return { problem: "size_mismatch", path: wrong.path };
+    const known = await c.query<{ uploadedAt: Date | null }>(`SELECT "uploadedAt" FROM cloud_blob WHERE "profileId" = $1 AND sha256 = $2`, [profileId, manifestSha]);
+    if (!known.rows[0]) {
+      const used = await usedBytes(c, userId);
+      const quota = quotaOf(env);
+      if (used + manifest.length > quota) return { problem: "quota", used, quota };
+      await env.CLOUD.put(planned, manifest, { sha256: manifestSha, httpMetadata: { contentType: "application/json" } });
+      await c.query(`INSERT INTO cloud_blob ("profileId", sha256, size, key, "uploadedAt") VALUES ($1, $2, $3, $4, now())`, [profileId, manifestSha, manifest.length, planned]);
+      await c.query(`DELETE FROM cloud_trash WHERE key = $1`, [planned]);
+      written = true;
+    } else if (!known.rows[0].uploadedAt) {
+      return { problem: "busy" };
+    }
+    const next = current + 1;
+    const bytes = input.files.reduce((n, f) => n + f.size, 0);
+    await c.query(
+      `INSERT INTO cloud_revision ("profileId", revision, manifest, files, bytes, device, "clientId", "restoredFrom") VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+      [profileId, next, manifestSha, input.files.length, bytes, input.device, input.clientId, input.restoredFrom ?? null],
+    );
+    await c.query(`UPDATE cloud_blob SET "lastRevision" = $3 WHERE "profileId" = $1 AND sha256 = ANY($2::text[])`, [profileId, [...hashes, manifestSha], next]);
+    await c.query(`UPDATE cloud_profile SET revision = $2, "updatedAt" = now() WHERE id = $1`, [profileId, next]);
+    const oldest = next - KEEP_REVISIONS;
+    await c.query(`DELETE FROM cloud_revision WHERE "profileId" = $1 AND revision <= $2`, [profileId, oldest]);
+    const trashed = await c.query<{ key: string }>(trashing(`DELETE FROM cloud_blob WHERE "profileId" = $1 AND "lastRevision" <= $2`), [profileId, oldest]);
+    return { revision: next, created: true, trashed: trashed.rows.map((r) => r.key), profile: await snapshot(c, profileId) };
+  });
+  // Committed without writing a manifest: there is nothing in R2 to delete. A commit that failed
+  // after writing one leaves its key in the trash, and the sweep deletes it.
+  if (!written) await pool.query(`DELETE FROM cloud_trash WHERE key = $1`, [planned]);
+  return out;
 }
 
 interface RevisionRow {

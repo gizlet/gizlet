@@ -7,8 +7,12 @@ HTTP 401
 
 # --- Two accounts ---------------------------------------------------------------------------------
 
+# Better Auth allows 3 sign-ups from one address within 10 s of the last one; 14-publish-field has
+# just made one, so let the window lapse first.
 POST {{base}}/api/v1/auth/sign-up/email
 Origin: {{site}}
+[Options]
+delay: 10000
 {"email": "cloud-a-{{run}}@example.com", "password": "correct horse battery", "name": "Cloud A"}
 HTTP 200
 
@@ -153,6 +157,14 @@ jsonpath "$.error.used_bytes" == 5
 POST {{base}}/api/v1/me/cloud/profiles/{{profile}}/revisions
 Authorization: Bearer {{a}}
 {"base_revision": 0, "files": [{"path": "../settings.ini", "size": 5, "sha256": "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"}]}
+HTTP 400
+[Asserts]
+jsonpath "$.error.code" == "bad_manifest"
+
+# A modification time a date cannot hold.
+POST {{base}}/api/v1/me/cloud/profiles/{{profile}}/revisions
+Authorization: Bearer {{a}}
+{"base_revision": 0, "files": [{"path": "launcher/settings.ini", "size": 5, "sha256": "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824", "mtime": 8640000000000001}]}
 HTTP 400
 [Asserts]
 jsonpath "$.error.code" == "bad_manifest"
@@ -351,8 +363,11 @@ GET {{base}}/api/v1/me/cloud/profiles/{{profile}}
 Authorization: Bearer {{a}}
 HTTP 404
 
+# The device simulation signs up next: let the sign-up window lapse.
 GET {{base}}/api/v1/me/cloud
 Authorization: Bearer {{a}}
+[Options]
+delay: 10000
 HTTP 200
 [Asserts]
 jsonpath "$.used_bytes" == 0
