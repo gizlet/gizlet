@@ -134,6 +134,29 @@ test("a gizlet opens in a sheet over Explore, and Back closes it", async ({ page
   expect(await sameDocument(page)).toBe(true);
 });
 
+test("pointing at a cartridge asks for its sheet's data, so the sheet opens without asking again", async ({ page }) => {
+  await page.goto("/explore?q=rocket");
+  await ready(page, "explore");
+  const asked: string[] = [];
+  page.on("request", (r) => {
+    if (r.url().includes("/_data/")) asked.push(new URL(r.url()).pathname + new URL(r.url()).search);
+  });
+  const answered = page.waitForResponse((r) => r.url().endsWith(`${SNAIL}?view=sheet`));
+  await page.hover("main a.cart");
+  await answered;
+  const sheet = `/_data/en${SNAIL}?view=sheet`;
+  expect(asked.filter((a) => a === sheet)).toHaveLength(1);
+  await page.click("main a.cart");
+  await expect(page.locator("dialog.sheet[open] #sheet-title")).toHaveText("Rocket Snail");
+  expect(asked.filter((a) => a === sheet)).toHaveLength(1);
+  // Opened again, it asks again, so it shows what was done in it the first time.
+  await page.goBack();
+  await expect(page.locator("dialog.sheet[open]")).toHaveCount(0);
+  await page.click("main a.cart");
+  await expect(page.locator("dialog.sheet[open] #sheet-title")).toHaveText("Rocket Snail");
+  expect(asked.filter((a) => a === sheet)).toHaveLength(2);
+});
+
 test("the language changes in place", async ({ page }) => {
   await page.goto("/install");
   await ready(page, "install");
@@ -251,17 +274,18 @@ test("if the router cannot load, links work the ordinary way and the sign-in for
 });
 
 test("a slow page keeps the current one on screen, under a progress bar", async ({ page }) => {
-  await page.goto("/");
-  await ready(page, "home");
+  await page.goto(SNAIL);
+  await ready(page, "gizlet");
   await markDocument(page);
   await page.route("**/_data/**", async (route) => {
     await new Promise((r) => setTimeout(r, 1500));
     await route.continue();
   });
-  await page.click('header nav a[href="/os"]');
+  // A page nothing has asked for yet (the header's pages are fetched while the first page is idle).
+  await page.click("main a.dev-head");
   await expect(page.locator(".nav-progress.on")).toBeVisible();
-  await expect(page.locator("main h1")).toContainText("One link.");
-  await ready(page, "os");
+  await expect(page.locator("main h1")).toHaveText("Rocket Snail");
+  await ready(page, "developer");
   await expect(page.locator(".nav-progress.on")).toHaveCount(0);
   expect(await sameDocument(page)).toBe(true);
 });
@@ -288,19 +312,19 @@ test("Forward before a slow Back arrives keeps the page Forward went to", async 
 });
 
 test("a page that does not load says so, and loads when tried again", async ({ page }) => {
-  await page.goto("/");
-  await ready(page, "home");
+  await page.goto(SNAIL);
+  await ready(page, "gizlet");
   await markDocument(page);
   let fail = true;
   await page.route("**/_data/**", (route) => (fail ? route.abort("internetdisconnected") : route.continue()));
-  await page.click('header nav a[href="/os"]');
+  await page.click("main a.dev-head");
   await expect(page.locator(".nav-error")).toBeVisible();
   await expect(page.locator(".nav-error")).toContainText("did not load");
-  await expect(page.locator("main")).toHaveAttribute("data-view", "home");
-  await expect(page).toHaveURL(/\/$/);
+  await expect(page.locator("main")).toHaveAttribute("data-view", "gizlet");
+  await expect(page).toHaveURL(new RegExp(`${SNAIL}$`));
   fail = false;
   await page.click(".nav-error button");
-  await ready(page, "os");
+  await ready(page, "developer");
   await expect(page.locator(".nav-error")).toBeHidden();
   expect(await sameDocument(page)).toBe(true);
 });
@@ -317,8 +341,10 @@ test.describe("offline", () => {
     await ready(page, "explore");
     await page.click('header nav a[href="/os"]');
     await ready(page, "os");
+    const warmed = page.waitForResponse((r) => r.url().endsWith("/_data/en/install"));
     await page.goto(SNAIL);
     await ready(page, "gizlet");
+    await warmed;
     await page.waitForTimeout(500);
     // Only what the service worker keeps: not the browser's own cache, which not every browser uses offline.
     if (browserName === "chromium") await (await context.newCDPSession(page)).send("Network.clearBrowserCache");
@@ -336,14 +362,19 @@ test.describe("offline", () => {
     await expect(page.locator("main h1")).toContainText("Linux");
     await page.goto(SNAIL);
     await expect(page.locator("main h1")).toHaveText("Rocket Snail");
-    // Never seen: the page stays, and says so.
+    // The pages the header links to were fetched while an earlier page was idle.
     await page.click('header nav a[href="/install"]');
+    await ready(page, "install");
+    await page.goto(SNAIL);
+    await ready(page, "gizlet");
+    // Never seen: the page stays, and says so.
+    await page.click("main a.dev-head");
     await expect(page.locator(".nav-error")).toBeVisible();
     await expect(page.locator("main")).toHaveAttribute("data-view", "gizlet");
 
     // Back online, it tries again by itself.
     await context.setOffline(false);
-    await ready(page, "install");
+    await ready(page, "developer");
     await expect(page.locator(".nav-error")).toBeHidden();
   });
 

@@ -268,7 +268,7 @@ async function go(href, how = { history: "push" }) {
       console.error(e);
       return location.assign(url);
     }
-    if (Date.now() - kept.at > FRESH_MS || memory.get(key) !== kept) refresh(url, key, kept.text, n);
+    if (kept.early || Date.now() - kept.at > FRESH_MS || memory.get(key) !== kept) refresh(url, key, kept.text, n);
     return;
   }
   busy(true);
@@ -379,7 +379,8 @@ addEventListener("popstate", (e) => {
 
 // Ask for a page's data as soon as its link is pointed at, so it is there by the time it is pressed.
 const asked = new Map();
-function prefetch(a) {
+/** `early`: fetched before anyone pointed at it, so it may have changed since; shown, it is asked for again. */
+function prefetch(a, early = false) {
   if (navigator.connection?.saveData) return;
   const url = new URL(a.href, location.href);
   // A language link chooses the language (the server remembers it) only when it is followed.
@@ -389,6 +390,7 @@ function prefetch(a) {
   asked.set(key, Date.now());
   fetchData(key)
     .then((kept) => {
+      if (early) kept.early = true;
       const { view } = JSON.parse(kept.text);
       if (view) return viewModule(view);
     })
@@ -463,11 +465,14 @@ async function keepFirstPage() {
 function loaded() {
   keepFirstPage();
   navigator.serviceWorker?.register(`/sw.js?v=${VERSION}`).catch(() => {});
-  // Fetch the views and strings the next page needs while nothing else is loading.
+  // Fetch the views and strings the next page needs while nothing else is loading, and the data of
+  // the pages the header links to (a few hundred bytes each), so the first press of one shows at once,
+  // as a page seen before does, and is then brought up to date.
   const idle = globalThis.requestIdleCallback ?? ((f) => setTimeout(f, 1500));
   idle(() => {
     for (const path of ["layout.js", "views/home.js", "views/explore.js", "views/gizlet.js", "views/install.js", "views/os.js"]) load(path).catch(() => {});
     messages(document.documentElement.lang).catch(() => {});
+    for (const a of document.querySelectorAll("header nav a[href]")) prefetch(a, true);
   });
 }
 // The router may start after the page has loaded.

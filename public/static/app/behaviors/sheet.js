@@ -3,10 +3,20 @@
 // address becomes the gizlet's page while the sheet is open, so it can be shared, and Back closes it.
 // The sheet is the gizlet's data (/_data/<lang>/github.com/<owner>/<repo>?view=sheet) rendered by the
 // same template the Worker uses for it (views/gizlet.js `sheet`). Opening in a new tab, or without
-// dialogs, goes to the page itself.
+// dialogs, goes to the page itself. The sheet's data is asked for as soon as a cartridge is pointed at
+// (router.js asks for the page's at the same time, for the link to it in the sheet), so it is there by
+// the time it is pressed.
 import { setUp, t } from "./community.js";
 
 const APP = new URL("../", import.meta.url).href;
+/** Data asked for this long ago is used without asking again (router.js keeps pages as long). */
+const FRESH_MS = 15_000;
+
+/** The cartridge an event is on, if it opens its gizlet in the sheet. */
+function cartOf(e) {
+  const a = e.target.closest?.('a.cart[href^="/github.com/"]');
+  return a && a.getAttribute("href").split("/").length === 4 ? a : null;
+}
 
 export function mount(root, signal) {
   if (typeof HTMLDialogElement !== "function") return;
@@ -41,7 +51,52 @@ export function mount(root, signal) {
     return p;
   };
 
+  // A gizlet's sheet data, asked for when its cartridge is pointed at, for the next opening of its sheet
+  // while it is fresh. Each opening takes its own answer, so what was done in one sheet (a like, say)
+  // shows in the next; a failed answer is asked for again.
+  const asked = new Map();
+  const keyOf = (path) => `/_data/${document.documentElement.lang}${path}?view=sheet`;
+  function ask(path) {
+    const key = keyOf(path);
+    const kept = asked.get(key);
+    if (kept && Date.now() - kept.at < FRESH_MS) return kept.answer;
+    const answer = fetch(key, { credentials: "same-origin", headers: { accept: "application/json" } }).then(async (res) => ({
+      ok: res.ok,
+      status: res.status,
+      page: (res.headers.get("content-type") ?? "").startsWith("application/json") ? await res.json() : null,
+    }));
+    const entry = { at: Date.now(), answer };
+    asked.set(key, entry);
+    const forget = () => asked.get(key) === entry && asked.delete(key);
+    answer.then((a) => a.ok || forget(), forget);
+    return answer;
+  }
+  function take(path) {
+    const answer = ask(path);
+    asked.delete(keyOf(path));
+    return answer;
+  }
+  const prefetch = (a) => {
+    if (!navigator.connection?.saveData) ask(a.getAttribute("href")).catch(() => {});
+  };
+  let hover;
+  root.addEventListener("pointerover", (e) => {
+    clearTimeout(hover);
+    const a = cartOf(e);
+    if (a) hover = setTimeout(() => prefetch(a), 80);
+  }, { signal });
+  root.addEventListener("touchstart", (e) => {
+    const a = cartOf(e);
+    if (a) prefetch(a);
+  }, { signal, passive: true });
+  root.addEventListener("focusin", (e) => {
+    const a = cartOf(e);
+    if (a) prefetch(a);
+  }, { signal });
+  signal.addEventListener("abort", () => clearTimeout(hover));
+
   async function show(path) {
+    clearTimeout(hover);
     const n = ++request;
     content.replaceChildren(note(t.loading ?? "…"));
     sheet.setAttribute("aria-busy", "true");
@@ -50,11 +105,11 @@ export function mount(root, signal) {
     const lang = document.documentElement.lang;
     try {
       const [res, view, strings] = await Promise.all([
-        fetch(`/_data/${lang}${path}?view=sheet`, { credentials: "same-origin", headers: { accept: "application/json" } }),
+        take(path),
         import(`${APP}views/gizlet.js`),
         import(`${APP}i18n/${lang}.js`).then((m) => m.default),
       ]);
-      const page = (res.headers.get("content-type") ?? "").startsWith("application/json") ? await res.json() : null;
+      const { page } = res;
       // Another gizlet was opened, or the sheet closed, while this one loaded.
       if (n !== request) return;
       if (!res.ok || page?.view !== "sheet") return void content.replaceChildren(note(res.status === 403 ? t.gone : (t.failed ?? "").replace("{status}", res.status)));
@@ -74,10 +129,9 @@ export function mount(root, signal) {
 
   // On <main>, so it comes before router.js, which would open the gizlet's page instead.
   root.addEventListener("click", (e) => {
-    const a = e.target.closest('a.cart[href^="/github.com/"]');
+    const a = cartOf(e);
     if (!a || e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     const path = a.getAttribute("href");
-    if (path.split("/").length !== 4) return;
     e.preventDefault();
     opener = a;
     history.pushState({ sheet: path, under, scroll: scrollY }, "", path);
