@@ -229,6 +229,27 @@ test("a search sent before the router starts changes the page in place", async (
   expect(await sameDocument(page)).toBe(true);
 });
 
+test("if the router cannot load, links work the ordinary way and the sign-in form is never posted", async ({ page }) => {
+  await page.route("**/router.js", (route) => route.abort());
+  const posts: string[] = [];
+  page.on("request", (r) => {
+    if (r.method() === "POST") posts.push(r.url());
+  });
+  await page.goto("/login");
+  await page.waitForTimeout(500);
+  await page.fill('#signin input[name="email"]', "someone@example.com");
+  await page.fill('#signin input[name="password"]', "a secret password");
+  await page.press('#signin input[name="password"]', "Enter");
+  await page.waitForTimeout(500);
+  expect(posts).toEqual([]);
+  await expect(page).toHaveURL(/\/login$/);
+  await expect(page.locator('#signin input[name="email"]')).toHaveValue("someone@example.com");
+
+  await page.click('header nav a[href="/explore"]');
+  await expect(page).toHaveURL(/\/explore$/);
+  await expect(page.locator('main[data-view="explore"]')).toHaveCount(1);
+});
+
 test("a slow page keeps the current one on screen, under a progress bar", async ({ page }) => {
   await page.goto("/");
   await ready(page, "home");

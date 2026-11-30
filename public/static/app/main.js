@@ -2,17 +2,21 @@
 // scripts never take bandwidth from what the first paint waits for (the stylesheet and fonts). A link
 // pressed or a search sent before then starts it at once and is done by it, in place. Other forms
 // (signing in, the account) are sent by their page scripts, so one submitted before those are attached
-// waits for them.
+// waits for them. If the router cannot load, links and searches are left to the browser, and the other
+// forms still wait, since only their scripts can send them.
 let started;
+let failed = false;
 let pending;
 const start = () =>
   (started ??= import("./router.js").then(
-    () => true,
-    () => false,
-  ).then(() => {
-    document.removeEventListener("click", hold);
-    document.removeEventListener("submit", hold);
-  }));
+    () => {
+      document.removeEventListener("click", hold);
+      document.removeEventListener("submit", hold);
+    },
+    () => {
+      failed = true;
+    },
+  ));
 const later = (action) => {
   pending = action;
   start().then(() => {
@@ -24,7 +28,7 @@ const later = (action) => {
 function hold(e) {
   if (e.defaultPrevented) return;
   if (e.type === "click") {
-    if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    if (failed || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     const a = e.target.closest?.("a[href]");
     if (!a || (a.target && a.target !== "_self") || a.hasAttribute("download")) return;
     const url = new URL(a.href, location.href);
@@ -37,8 +41,9 @@ function hold(e) {
   const form = e.target;
   const submitter = e.submitter;
   const method = (submitter?.getAttribute("formmethod") ?? form.getAttribute("method") ?? "").toLowerCase();
-  if (method === "dialog") return;
+  if (method === "dialog" || (failed && method === "get")) return;
   e.preventDefault();
+  if (failed) return;
   later(method === "get" ? () => (submitter ? form.requestSubmit(submitter) : form.requestSubmit()) : undefined);
 }
 document.addEventListener("click", hold);
