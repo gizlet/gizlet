@@ -68,6 +68,13 @@ GET {{base}}/api/v1/gizlets/github.com/fixture-org/secret-gizlet
 HTTP 200
 [Asserts]
 jsonpath "$.private" == true
+jsonpath "$.developer.page_url" == null
+
+GET {{base}}/github.com/fixture-org/secret-gizlet?view=sheet&lang=en
+HTTP 200
+[Asserts]
+xpath "string(//a[@class='dev-chip']/@href)" == "https://github.com/fixture-org"
+xpath "string(//a[@class='dev-head']/@href)" == "https://github.com/fixture-org"
 
 GET {{base}}/api/v1/gizlets?q=secret-gizlet&scope=web
 HTTP 200

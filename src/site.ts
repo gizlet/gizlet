@@ -268,7 +268,7 @@ site.get("/github.com/:owner/:repo", async (c) => {
   if (!g) return c.html(page(c, notFound, html`<h1>${r.key}</h1><p>${rich(t.noIndex)}</p>`), 404);
   if (isRemoved(g.visibility)) return sheet ? c.body(null, 403) : removedPage(c, g);
   const d = await gizletDetail(c.env, g);
-  const developer = developerJson(c.env, g.owner, await developerFor(c.env, g.owner, c.executionCtx));
+  const developer = developerJson(c.env, g.owner, await developerFor(c.env, g.owner, c.executionCtx), g.private === 1);
   const links = mergeLinks(gizletLinks(d.links), developer.links);
   if (sheet) return c.html(gizletSheet(c.env, d, lang, { developer, links }), 200, { "cache-control": "private, max-age=30" });
   const [comments, mine, short] = await Promise.all([

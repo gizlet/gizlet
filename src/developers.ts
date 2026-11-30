@@ -116,7 +116,7 @@ export function profileLinks(p: Pick<GithubProfile, "blog" | "twitter_username" 
 export type Developer = ReturnType<typeof developerJson>;
 
 /** What the API and pages show of a developer; `owner` when GitHub has not been read yet. */
-export function developerJson(env: Env, owner: string, d: DeveloperRow | null) {
+export function developerJson(env: Env, owner: string, d: DeveloperRow | null, privateRepo = false) {
   const login = d?.login ?? owner;
   return {
     login,
@@ -126,7 +126,7 @@ export function developerJson(env: Env, owner: string, d: DeveloperRow | null) {
     location: d?.location || null,
     followers: d?.followers ?? null,
     github_url: `https://github.com/${login}`,
-    page_url: `${env.SITE_ORIGIN}/github.com/${login}`,
+    page_url: privateRepo ? null : `${env.SITE_ORIGIN}/github.com/${login}`,
     /** 128×128 PNG, for pages and handhelds alike. */
     avatar_url: d?.avatar ? `${env.DL_ORIGIN}/developers/github.com/${login.toLowerCase()}/${d.avatar.split("/").pop()}` : null,
     links: parse<Link[]>(d?.links ?? null, []),
@@ -174,7 +174,6 @@ export async function refreshDeveloper(env: Env, login: string): Promise<Develop
     return getDeveloper(env, login);
   }
   if (p === null) {
-    if (before?.avatar) await env.BUCKET.delete(before.avatar);
     await env.DB.prepare("UPDATE developers SET github_id = NULL, kind = NULL, name = NULL, bio = NULL, blog = NULL, location = NULL, followers = NULL, links = '[]', avatar = NULL WHERE login = ?")
       .bind(login)
       .run();
@@ -221,7 +220,6 @@ async function storeAvatar(env: Env, p: GithubProfile, previous: string | null):
     const key = `developers/github.com/${p.login.toLowerCase()}/${hex(await crypto.subtle.digest("SHA-256", png)).slice(0, 16)}.png`;
     if (key === previous) return key;
     await env.BUCKET.put(key, png, { httpMetadata: { contentType: "image/png" } });
-    if (previous) await env.BUCKET.delete(previous);
     return key;
   } catch (e) {
     console.error("avatar copy failed", p.login, e);

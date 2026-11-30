@@ -178,11 +178,11 @@ dl.get("/github.com/:owner/:repo", async (c) => {
 
 /** A developer's picture (src/developers.ts), named by its hash, so it never changes. */
 dl.on(["GET", "HEAD"], "/developers/github.com/:login/:file", async (c) => {
+  const login = c.req.param("login").toLowerCase();
   const file = c.req.param("file");
-  if (!/^[0-9a-f]{16}\.png$/.test(file)) return c.text("Not found", 404);
-  const row = await c.env.DB.prepare("SELECT avatar FROM developers WHERE login = ?").bind(c.req.param("login")).first<{ avatar: string | null }>();
-  if (!row?.avatar || row.avatar.split("/").pop() !== file) return c.text("Not found", 404);
-  return (await fromR2(c, row.avatar, file, IMMUTABLE, null, () => {})) ?? c.text("Not found", 404);
+  if (!/^[a-z0-9][a-z0-9-]{0,38}$/.test(login) || !/^[0-9a-f]{16}\.png$/.test(file)) return c.text("Not found", 404);
+  const key = `developers/github.com/${login}/${file}`;
+  return (await fromR2(c, key, file, IMMUTABLE, null, () => {})) ?? c.text("Not found", 404);
 });
 
 /**

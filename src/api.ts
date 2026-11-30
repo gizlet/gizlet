@@ -215,7 +215,7 @@ const GIZLET = "/api/v1/gizlets/github.com/:owner/:repo";
 api.get(GIZLET, async (c) => {
   const r = await gizletOr404(c);
   if ("error" in r) return r.error;
-  const developer = developerJson(c.env, r.gizlet.owner, await developerFor(c.env, r.gizlet.owner, c.executionCtx));
+  const developer = developerJson(c.env, r.gizlet.owner, await developerFor(c.env, r.gizlet.owner, c.executionCtx), r.gizlet.private === 1);
   return c.json({ ...(await gizletDetail(c.env, r.gizlet)), developer, visibility_reason: r.gizlet.visibility_reason });
 });
 

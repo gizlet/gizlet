@@ -52,8 +52,10 @@ export function avatar(d: Pick<Developer, "login" | "name" | "avatar_url">, size
   return html`<span class="dev-avatar ${size} ini" aria-hidden="true">${[...devName(d)][0]?.toUpperCase() ?? "?"}</span>`;
 }
 
+const developerHref = (d: Developer) => d.page_url ? `/github.com/${d.login}` : d.github_url;
+
 /** A developer's picture and name, opening their page. */
-export const developerChip = (d: Developer) => html`<a class="dev-chip" href="/github.com/${d.login}">${avatar(d, "s")}<span>${devName(d)}</span></a>`;
+export const developerChip = (d: Developer) => html`<a class="dev-chip" href="${developerHref(d)}">${avatar(d, "s")}<span>${devName(d)}</span></a>`;
 
 /** Like a gizlet: its likes, and whether the signed-in user likes it (community.js fills that in). */
 export function likeButton(lang: Locale, repo: string, name: string, likes: number, big = false) {
@@ -77,7 +79,7 @@ export function developerCard(lang: Locale, d: Developer, links: Link[], repoUrl
   const facts = [`@${d.login}`, d.kind === "organization" ? t.developer.organization : null, d.followers !== null ? plural(lang, t.developer.followers, d.followers) : null].filter(Boolean);
   return html`<section class="gz-card dev-card">
   <h3>${t.developer.title}</h3>
-  <a class="dev-head" href="/github.com/${d.login}">${avatar(d, "m")}<span><b>${devName(d)}</b><small>${facts.join(" · ")}</small></span></a>
+  <a class="dev-head" href="${developerHref(d)}">${avatar(d, "m")}<span><b>${devName(d)}</b><small>${facts.join(" · ")}</small></span></a>
   ${d.bio ? html`<p class="dev-bio">${d.bio}</p>` : ""}
   <div class="dev-follow"><a class="btn small" href="${d.github_url}" rel="noopener" target="_blank">${icon("github-logo")}${t.developer.follow}</a>${repoUrl
     ? html`<a class="btn small" href="${repoUrl}" rel="noopener" target="_blank">${icon("star")}${t.developer.star}</a>`
