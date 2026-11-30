@@ -501,15 +501,14 @@ async function syncCloud(page: Page, id: string, base: number, files: Record<str
   expect(res.status()).toBe(201);
 }
 
-test("cloud storage: a profile's files, history, restoring, renaming and deleting", async ({ page, problems }) => {
+test("cloud storage: a profile's files, history, restoring, renaming and deleting", async ({ page, baseURL, problems }) => {
+  // Signing up through the form is the offline test's; here the emailed link signs the browser in.
   const email = `cloud-${Date.now()}@example.com`;
-  await page.goto("/login");
-  await ready(page, "login");
-  await page.click("#toggle");
-  await page.fill('#signin input[name="email"]', email);
-  await page.fill('#signin input[name="password"]', "an e2e password");
-  await page.click('#signin button[type="submit"]');
-  await expect(page.locator("#message")).toContainText(email);
+  const signUp = await page.request.post("/api/v1/auth/sign-up/email", {
+    headers: { origin: baseURL! },
+    data: { email, password: "an e2e password", name: "Cloud", callbackURL: "/account" },
+  });
+  expect(signUp.status()).toBe(200);
   const mail = (await (await page.request.get(`/api/v1/dev/mail?to=${encodeURIComponent(email)}`)).json()) as { link: string };
   await page.goto(mail.link);
   await ready(page, "account");
