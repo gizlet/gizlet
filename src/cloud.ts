@@ -333,8 +333,17 @@ export async function sweepCloud(env: Env, pool: Pool): Promise<void> {
     });
     await emptyTrash(env, pool, keys);
   }
-  const left = await pool.query<{ key: string }>(`SELECT key FROM cloud_trash WHERE "createdAt" < now() - interval '5 minutes' ORDER BY "createdAt" LIMIT 1000`);
-  await emptyTrash(env, pool, left.rows.map((r) => r.key));
+  // The rest of the trash, its rows locked until R2 has deleted their keys: a commit claims its
+  // manifest's row under the same lock before writing it, so it never writes one being deleted.
+  await transaction(pool, async (c) => {
+    const left = await c.query<{ key: string }>(
+      `SELECT key FROM cloud_trash WHERE "createdAt" < now() - interval '5 minutes' ORDER BY "createdAt" LIMIT 1000 FOR UPDATE SKIP LOCKED`,
+    );
+    const keys = left.rows.map((r) => r.key);
+    if (!keys.length) return;
+    await deleteKeys(env.CLOUD, keys);
+    await c.query(`DELETE FROM cloud_trash WHERE key = ANY($1::text[])`, [keys]);
+  });
 }
 
 export type BlobResult =
@@ -480,9 +489,12 @@ export async function commitRevision(env: Env, pool: Pool, userId: string, profi
         [profileId, current + 1 - KEEP_REVISIONS, hashes],
       );
       if (used - Number(freed.rows[0]!.n) + manifest.length > quota) return { problem: "quota", used, quota };
+      // Claim the key's trash row first: the sweep may have taken it while this commit waited. If
+      // this transaction rolls back after writing, the row comes back and the sweep deletes it.
+      const claimed = await c.query(`DELETE FROM cloud_trash WHERE key = $1 RETURNING key`, [planned]);
+      if (!claimed.rowCount) return { problem: "busy" };
       await env.CLOUD.put(planned, manifest, { sha256: manifestSha, httpMetadata: { contentType: "application/json" } });
       await c.query(`INSERT INTO cloud_blob ("profileId", sha256, size, key, "uploadedAt") VALUES ($1, $2, $3, $4, now())`, [profileId, manifestSha, manifest.length, planned]);
-      await c.query(`DELETE FROM cloud_trash WHERE key = $1`, [planned]);
       written = true;
     } else if (!known.rows[0].uploadedAt) {
       return { problem: "busy" };

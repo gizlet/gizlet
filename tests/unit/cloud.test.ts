@@ -260,3 +260,24 @@ test("a full account can commit when the revision it pushes out frees the room",
   assert.ok(!("problem" in res) && res.created, JSON.stringify(res));
   assert.ok((await usedBytes(pool, userId)) < Number(full.CLOUD_QUOTA_BYTES));
 });
+
+test("a commit whose manifest key the sweep took meanwhile writes nothing", async () => {
+  const { userId, profileId } = await account();
+  await upload(userId, profileId, "raced");
+  // As if the sweep emptied the commit's trash row while the commit waited for the account's lock.
+  const racing = Object.create(pool) as pg.Pool;
+  racing.query = (async (sql: string, params?: unknown[]) => {
+    const out = await pool.query(sql, params);
+    if (sql.startsWith("INSERT INTO cloud_trash")) await pool.query(`DELETE FROM cloud_trash WHERE key = $1`, params);
+    return out;
+  }) as pg.Pool["query"];
+  const before = keys(userId).length;
+  const res = await commitRevision(env, racing, userId, profileId, { base: 0, files: [file("raced.dat", "raced")], device: null, clientId: null });
+  assert.ok("problem" in res && res.problem === "busy", JSON.stringify(res));
+  assert.equal(keys(userId).length, before);
+  assert.equal((await pool.query(`SELECT revision FROM cloud_profile WHERE id = $1`, [profileId])).rows[0].revision, 0);
+  // Tried again, it commits.
+  const again = await commitRevision(env, pool, userId, profileId, { base: 0, files: [file("raced.dat", "raced")], device: null, clientId: null });
+  assert.ok(!("problem" in again) && again.created);
+  assert.deepEqual((await trash()).filter((k) => k.startsWith(`users/${userId}/profiles/${profileId}/`)), []);
+});
