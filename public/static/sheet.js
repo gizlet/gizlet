@@ -36,10 +36,12 @@ if (typeof HTMLDialogElement === "function") {
     sheet.scrollTop = 0;
     try {
       const res = await fetch(`${path}?view=sheet`, { credentials: "same-origin" });
+      const body = res.ok ? await res.text() : "";
+      // Another gizlet was opened, or the sheet closed, while this one loaded.
       if (n !== request) return;
       if (!res.ok) return void content.replaceChildren(note(res.status === 403 ? t.gone : (t.failed ?? "").replace("{status}", res.status)));
       // The site's own markup (src/gizlet-page.ts), from the same origin.
-      content.innerHTML = await res.text();
+      content.innerHTML = body;
       const title = content.querySelector("#sheet-title");
       if (title) sheet.setAttribute("aria-labelledby", "sheet-title");
       setUp(content);

@@ -75,7 +75,7 @@ export function commentJson(c: CommentRow): Comment {
 export async function listComments(env: Env, repo: string, before: number | null, limit = COMMENTS_PAGE): Promise<{ comments: Comment[]; next_cursor: string | null }> {
   const { results: top } = await env.DB.prepare(
     `SELECT * FROM comments c WHERE repo = ?1 AND parent_id IS NULL AND (?2 IS NULL OR id < ?2)
-       AND (deleted_at IS NULL OR EXISTS (SELECT 1 FROM comments r WHERE r.parent_id = c.id AND r.deleted_at IS NULL))
+       AND (deleted_at IS NULL OR EXISTS (SELECT 1 FROM comments r WHERE r.repo = ?1 AND r.parent_id = c.id AND r.deleted_at IS NULL))
      ORDER BY id DESC LIMIT ?3`,
   )
     .bind(repo, before, limit + 1)
@@ -83,7 +83,7 @@ export async function listComments(env: Env, repo: string, before: number | null
   const page = top.slice(0, limit);
   const ids = page.map((c) => c.id);
   const { results: replies } = ids.length
-    ? await env.DB.prepare("SELECT * FROM comments WHERE parent_id IN (SELECT value FROM json_each(?)) AND deleted_at IS NULL ORDER BY id").bind(JSON.stringify(ids)).all<CommentRow>()
+    ? await env.DB.prepare("SELECT * FROM comments WHERE repo = ? AND parent_id IN (SELECT value FROM json_each(?)) AND deleted_at IS NULL ORDER BY id").bind(repo, JSON.stringify(ids)).all<CommentRow>()
     : { results: [] as CommentRow[] };
   return {
     comments: page.map((c) => ({ ...commentJson(c), replies: replies.filter((r) => r.parent_id === c.id).map(commentJson) })),
