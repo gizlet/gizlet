@@ -17,6 +17,7 @@ import {
   type PostRow,
   type PostWrite,
 } from "./blog";
+import {
   cloudSummary,
   commitRevision,
   createProfile,
@@ -594,7 +595,7 @@ const CLOUD_PROFILE = `${CLOUD}/profiles/:id`;
 const isJson = (c: C) => (c.req.header("content-type") ?? "").toLowerCase().startsWith("application/json");
 
 /** A JSON body, sent as application/json (so another site's form cannot send one), or null. */
-async function jsonBody<T>(c: C): Promise<T | null> {
+async function cloudBody<T>(c: C): Promise<T | null> {
   if (!isJson(c)) return null;
   const b = await c.req.json<T>().catch(() => null);
   return b && typeof b === "object" ? b : null;
@@ -649,7 +650,7 @@ api.get(CLOUD, (c) => signedIn(c, async (u, pool) => c.json(await cloudSummary(c
 /** A new, empty profile. Body: {"name"}. */
 api.post(`${CLOUD}/profiles`, (c) =>
   signedIn(c, async (u, pool) => {
-    const b = await jsonBody<{ name?: unknown }>(c);
+    const b = await cloudBody<{ name?: unknown }>(c);
     if (!b) return apiError(c, 400, "bad_request", 'send application/json {"name": "..."}');
     const problem = nameProblem(b.name);
     if (problem) return apiError(c, 400, "bad_name", problem);
@@ -670,7 +671,7 @@ api.get(CLOUD_PROFILE, (c) =>
 /** Rename a profile. Body: {"name"}. */
 api.patch(CLOUD_PROFILE, (c) =>
   signedIn(c, async (u, pool) => {
-    const b = await jsonBody<{ name?: unknown }>(c);
+    const b = await cloudBody<{ name?: unknown }>(c);
     if (!b) return apiError(c, 400, "bad_request", 'send application/json {"name": "..."}');
     const problem = nameProblem(b.name);
     if (problem) return apiError(c, 400, "bad_name", problem);
@@ -718,7 +719,7 @@ api.get(`${CLOUD_PROFILE}/revisions/:revision`, (c) =>
  */
 api.post(`${CLOUD_PROFILE}/revisions`, (c) =>
   signedIn(c, async (u, pool, session) => {
-    const b = await jsonBody<{ base_revision?: unknown; files?: unknown; device?: unknown }>(c);
+    const b = await cloudBody<{ base_revision?: unknown; files?: unknown; device?: unknown }>(c);
     if (!b) return apiError(c, 400, "bad_request", 'send application/json {"base_revision": n, "files": [...]}');
     const base = b.base_revision;
     if (typeof base !== "number" || !Number.isSafeInteger(base) || base < 0) return apiError(c, 400, "bad_request", "base_revision must be the revision the device last synced, 0 for none");
@@ -735,7 +736,7 @@ api.post(`${CLOUD_PROFILE}/revisions/:revision/restore`, (c) =>
   signedIn(c, async (u, pool, session) => {
     const r = await ownProfile(c, u, pool);
     if ("error" in r) return r.error;
-    const b = await jsonBody<{ base_revision?: unknown; device?: unknown }>(c);
+    const b = await cloudBody<{ base_revision?: unknown; device?: unknown }>(c);
     if (!b) return apiError(c, 400, "bad_request", 'send application/json, {} or {"base_revision": n}');
     const base = b.base_revision === undefined || b.base_revision === null ? null : b.base_revision;
     if (base !== null && (typeof base !== "number" || !Number.isSafeInteger(base))) return apiError(c, 400, "bad_request", "base_revision must be a revision");
@@ -758,7 +759,7 @@ api.post(`${CLOUD_PROFILE}/blobs/missing`, (c) =>
   signedIn(c, async (u, pool) => {
     const r = await ownProfile(c, u, pool);
     if ("error" in r) return r.error;
-    const b = await jsonBody<{ sha256?: unknown }>(c);
+    const b = await cloudBody<{ sha256?: unknown }>(c);
     const hashes = b?.sha256;
     if (!Array.isArray(hashes) || hashes.length > 1000 || !hashes.every((h) => typeof h === "string" && SHA256.test(h))) {
       return apiError(c, 400, "bad_request", 'send application/json {"sha256": [...]}, at most 1000 lowercase hex digests');

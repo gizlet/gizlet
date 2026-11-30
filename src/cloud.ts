@@ -8,7 +8,7 @@
  * commits a manifest naming the revision it started from; if another device committed since, the
  * commit is refused (`conflict`) and the device decides what to keep.
  *
- * Postgres holds who owns what (cloud_profile, cloud_revision, cloud_blob, migrations/pg/0003);
+ * Postgres holds who owns what (cloud_profile, cloud_revision, cloud_blob, cloud_trash, migrations/pg/0004_cloud.sql);
  * the private CLOUD bucket holds the bytes, under one prefix per account and one per profile:
  *
  *   users/<userId>/profiles/<profileId>/blobs/<sha256>/<upload id>
