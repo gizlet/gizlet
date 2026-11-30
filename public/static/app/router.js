@@ -75,8 +75,17 @@ class LoadError extends Error {
   }
 }
 
-/** A page's data from the network (through the service worker, which keeps a copy). */
-async function fetchData(key) {
+/**
+ * A page's data from the network (through the service worker, which keeps a copy). A request already
+ * out for it (its link was pointed at, say) is answered with the same answer, not sent again.
+ */
+const asking = new Map();
+function fetchData(key) {
+  if (!asking.has(key)) asking.set(key, requestData(key).finally(() => asking.delete(key)));
+  return asking.get(key);
+}
+
+async function requestData(key) {
   const abort = new AbortController();
   const timer = setTimeout(() => abort.abort(), LOAD_TIMEOUT_MS);
   try {

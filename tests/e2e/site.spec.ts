@@ -157,6 +157,24 @@ test("pointing at a cartridge asks for its sheet's data, so the sheet opens with
   expect(asked.filter((a) => a === sheet)).toHaveLength(2);
 });
 
+test("a link pressed while its page's data is on its way waits for that answer, not another", async ({ page }) => {
+  await page.goto(SNAIL);
+  await ready(page, "gizlet");
+  await markDocument(page);
+  const asked: string[] = [];
+  await page.route("**/_data/**", async (route) => {
+    asked.push(new URL(route.request().url()).pathname);
+    await new Promise((r) => setTimeout(r, 1000));
+    await route.continue();
+  });
+  await page.hover("main a.dev-head");
+  await expect.poll(() => asked.length).toBe(1);
+  await page.click("main a.dev-head");
+  await ready(page, "developer");
+  expect(asked).toEqual(["/_data/en/github.com/fixture-org"]);
+  expect(await sameDocument(page)).toBe(true);
+});
+
 test("the language changes in place", async ({ page }) => {
   await page.goto("/install");
   await ready(page, "install");
