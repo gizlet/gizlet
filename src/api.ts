@@ -748,7 +748,10 @@ async function develops(c: C, pool: AuthPool, userId: string, g: GizletRow): Pro
     const me = await githubUser(c.env, account.token);
     if (String(me.id) !== account.githubId) return false;
     if (me.login.toLowerCase() === g.owner.toLowerCase()) return true;
-    return (await canManage(c.env, account.token, { owner: g.owner, name: g.name_repo, key: g.repo }, g.repository_id ?? null)) !== null;
+    const repo = { owner: g.owner, name: g.name_repo, key: g.repo };
+    if ((await canManage(c.env, account.token, repo, g.repository_id ?? null)) !== null) return true;
+    // Users' tokens do not see private repositories; the app installed there asks for this login.
+    return g.private === 1 && (await appCanManage(c.env, repo, me.login, g.repository_id ?? null)) !== null;
   } catch {
     return false;
   }

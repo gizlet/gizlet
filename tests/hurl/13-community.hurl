@@ -414,12 +414,16 @@ HTTP 201
 [Asserts]
 jsonpath "$.author.developer" == false
 
-# At most 8 comments an account in 10 minutes, deleted ones included: this is the 9th.
-POST {{base}}/api/v1/me/comments/github.com/fixture-org/fan-favourite
+# A private repository's admins too, though their token does not see it: the app asks for them.
+POST {{base}}/api/v1/me/comments/github.com/fixture-org/secret-gizlet
 Authorization: Bearer {{fan}}
 Content-Type: application/json
-{"body": "Six."}
+{"body": "Shh."}
 HTTP 201
+[Asserts]
+jsonpath "$.author.developer" == true
+
+# At most 8 comments an account in 10 minutes, deleted ones included: this is the 9th.
 
 POST {{base}}/api/v1/me/comments/github.com/fixture-org/fan-favourite
 Authorization: Bearer {{fan}}
@@ -444,7 +448,7 @@ jsonpath "$.error.code" == "rate_limited"
 GET {{base}}/api/v1/gizlets/github.com/fixture-org/fan-favourite/comments
 HTTP 200
 [Asserts]
-jsonpath "$.count" == 4
+jsonpath "$.count" == 3
 
 # --- Unpublished: taken down for its content -----------------------------------------------------
 
@@ -603,6 +607,9 @@ HTTP 200
 [Asserts]
 jsonpath "$.status" == "pending"
 jsonpath "$.error" == "blocked while mirroring"
+# The packages it recorded are forgotten, so mirroring it again starts over.
+jsonpath "$.packages[0].sha256" == null
+jsonpath "$.packages[0].url" == null
 
 # Handed back, its art is not in R2: the download host sends it to GitHub.
 POST {{base}}/api/v1/admin/gizlets/github.com/fixture-org/held-block/visibility

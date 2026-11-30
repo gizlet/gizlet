@@ -263,8 +263,12 @@ export async function mirrorRelease(env: Env, job: MirrorJob, attempt: number): 
     if (errors.length) throw new Rejected(errors.slice(0, 10).join("; "));
   } catch (e) {
     if (e instanceof Blocked || (!(e instanceof Superseded) && (await isBlocked(env, job.repo)))) {
-      // Nothing of a blocked gizlet stays in R2. Pending, it is mirrored again if it is unblocked.
+      // Nothing of a blocked gizlet stays in R2. Pending, and without the packages it recorded, it is
+      // mirrored again from the start if it is unblocked.
       await deletePrefix(env, `${job.repo}/`);
+      await env.DB.prepare("UPDATE packages SET size = NULL, sha256 = NULL, object = NULL WHERE repo = ? AND tag = ? AND revision = ?")
+        .bind(job.repo, job.tag, job.revision)
+        .run();
       await setStatus(env, job, "pending", "blocked while mirroring");
       return;
     }
