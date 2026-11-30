@@ -183,13 +183,8 @@ async function updateVisibility(env: Env, repo: string, newestReady: ReleaseRow 
     const warnings = parse<string[]>(newestReady.warnings, []);
     reason = warnings.length ? `${newestReady.tag}: ${warnings.join("; ")}` : AWAITING_APPROVAL;
   }
-  await env.DB.prepare(
-    "UPDATE gizlets SET visibility = 'published', visibility_reason = CASE WHEN publish = 0 THEN ? ELSE ? END WHERE repo = ? AND visibility_locked = 0",
-  ).bind(NOT_PUBLISHED, reason, repo).run();
+  await env.DB.prepare("UPDATE gizlets SET visibility = 'published', visibility_reason = ? WHERE repo = ? AND visibility_locked = 0").bind(reason, repo).run();
 }
-
-/** Why a gizlet whose gizlet.toml opts out of the Store is not listed. */
-export const NOT_PUBLISHED = "publish = false in gizlet.toml";
 
 /**
  * Set by an admin: `listed` is the editorial approval, `unpublished` takes a gizlet down for its

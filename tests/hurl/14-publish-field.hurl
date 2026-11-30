@@ -100,6 +100,7 @@ HTTP 200
 jsonpath "$.version" == "2.0.0"
 jsonpath "$.visibility" == "unpublished"
 jsonpath "$.publish" == false
+jsonpath "$.visibility_reason" == "publish = false in gizlet.toml"
 
 GET {{base}}/api/v1/gizlets?q=opt-out
 HTTP 200
@@ -201,6 +202,7 @@ HTTP 200
 [Asserts]
 jsonpath "$.visibility" == "unpublished"
 jsonpath "$.locked" == true
+jsonpath "$.visibility_reason" == "test"
 
 GET {{base}}/api/v1/gizlets/github.com/fixture-org/opt-out/install?target=aarch64-unknown-linux-gnu&tier=lite
 HTTP 403

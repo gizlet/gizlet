@@ -28,6 +28,14 @@ export function shownVisibility(g: Pick<GizletRow, "visibility" | "publish">): V
   return g.publish === 0 && !isRemoved(g.visibility) ? "unpublished" : g.visibility;
 }
 
+/** Why a gizlet whose gizlet.toml opts out of the Store is not in the lists. */
+export const NOT_PUBLISHED = "publish = false in gizlet.toml";
+
+/** The `visibility_reason` the API reports: the opt-out, unless an admin took the gizlet down. */
+export function shownReason(g: Pick<GizletRow, "visibility" | "visibility_reason" | "publish">): string | null {
+  return g.publish === 0 && !isRemoved(g.visibility) ? NOT_PUBLISHED : g.visibility_reason;
+}
+
 export interface GizletRow {
   repo: string;
   owner: string;

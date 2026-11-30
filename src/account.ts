@@ -6,7 +6,7 @@
  */
 import { html, raw } from "hono/html";
 import type { Pool } from "pg";
-import { isRemoved, summary, type GizletRow } from "./db";
+import { isRemoved, shownReason, summary, type GizletRow } from "./db";
 import { findCatalogHandheld, handheld, handheldJson, portProgress } from "./devices";
 import type { Env } from "./env";
 import { UpstreamError, UserTokenRejected, userOrgs, userRepos } from "./github";
@@ -138,7 +138,7 @@ export async function myGizlets(env: Env, pool: Pool, user: AccountUser) {
       return {
         ...summary(env, g),
         owner: g.owner,
-        visibility_reason: g.visibility_reason,
+        visibility_reason: shownReason(g),
         release: rel ? { tag: rel.tag, status: rel.status, error: rel.error } : null,
         checks: checkState(rel?.status),
         link: id ? { id, url: shortUrl(env, id) } : null,
