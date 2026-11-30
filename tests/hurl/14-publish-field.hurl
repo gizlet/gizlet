@@ -287,3 +287,64 @@ GET {{base}}/api/v1/gizlets/github.com/fixture-org/opt-out-failed/install?target
 HTTP 200
 [Asserts]
 jsonpath "$.version" == "1.0.0"
+
+# The developer's account: an opted-out gizlet is "Unpublished" and keeps its short-link controls;
+# a taken-down one shows why. (Sign-ups wait out the window 13-community's leave; see 09-wants.)
+POST {{base}}/api/v1/auth/sign-up/email
+Origin: {{site}}
+[Options]
+delay: 10000
+{"email": "opt-out-dev-{{run}}@example.com", "password": "correct horse battery", "name": "Opt Dev", "callbackURL": "/account"}
+HTTP 200
+
+GET {{base}}/api/v1/dev/mail?to=opt-out-dev-{{run}}@example.com
+HTTP 200
+[Captures]
+opt_verify: jsonpath "$.link" regex "token=([^&]+)"
+
+GET {{base}}/api/v1/auth/verify-email?token={{opt_verify}}&callbackURL=%2Faccount
+HTTP 302
+[Captures]
+opt_dev: header "set-auth-token"
+
+POST {{base}}/api/v1/auth/link-social
+Origin: {{site}}
+Authorization: Bearer {{opt_dev}}
+{"provider": "github", "callbackURL": "/account#gizlets"}
+HTTP 200
+[Captures]
+opt_authorize: jsonpath "$.url"
+opt_state_cookie: cookie "better-auth.state"
+
+GET {{opt_authorize}}&fixture_login=fixture-dev
+HTTP 302
+[Captures]
+opt_code: header "Location" regex "code=([^&]+)"
+opt_state: header "Location" regex "state=([^&]+)"
+
+GET {{base}}/api/v1/auth/callback/github?code={{opt_code}}&state={{opt_state}}
+[Cookies]
+better-auth.state: {{opt_state_cookie}}
+HTTP 302
+[Asserts]
+header "Location" not contains "error"
+
+GET {{base}}/api/v1/me/gizlets
+Authorization: Bearer {{opt_dev}}
+HTTP 200
+[Asserts]
+jsonpath "$.gizlets[?(@.repo == 'github.com/fixture-org/opt-out-failed')].visibility" == "unpublished"
+jsonpath "$.gizlets[?(@.repo == 'github.com/fixture-org/opt-out-failed')].publish" == false
+jsonpath "$.gizlets[?(@.repo == 'github.com/fixture-org/opt-out-failed')].taken_down" == false
+jsonpath "$.gizlets[?(@.repo == 'github.com/fixture-org/opt-out-failed')].can_link" == true
+jsonpath "$.gizlets[?(@.repo == 'github.com/fixture-org/opt-out')].visibility" == "blocked"
+jsonpath "$.gizlets[?(@.repo == 'github.com/fixture-org/opt-out')].taken_down" == true
+
+GET {{base}}/account?lang=en
+Authorization: Bearer {{opt_dev}}
+HTTP 200
+[Asserts]
+xpath "string(//a[@href='/github.com/fixture-org/opt-out-failed']//span[@class='meta'])" contains "Unpublished"
+xpath "string(//a[@href='/github.com/fixture-org/opt-out']//span[@class='meta'])" contains "Blocked"
+xpath "count(//li[@data-repo='github.com/fixture-org/opt-out-failed'])" == 1
+xpath "count(//li[@data-repo='github.com/fixture-org/opt-out'])" == 0
