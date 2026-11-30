@@ -296,3 +296,13 @@ GET {{base}}/devices?q=rg351
 HTTP 301
 [Asserts]
 header "Location" == "/install?q=rg351"
+
+GET {{base}}/status
+HTTP 302
+[Asserts]
+header "Location" == "https://status.gizlet.io/"
+
+GET {{base}}/status?lang=zh-TW
+HTTP 302
+[Asserts]
+header "Location" == "https://status.gizlet.io/?lang=zh-CN"
