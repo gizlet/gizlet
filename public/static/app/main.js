@@ -1,12 +1,46 @@
 // The browser side of the site starts here: the router (router.js) once the page has painted, so its
-// scripts never take bandwidth from what the first paint waits for (the stylesheet and fonts). Until
-// then, links and search forms work the ordinary way; other forms (signing in, the account) are sent by
-// their page scripts, so one submitted before those are attached waits for them.
-const wait = (e) => {
-  const method = (e.submitter?.getAttribute("formmethod") ?? e.target.getAttribute("method") ?? "").toLowerCase();
-  if (method !== "get" && method !== "dialog") e.preventDefault();
+// scripts never take bandwidth from what the first paint waits for (the stylesheet and fonts). A link
+// pressed or a search sent before then starts it at once and is done by it, in place. Other forms
+// (signing in, the account) are sent by their page scripts, so one submitted before those are attached
+// waits for them.
+let started;
+let pending;
+const start = () =>
+  (started ??= import("./router.js").then(
+    () => true,
+    () => false,
+  ).then(() => {
+    document.removeEventListener("click", hold);
+    document.removeEventListener("submit", hold);
+  }));
+const later = (action) => {
+  pending = action;
+  start().then(() => {
+    const run = pending;
+    pending = undefined;
+    run?.();
+  });
 };
-document.addEventListener("submit", wait);
-requestAnimationFrame(() =>
-  setTimeout(() => import("./router.js").then(() => document.removeEventListener("submit", wait), () => {}), 0),
-);
+function hold(e) {
+  if (e.defaultPrevented) return;
+  if (e.type === "click") {
+    if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    const a = e.target.closest?.("a[href]");
+    if (!a || (a.target && a.target !== "_self") || a.hasAttribute("download")) return;
+    const url = new URL(a.href, location.href);
+    if (url.origin !== location.origin || (url.hash && url.pathname + url.search === location.pathname + location.search)) return;
+    e.preventDefault();
+    // Once the router has started, the same press is handled by it (or, if it is not a page, by the browser).
+    later(() => a.click());
+    return;
+  }
+  const form = e.target;
+  const submitter = e.submitter;
+  const method = (submitter?.getAttribute("formmethod") ?? form.getAttribute("method") ?? "").toLowerCase();
+  if (method === "dialog") return;
+  e.preventDefault();
+  later(method === "get" ? () => (submitter ? form.requestSubmit(submitter) : form.requestSubmit()) : undefined);
+}
+document.addEventListener("click", hold);
+document.addEventListener("submit", hold);
+requestAnimationFrame(() => setTimeout(start, 0));

@@ -3,6 +3,7 @@
 // forms and history change pages without loading a document; slow and failed loads keep the page on
 // screen; and pages seen before open offline (public/static/app/sw.js).
 import { expect, markDocument, ready, sameDocument, test, waitForSamples } from "./helpers";
+import type { Page } from "@playwright/test";
 
 const SNAIL = "/github.com/fixture-org/rocket-snail";
 
@@ -198,6 +199,34 @@ test("a sign-in form sent before the router starts stays on its page", async ({ 
   await expect(page.locator('#signin input[name="email"]')).toHaveValue("someone@example.com");
   // Once the router and the page's script are attached, the form works.
   await ready(page, "login");
+});
+
+const holdRouter = (page: Page) =>
+  page.route("**/router.js", async (route) => {
+    await new Promise((r) => setTimeout(r, 1500));
+    await route.continue();
+  });
+
+test("a link pressed before the router starts changes the page in place", async ({ page }) => {
+  await holdRouter(page);
+  await page.goto("/");
+  await markDocument(page);
+  await page.click('header nav a[href="/explore"]');
+  await ready(page, "explore");
+  await expect(page).toHaveURL(/\/explore$/);
+  expect(await sameDocument(page)).toBe(true);
+});
+
+test("a search sent before the router starts changes the page in place", async ({ page }) => {
+  await holdRouter(page);
+  await page.goto("/explore");
+  await markDocument(page);
+  await page.fill("#q", "rocket");
+  await page.press("#q", "Enter");
+  await expect(page).toHaveURL(/\/explore\?q=rocket$/);
+  await ready(page, "explore");
+  await expect(page.locator("main a.cart")).toHaveCount(1);
+  expect(await sameDocument(page)).toBe(true);
 });
 
 test("a slow page keeps the current one on screen, under a progress bar", async ({ page }) => {
