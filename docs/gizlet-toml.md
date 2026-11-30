@@ -119,7 +119,7 @@ entry = "bin/rocket-snail"
 | `target` | A target triple: `aarch64-unknown-linux-gnu`, `aarch64-unknown-linux-musl`, `x86_64-unknown-linux-gnu`, `aarch64-apple-darwin`, ... |
 | `tier` | `lite` (runs on every device) or `full` (needs a full-tier device) |
 | `entry` | The executable's path inside the package, a canonical relative path |
-| `settings` | Services: the path inside the package of the service's settings program, its own full-screen interface for signing in and changing its configuration, which the launcher opens like an app. Gizlet OS v0.4.28 and newer require one: they refuse to install a service without it and show an installed one as needing an update. Earlier releases ignore it. What it gets and how it runs are in [Settings](https://github.com/gizlet/os/blob/main/launcher/README.md#settings). Apps have none |
+| `settings` | Services: the path inside the package of the service's settings program, its own full-screen interface for signing in and changing its configuration, which the launcher opens like an app. Gizlet OS v0.4.30 and newer require one: they refuse to install a service without it and show an installed one as needing an update. Earlier releases ignore it. What it gets and how it runs are in [Settings](https://github.com/gizlet/os/blob/main/launcher/README.md#settings). Apps have none |
 
 Each `target` and `tier` pair appears once. Its package is the release asset named
 
