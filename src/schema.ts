@@ -3,6 +3,7 @@
  * (docs/gizlet-toml.md). The registry reads it at a release's tag.
  */
 import { parse as parseToml } from "smol-toml";
+import { GENRES, subcategoryIds } from "./categories.ts";
 
 export type Tier = "lite" | "full";
 /** What a gizlet's packages are: `app`, a foreground program (games included), or `service`, a background one. */
@@ -32,6 +33,7 @@ export interface GizletToml {
   kind: Kind;
   /** `app` for a service, which has no category of its own; the API shows none for it. */
   category: Category;
+  /** Canonical subcategory IDs, stored under the registry's existing tags key. */
   tags: string[];
   color: string | null;
   license: string | null;
@@ -202,7 +204,23 @@ export function isPackagePath(s: string): boolean {
   return s.length > 0 && s.length <= 200 && !/[\\:\0]/.test(s) && s.split("/").every((p) => p !== "" && p !== "." && p !== "..");
 }
 
-const FIELDS = ["id", "name", "names", "version", "description", "descriptions", "kind", "category", "tags", "color", "license", "runtime", "publish", "links", "icon", "cover", "pattern", "screenshots", "about", "controls", "packages"] as const;
+const FIELDS = ["id", "name", "names", "version", "description", "descriptions", "kind", "category", "subcategories", "tags", "color", "license", "runtime", "publish", "links", "icon", "cover", "pattern", "screenshots", "about", "controls", "packages"] as const;
+
+function parseSubcategories(doc: Table, under: string): string[] {
+  if (doc.subcategories === undefined) {
+    const legacy = list(doc.tags, "tags", 12).map((tag, index) => str(tag, `tags[${index}]`, 32).toLowerCase());
+    return subcategoryIds(under, legacy);
+  }
+  const allowed = GENRES.filter((genre) => genre.under === under).map((genre) => genre.id);
+  const chosen = new Set(list(doc.subcategories, "subcategories", allowed.length).map((value, index) => {
+    const id = str(value, `subcategories[${index}]`, 32);
+    if (!allowed.includes(id)) {
+      throw new IndexError(`subcategories[${index}] ${JSON.stringify(id)} is not available under ${under}; choose from ${allowed.join(", ")}`);
+    }
+    return id;
+  }));
+  return allowed.filter((id) => chosen.has(id));
+}
 
 /** Parse and validate gizlet.toml. */
 export function parseGizletToml(text: string): GizletToml {
@@ -263,7 +281,7 @@ export function parseSpec(o: Table): GizletToml {
     descriptions: langMap(o.descriptions, "descriptions", 500),
     kind: kind as Kind,
     category: category as Category,
-    tags: list(o.tags, "tags", 12).map((t, i) => str(t, `tags[${i}]`, 32).toLowerCase()),
+    tags: parseSubcategories(o, kind === "service" ? kind : category as Category),
     color,
     license: optStr(o.license, "license", 64),
     links: linkMap(o.links),
@@ -279,21 +297,25 @@ export function parseSpec(o: Table): GizletToml {
   };
 }
 
-/** A release's stored gizlet.toml, with what releases indexed before kinds existed leave out. */
+/** A release's stored gizlet.toml, including releases indexed before kinds and subcategories. */
 export function storedSpec(json: string): GizletToml {
   const spec = JSON.parse(json) as Partial<GizletToml>;
-  return { ...spec, kind: spec.kind ?? "app" } as GizletToml;
+  const kind = spec.kind ?? "app";
+  return { ...spec, kind, tags: subcategoryIds(kind === "service" ? kind : spec.category ?? "app", spec.tags ?? []) } as GizletToml;
 }
 
 /**
- * Whether a stored release describes the same gizlet.toml as a freshly parsed one. A release
- * indexed before kinds existed was an app, so it is not indexed again just for that.
+ * Whether a stored release describes the same gizlet.toml as a freshly parsed one, including
+ * releases whose stored metadata predates kinds or subcategories.
  */
 export function sameSpec(storedJson: string, spec: GizletToml): boolean {
   if (storedJson === JSON.stringify(spec)) return true;
   try {
     const stored = JSON.parse(storedJson) as Partial<GizletToml>;
-    return stored.kind === undefined && spec.kind === "app" && JSON.stringify(stored) === JSON.stringify({ ...spec, kind: undefined });
+    const kind = stored.kind ?? "app";
+    if (kind !== spec.kind) return false;
+    const tags = subcategoryIds(kind === "service" ? kind : stored.category ?? "app", stored.tags ?? []);
+    return JSON.stringify({ ...stored, tags }) === JSON.stringify({ ...spec, kind: stored.kind });
   } catch {
     return false;
   }

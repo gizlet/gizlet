@@ -277,7 +277,7 @@ function addTag(repo, tag, assets, files, spec = null) {
 }
 
 /** A release of a generated fixture gizlet: gizlet.toml and its art in the repository, packages in the release. */
-function addRelease(repo, version, { kind, category = kind === "service" ? undefined : "game", targets, page = true, problem, manifest, literal, extra = [], icon = true, iconPath = "store/icon.png", description = true, missing = false, tags = ["fixture", "arcade"], publish } = {}) {
+function addRelease(repo, version, { kind, category = kind === "service" ? undefined : "game", targets, page = true, problem, manifest, literal, extra = [], icon = true, iconPath = "store/icon.png", description = true, missing = false, subcategories, tags = subcategories === undefined ? ["fixture", "arcade"] : undefined, publish } = {}) {
   const hello = repo === "fixture-org/hello-gizlet";
   const files = new Map();
   if (icon) files.set("store/icon.png", PNG);
@@ -292,6 +292,7 @@ function addRelease(repo, version, { kind, category = kind === "service" ? undef
     category,
     publish,
     description: description ? "A fixture gizlet for the tests." : undefined,
+    subcategories,
     tags,
     color: "#2fa37a",
     icon: icon ? iconPath : undefined,
@@ -407,7 +408,8 @@ addRelease("fixture-org/suspended", "1.0.0", { targets: [["aarch64-unknown-linux
 // The same files released in two repositories; 08-marks.hurl reports twin-a infected.
 addRelease("fixture-org/twin-a", "1.0.0", { targets: [["aarch64-unknown-linux-gnu", "lite"]] });
 // Published on the web for likes and comments (13-community), and one taken down there.
-addRelease("fixture-org/fan-favourite", "1.0.0", { tags: ["puzzle", "logic"], category: "game", targets: handheld });
+addRelease("fixture-org/fan-favourite", "1.0.0", { subcategories: ["puzzle"], category: "game", targets: handheld });
+addRelease("fixture-org/wrong-subcategory", "1.0.0", { subcategories: ["emulator"], category: "game", targets: handheld });
 addRelease("fixture-org/taken-down", "1.0.0", { tags: ["action"], targets: handheld });
 // Blocked while its downloads are held (13-community).
 addRelease("fixture-org/held-block", "1.0.0", { targets: handheld });

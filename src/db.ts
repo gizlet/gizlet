@@ -1,4 +1,5 @@
 import type { Env } from "./env";
+import { genrePlace, subcategoryIds, type Genre } from "./categories";
 import { deviceArtUrl } from "./device-art";
 import { parseFeaturedConfig } from "./featured-config";
 import { compareVersions, tierRunsOn, type Control, type Kind, type Tier } from "./schema";
@@ -157,7 +158,7 @@ export function summary(env: Env, g: GizletRow) {
     kind: g.kind,
     /** How an app is presented: game or app. Services have none. */
     category: g.kind === "service" ? null : g.category,
-    tags: parse<string[]>(g.tags, []),
+    tags: subcategoryIds(g.kind === "service" ? g.kind : g.category, parse<string[]>(g.tags, [])),
     color: g.color,
     license: g.license,
     icon_url: g.icon && g.latest_tag ? dlUrl(env, g.repo, g.latest_tag, g.icon) : null,
@@ -291,8 +292,8 @@ export interface ListQuery {
   tier?: string;
   owner?: string;
   mark?: string;
-  /** Any of these tags (an Explore genre, src/categories.ts). */
-  tags?: readonly string[];
+  /** Any of these subcategories. */
+  genres?: readonly Genre[];
   sort?: ListSort;
   /**
    * `device` (the default): listed gizlets, as handhelds browse them; `web`: what Explore shows
@@ -340,6 +341,13 @@ const developerListed = (g: string) =>
   `${notRemoved(g)} AND ${g}.publish = 1 AND ${g}.private = 0 AND ${g}.latest_tag IS NOT NULL AND EXISTS (SELECT 1 FROM releases lr WHERE lr.repo = ${g}.repo AND lr.tag = ${g}.latest_tag AND lr.status = 'ready')`;
 
 const SCOPES = { device: publicListed, web: webListed, developer: developerListed };
+
+function genreCondition(genre: Genre, bind: (value: unknown) => string): string {
+  const { kind, category } = genrePlace(genre);
+  const place = category ? `kind = 'app' AND category = ${bind(category)}` : `kind = ${bind(kind)}`;
+  const tags = bind(JSON.stringify(genre.tags));
+  return `(${place} AND EXISTS (SELECT 1 FROM json_each(gizlets.tags) WHERE value IN (SELECT value FROM json_each(${tags}))))`;
+}
 
 /** Search words: a gizlet whose name, description, tags or repository holds `q`. */
 function searchCondition(q: string, bind: (v: unknown) => string): string {
@@ -390,7 +398,9 @@ export async function listGizlets(env: Env, query: ListQuery): Promise<GizletRow
   if (query.category) where.push(`kind = 'app' AND category = ${bind(query.category)}`);
   if (query.owner) where.push(`owner = ${bind(query.owner)} COLLATE NOCASE`);
   if (query.mark) where.push(`EXISTS (SELECT 1 FROM json_each(gizlets.marks) WHERE value = ${bind(query.mark)})`);
-  if (query.tags?.length) where.push(`EXISTS (SELECT 1 FROM json_each(gizlets.tags) WHERE value IN (SELECT value FROM json_each(${bind(JSON.stringify(query.tags))})))`);
+  if (query.genres) {
+    where.push(query.genres.length ? `(${query.genres.map((genre) => genreCondition(genre, bind)).join(" OR ")})` : "0");
+  }
   const sql = `SELECT * FROM gizlets WHERE ${where.join(" AND ")} ORDER BY ${ORDER[query.sort ?? "updated"]} LIMIT ${bind(query.limit)} OFFSET ${bind(query.offset)}`;
   const { results } = await env.DB.prepare(sql).bind(...binds).all<GizletRow>();
   return results;

@@ -16,6 +16,7 @@ import { latestOsRelease } from "./os-release";
 import { ensureGizlet, indexRelease, pickInstallRecovering, setVisibility } from "./registry";
 import { ADMIN_MARKS, MARKS, ratingAverage, rescore, type Mark } from "./score";
 import { parseRepoAddress, repoRef, type RepoRef } from "./repo";
+import { GENRES } from "./categories";
 import { CATEGORIES, compareVersions, IndexError, KINDS, type Category, type Kind, type Tier } from "./schema";
 
 export const VERSION = "2.3.0";
@@ -186,7 +187,8 @@ api.get("/api/v1/gizlets", async (c) => {
   if (category && kind === "service") return apiError(c, 400, "bad_request", "category is for apps; services have none");
   const limit = Math.min(Math.max(Number.parseInt(c.req.query("limit") ?? "24", 10) || 24, 1), 100);
   const offset = Math.max(Number.parseInt(c.req.query("cursor") ?? "0", 10) || 0, 0);
-  const rows = await listGizlets(c.env, { q, kind, category, target, tier, mark, sort, scope, tags: tag ? [tag] : undefined, limit: limit + 1, offset });
+  const genres = tag ? GENRES.filter((genre) => genre.tags.includes(tag)) : undefined;
+  const rows = await listGizlets(c.env, { q, kind, category, target, tier, mark, sort, scope, genres, limit: limit + 1, offset });
   return c.json({ gizlets: rows.slice(0, limit).map((g) => summary(c.env, g)), next_cursor: rows.length > limit ? String(offset + limit) : null });
 });
 
