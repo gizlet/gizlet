@@ -1,4 +1,4 @@
-// The site as one page that changes in place (public/static/app/main.js): pages opened directly come
+// The site as one page that changes in place (public/static/app/router.js): pages opened directly come
 // whole from the Worker, rendered by the same views the browser renders the next ones with; links,
 // forms and history change pages without loading a document; slow and failed loads keep the page on
 // screen; and pages seen before open offline (public/static/app/sw.js).
@@ -26,7 +26,7 @@ test("the browser renders a page exactly as the server did", async ({ page, prob
     const view = (await page.locator("main").getAttribute("data-view"))!;
     await ready(page, view);
     // The page as the server sent it (page scripts have since changed the live one), and the same
-    // page's data rendered with the same view in the browser, as main.js does on a click.
+    // page's data rendered with the same view in the browser, as router.js does on a click.
     const [server, client] = await page.evaluate(async () => {
       const sent = new DOMParser().parseFromString(await (await fetch(location.href)).text(), "text/html");
       const root = new URL("./", (document.querySelector('script[type="module"]') as HTMLScriptElement).src).href;

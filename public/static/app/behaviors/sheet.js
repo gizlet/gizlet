@@ -28,7 +28,7 @@ export function mount(root, signal) {
   let request = 0;
   let leaving = false;
   signal.addEventListener("abort", () => {
-    // Another page is replacing this one (main.js): the sheet goes with it, history stays as it is.
+    // Another page is replacing this one (router.js): the sheet goes with it, history stays as it is.
     leaving = true;
     request++;
     sheet.remove();
@@ -72,7 +72,7 @@ export function mount(root, signal) {
     }
   }
 
-  // On <main>, so it comes before main.js, which would open the gizlet's page instead.
+  // On <main>, so it comes before router.js, which would open the gizlet's page instead.
   root.addEventListener("click", (e) => {
     const a = e.target.closest('a.cart[href^="/github.com/"]');
     if (!a || e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;

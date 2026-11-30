@@ -3,7 +3,7 @@ import { router } from "./nav.js";
 
 /**
  * The page scripts' strings in the page's language, from the JSON block the page carries
- * (layout.js). The same object throughout: main.js fills it again when the language changes.
+ * (layout.js). The same object throughout: router.js fills it again when the language changes.
  */
 export const t = {};
 export function readMessages() {

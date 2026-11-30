@@ -1,4 +1,4 @@
-// Every view by name: the Worker renders them all; the browser imports one at a time (main.js).
+// Every view by name: the Worker renders them all; the browser imports one at a time (router.js).
 import * as account from "./account.js";
 import * as developer from "./developer.js";
 import * as device from "./device.js";
