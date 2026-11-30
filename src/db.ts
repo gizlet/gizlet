@@ -5,7 +5,9 @@ import { compareVersions, tierRunsOn, type Control, type Kind, type Tier } from 
 import { ratingAverage } from "./score";
 
 export type Visibility = "unlisted" | "listed" | "blocked";
-export const VISIBILITIES: readonly Visibility[] = ["unlisted", "listed", "blocked"];
+export const VISIBILITIES = ["unlisted", "listed", "blocked"] as const;
+export const PUBLICATION_STATES = ["published", "listing", "unpublished"] as const;
+type PublicationStatus = (typeof PUBLICATION_STATES)[number] | "blocked";
 
 export interface GizletRow {
   repo: string;
@@ -109,6 +111,12 @@ export function dlUrl(env: Env, repo: string, tag: string, file: string): string
   return `${env.DL_ORIGIN}/${repo}/${encodeURIComponent(tag)}/${file.split("/").map(encodeURIComponent).join("/")}`;
 }
 
+export function publicationStatus(g: Pick<GizletRow, "visibility" | "visibility_locked">): PublicationStatus {
+  if (g.visibility === "blocked") return "blocked";
+  if (g.visibility === "listed") return "listing";
+  return g.visibility_locked ? "unpublished" : "published";
+}
+
 export function summary(env: Env, g: GizletRow) {
   return {
     repo: g.repo,
@@ -140,6 +148,7 @@ export function summary(env: Env, g: GizletRow) {
     score: g.score,
     private: g.private === 1,
     visibility: g.visibility,
+    publication_status: publicationStatus(g),
     share_url: `${env.SITE_ORIGIN}/${g.repo}`,
     api_url: `${env.SITE_ORIGIN}/api/v1/gizlets/${g.repo}`,
   };
@@ -251,6 +260,7 @@ export interface ListQuery {
   sort?: ListSort;
   /** Include unlisted gizlets (an owner's own list). */
   all?: boolean;
+  voting?: boolean;
   limit: number;
   offset: number;
 }
@@ -270,8 +280,13 @@ const ORDER: Record<ListSort, string> = {
  * whose shown release passed its checks. An approval outlives releases, so a gizlet whose only
  * ready release is being indexed again drops out of the lists until it is ready again.
  */
-export const publicListed = (g: string) =>
-  `${g}.visibility = 'listed' AND ${g}.latest_tag IS NOT NULL AND EXISTS (SELECT 1 FROM releases lr WHERE lr.repo = ${g}.repo AND lr.tag = ${g}.latest_tag AND lr.status = 'ready')`;
+const readyRelease = (table: string) =>
+  `EXISTS (SELECT 1 FROM releases lr WHERE lr.repo = ${table}.repo AND lr.tag = ${table}.latest_tag AND lr.status = 'ready')`;
+
+export const publicListed = (table: string) => `${table}.visibility = 'listed' AND ${readyRelease(table)}`;
+
+export const eligibleForVoting = (table: string) =>
+  `${table}.visibility = 'unlisted' AND ${table}.visibility_locked = 0 AND ${table}.private = 0 AND ${readyRelease(table)}`;
 
 /** What a device can install: a kind, and packages for its target and tier. */
 export interface DeviceFilter {
@@ -306,8 +321,8 @@ function binder(binds: unknown[]) {
 }
 
 /** Search: listed gizlets only, unless `all` (never blocked ones). */
-export async function listGizlets(env: Env, query: ListQuery): Promise<GizletRow[]> {
-  const where = [query.all ? "visibility != 'blocked' AND latest_tag IS NOT NULL" : publicListed("gizlets")];
+export async function listGizlets(env: Env, query: ListQuery): Promise<(GizletRow & { votes: number })[]> {
+  const where = [query.voting ? eligibleForVoting("gizlets") : query.all ? "visibility != 'blocked' AND latest_tag IS NOT NULL" : publicListed("gizlets")];
   const binds: unknown[] = [];
   const bind = binder(binds);
   if (query.q) {
@@ -319,8 +334,10 @@ export async function listGizlets(env: Env, query: ListQuery): Promise<GizletRow
   if (query.category) where.push(`kind = 'app' AND category = ${bind(query.category)}`);
   if (query.owner) where.push(`owner = ${bind(query.owner)} COLLATE NOCASE`);
   if (query.mark) where.push(`EXISTS (SELECT 1 FROM json_each(gizlets.marks) WHERE value = ${bind(query.mark)})`);
-  const sql = `SELECT * FROM gizlets WHERE ${where.join(" AND ")} ORDER BY ${ORDER[query.sort ?? "updated"]} LIMIT ${bind(query.limit)} OFFSET ${bind(query.offset)}`;
-  const { results } = await env.DB.prepare(sql).bind(...binds).all<GizletRow>();
+  const votes = query.voting ? "(SELECT COUNT(*) FROM gizlet_votes WHERE repo = gizlets.repo)" : "0";
+  const order = query.voting ? `votes DESC, ${ORDER.updated}` : ORDER[query.sort ?? "updated"];
+  const sql = `SELECT *, ${votes} AS votes FROM gizlets WHERE ${where.join(" AND ")} ORDER BY ${order} LIMIT ${bind(query.limit)} OFFSET ${bind(query.offset)}`;
+  const { results } = await env.DB.prepare(sql).bind(...binds).all<GizletRow & { votes: number }>();
   return results;
 }
 

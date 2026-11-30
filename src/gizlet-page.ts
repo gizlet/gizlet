@@ -74,6 +74,7 @@ export async function gizletPage(env: Env, g: GizletRow, d: Detail, lang: Locale
         <pre><code><span class="p">${source}/</span>${path}</code></pre>
       </div>
       ${installable ? "" : html`<p class="gz-wait">${s.checking}</p>`}
+      ${d.publication_status === "unpublished" ? html`<p class="gz-notice"><span class="pill">${icon("circle")}${s.unpublished}</span><span>${s.unpublishedText}</span></p>` : ""}
       <p class="gz-facts">${shortShown ? html`<a class="gz-short" href="/${short}">${shortShown}</a>` : ""}${d.version ? html`<span>${s.version(d.version)}</span>` : ""}${d.license ? html`<span>${d.license}</span>` : ""}<span>${updated}</span></p>
     </div>
     <div class="rig gz-rig">
@@ -84,8 +85,10 @@ export async function gizletPage(env: Env, g: GizletRow, d: Detail, lang: Locale
 </section>
 
 <div class="wrap gz-page">
-${d.visibility === "unlisted"
-  ? html`<p class="gz-unlisted"><span class="pill wait">${icon("circle")}${s.unlisted}</span>${g.visibility_reason ? html` ${s.unlistedWhy} <code>${g.visibility_reason}</code>` : ""}</p>`
+${d.publication_status === "published"
+  ? html`<p class="gz-unlisted"><span class="pill wait">${icon("circle")}${s.unlisted}</span>${g.visibility_reason ? html` ${s.unlistedWhy} <code>${g.visibility_reason}</code>` : ""}${installable && !d.private
+      ? html`<a class="gz-vote" href="/explore/voting?q=${encodeURIComponent(path)}">${icon("heart")}${s.voteLink}</a>`
+      : ""}</p>`
   : ""}
 
 ${d.screenshots.length

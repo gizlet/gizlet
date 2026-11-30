@@ -2,7 +2,7 @@ import { Hono, type Context } from "hono";
 import { cors } from "hono/cors";
 import { githubAccount, myDevices, myGizlets, myWants, signInMethods, signOutDevice, type AccountUser } from "./account";
 import { createAuth, devGithubUrl, devOutbox, siteDomains } from "./auth";
-import { featured, getGizlet, gizletDetail, LIST_SORTS, listGizlets, listReleases, packageJson, pickInstall, releaseJson, summary, VISIBILITIES, type GizletRow, type ListSort, type PackageRow, type ReleaseRow } from "./db";
+import { eligibleForVoting, featured, getGizlet, gizletDetail, LIST_SORTS, listGizlets, listReleases, packageJson, pickInstall, publicationStatus, PUBLICATION_STATES, releaseJson, summary, VISIBILITIES, type GizletRow, type ListSort, type PackageRow, type ReleaseRow } from "./db";
 import { deviceView, findCatalogHandheld, findHandheld, handheldImage, handheldJson, listHandhelds, portProgress, wantCounts } from "./devices";
 import type { Env } from "./env";
 import { appCanManage, canManage, githubUser, NotFound, repositoryIdAt, reader, UpstreamError, UserTokenRejected } from "./github";
@@ -121,6 +121,8 @@ api.get("/api/v1", (c) =>
       "PUT|DELETE /api/v1/me/ratings/github.com/{owner}/{repo}",
       "GET /api/v1/me/wants",
       "PUT|DELETE /api/v1/me/wants/{handheld}",
+      "GET /api/v1/me/gizlet-votes",
+      "PUT|DELETE /api/v1/me/gizlet-votes/github.com/{owner}/{repo}",
     ],
   }),
 );
@@ -218,7 +220,12 @@ api.get(`${GIZLET}/releases/:tag`, async (c) => {
   if (!rel) return apiError(c, 404, "not_found", `${r.key} has no indexed release ${tag}`);
   const { results } = await c.env.DB.prepare("SELECT * FROM packages WHERE repo = ? AND tag = ?").bind(r.key, tag).all<PackageRow>();
   const g = await getGizlet(c.env, r.key);
-  return c.json({ ...releaseJson(c.env, rel, results), visibility: g?.visibility ?? null, visibility_reason: g?.visibility_reason ?? null }, 200, { "cache-control": "no-store" });
+  return c.json({
+    ...releaseJson(c.env, rel, results),
+    visibility: g?.visibility ?? null,
+    publication_status: g ? publicationStatus(g) : null,
+    visibility_reason: g?.visibility_reason ?? null,
+  }, 200, noStore);
 });
 
 api.get(`${GIZLET}/install`, async (c) => {
@@ -687,6 +694,39 @@ api.delete(WANT, (c) =>
   }),
 );
 
+const GIZLET_VOTES = "/api/v1/me/gizlet-votes";
+
+api.get(GIZLET_VOTES, (c) =>
+  signedIn(c, async (user) => {
+    const { results } = await c.env.DB.prepare(
+      `SELECT gizlets.repo FROM gizlet_votes JOIN gizlets USING (repo) WHERE user_id = ? AND ${eligibleForVoting("gizlets")}`,
+    ).bind(user.id).all<{ repo: string }>();
+    return c.json({ votes: results.map(({ repo }) => repo) }, 200, noStore);
+  }),
+);
+
+api.on(["PUT", "DELETE"], `${GIZLET_VOTES}/github.com/:owner/:repo`, (c) =>
+  signedIn(c, async (user) => {
+    const repo = ref(c);
+    if (!repo) return apiError(c, 400, "bad_request", "not a GitHub repository");
+    const adding = c.req.method === "PUT";
+    const eligible = eligibleForVoting("gizlets");
+    const write = adding
+      ? c.env.DB.prepare(`INSERT INTO gizlet_votes (repo, user_id)
+          SELECT repo, ? FROM gizlets WHERE repo = ? AND ${eligible}
+          ON CONFLICT (repo, user_id) DO NOTHING`).bind(user.id, repo.key)
+      : c.env.DB.prepare("DELETE FROM gizlet_votes WHERE user_id = ? AND repo = ?").bind(user.id, repo.key);
+    const [, counts] = await c.env.DB.batch<{ votes: number }>([
+      write,
+      c.env.DB.prepare(`SELECT (SELECT COUNT(*) FROM gizlet_votes WHERE repo = gizlets.repo) AS votes
+        FROM gizlets WHERE repo = ? AND ${eligible}`).bind(repo.key),
+    ]);
+    const count = counts?.results[0];
+    if (adding && !count) return apiError(c, 409, "voting_closed", "this gizlet is not open for voting");
+    return c.json({ repo: repo.key, voted: adding, votes: count?.votes ?? 0 }, 200, noStore);
+  }),
+);
+
 // --- Curation (bearer ADMIN_TOKEN) -------------------------------------------------------------
 
 api.use("/api/v1/admin/*", async (c, next) => {
@@ -732,17 +772,19 @@ function isCalendarDate(value: unknown): value is string {
   return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
 }
 
-/** Body: {"visibility": "listed" | "unlisted" | "blocked" | "auto", "reason"?: string}. */
 api.post("/api/v1/admin/gizlets/github.com/:owner/:repo/visibility", async (c) => {
   const r = ref(c);
   if (!r || !(await getGizlet(c.env, r.key))) return apiError(c, 404, "not_found", "gizlet is not indexed");
   const b = await c.req.json<{ visibility?: string; reason?: unknown }>().catch(() => null);
-  const v = b?.visibility;
-  if (v !== "auto" && !VISIBILITIES.includes(v as (typeof VISIBILITIES)[number])) return apiError(c, 400, "bad_request", "visibility must be listed, unlisted, blocked or auto");
+  const requested = b?.visibility;
+  const visibility = requested === "listing" ? "listed" : requested === "published" ? "auto" : requested === "unpublished" ? "unlisted" : requested;
+  if (visibility !== "auto" && !VISIBILITIES.includes(visibility as (typeof VISIBILITIES)[number])) {
+    return apiError(c, 400, "bad_request", `visibility must be ${[...PUBLICATION_STATES, ...VISIBILITIES, "auto"].join(", ")}`);
+  }
   const reason = typeof b?.reason === "string" && b.reason.trim() ? b.reason.trim().slice(0, 500) : null;
-  await setVisibility(c.env, r.key, v as "listed" | "unlisted" | "blocked" | "auto", reason);
+  await setVisibility(c.env, r.key, visibility as (typeof VISIBILITIES)[number] | "auto", reason);
   const g = (await getGizlet(c.env, r.key))!;
-  return c.json({ repo: g.repo, visibility: g.visibility, visibility_reason: g.visibility_reason, locked: g.visibility_locked === 1 });
+  return c.json({ repo: g.repo, visibility: g.visibility, publication_status: publicationStatus(g), visibility_reason: g.visibility_reason, locked: g.visibility_locked === 1 });
 });
 
 const ADMIN_GIZLET = "/api/v1/admin/gizlets/github.com/:owner/:repo";

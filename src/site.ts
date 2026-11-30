@@ -135,9 +135,15 @@ site.get("/open", async (c) => {
   return c.html(page(c, tr(c).meta.title, await homePage(c.env, langOf(c), url), { wide: true }), 400);
 });
 
-site.get("/explore", async (c) =>
-  c.html(page(c, `${tr(c).explore.title} · Gizlet`, await explorePage(c.env, langOf(c), { q: c.req.query("q"), kind: c.req.query("kind"), category: c.req.query("category"), cursor: c.req.query("cursor") }), { wide: true })),
-);
+async function renderExplore(c: C, voting: boolean) {
+  const { q, kind, category, cursor } = c.req.query();
+  const title = voting ? tr(c).explore.voting : tr(c).explore.title;
+  const body = await explorePage(c.env, langOf(c), { q, kind, category, cursor }, voting);
+  return c.html(page(c, `${title} · Gizlet`, body, { wide: true, script: voting ? "gizlet-votes.js" : undefined }));
+}
+
+site.get("/explore", (c) => renderExplore(c, false));
+site.get("/explore/voting", (c) => renderExplore(c, true));
 
 /** The page was called Devices first; keep old links working. */
 site.get("/devices", (c) => c.redirect(`/install${new URL(c.req.url).search}`, 301));
