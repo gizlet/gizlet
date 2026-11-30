@@ -75,8 +75,24 @@ class LoadError extends Error {
   }
 }
 
-/** A page's data from the network (through the service worker, which keeps a copy). */
-async function fetchData(key) {
+/**
+ * A page's data from the network (through the service worker, which keeps a copy). A request already
+ * out for it (its link was pointed at, say) is answered with the same answer, not sent again, unless
+ * someone signed in or out since it was sent (router.forget).
+ */
+const asking = new Map();
+let signedInAs = 0;
+function fetchData(key) {
+  let answer = asking.get(key);
+  if (!answer) {
+    answer = requestData(key).finally(() => asking.get(key) === answer && asking.delete(key));
+    asking.set(key, answer);
+  }
+  return answer;
+}
+
+async function requestData(key) {
+  const asker = signedInAs;
   const abort = new AbortController();
   const timer = setTimeout(() => abort.abort(), LOAD_TIMEOUT_MS);
   try {
@@ -84,8 +100,9 @@ async function fetchData(key) {
     if (!(res.headers.get("content-type") ?? "").startsWith("application/json")) throw new LoadError(res.status >= 500 ? "failed" : "page");
     const text = await res.text();
     const kept = { text, at: Date.now() };
-    // Someone's own page (the account page's data is `no-store`) is shown, never kept.
-    if (!/no-store/.test(res.headers.get("cache-control") ?? "")) {
+    // Someone's own page (the account page's data is `no-store`) is shown, never kept; nor is an
+    // answer for whoever was signed in before.
+    if (asker === signedInAs && !/no-store/.test(res.headers.get("cache-control") ?? "")) {
       memory.set(key, kept);
       if (memory.size > 60) memory.delete(memory.keys().next().value);
     }
@@ -268,7 +285,7 @@ async function go(href, how = { history: "push" }) {
       console.error(e);
       return location.assign(url);
     }
-    if (Date.now() - kept.at > FRESH_MS || memory.get(key) !== kept) refresh(url, key, kept.text, n);
+    if (kept.early || Date.now() - kept.at > FRESH_MS || memory.get(key) !== kept) refresh(url, key, kept.text, n);
     return;
   }
   busy(true);
@@ -379,7 +396,8 @@ addEventListener("popstate", (e) => {
 
 // Ask for a page's data as soon as its link is pointed at, so it is there by the time it is pressed.
 const asked = new Map();
-function prefetch(a) {
+/** `early`: fetched before anyone pointed at it, so it may have changed since; shown, it is asked for again. */
+function prefetch(a, early = false) {
   if (navigator.connection?.saveData) return;
   const url = new URL(a.href, location.href);
   // A language link chooses the language (the server remembers it) only when it is followed.
@@ -389,6 +407,7 @@ function prefetch(a) {
   asked.set(key, Date.now());
   fetchData(key)
     .then((kept) => {
+      if (early) kept.early = true;
       const { view } = JSON.parse(kept.text);
       if (view) return viewModule(view);
     })
@@ -413,6 +432,8 @@ document.addEventListener("focusin", (e) => {
 router.navigate = (url, { replace = false } = {}) => (router.mayLeave() ? go(url, { history: replace ? "replace" : "push" }) : undefined);
 router.reload = () => (router.mayLeave() ? go(location.href, { history: "none", scroll: "keep", fresh: true }) : undefined);
 router.forget = async () => {
+  signedInAs++;
+  asking.clear();
   for (const key of memory.keys()) if (/^\/_data\/[^/]+\/account\b/.test(key)) memory.delete(key);
   try {
     const cache = await caches.open(DATA_CACHE);
@@ -463,11 +484,14 @@ async function keepFirstPage() {
 function loaded() {
   keepFirstPage();
   navigator.serviceWorker?.register(`/sw.js?v=${VERSION}`).catch(() => {});
-  // Fetch the views and strings the next page needs while nothing else is loading.
+  // Fetch the views and strings the next page needs while nothing else is loading, and the data of
+  // the pages the header links to (a few hundred bytes each), so the first press of one shows at once,
+  // as a page seen before does, and is then brought up to date.
   const idle = globalThis.requestIdleCallback ?? ((f) => setTimeout(f, 1500));
   idle(() => {
     for (const path of ["layout.js", "views/home.js", "views/explore.js", "views/gizlet.js", "views/install.js", "views/os.js"]) load(path).catch(() => {});
     messages(document.documentElement.lang).catch(() => {});
+    for (const a of document.querySelectorAll("header nav a[href]")) prefetch(a, true);
   });
 }
 // The router may start after the page has loaded.
