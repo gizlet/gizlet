@@ -2,6 +2,7 @@
 // whole from the Worker, rendered by the same views the browser renders the next ones with; links,
 // forms and history change pages without loading a document; slow and failed loads keep the page on
 // screen; and pages seen before open offline (public/static/app/sw.js).
+import { createHash } from "node:crypto";
 import { expect, markDocument, ready, sameDocument, test, waitForSamples } from "./helpers";
 import type { Page } from "@playwright/test";
 
@@ -487,4 +488,103 @@ test.describe("offline", () => {
     await context.setOffline(false);
     await ready(page, "account");
   });
+});
+
+/** Sync a cloud profile as a handheld would: upload what it lacks, then commit from `base`. */
+async function syncCloud(page: Page, id: string, base: number, files: Record<string, string>) {
+  const list = Object.entries(files).map(([path, text]) => ({ path, size: Buffer.byteLength(text), sha256: createHash("sha256").update(text).digest("hex"), text }));
+  for (const f of list) expect((await page.request.put(`/api/v1/me/cloud/profiles/${id}/blobs/${f.sha256}`, { data: Buffer.from(f.text) })).status()).toBeLessThan(300);
+  const res = await page.request.post(`/api/v1/me/cloud/profiles/${id}/revisions`, {
+    data: { base_revision: base, device: "Living room", files: list.map(({ text: _, ...f }) => f) },
+  });
+  expect(res.status()).toBe(201);
+}
+
+test("cloud storage: a profile's files, history, restoring, renaming and deleting", async ({ page, baseURL, problems }) => {
+  // Signing up through the form is the offline test's; here the emailed link signs the browser in.
+  const email = `cloud-${Date.now()}@example.com`;
+  const signUp = await page.request.post("/api/v1/auth/sign-up/email", {
+    headers: { origin: baseURL! },
+    data: { email, password: "an e2e password", name: "Cloud", callbackURL: "/account" },
+  });
+  expect(signUp.status()).toBe(200);
+  const mail = (await (await page.request.get(`/api/v1/dev/mail?to=${encodeURIComponent(email)}`)).json()) as { link: string };
+  await page.goto(mail.link);
+  await ready(page, "account");
+
+  await page.click("#tab-cloud");
+  await expect(page.locator("#panel-cloud .empty")).toBeVisible();
+  await expect(page.locator("#panel-cloud .cloud-usage")).toContainText("0 B of 1 GB used");
+  await page.fill('#cloud-new input[name="name"]', "Alex");
+  await page.click('#cloud-new button[type="submit"]');
+  await ready(page, "cloud");
+  await expect(page.locator("#cloud-name")).toHaveText("Alex");
+  await expect(page.locator(".cloud-main .empty")).toBeVisible();
+  const id = new URL(page.url()).pathname.split("/").at(-1)!;
+
+  await syncCloud(page, id, 0, { "launcher/settings.ini": "theme = sun\n", "apps/io.gizlet.retroarch/saves/Snail.srm": "save one" });
+  await syncCloud(page, id, 1, { "launcher/settings.ini": "theme = sun\n", "apps/io.gizlet.retroarch/saves/Snail.srm": "save two", "home/notes.txt": "hi" });
+
+  // The account lists it with what its newest revision holds, and opens it in place.
+  await page.click(".cloud-back");
+  await ready(page, "account");
+  await expect(page.locator(".cloud-card")).toContainText("3 files");
+  await expect(page.locator(".cloud-card")).toContainText("from Living room");
+  await markDocument(page);
+  await page.click(".cloud-card");
+  await ready(page, "cloud");
+  expect(await sameDocument(page)).toBe(true);
+  await expect(page.locator(".cloud-group summary b")).toHaveText(["App · io.gizlet.retroarch", "Home folder", "Launcher settings"]);
+  await expect(page.locator(".cloud-revs li")).toHaveCount(2);
+
+  const [download] = await Promise.all([page.waitForEvent("download"), page.click('.cloud-files a:has-text("Snail.srm")')]);
+  expect(download.suggestedFilename()).toBe("Snail.srm");
+  expect(await (await download.createReadStream()).toArray().then((parts) => Buffer.concat(parts).toString())).toBe("save two");
+
+  // An older revision, then restoring it as the newest.
+  await page.click('.cloud-revs a:has-text("Revision 1")');
+  await ready(page, "cloud");
+  await expect(page).toHaveURL(new RegExp(`/account/cloud/${id}\\?revision=1$`));
+  await expect(page.locator(".cloud-group summary b")).toHaveText(["App · io.gizlet.retroarch", "Launcher settings"]);
+  page.once("dialog", (d) => d.accept());
+  await page.click(".cloud-main .restore");
+  await expect(page.locator("#message")).toHaveText("Revision 1 is the newest again.");
+  await expect(page).toHaveURL(new RegExp(`/account/cloud/${id}$`));
+  await expect(page.locator(".cloud-revs li")).toHaveCount(3);
+  await expect(page.locator(".cloud-revs li").first()).toContainText("restored from 1");
+
+  await page.fill('#cloud-rename input[name="name"]', "Alex's saves");
+  await page.click('#cloud-rename button[type="submit"]');
+  await expect(page.locator("#cloud-name")).toHaveText("Alex's saves");
+
+  // A rename answered after another profile's page opened leaves that page alone.
+  const other = (await (await page.request.post("/api/v1/me/cloud/profiles", { data: { name: "Sam" } })).json()) as { id: string };
+  let release!: () => void;
+  const held = new Promise<void>((r) => (release = r));
+  await page.route(`**/api/v1/me/cloud/profiles/${id}`, async (route) => {
+    if (route.request().method() !== "PATCH") return route.fallback();
+    await held;
+    await route.fallback();
+  });
+  await page.fill('#cloud-rename input[name="name"]', "Late name");
+  await page.click('#cloud-rename button[type="submit"]');
+  await page.click(".cloud-back");
+  await ready(page, "account");
+  await page.click(`.cloud-card[href="/account/cloud/${other.id}"]`);
+  await ready(page, "cloud");
+  release();
+  await page.waitForResponse((r) => r.url().endsWith(`/profiles/${id}`) && r.request().method() === "PATCH");
+  await page.waitForTimeout(300);
+  await expect(page.locator("#cloud-name")).toHaveText("Sam");
+  await page.unroute(`**/api/v1/me/cloud/profiles/${id}`);
+  expect((await page.request.delete(`/api/v1/me/cloud/profiles/${other.id}`)).status()).toBe(204);
+  await page.goto(`/account/cloud/${id}`);
+  await ready(page, "cloud");
+  await expect(page.locator("#cloud-name")).toHaveText("Late name");
+
+  page.once("dialog", (d) => d.accept());
+  await page.click("#cloud-delete");
+  await ready(page, "account");
+  await expect(page.locator("#panel-cloud .empty")).toBeVisible();
+  expect((await page.request.get(`/api/v1/me/cloud/profiles/${id}`)).status()).toBe(404);
 });

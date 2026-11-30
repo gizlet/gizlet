@@ -8,6 +8,10 @@ export interface Env {
   MIRROR: Queue<MirrorJob>;
   /** Accounts (Better Auth) in Neon Postgres. */
   HYPERDRIVE: Hyperdrive;
+  /** Cloud storage of accounts' profiles (src/cloud.ts), keyed users/<userId>/profiles/<profileId>/. Private: only the API reads it. */
+  CLOUD: R2Bucket;
+  /** Bytes each account may store in the cloud; 1 GiB when unset. */
+  CLOUD_QUOTA_BYTES?: string;
 
   SITE_ORIGIN: string;
   DL_ORIGIN: string;

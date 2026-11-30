@@ -1,10 +1,11 @@
 /**
  * The data behind gizlet.io/account for the signed-in user: profile, the handhelds they want and the
- * devices signed in, their gizlets, short links, sign-in methods, and their staff roles, which add
- * the Blog editor, Apps and Users tabs (src/roles.ts). The page is public/static/app/views/account.js;
- * the API (src/api.ts) serves the same data under /v1/me.
+ * devices signed in, their cloud storage, their gizlets, short links, sign-in methods, and their
+ * staff roles, which add the Blog editor, Apps and Users tabs (src/roles.ts). The page is
+ * public/static/app/views/account.js; the API (src/api.ts) serves the same data under /v1/me.
  */
 import type { Pool } from "pg";
+import { cloudSummary } from "./cloud";
 import { rolesOf, type Role } from "./roles";
 import { isRemoved, shownReason, summary, type GizletRow } from "./db";
 import { findCatalogHandheld, handheldJson, portProgress } from "./devices";
@@ -152,19 +153,21 @@ export interface AccountData {
   methods: { id: string; provider: string }[];
   wants: Awaited<ReturnType<typeof myWants>>;
   devices: Awaited<ReturnType<typeof myDevices>>;
+  cloud: Awaited<ReturnType<typeof cloudSummary>>;
   mine: Awaited<ReturnType<typeof myGizlets>>;
   roles: Role[];
 }
 
 export async function accountData(env: Env, pool: Pool, user: AccountUser): Promise<AccountData> {
-  const [methods, wants, devices, mine, role] = await Promise.all([
+  const [methods, wants, devices, cloud, mine, role] = await Promise.all([
     signInMethods(pool, user.id),
     myWants(env, user.id),
     myDevices(pool, user.id),
+    cloudSummary(env, pool, user.id),
     myGizlets(env, pool, user),
     rolesOf(pool, user.id),
   ]);
-  return { user, methods, wants, devices, mine, roles: role };
+  return { user, methods, wants, devices, cloud, mine, roles: role };
 }
 
 /** The account page's data (public/static/app/views/account.js), as JSON: art sized for the web, dates as strings. */
@@ -175,6 +178,7 @@ export function accountPageData(env: Env, d: AccountData, githubEnabled: boolean
     methods: d.methods,
     wants: d.wants,
     devices: d.devices,
+    cloud: d.cloud,
     mine: {
       github_login: mine.github_login,
       github: mine.github,

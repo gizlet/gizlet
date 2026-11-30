@@ -78,6 +78,7 @@ pnpm exec wrangler dev --port "$DEV_PORT" --ip 127.0.0.1 --persist-to "$STATE/wr
   --var "GITHUB_CLIENT_ID:Ov-fixture" \
   --var "GITHUB_CLIENT_SECRET:fixture-oauth-secret" \
   --var "REFRESH_AFTER_SECONDS:3" \
+  --var "CLOUD_QUOTA_BYTES:32768" \
   --var "EXPLORE_PAGE_SIZE:2" \
   --var "OIDC_ISSUER:$FIXTURE" \
   --var "OIDC_JWKS_URL:$FIXTURE/.well-known/jwks" \
@@ -98,7 +99,7 @@ status=0
 shopt -s nullglob
 files=(tests/hurl/*${pattern}*.hurl)
 if [[ ${#files[@]} -gt 0 ]]; then
-  hurl --test --jobs 1 \
+  hurl --test --jobs 1 --file-root tests \
     --variable "base=http://127.0.0.1:$DEV_PORT" \
     --variable "site=$SITE" \
     --variable "fixture=$FIXTURE" \

@@ -1,6 +1,6 @@
 // The account page (views/account.js): its tabs, and the forms that change the account through
 // Better Auth (/api/v1/auth) and the API (/api/v1/me, /api/v1/links). The page is rendered signed in.
-import { call, fmt, message, t } from "../auth.js";
+import { api, call, fmt, message, t } from "../auth.js";
 import { router } from "../nav.js";
 
 const LINK_ID = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
@@ -74,19 +74,6 @@ export function mount(root, signal) {
     if (error) say(t.errors?.[error] ?? fmt(t.requestFailed, { status: error }));
     else if (params.get("email") === "changed") say(t.emailChanged);
     if (error || params.has("email")) history.replaceState(history.state, "", `${location.pathname}${location.hash}`);
-  }
-
-  /** The API on this site; errors carry a message in the page's language. */
-  async function api(method, path, body) {
-    const res = await fetch(path, {
-      method,
-      credentials: "same-origin",
-      headers: body === undefined ? {} : { "content-type": "application/json" },
-      body: body === undefined ? undefined : JSON.stringify(body),
-    });
-    if (res.ok) return res.status === 204 ? null : res.json();
-    const data = await res.json().catch(() => null);
-    throw new Error(t.errors?.[data?.error?.code] ?? data?.error?.message ?? fmt(t.requestFailed, { status: res.status }));
   }
 
   /** Run a button's or form's action with the button disabled; errors become the message. */
@@ -167,6 +154,16 @@ export function mount(root, signal) {
       }),
     );
   }
+
+  // --- Cloud storage ---------------------------------------------------------------------------------
+
+  const cloudForm = document.querySelector("#cloud-new");
+  onSubmit(cloudForm, async () => {
+    const name = cloudForm.elements.name.value.trim();
+    if (!name) return;
+    const profile = await api("POST", "/api/v1/me/cloud/profiles", { name });
+    router.navigate(`/account/cloud/${profile.id}`);
+  });
 
   // --- GitHub ----------------------------------------------------------------------------------------
 

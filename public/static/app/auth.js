@@ -30,6 +30,19 @@ export async function call(path, body) {
   return data;
 }
 
+/** The API on this site (/api/v1); errors carry a message in the page's language. */
+export async function api(method, path, body) {
+  const res = await fetch(path, {
+    method,
+    credentials: "same-origin",
+    headers: body === undefined ? {} : { "content-type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  if (res.ok) return res.status === 204 ? null : res.json();
+  const data = await res.json().catch(() => null);
+  throw new Error(t.errors?.[data?.error?.code] ?? data?.error?.message ?? fmt(t.requestFailed, { status: res.status }));
+}
+
 /** A path on this site to return to, from ?next=; anything that resolves elsewhere is ignored. */
 export function nextPath(fallback) {
   const next = new URLSearchParams(location.search).get("next");

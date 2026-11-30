@@ -30,7 +30,10 @@
       "localConnectionString": "postgresql://postgres:postgres@127.0.0.1:18789/postgres?sslmode=disable"
     }
   ],
-  "r2_buckets": [{ "binding": "BUCKET", "bucket_name": "gizlet-assets" }],
+  "r2_buckets": [
+    { "binding": "BUCKET", "bucket_name": "gizlet-assets" },
+    { "binding": "CLOUD", "bucket_name": "gizlet-cloud" }
+  ],
   "images": { "binding": "IMAGES" },
   "version_metadata": { "binding": "CF_VERSION_METADATA" },
   "send_email": [{ "name": "MAIL", "allowed_sender_addresses": ["hello@gizlet.io"] }],
@@ -59,6 +62,7 @@
     "OIDC_ISSUER": "https://token.actions.githubusercontent.com",
     "OIDC_AUDIENCE": "https://gizlet.io/api",
     "KEEP_MIRRORED_RELEASES": "2",
+    "CLOUD_QUOTA_BYTES": "1073741824",
     "DEV_HOST_OVERRIDE": "0",
     "MAIL_FROM": "Gizlet <hello@gizlet.io>"
   },

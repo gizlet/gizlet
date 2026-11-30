@@ -13,6 +13,7 @@ import type { ContentfulStatusCode, RedirectStatusCode } from "hono/utils/http-s
 import { accountData, accountPageData, type AccountUser } from "./account";
 import { siteHosts, withAuth } from "./api";
 import { blogFeed, blogIndexData, blogPostData } from "./blog-page";
+import { getProfile, KEEP_REVISIONS, listRevisions, readRevision } from "./cloud";
 import { dlUrl, isRemoved } from "./db";
 import type { Env } from "./env";
 import { findHandheld, handheldData, installData, portProgress, wantCounts } from "./devices";
@@ -202,6 +203,30 @@ site.get("/account", async (c) => {
   if (!data) return go(c, "/login?next=%2Faccount");
   c.header("cache-control", "private, no-store");
   return respond(c, "account", accountPageData(c.env, data, Boolean(c.env.GITHUB_CLIENT_ID)));
+});
+
+/**
+ * One of the signed-in user's cloud profiles (src/cloud.ts): its files at the newest revision or
+ * `?revision=`, and its history. Another account's profile is not found.
+ */
+site.get("/account/cloud/:id", async (c) => {
+  const id = c.req.param("id");
+  const data = await withAuth(c, async ({ auth, pool }) => {
+    const session = await auth.api.getSession({ headers: c.req.raw.headers });
+    if (!session) return "signed out" as const;
+    const profile = await getProfile(pool, (session.user as AccountUser).id, id);
+    if (!profile) return null;
+    const asked = c.req.query("revision");
+    const n = asked === undefined ? profile.revision : Number(asked);
+    const valid = Number.isSafeInteger(n) && n >= 0 && n <= profile.revision;
+    const [revisions, revision] = await Promise.all([listRevisions(pool, profile.id), valid ? readRevision(c.env, pool, profile.id, n) : null]);
+    const shown = revision ? (({ list, ...meta }) => ({ ...meta, files: list }))(revision) : null;
+    return { profile, revisions, revision: valid ? n : profile.revision, shown, keep_revisions: KEEP_REVISIONS };
+  });
+  if (data === "signed out") return go(c, `/login?next=${encodeURIComponent(`/account/cloud/${id}`)}`);
+  if (!data) return notFound(c);
+  c.header("cache-control", "private, no-store");
+  return respond(c, "cloud", data);
 });
 
 /**

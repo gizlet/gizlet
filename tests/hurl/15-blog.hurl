@@ -66,7 +66,7 @@ GET {{base}}/account?lang=en
 Authorization: Bearer {{boss}}
 HTTP 200
 [Asserts]
-xpath "count(//nav[@class='acct-tabs']//*[@role='tab'])" == 5
+xpath "count(//nav[@class='acct-tabs']//*[@role='tab'])" == 6
 xpath "count(//*[@id='tab-blog'])" == 0
 xpath "count(//*[@id='blog-admin'])" == 0
 
@@ -123,7 +123,7 @@ GET {{base}}/account?lang=zh-CN
 Authorization: Bearer {{boss}}
 HTTP 200
 [Asserts]
-xpath "count(//nav[@class='acct-tabs']//*[@role='tab'])" == 8
+xpath "count(//nav[@class='acct-tabs']//*[@role='tab'])" == 9
 xpath "string(//a[@id='tab-blog'])" == "Blog 编辑"
 xpath "string(//a[@id='tab-users'])" == "用户管理"
 xpath "count(//section[@id='panel-blog']//form[@id='blog-editor'])" == 1
@@ -190,7 +190,7 @@ GET {{base}}/account?lang=en
 Authorization: Bearer {{writer}}
 HTTP 200
 [Asserts]
-xpath "count(//nav[@class='acct-tabs']//*[@role='tab'])" == 6
+xpath "count(//nav[@class='acct-tabs']//*[@role='tab'])" == 7
 xpath "string(//a[@id='tab-blog'])" == "Blog editor"
 xpath "count(//*[@id='tab-users'])" == 0
 xpath "count(//*[@id='tab-apps'])" == 0

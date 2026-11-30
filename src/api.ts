@@ -17,6 +17,31 @@ import {
   type PostRow,
   type PostWrite,
 } from "./blog";
+import {
+  cloudSummary,
+  commitRevision,
+  createProfile,
+  deleteProfile,
+  emptyTrash,
+  getBlob,
+  getProfile,
+  listRevisions,
+  MAX_COMMIT_BODY_BYTES,
+  MAX_FILE_BYTES,
+  MAX_MANIFEST_BYTES,
+  missingBlobs,
+  nameProblem,
+  parseFiles,
+  pathProblem,
+  purgeProfile,
+  putBlob,
+  readRevision,
+  renameProfile,
+  SHA256,
+  withCloudPool,
+  type CloudProfile,
+  type CommitResult,
+} from "./cloud";
 import { addComment, deleteComment, listComments, myComments, myLikes, setLike, type CommentProblem } from "./community";
 import { featured, getGizlet, gizletDetail, isRemoved, LIST_SORTS, shownReason, shownVisibility, listGizlets, listReleases, packageJson, pickInstall, releaseJson, summary, VISIBILITIES, type GizletRow, type ListSort, type PackageRow, type ReleaseRow, type Visibility } from "./db";
 import { developerFor, developerJson } from "./developers";
@@ -37,12 +62,12 @@ import { parseRepoAddress, repoRef, type RepoRef } from "./repo";
 import { GENRES } from "./categories";
 import { CATEGORIES, compareVersions, IndexError, KINDS, type Category, type Kind, type Tier } from "./schema";
 
-export const VERSION = "2.3.0";
+export const VERSION = "2.4.0";
 
 type App = { Bindings: Env };
 type C = Context<App>;
 
-export function apiError(c: C, status: 400 | 401 | 403 | 404 | 409 | 410 | 422 | 429 | 502 | 503, code: string, message: string, extra: Record<string, unknown> = {}) {
+export function apiError(c: C, status: 400 | 401 | 403 | 404 | 409 | 410 | 411 | 413 | 422 | 429 | 502 | 503 | 507, code: string, message: string, extra: Record<string, unknown> = {}) {
   return c.json({ error: { code, message, ...extra } }, status);
 }
 
@@ -89,8 +114,8 @@ export const api = new Hono<App>();
 const accountCors = cors({
   origin: (origin, c: C) => (origin === c.env.SITE_ORIGIN ? origin : null),
   credentials: true,
-  allowMethods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
-  allowHeaders: ["content-type", "authorization"],
+  allowMethods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+  allowHeaders: ["content-type", "authorization", "range"],
   exposeHeaders: ["set-auth-token"],
   maxAge: 86400,
 });
@@ -138,6 +163,15 @@ api.get("/api/v1", (c) =>
       "PUT|DELETE /api/v1/me/gizlets/github.com/{owner}/{repo}/link",
       "GET /api/v1/me/devices",
       "DELETE /api/v1/me/devices/{id}",
+      "GET /api/v1/me/cloud",
+      "POST /api/v1/me/cloud/profiles",
+      "GET|PATCH|DELETE /api/v1/me/cloud/profiles/{id}",
+      "GET|POST /api/v1/me/cloud/profiles/{id}/revisions",
+      "GET /api/v1/me/cloud/profiles/{id}/revisions/{revision|latest}",
+      "POST /api/v1/me/cloud/profiles/{id}/revisions/{revision}/restore",
+      "POST /api/v1/me/cloud/profiles/{id}/blobs/missing",
+      "GET|PUT /api/v1/me/cloud/profiles/{id}/blobs/{sha256}",
+      "GET /api/v1/me/cloud/profiles/{id}/files?path=&revision=",
       "GET /api/v1/me/ratings",
       "PUT|DELETE /api/v1/me/ratings/github.com/{owner}/{repo}",
       "GET /api/v1/me/wants",
@@ -493,13 +527,15 @@ api.on(["GET", "POST"], "/api/v1/auth/*", authHandler);
 
 type MeUser = AccountUser;
 type AuthPool = ReturnType<typeof createAuth>["pool"];
+/** The session of the request: a console's carries its device flow client id. */
+type MeSession = { id: string; clientId?: string | null };
 
 /** The signed-in user (session cookie or bearer token), or a 401. */
-async function signedIn(c: C, fn: (user: MeUser, pool: AuthPool) => Promise<Response>): Promise<Response> {
+async function signedIn(c: C, fn: (user: MeUser, pool: AuthPool, session: MeSession) => Promise<Response>): Promise<Response> {
   return withAuth(c, async ({ auth, pool }) => {
     const session = await auth.api.getSession({ headers: c.req.raw.headers });
     if (!session) return apiError(c, 401, "unauthorized", "sign in first");
-    return fn(session.user as MeUser, pool);
+    return fn(session.user as MeUser, pool, session.session as MeSession);
   });
 }
 
@@ -550,6 +586,269 @@ api.delete("/api/v1/me/devices/:id", (c) =>
   signedIn(c, async (u, pool) => {
     if (!(await signOutDevice(pool, u.id, c.req.param("id")))) return apiError(c, 404, "not_found", "no such device");
     return c.body(null, 204);
+  }),
+);
+
+// --- Cloud storage: the account's cloud profiles (src/cloud.ts) -----------------------------------
+
+const CLOUD = "/api/v1/me/cloud";
+const CLOUD_PROFILE = `${CLOUD}/profiles/:id`;
+
+const isJson = (c: C) => (c.req.header("content-type") ?? "").toLowerCase().startsWith("application/json");
+
+/** A JSON body, sent as application/json (so another site's form cannot send one), or null. */
+async function cloudBody<T>(c: C): Promise<T | null> {
+  if (!isJson(c)) return null;
+  const b = await c.req.json<T>().catch(() => null);
+  return b && typeof b === "object" ? b : null;
+}
+
+/** The user's profile the route names, or the 404 to answer. */
+async function ownProfile(c: C, u: MeUser, pool: AuthPool): Promise<{ profile: CloudProfile } | { error: Response }> {
+  const profile = await getProfile(pool, u.id, c.req.param("id") ?? "");
+  return profile ? { profile } : { error: apiError(c, 404, "not_found", "no such cloud profile") };
+}
+
+/** A device's name for itself, as it reports it with a commit: at most 64 characters, one line. */
+function deviceName(v: unknown): string | null {
+  if (typeof v !== "string") return null;
+  const s = v.replace(/[\u0000-\u001f\u007f]/g, " ").trim();
+  return s ? [...s].slice(0, 64).join("") : null;
+}
+
+/** A revision number in the path, `latest` for the newest. */
+function revisionParam(c: C, latest: number): number | null {
+  const v = c.req.param("revision") ?? c.req.query("revision");
+  if (v === undefined || v === "latest") return latest;
+  const n = Number(v);
+  return Number.isSafeInteger(n) && n >= 0 ? n : null;
+}
+
+/** A commit's answer: the profile as the commit left it, which the device keeps as its base. */
+function commitAnswer(c: C, res: CommitResult) {
+  if ("problem" in res) {
+    switch (res.problem) {
+      case "not_found":
+        return apiError(c, 404, "not_found", "no such cloud profile");
+      case "conflict":
+        return apiError(c, 409, "conflict", `the profile is at revision ${res.revision} now; sync with it first`, { revision: res.revision });
+      case "missing":
+        return apiError(c, 409, "missing_blobs", "upload these files first", { missing: res.missing.slice(0, 1000) });
+      case "size_mismatch":
+        return apiError(c, 400, "size_mismatch", `${res.path}: its size is not the size of the uploaded file`, { path: res.path });
+      case "quota":
+        return apiError(c, 507, "quota_exceeded", "the account's cloud storage is full", { used_bytes: res.used, quota_bytes: res.quota });
+      case "busy":
+        return apiError(c, 409, "upload_in_progress", "the same file is being uploaded; try again");
+    }
+  }
+  if (res.trashed.length) c.executionCtx.waitUntil(withCloudPool(c.env, (own) => emptyTrash(c.env, own, res.trashed)));
+  return c.json({ ...res.profile, created: res.created }, res.created ? 201 : 200, noStore);
+}
+
+/** The account's storage: quota, use, and its profiles. */
+api.get(CLOUD, (c) => signedIn(c, async (u, pool) => c.json(await cloudSummary(c.env, pool, u.id), 200, noStore)));
+
+/** A new, empty profile. Body: {"name"}. */
+api.post(`${CLOUD}/profiles`, (c) =>
+  signedIn(c, async (u, pool) => {
+    const b = await cloudBody<{ name?: unknown }>(c);
+    if (!b) return apiError(c, 400, "bad_request", 'send application/json {"name": "..."}');
+    const problem = nameProblem(b.name);
+    if (problem) return apiError(c, 400, "bad_name", problem);
+    const res = await createProfile(pool, u.id, b.name as string);
+    if ("problem" in res) return apiError(c, 409, "too_many", "an account has at most 16 cloud profiles");
+    return c.json(res, 201, noStore);
+  }),
+);
+
+api.get(CLOUD_PROFILE, (c) =>
+  signedIn(c, async (u, pool) => {
+    const r = await ownProfile(c, u, pool);
+    if ("error" in r) return r.error;
+    return c.json({ ...r.profile, revisions: await listRevisions(pool, r.profile.id) }, 200, noStore);
+  }),
+);
+
+/** Rename a profile. Body: {"name"}. */
+api.patch(CLOUD_PROFILE, (c) =>
+  signedIn(c, async (u, pool) => {
+    const b = await cloudBody<{ name?: unknown }>(c);
+    if (!b) return apiError(c, 400, "bad_request", 'send application/json {"name": "..."}');
+    const problem = nameProblem(b.name);
+    if (problem) return apiError(c, 400, "bad_name", problem);
+    const profile = await renameProfile(pool, u.id, c.req.param("id"), b.name as string);
+    return profile ? c.json(profile, 200, noStore) : apiError(c, 404, "not_found", "no such cloud profile");
+  }),
+);
+
+/** Delete a profile with its history and files. Devices that sync it find it gone (404). */
+api.delete(CLOUD_PROFILE, (c) =>
+  signedIn(c, async (u, pool) => {
+    const id = c.req.param("id");
+    if (!(await deleteProfile(pool, u.id, id))) return apiError(c, 404, "not_found", "no such cloud profile");
+    c.executionCtx.waitUntil(withCloudPool(c.env, (own) => purgeProfile(c.env, own, u.id, id)));
+    return c.body(null, 204);
+  }),
+);
+
+api.get(`${CLOUD_PROFILE}/revisions`, (c) =>
+  signedIn(c, async (u, pool) => {
+    const r = await ownProfile(c, u, pool);
+    if ("error" in r) return r.error;
+    return c.json({ revision: r.profile.revision, revisions: await listRevisions(pool, r.profile.id) }, 200, noStore);
+  }),
+);
+
+/** A kept revision with its files (`latest` for the newest). */
+api.get(`${CLOUD_PROFILE}/revisions/:revision`, (c) =>
+  signedIn(c, async (u, pool) => {
+    const r = await ownProfile(c, u, pool);
+    if ("error" in r) return r.error;
+    const n = revisionParam(c, r.profile.revision);
+    const rev = n === null || n > r.profile.revision ? null : await readRevision(c.env, pool, r.profile.id, n);
+    if (!rev) return apiError(c, 404, "not_found", "no such revision; only the newest are kept");
+    const { list, ...meta } = rev;
+    return c.json({ ...meta, files: list }, 200, noStore);
+  }),
+);
+
+/**
+ * Make the device's files the newest revision. Body: {"base_revision": n, "files": [{"path",
+ * "size", "sha256", "mtime"?, "mode"?}], "device"?}. `base_revision` is the revision the device last
+ * synced; another device's commit since then is a `409 conflict` with the `revision` it is at.
+ * Files must be uploaded first (`409 missing_blobs` lists the ones that are not).
+ * The body is sent with Content-Length, at most MAX_COMMIT_BODY_BYTES (`411`, `413 too_large`).
+ */
+api.post(`${CLOUD_PROFILE}/revisions`, (c) =>
+  signedIn(c, async (u, pool, session) => {
+    const length = Number(c.req.header("content-length") ?? NaN);
+    if (!Number.isSafeInteger(length) || length < 0) return apiError(c, 411, "length_required", "send the file list with Content-Length");
+    if (length > MAX_COMMIT_BODY_BYTES) return apiError(c, 413, "too_large", `a file list has at most ${MAX_MANIFEST_BYTES} bytes`, { max_manifest_bytes: MAX_MANIFEST_BYTES });
+    const b = await cloudBody<{ base_revision?: unknown; files?: unknown; device?: unknown }>(c);
+    if (!b) return apiError(c, 400, "bad_request", 'send application/json {"base_revision": n, "files": [...]}');
+    const base = b.base_revision;
+    if (typeof base !== "number" || !Number.isSafeInteger(base) || base < 0) return apiError(c, 400, "bad_request", "base_revision must be the revision the device last synced, 0 for none");
+    const parsed = parseFiles(b.files);
+    if ("problem" in parsed) return apiError(c, 400, "bad_manifest", parsed.problem);
+    const id = c.req.param("id");
+    const res = await commitRevision(c.env, pool, u.id, id, { base, files: parsed.files, device: deviceName(b.device), clientId: session.clientId ?? null });
+    return commitAnswer(c, res);
+  }),
+);
+
+/** Make an older revision the newest again; the ones after it stay in the history. Body (application/json): {"base_revision"?}. */
+api.post(`${CLOUD_PROFILE}/revisions/:revision/restore`, (c) =>
+  signedIn(c, async (u, pool, session) => {
+    const r = await ownProfile(c, u, pool);
+    if ("error" in r) return r.error;
+    const b = await cloudBody<{ base_revision?: unknown; device?: unknown }>(c);
+    if (!b) return apiError(c, 400, "bad_request", 'send application/json, {} or {"base_revision": n}');
+    const base = b.base_revision === undefined || b.base_revision === null ? null : b.base_revision;
+    if (base !== null && (typeof base !== "number" || !Number.isSafeInteger(base))) return apiError(c, 400, "bad_request", "base_revision must be a revision");
+    const n = revisionParam(c, r.profile.revision);
+    const old = n === null || n < 1 || n > r.profile.revision ? null : await readRevision(c.env, pool, r.profile.id, n);
+    if (!old) return apiError(c, 404, "not_found", "no such revision; only the newest are kept");
+    const res = await commitRevision(c.env, pool, u.id, r.profile.id, {
+      base: base as number | null,
+      files: old.list,
+      device: deviceName(b.device),
+      clientId: session.clientId ?? null,
+      restoredFrom: old.revision,
+    });
+    return commitAnswer(c, res);
+  }),
+);
+
+/** Which files the profile lacks. Body: {"sha256": [...]}, at most 1000. */
+api.post(`${CLOUD_PROFILE}/blobs/missing`, (c) =>
+  signedIn(c, async (u, pool) => {
+    const r = await ownProfile(c, u, pool);
+    if ("error" in r) return r.error;
+    const b = await cloudBody<{ sha256?: unknown }>(c);
+    const hashes = b?.sha256;
+    if (!Array.isArray(hashes) || hashes.length > 1000 || !hashes.every((h) => typeof h === "string" && SHA256.test(h))) {
+      return apiError(c, 400, "bad_request", 'send application/json {"sha256": [...]}, at most 1000 lowercase hex digests');
+    }
+    return c.json({ missing: await missingBlobs(pool, r.profile.id, hashes as string[]) }, 200, noStore);
+  }),
+);
+
+/**
+ * Upload a file's bytes, named by their sha256, with Content-Length. R2 checks them against it.
+ * `201` stored, `200` the profile had them already; `409 upload_in_progress` while the same file
+ * is being uploaded; `413 too_large`, `507 quota_exceeded`.
+ */
+api.put(`${CLOUD_PROFILE}/blobs/:sha256`, (c) =>
+  signedIn(c, async (u, pool) => {
+    const r = await ownProfile(c, u, pool);
+    if ("error" in r) return r.error;
+    const sha256 = c.req.param("sha256");
+    if (!SHA256.test(sha256)) return apiError(c, 400, "bad_request", "name the file by its sha256, 64 lowercase hex digits");
+    const length = c.req.header("content-length");
+    const size = length === undefined ? NaN : Number(length);
+    if (!Number.isSafeInteger(size) || size < 0) return apiError(c, 411, "length_required", "send the file with Content-Length");
+    if (size > MAX_FILE_BYTES) return apiError(c, 413, "too_large", `a file has at most ${MAX_FILE_BYTES} bytes`, { max_file_bytes: MAX_FILE_BYTES });
+    const res = await putBlob(c.env, pool, u.id, r.profile.id, sha256, size, c.req.raw.body);
+    if ("problem" in res) {
+      if (res.problem === "quota") return apiError(c, 507, "quota_exceeded", "the account's cloud storage is full", { used_bytes: res.used, quota_bytes: res.quota });
+      if (res.problem === "checksum") return apiError(c, 400, "checksum_mismatch", "the bytes do not have this sha256");
+      if (res.problem === "busy") return apiError(c, 409, "upload_in_progress", "the same file is being uploaded; try again");
+      if (res.problem === "gone") return apiError(c, 404, "not_found", "no such cloud profile");
+      return apiError(c, 400, "size_mismatch", "the body is not Content-Length bytes");
+    }
+    return c.json({ sha256, size, stored: res.status === "created" }, res.status === "created" ? 201 : 200, noStore);
+  }),
+);
+
+/** A blob's bytes, whole or a `Range`. */
+function blobResponse(c: C, obj: R2ObjectBody, sha256: string, extra: Record<string, string> = {}) {
+  const headers = new Headers({ "content-type": "application/octet-stream", "cache-control": "private, no-store", "accept-ranges": "bytes", "x-checksum-sha256": sha256, etag: `"${sha256}"`, ...extra });
+  let status = 200;
+  if (obj.range && c.req.header("range")) {
+    const range = obj.range as { offset?: number; length?: number; suffix?: number };
+    const offset = range.suffix !== undefined ? obj.size - range.suffix : (range.offset ?? 0);
+    const length = range.suffix ?? range.length ?? obj.size - offset;
+    headers.set("content-range", `bytes ${offset}-${offset + length - 1}/${obj.size}`);
+    headers.set("content-length", String(length));
+    status = 206;
+  } else {
+    headers.set("content-length", String(obj.size));
+  }
+  return new Response(obj.body, { status, headers });
+}
+
+api.get(`${CLOUD_PROFILE}/blobs/:sha256`, (c) =>
+  signedIn(c, async (u, pool) => {
+    const r = await ownProfile(c, u, pool);
+    if ("error" in r) return r.error;
+    const sha256 = c.req.param("sha256");
+    const obj = SHA256.test(sha256) ? await getBlob(c.env, pool, r.profile.id, sha256, c.req.header("range") ? c.req.raw.headers : undefined) : null;
+    if (!obj) return apiError(c, 404, "not_found", "the profile has no such file");
+    return blobResponse(c, obj, sha256);
+  }),
+);
+
+/** Download a file by its path, from the newest revision or `?revision=`. For the web: an attachment. */
+api.get(`${CLOUD_PROFILE}/files`, (c) =>
+  signedIn(c, async (u, pool) => {
+    const r = await ownProfile(c, u, pool);
+    if ("error" in r) return r.error;
+    const path = c.req.query("path");
+    if (pathProblem(path)) return apiError(c, 400, "bad_request", "path must name a file in the profile");
+    const n = revisionParam(c, r.profile.revision);
+    const rev = n === null || n > r.profile.revision ? null : await readRevision(c.env, pool, r.profile.id, n);
+    if (!rev) return apiError(c, 404, "not_found", "no such revision; only the newest are kept");
+    const file = rev.list.find((f) => f.path === path);
+    const obj = file ? await getBlob(c.env, pool, r.profile.id, file.sha256, c.req.header("range") ? c.req.raw.headers : undefined) : null;
+    if (!file || !obj) return apiError(c, 404, "not_found", `revision ${rev.revision} has no file ${path}`);
+    const name = file.path.slice(file.path.lastIndexOf("/") + 1);
+    const ascii = name.replace(/[^\x20-\x7e]|["\\]/g, "_");
+    return blobResponse(c, obj, file.sha256, {
+      "content-disposition": `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(name)}`,
+      "content-security-policy": "sandbox",
+      "x-content-type-options": "nosniff",
+    });
   }),
 );
 
