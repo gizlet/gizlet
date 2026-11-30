@@ -10,6 +10,7 @@
 @font-face { font-family: "Schibsted Grotesk"; font-style: normal; font-weight: 400 900; font-display: swap; src: url("/static/fonts/schibsted-grotesk-latin-ext.woff2") format("woff2"); unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF; }
 
 @font-face { font-family: "Gizlet Phosphor"; src: url("/static/fonts/phosphor-fill.woff2") format("woff2"); font-style: normal; font-weight: 400; font-display: block; }
+@font-face { font-family: "Gizlet Phosphor Regular"; src: url("/static/fonts/phosphor-regular.f71bff2f4274.woff2") format("woff2"); font-style: normal; font-weight: 400; font-display: block; }
 @font-face { font-family: "Barlow Condensed"; src: url("/static/fonts/barlow-condensed-vote-bold.woff2") format("woff2"); font-style: normal; font-weight: 700; font-display: swap; }
 .ph-icon { display: inline-block; flex: none; width: 1em; height: 1em; line-height: 1; vertical-align: -.125em; }
 .ph-icon::before { display: block; font: normal 400 1em/1 "Gizlet Phosphor"; font-synthesis: none; }
@@ -17,7 +18,7 @@
 .ph-arrow-right::before { content: "\e06c"; }
 .ph-caret-down::before { content: "\e136"; }
 .ph-check::before { content: "\e182"; }
-.ph-check-square::before { content: "\e186"; }
+.ph-check-regular::before { content: "\e182"; font-family: "Gizlet Phosphor Regular"; }
 .ph-circle::before { content: "\e18a"; }
 .ph-desktop::before { content: "\e560"; }
 .ph-envelope-simple::before { content: "\e218"; }
@@ -91,10 +92,10 @@ header nav a[aria-current] { color: #fff; background: var(--ink); }
 .langs[open] .ph-caret-down { transform: rotate(180deg); }
 .langs .ph-globe { font-size: 18px; }
 .langs ul { position: absolute; top: calc(100% + 6px); right: 0; z-index: 10; min-width: 168px; margin: 0; padding: 6px; list-style: none; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }
-.langs li a { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 8px 12px; font-size: 15px; text-decoration: none; white-space: nowrap; border-radius: 8px; }
+.langs li a { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding-block: 8px; padding-inline: 12px; font-size: 15px; text-decoration: none; white-space: nowrap; border-radius: 8px; }
 .langs li a:hover { background: #1011140d; }
 .langs li a[aria-current] { font-weight: 700; }
-.langs .ph-check-square { color: var(--cobalt); }
+.langs .ph-check-regular { position: relative; inset-inline-start: 1px; color: var(--cobalt); }
 @media (prefers-reduced-motion: reduce) { .langs .ph-caret-down { transition: none; } }
 footer { margin-top: 72px; border-top: 1px solid var(--line); }
 body.home footer { margin-top: 0; }
