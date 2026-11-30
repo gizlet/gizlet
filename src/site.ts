@@ -21,6 +21,7 @@ import { DEFAULT_LOCALE, LOCALE_NAMES, LOCALES, localized, matchLocale, MESSAGES
 import { ensureGizlet } from "./registry";
 import { currentLink, LINK_MAX, LINK_MIN, resolveLink, shortLinkIn } from "./links";
 import { parseRepoAddress, repoRef } from "./repo";
+import { statusPage } from "./status";
 
 type App = { Bindings: Env; Variables: { lang: Locale } };
 type C = Context<App>;
@@ -114,6 +115,12 @@ site.use("*", async (c, next) => {
 });
 
 site.get("/", async (c) => c.html(page(c, tr(c).meta.title, await homePage(c.env, langOf(c)), { wide: true })));
+
+site.get("/status", async (c) => {
+  const lang = langOf(c);
+  const title = lang.startsWith("zh") ? "Gizlet 服务状态" : "Gizlet status";
+  return c.html(page(c, title, await statusPage(c.env.DB, lang), { styles: ["/static/status.css"] }));
+});
 
 /** The home page's "Got a link?" box: any way of writing a GitHub repository opens its share page. */
 site.get("/open", async (c) => {

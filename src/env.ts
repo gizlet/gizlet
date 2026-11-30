@@ -47,6 +47,7 @@ export interface Env {
   /** Domains links in our emails may use (src/auth.ts); set at deploy from the SITE_DOMAINS GitHub variable. */
   SITE_DOMAINS?: string;
   FEATURED_JSON?: string;
+  GLOBALPING_TOKEN?: string;
 }
 
 export interface MirrorJob {
