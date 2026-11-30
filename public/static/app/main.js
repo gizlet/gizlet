@@ -223,6 +223,10 @@ async function go(href, how = { history: "push" }) {
   const key = dataUrl(url, how.lang);
   const n = ++seq;
   clearFailure();
+  busy(false);
+  // Choosing a language is remembered as the server remembers it, even when the page comes from what was kept.
+  const chosen = matchLocale(url.searchParams.get("lang"));
+  if (chosen) document.cookie = `lang=${chosen}; Path=/; Max-Age=31536000; SameSite=Lax${location.protocol === "https:" ? "; Secure" : ""}`;
   const kept = how.fresh ? null : await cached(key);
   const keptPage = kept && JSON.parse(kept.text);
   // A kept redirect may be stale (one to sign in, say): ask again.
@@ -299,8 +303,12 @@ document.addEventListener("click", (e) => {
 document.addEventListener("submit", (e) => {
   if (e.defaultPrevented) return;
   const form = e.target;
-  const method = (e.submitter?.getAttribute("formmethod") ?? form.getAttribute("method") ?? "get").toLowerCase();
-  if (method !== "get") return;
+  const method = (e.submitter?.getAttribute("formmethod") ?? form.getAttribute("method") ?? "").toLowerCase();
+  if (method === "dialog") return;
+  // Only forms that say they are searches open a page. The others (signing in, the account) are sent
+  // by their page scripts; one sent before its script is attached waits for it, and never puts what
+  // was typed into an address.
+  if (method !== "get") return e.preventDefault();
   const url = new URL(e.submitter?.getAttribute("formaction") ?? form.getAttribute("action") ?? here, location.href);
   if (!ours(url)) return;
   e.preventDefault();

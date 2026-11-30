@@ -71,6 +71,15 @@ async function trim(cache, name) {
 /** What may be kept: whole, and not marked `no-store` (someone's own, such as the account page's data). */
 const keepable = (res) => res.ok && !/no-store/.test(res.headers.get("cache-control") ?? "");
 
+/** Gone for good (taken down, removed, failed): a kept copy goes too. */
+const gone = (res) => res.status === 403 || res.status === 404 || res.status === 410;
+
+/** Keep a fresh answer, or forget the kept one when the server says it is gone. */
+async function settle(name, req, res) {
+  if (keepable(res)) await put(name, req, res.clone());
+  else if (gone(res)) await (await caches.open(name)).delete(req, { ignoreVary: true });
+}
+
 async function put(name, req, res) {
   const cache = await caches.open(name);
   await cache.put(req, res);
@@ -88,7 +97,7 @@ async function fromCacheFirst(event, name) {
 async function fromNetworkFirst(event, name) {
   try {
     const res = await fetch(event.request);
-    if (keepable(res)) event.waitUntil(put(name, event.request, res.clone()));
+    event.waitUntil(settle(name, event.request, res));
     return res;
   } catch (e) {
     const hit = await caches.match(event.request, { cacheName: name, ignoreVary: true });
@@ -100,7 +109,7 @@ async function fromNetworkFirst(event, name) {
 async function fromCacheThenRefresh(event, name) {
   const hit = await caches.match(event.request, { cacheName: name, ignoreVary: true });
   const fresh = fetch(event.request).then((res) => {
-    if (keepable(res)) event.waitUntil(put(name, event.request, res.clone()));
+    event.waitUntil(settle(name, event.request, res));
     return res;
   });
   if (!hit) return fresh;
@@ -119,7 +128,7 @@ async function page(event) {
     if (keepablePage(res)) {
       await cache.put(event.request, res.clone());
       await trim(cache, PAGES);
-    }
+    } else if (gone(res)) await cache.delete(event.request, { ignoreVary: true });
     return res;
   });
   if (hit) {

@@ -132,6 +132,27 @@ test("the language changes in place", async ({ page }) => {
   expect(await sameDocument(page)).toBe(true);
 });
 
+test("what is typed into the sign-in form never goes into an address, even before its script runs", async ({ page }) => {
+  await page.goto("/");
+  await ready(page, "home");
+  // The sign-in page's script is slow to arrive; the form is on screen before it.
+  await page.route("**/behaviors/login.js", async (route) => {
+    await new Promise((r) => setTimeout(r, 3000));
+    await route.continue();
+  });
+  const asked: string[] = [];
+  page.on("request", (r) => asked.push(r.url()));
+  await page.click("header a.login");
+  await ready(page, "login");
+  await page.fill('#signin input[name="email"]', "someone@example.com");
+  await page.fill('#signin input[name="password"]', "a secret password");
+  await page.press('#signin input[name="password"]', "Enter");
+  await page.waitForTimeout(500);
+  expect(page.url()).not.toContain("secret");
+  expect(asked.filter((u) => u.includes("secret"))).toEqual([]);
+  await expect(page.locator("main")).toHaveAttribute("data-view", "login");
+});
+
 test("a slow page keeps the current one on screen, under a progress bar", async ({ page }) => {
   await page.goto("/");
   await ready(page, "home");

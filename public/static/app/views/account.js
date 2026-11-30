@@ -35,7 +35,7 @@ export function render(d, { t: all, lang }) {
   const profile = html`<div class="acct-grid">
   <section class="acct-card">
     <h2>${t.tabs.profile}</h2>
-    <form id="name-form" class="acct-form">
+    <form id="name-form" class="acct-form" method="post">
       <label>${t.name} <input name="name" value="${user.name}" maxlength="80" autocomplete="nickname" required></label>
       <button type="submit">${t.save}</button>
     </form>
@@ -44,7 +44,7 @@ export function render(d, { t: all, lang }) {
   <section class="acct-card">
     <h2>${t.email}</h2>
     <p class="acct-email"><b>${user.email}</b>${user.emailVerified ? html` <span class="pill ok">${icon("circle")}${t.confirmed}</span>` : ""}</p>
-    <form id="email-form" class="acct-form">
+    <form id="email-form" class="acct-form" method="post">
       <label>${t.newEmail} <input name="email" type="email" autocomplete="email" required></label>
       <button type="submit" class="secondary">${t.sendLink}</button>
     </form>
@@ -106,7 +106,7 @@ ${mine.gizlets.length ? html`<div class="carts">${mine.gizlets.map(cartOf)}</div
   <span class="link-art ${shell(g)}">${art(g)}</span>
   <div class="link-who"><b>${name}</b><small>${g.repo.replace(/^github\.com\//, "")}</small></div>
   ${g.can_link
-    ? html`<form class="link-form" data-current="${current}" novalidate>
+    ? html`<form class="link-form" data-current="${current}" method="post" novalidate>
     <label class="visually-hidden" for="link-${i}">${t.linkFor(name)}</label>
     <div class="addr"><span class="prefix">${host}/</span><input id="link-${i}" name="id" value="${current}" maxlength="32" autocomplete="off" autocapitalize="off" spellcheck="false"><button type="submit">${t.save}</button></div>
     <p class="link-state" aria-live="polite"></p>
@@ -128,7 +128,7 @@ ${!mine.github_login
   <section class="acct-card">
     <h2>${t.password}</h2>
     ${hasPassword
-      ? html`<form id="password-form" class="acct-form">
+      ? html`<form id="password-form" class="acct-form" method="post">
       <label>${t.currentPassword} <input name="current" type="password" autocomplete="current-password" required></label>
       <label>${t.newPassword} <input name="next" type="password" autocomplete="new-password" minlength="10" required></label>
       <button type="submit">${t.changePassword}</button>

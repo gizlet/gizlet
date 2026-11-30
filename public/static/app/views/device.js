@@ -9,7 +9,7 @@ export function render(d, { t: all }) {
   const t = all.device;
   return html`<h1>${t.title}</h1>
 <p>${t.text}</p>
-<form id="device" class="card">
+<form id="device" class="card" method="post">
   <label>${t.code} <input name="user_code" value="${d.userCode}" autocomplete="off" autocapitalize="characters" spellcheck="false" required></label>
   <button type="submit" name="action" value="approve">${t.allow}</button>
   <button type="submit" name="action" value="deny" class="secondary">${t.deny}</button>
