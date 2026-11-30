@@ -139,6 +139,13 @@ addEventListener("online", () => setTimeout(() => retry?.(), 1000));
 
 // --- Rendering ---------------------------------------------------------------------------------------
 
+/**
+ * The colours and patterns of the gizlets a page shows. The page sent whole links them as stylesheets
+ * (/_theme/..., /_patterns.css?...); a page changed in place gets the same rules written here from its
+ * data (theme.js), which needs no request. Browsers without constructed stylesheets link them instead.
+ */
+const pageSheet = typeof CSSStyleSheet === "function" && "adoptedStyleSheets" in document && "replaceSync" in CSSStyleSheet.prototype ? new CSSStyleSheet() : null;
+
 /** Link the page's stylesheets (gizlets' colours and patterns) and wait for them, so nothing shows unstyled. */
 function linkStyles(hrefs) {
   const have = new Map([...document.head.querySelectorAll("link[data-page]")].map((l) => [l.getAttribute("href"), l]));
@@ -188,10 +195,17 @@ function scrollFor(url, scroll) {
 /** Show a page's data: `how.history` is "push", "replace" or "none" (back and forward, refreshes). */
 async function show(url, page, how, n) {
   const langChanged = document.documentElement.lang !== page.lang;
-  const [view, layout, strings, community] = await Promise.all([viewModule(page.view), load("layout.js"), messages(page.lang), langChanged ? load("behaviors/community.js") : null]);
+  const [view, layout, strings, community, theme] = await Promise.all([
+    viewModule(page.view),
+    load("layout.js"),
+    messages(page.lang),
+    langChanged ? load("behaviors/community.js") : null,
+    load("theme.js"),
+  ]);
   const ctx = { lang: page.lang, t: strings, path: url.pathname, search: url.search.slice(1), origin: location.origin, version: VERSION };
   const styles = view.styles?.(page.data) ?? [];
-  await linkStyles(styles);
+  const css = pageSheet ? theme.pageCss(view.shows?.(page.data) ?? []) : null;
+  if (css === null) await linkStyles(styles);
   if (n !== seq) return;
   const keepScroll = how.history === "none" && how.scroll === "keep" ? scrollY : null;
   unmount();
@@ -215,8 +229,12 @@ async function show(url, page, how, n) {
   document.body.classList.toggle("home", Boolean(view.wide));
   main.dataset.view = page.view;
   main.dataset.rendered = String(Date.now());
+  if (css !== null) {
+    pageSheet.replaceSync(css);
+    if (!document.adoptedStyleSheets.includes(pageSheet)) document.adoptedStyleSheets = [...document.adoptedStyleSheets, pageSheet];
+  }
   main.innerHTML = layout.mainContent(view, view.render(page.data, ctx)).toString();
-  unlinkStyles(styles);
+  unlinkStyles(css === null ? styles : []);
   scrollFor(url, keepScroll ?? how.scroll ?? null);
   mount(page.view);
 }

@@ -10,7 +10,10 @@ export const wide = true;
 
 export const title = (d, t) => t.meta.title;
 
-export const styles = (d) => gizletStyles([d.star, ...d.sections.flatMap((s) => s.gizlets)]);
+/** The gizlets the page shows, whose colours and patterns it needs. */
+export const shows = (d) => [d.star, ...d.sections.flatMap((s) => s.gizlets)];
+
+export const styles = (d) => gizletStyles(shows(d));
 
 /** Hero title lines, with the *emphasis* markup. */
 const heroTitle = (t) => html`${t.home.title.map((line, i) => html`${i ? raw("<br>") : ""}${rich(line)}`)}`;

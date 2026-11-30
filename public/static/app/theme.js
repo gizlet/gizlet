@@ -41,3 +41,28 @@ export function patternHref(gizlets) {
 
 /** A page's stylesheets for the gizlets it shows: their colours and their patterns. */
 export const gizletStyles = (gizlets) => [themeHref(gizlets.map((g) => g?.color)), patternHref(gizlets)].filter((s) => !!s);
+
+/** `--c` colours a cartridge shell; `--g` a gizlet's page; `--g-on` is text that reads on `--c`. */
+export function themeCss(hexes) {
+  return hexes
+    .map((hex) => {
+      const [r, g, b] = [0, 2, 4].map((i) => Number.parseInt(hex.slice(i, i + 2), 16) / 255);
+      const lin = (c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+      const luminance = 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+      return `.theme-${hex} { --c: #${hex}; --g: #${hex}; --g-on: ${luminance > 0.3 ? "#101114" : "#ffffff"}; }\n`;
+    })
+    .join("");
+}
+
+/** `--pattern`: the tile at 2x, so a 512 px tile repeats every 256 CSS pixels and stays sharp. */
+export const patternRule = (repo, url) => `.${patternClass(repo)} { --pattern: image-set(url(${JSON.stringify(url)}) 2x); }\n`;
+
+/**
+ * The same rules as the page's stylesheets, written in the browser from the page's data (main.js), so
+ * a page changed in place needs no request before it shows in its colours.
+ */
+export function pageCss(gizlets) {
+  const hexes = [...new Set(gizlets.map((g) => hexOf(g?.color)).filter((h) => !!h))].sort().slice(0, MAX_THEMES);
+  const patterns = [...new Map(gizlets.filter((g) => g?.pattern_url).map((g) => [g.repo, g.pattern_url])).entries()].slice(0, MAX_THEMES);
+  return themeCss(hexes) + patterns.map(([repo, url]) => patternRule(repo, url)).join("");
+}

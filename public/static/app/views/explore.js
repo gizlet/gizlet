@@ -13,7 +13,10 @@ export const wide = true;
 
 export const title = (d, t) => `${t.explore.title} · Gizlet`;
 
-export const styles = (d) => gizletStyles(d.gizlets);
+/** The gizlets the page shows, whose colours and patterns it needs. */
+export const shows = (d) => d.gizlets;
+
+export const styles = (d) => gizletStyles(shows(d));
 
 /** Explore's orders, the first the default. */
 export const SORTS = ["likes", "updated", "downloads", "comments"];

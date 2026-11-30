@@ -10,7 +10,10 @@ export const wide = true;
 
 export const title = (d, t) => `${t.account.title} · Gizlet`;
 
-export const styles = (d) => gizletStyles(d.mine.gizlets);
+/** The gizlets the page shows, whose colours and patterns it needs. */
+export const shows = (d) => d.mine.gizlets;
+
+export const styles = (d) => gizletStyles(shows(d));
 
 export const TABS = ["profile", "handhelds", "gizlets", "links", "security"];
 

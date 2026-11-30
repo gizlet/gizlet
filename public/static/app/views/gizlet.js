@@ -14,7 +14,10 @@ export const wide = true;
 
 export const title = (d, t, lang) => `${localized(d.names, d.name, lang)} · Gizlet`;
 
-export const styles = (d) => gizletStyles([d, ...(d.more ?? [])]);
+/** The gizlets the page shows, whose colours and patterns it needs. */
+export const shows = (d) => [d, ...(d.more ?? [])];
+
+export const styles = (d) => gizletStyles(shows(d));
 
 const size = (n) => (n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
 
