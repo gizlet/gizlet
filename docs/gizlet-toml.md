@@ -66,6 +66,7 @@ entry = "bin/rocket-snail"
 | `color` | no | `#RRGGBB`: the gizlet's own colour, for its cartridge on the store's shelves, its page and the launcher. Without one, the store picks one of five shell colours per repository |
 | `license` | no | An SPDX expression (`MIT`, `Apache-2.0 OR MIT`), at most 64 characters |
 | `runtime` | no | The Gizlet runtime a dynamically linked entry needs; `1`, the only one today, if left out |
+| `publish` | no | `true` (the default) or `false`. `false` keeps the gizlet out of every list: the Store's search and featured lists on handhelds, Explore and its Store picks, and the developer's page, even if an admin listed it. Its page, installing by link and updates keep working. See [Listing](#listing) |
 | `icon` | no | Repository path of a square PNG, JPEG or WebP, at least 256×256. Without one the gizlet stays unlisted |
 | `cover` | no | Repository path of a 16:9 image, at least 1280×720: the top of the store page |
 | `pattern` | no | Repository path of a square PNG or WebP tile with transparency, 512×512, repeated over `color` across the top of the gizlet's page (every 256 CSS pixels) and on its cartridge's shell (every 128). Keep it faint and light (a few tens of KB): the page's text sits on the left, over a scrim |
@@ -163,10 +164,12 @@ A service, schema 2:
 }
 ```
 
-`icon` is a path inside the package (the build copies `gizlet.toml`'s icon there); the other fields have the same names and rules as in `gizlet.toml`. Store-only fields (`category`, `tags`, `cover`, `screenshots`, `about`, `controls`, `license`) are left out.
+`icon` is a path inside the package (the build copies `gizlet.toml`'s icon there); the other fields have the same names and rules as in `gizlet.toml`. Store-only fields (`category`, `tags`, `cover`, `screenshots`, `about`, `controls`, `license`, `publish`) are left out.
 
 The registry fails a package whose `manifest.json` is missing, is not a JSON object, has a schema or kind it cannot read (above), or differs from `gizlet.toml` in `kind`, `id`, `name`, `version`, `runtime`, `target`, `tier` or `entry`, and one whose `entry` is not an executable for its target.
 
 ## Listing
 
 Passing the checks makes a release installable by its link, by anyone, on any device, and publishes the gizlet on the web: its page, and Explore once it passes them with no warnings, where people like it and comment on it. Listing it in the Store on handhelds and the featured lists is an editorial decision, which those likes and comments inform: an admin lists it through `POST /api/v1/admin/gizlets/github.com/{owner}/{repo}/visibility` (see the [README](../README.md#api)). Until then the API gives it `visibility` `published` and a `visibility_reason`: its check warnings, or `awaiting editorial approval`. A gizlet taken down for its content is `unpublished`, and one with malware `blocked`; neither has a page or installs.
+
+A developer keeps a gizlet out of the lists with `publish = false`, for example one that another app installs. The API then gives it `visibility` `unpublished`, `publish` `false` and the `visibility_reason` `publish = false in gizlet.toml`, but unlike a take-down it keeps its page and installs and updates by link. It applies as soon as a release saying so is indexed, the one the store shows or the newest one, even while that is being checked or after it fails them. It outranks an admin's listing and holds for every later release that keeps it. Remove it, or set `publish = true`, in a new release to return to the flow above, including an earlier listing. An admin's `unpublished` and `blocked` still take the gizlet down.

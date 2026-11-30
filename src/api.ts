@@ -3,7 +3,7 @@ import { cors } from "hono/cors";
 import { githubAccount, myDevices, myGizlets, myWants, signInMethods, signOutDevice, type AccountUser } from "./account";
 import { createAuth, devGithubUrl, devOutbox, siteDomains } from "./auth";
 import { addComment, deleteComment, listComments, myComments, myLikes, setLike, type CommentProblem } from "./community";
-import { featured, getGizlet, gizletDetail, isRemoved, LIST_SORTS, listGizlets, listReleases, packageJson, pickInstall, releaseJson, summary, VISIBILITIES, type GizletRow, type ListSort, type PackageRow, type ReleaseRow, type Visibility } from "./db";
+import { featured, getGizlet, gizletDetail, isRemoved, LIST_SORTS, shownReason, shownVisibility, listGizlets, listReleases, packageJson, pickInstall, releaseJson, summary, VISIBILITIES, type GizletRow, type ListSort, type PackageRow, type ReleaseRow, type Visibility } from "./db";
 import { developerFor, developerJson } from "./developers";
 import { deviceView, findCatalogHandheld, findHandheld, handheldImage, handheldJson, listHandhelds, portProgress, wantCounts } from "./devices";
 import type { Env } from "./env";
@@ -216,7 +216,7 @@ api.get(GIZLET, async (c) => {
   const r = await gizletOr404(c);
   if ("error" in r) return r.error;
   const developer = developerJson(c.env, r.gizlet.owner, await developerFor(c.env, r.gizlet.owner, c.executionCtx), r.gizlet.private === 1);
-  return c.json({ ...(await gizletDetail(c.env, r.gizlet)), developer, visibility_reason: r.gizlet.visibility_reason });
+  return c.json({ ...(await gizletDetail(c.env, r.gizlet)), developer, visibility_reason: shownReason(r.gizlet) });
 });
 
 /** A page of the gizlet's comments, newest first, each with its replies. */
@@ -254,8 +254,8 @@ api.get(`${GIZLET}/releases/:tag`, async (c) => {
   const g = await getGizlet(c.env, r.key);
   return c.json({
     ...releaseJson(c.env, rel, results),
-    visibility: g?.visibility ?? null,
-    visibility_reason: g?.visibility_reason ?? null,
+    visibility: g ? shownVisibility(g) : null,
+    visibility_reason: g ? shownReason(g) : null,
   }, 200, noStore);
 });
 
@@ -894,7 +894,7 @@ api.post("/api/v1/admin/gizlets/github.com/:owner/:repo/visibility", async (c) =
   const reason = typeof b?.reason === "string" && b.reason.trim() ? b.reason.trim().slice(0, 500) : null;
   await setVisibility(c.env, r.key, v as Visibility | "auto", reason);
   const g = (await getGizlet(c.env, r.key))!;
-  return c.json({ repo: g.repo, visibility: g.visibility, visibility_reason: g.visibility_reason, locked: g.visibility_locked === 1 });
+  return c.json({ repo: g.repo, visibility: shownVisibility(g), visibility_reason: shownReason(g), locked: g.visibility_locked === 1, publish: g.publish !== 0 });
 });
 
 const ADMIN_GIZLET = "/api/v1/admin/gizlets/github.com/:owner/:repo";

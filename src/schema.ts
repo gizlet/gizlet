@@ -48,6 +48,8 @@ export interface GizletToml {
   about: Record<string, string>;
   controls: Control[];
   packages: PackageSpec[];
+  /** `publish = false` in gizlet.toml keeps the gizlet out of store discovery; absent means true. */
+  publish?: false;
 }
 
 export const BUTTONS = ["dpad", "a", "b", "x", "y", "l", "r", "start", "select"] as const;
@@ -200,7 +202,7 @@ export function isPackagePath(s: string): boolean {
   return s.length > 0 && s.length <= 200 && !/[\\:\0]/.test(s) && s.split("/").every((p) => p !== "" && p !== "." && p !== "..");
 }
 
-const FIELDS = ["id", "name", "names", "version", "description", "descriptions", "kind", "category", "tags", "color", "license", "runtime", "links", "icon", "cover", "pattern", "screenshots", "about", "controls", "packages"] as const;
+const FIELDS = ["id", "name", "names", "version", "description", "descriptions", "kind", "category", "tags", "color", "license", "runtime", "publish", "links", "icon", "cover", "pattern", "screenshots", "about", "controls", "packages"] as const;
 
 /** Parse and validate gizlet.toml. */
 export function parseGizletToml(text: string): GizletToml {
@@ -228,6 +230,8 @@ export function parseSpec(o: Table): GizletToml {
   if (color && !COLOR.test(color)) throw new IndexError("color must be #RRGGBB");
   const runtime = o.runtime ?? 1;
   if (typeof runtime !== "number" || !RUNTIMES.includes(runtime)) throw new IndexError(`runtime must be one of ${RUNTIMES.join(", ")}`);
+  const publish = o.publish ?? true;
+  if (typeof publish !== "boolean") throw new IndexError("publish must be true or false");
   const about = langMap(o.about, "about", 200);
   for (const [k, p] of Object.entries(about)) {
     if (!isRepoPath(p) || !/\.md$/i.test(p)) throw new IndexError(`about.${k} must be the repository path of a .md file`);
@@ -271,6 +275,7 @@ export function parseSpec(o: Table): GizletToml {
     about,
     controls: controlList(o.controls),
     packages,
+    ...(publish ? {} : { publish: false as const }),
   };
 }
 

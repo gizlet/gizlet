@@ -277,7 +277,7 @@ function addTag(repo, tag, assets, files, spec = null) {
 }
 
 /** A release of a generated fixture gizlet: gizlet.toml and its art in the repository, packages in the release. */
-function addRelease(repo, version, { kind, category = kind === "service" ? undefined : "game", targets, page = true, problem, manifest, literal, extra = [], icon = true, iconPath = "store/icon.png", description = true, missing = false, tags = ["fixture", "arcade"] } = {}) {
+function addRelease(repo, version, { kind, category = kind === "service" ? undefined : "game", targets, page = true, problem, manifest, literal, extra = [], icon = true, iconPath = "store/icon.png", description = true, missing = false, tags = ["fixture", "arcade"], publish } = {}) {
   const hello = repo === "fixture-org/hello-gizlet";
   const files = new Map();
   if (icon) files.set("store/icon.png", PNG);
@@ -290,6 +290,7 @@ function addRelease(repo, version, { kind, category = kind === "service" ? undef
     version,
     kind,
     category,
+    publish,
     description: description ? "A fixture gizlet for the tests." : undefined,
     tags,
     color: "#2fa37a",
@@ -383,6 +384,13 @@ addRelease("fixture-org/legacy", "1.0.0", { targets: handheld });
 addRelease("fixture-org/quiet-api", "1.0.0", { targets: handheld });
 addRelease("fixture-org/mixed-tiers", "1.0.0", { targets: [["aarch64-unknown-linux-gnu", "full"], ["x86_64-unknown-linux-gnu", "lite"]] });
 addRelease("fixture-org/turncoat", "2.0.0", { targets: [["x86_64-unknown-linux-gnu", "lite"]] });
+// Listed, then opts out of the Store with `publish = false` in two later releases (tests/hurl/14-publish-field.hurl).
+addRelease("fixture-org/opt-out", "1.0.0", { targets: handheld });
+addRelease("fixture-org/opt-out", "2.0.0", { targets: handheld, publish: false });
+addRelease("fixture-org/opt-out", "3.0.0", { targets: handheld, publish: false });
+// Listed, then opts out in a release that fails its checks: it stays out of the lists.
+addRelease("fixture-org/opt-out-failed", "1.0.0", { targets: handheld });
+addRelease("fixture-org/opt-out-failed", "2.0.0", { targets: handheld, publish: false, problem: "wrong-arch" });
 addTag("fixture-org/no-index", "v1.0.0", new Map([["other.zip", Buffer.from("x")]]), new Map());
 // Visited by tests/hurl/07-index.hurl, which adds releases while it runs.
 addRelease("fixture-org/refresh-me", "1.0.0", { targets: [["aarch64-unknown-linux-gnu", "lite"]] });
