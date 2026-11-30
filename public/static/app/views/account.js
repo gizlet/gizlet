@@ -1,11 +1,12 @@
 // gizlet.io/account for the signed-in user: profile, the handhelds they want and the devices signed
-// in, their gizlets as cartridges, short links, and security. The forms work through
+// in, their cloud storage, their gizlets as cartridges, short links, and security. The forms work through
 // behaviors/account.js. Blog editors and admins also get the Blog editor tab, and admins the Users
 // tab, which behaviors/blog-admin.js fills in. Data: src/account.ts (accountData), as src/site.ts sends it.
 import { html, raw } from "../html.js";
-import { day, localized, rich } from "../text.js";
+import { bytes, day, localized, moment, rich } from "../text.js";
 import { gizletStyles, patternClasses } from "../theme.js";
 import { art, ghostCart, handheld, icon, shell } from "../ui.js";
+import { amount, madeBy } from "./cloud.js";
 
 export const wide = true;
 
@@ -16,7 +17,7 @@ export const shows = (d) => d.mine.gizlets;
 
 export const styles = (d) => gizletStyles(shows(d));
 
-export const TABS = ["profile", "handhelds", "gizlets", "links", "security"];
+export const TABS = ["profile", "handhelds", "cloud", "gizlets", "links", "security"];
 
 /** What a staff role allows (src/roles.ts): admins may do everything. */
 const ABILITY = { blog: "editor", apps: "curator", users: null };
@@ -86,6 +87,24 @@ export function render(d, { t: all, lang }) {
     return html`<li>${icon("game-controller")}<div><b>${name}</b><small>${t.deviceTimes(day(lang, s.signed_in_at), day(lang, s.last_active_at))}</small></div><button type="button" class="secondary small signout-device" data-session="${s.id}" data-name="${name}">${t.signOutDevice}</button></li>`;
   })}</ul>
 <p class="acct-note" id="no-devices"${d.devices.length ? raw(" hidden") : ""}>${rich(t.noDevices)}</p>`;
+
+  const { cloud: store } = d;
+  const cloud = html`<div class="acct-head"><h2>${t.cloud}</h2><p>${t.cloudText(store.keep_revisions)}</p><p class="note">${t.cloudOs}</p></div>
+<div class="acct-card cloud-usage">
+  <div class="cloud-usage-top"><b>${t.cloudUsed(bytes(lang, store.used_bytes), bytes(lang, store.quota_bytes))}</b><small>${t.cloudProfiles(store.profiles.length, store.max_profiles)}</small></div>
+  <meter min="0" max="${store.quota_bytes}" value="${store.used_bytes}" high="${Math.floor(store.quota_bytes * 0.9)}" aria-label="${t.cloudUsedLabel}"></meter>
+</div>
+${store.profiles.length
+  ? html`<ul class="cloud-cards">${store.profiles.map(
+      (p) => html`<li><a class="cloud-card" href="/account/cloud/${p.id}">${icon("folder")}<div><b>${p.name}</b><small>${amount(all, lang, p.files, p.bytes)}</small><small>${p.synced_at ? all.cloud.synced(moment(lang, p.synced_at), madeBy(all, p)) : all.cloud.never}</small></div>${icon("arrow-right")}</a></li>`,
+    )}</ul>`
+  : html`<div class="empty">${icon("folder")}<p>${t.noCloud}</p></div>`}
+${store.profiles.length < store.max_profiles
+  ? html`<form id="cloud-new" class="acct-card acct-form cloud-new" method="post">
+  <label>${t.cloudNew} <input name="name" maxlength="24" autocomplete="off" placeholder="${t.cloudNewPlaceholder}" required></label>
+  <button type="submit">${t.cloudCreate}</button>
+</form>`
+  : html`<p class="acct-note">${t.cloudFull(store.max_profiles)}</p>`}`;
 
   const githubNote =
     mine.github === "relink"
@@ -163,7 +182,7 @@ ${!mine.github_login
 </div>`;
 
   const tabs = tabsOf(d);
-  const panels = { profile, handhelds, gizlets, links, security, blog: can(d.staff, "blog") && blogPanel(all, host), apps: can(d.staff, "apps") && appsPanel(all), users: can(d.staff, "users") && usersPanel(d.staff, all) };
+  const panels = { profile, handhelds, cloud, gizlets, links, security, blog: can(d.staff, "blog") && blogPanel(all, host), apps: can(d.staff, "apps") && appsPanel(all), users: can(d.staff, "users") && usersPanel(d.staff, all) };
   return html`<section class="band acct-band">
   <div class="wrap acct-hero">
     ${avatar(user)}
@@ -174,7 +193,7 @@ ${!mine.github_login
     </div>
   </div>
   <div class="wrap"><nav class="acct-tabs" aria-label="${t.tabsLabel}"><div role="tablist">${tabs.map(
-    (id) => html`<a role="tab" id="tab-${id}" href="#${id}" aria-controls="panel-${id}">${t.tabs[id]}${id === "handhelds" && d.wants.length ? html`<span class="n">${d.wants.length}</span>` : ""}${id === "gizlets" && mine.gizlets.length ? html`<span class="n">${mine.gizlets.length}</span>` : ""}</a>`,
+    (id) => html`<a role="tab" id="tab-${id}" href="#${id}" aria-controls="panel-${id}">${t.tabs[id]}${id === "handhelds" && d.wants.length ? html`<span class="n">${d.wants.length}</span>` : ""}${id === "cloud" && store.profiles.length ? html`<span class="n">${store.profiles.length}</span>` : ""}${id === "gizlets" && mine.gizlets.length ? html`<span class="n">${mine.gizlets.length}</span>` : ""}</a>`,
   )}</div></nav></div>
 </section>
 <div class="wrap acct" data-min="${mine.link_min_length}" data-host="${host}">

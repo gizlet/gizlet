@@ -1,4 +1,5 @@
 import { api } from "./api";
+import { sweepCloud, withCloudPool } from "./cloud";
 import { dl } from "./dl";
 import type { Env, MirrorJob } from "./env";
 import { mirrorRelease, requeueStuck } from "./mirror";
@@ -68,8 +69,10 @@ export default {
   },
 
   async scheduled(event, env, ctx) {
-    // Every 10 minutes: recover releases whose mirror job was lost. Every 6 hours: new releases.
+    // Every 10 minutes: recover releases whose mirror job was lost, and finish deleting cloud
+    // profiles and unused uploads (src/cloud.ts). Every 6 hours: new releases.
     ctx.waitUntil(requeueStuck(env));
+    ctx.waitUntil(withCloudPool(env, (pool) => sweepCloud(env, pool)));
     if (event.cron === REFRESH_CRON) ctx.waitUntil(refreshStale(env));
   },
 } satisfies ExportedHandler<Env & { ASSETS: Fetcher }, MirrorJob>;

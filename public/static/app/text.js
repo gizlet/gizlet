@@ -41,3 +41,19 @@ export const plural = (lang, forms, n) => fmt(n === 1 ? forms.one : forms.other,
 
 /** A date as pages show it, in UTC: the server and every browser write the same day. */
 export const day = (lang, date) => new Intl.DateTimeFormat(lang, { dateStyle: "medium", timeZone: "UTC" }).format(new Date(date));
+
+/** A date and time, in UTC like `day`, and saying so. */
+export const moment = (lang, date) => `${new Intl.DateTimeFormat(lang, { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" }).format(new Date(date))} UTC`;
+
+/** A size in bytes as people read it: 512 B, 1.4 MB, 1 GB (powers of 1024). */
+export function bytes(lang, n) {
+  if (n < 1024) return `${new Intl.NumberFormat(lang).format(n)} B`;
+  const units = ["kilobyte", "megabyte", "gigabyte", "terabyte"];
+  let i = 0;
+  let v = n / 1024;
+  while (v >= 1024 && i < units.length - 1) {
+    v /= 1024;
+    i++;
+  }
+  return new Intl.NumberFormat(lang, { style: "unit", unit: units[i], unitDisplay: "short", maximumFractionDigits: v < 10 ? 1 : 0 }).format(v);
+}
