@@ -44,7 +44,7 @@ const memory = new Map();
 // --- Loading ---------------------------------------------------------------------------------------
 
 const langOf = (url) => matchLocale(url.searchParams.get("lang")) ?? document.documentElement.lang ?? "en";
-const dataUrl = (url) => `/_data/${langOf(url)}${url.pathname}${url.search}`;
+const dataUrl = (url, lang = langOf(url)) => `/_data/${lang}${url.pathname}${url.search}`;
 
 const imports = new Map();
 const load = (path) => {
@@ -220,7 +220,7 @@ async function show(url, page, how, n) {
  */
 async function go(href, how = { history: "push" }) {
   const url = new URL(href, location.href);
-  const key = dataUrl(url);
+  const key = dataUrl(url, how.lang);
   const n = ++seq;
   clearFailure();
   const kept = how.fresh ? null : await cached(key);
@@ -377,14 +377,28 @@ if (main.dataset.view === "shell") {
   const cookieLang = matchLocale(/(?:^|;\s*)lang=([^;]+)/.exec(document.cookie)?.[1]);
   const stale = Date.now() - Number(main.dataset.rendered) > FRESH_MS;
   if (cookieLang && cookieLang !== document.documentElement.lang && !new URL(location.href).searchParams.has("lang")) {
-    go(location.href, { history: "none", scroll: "keep", fresh: true });
+    go(location.href, { history: "none", scroll: "keep", fresh: true, lang: cookieLang });
   } else if (stale) {
     const url = new URL(location.href);
     refresh(url, dataUrl(url), "", seq);
   }
 }
 
+/**
+ * This page loaded before the service worker took over (a first visit): once it has, have it keep the
+ * page and its data like any page opened since, so it opens offline too.
+ */
+async function keepFirstPage() {
+  const sw = navigator.serviceWorker;
+  if (!sw || sw.controller || main.dataset.view === "shell") return;
+  await new Promise((done) => sw.addEventListener("controllerchange", done, { once: true }));
+  sw.controller?.postMessage({ type: "keep", url: location.href });
+  const url = new URL(location.href);
+  fetchData(dataUrl(url)).catch(() => {});
+}
+
 addEventListener("load", () => {
+  keepFirstPage();
   navigator.serviceWorker?.register(`/sw.js?v=${VERSION}`).catch(() => {});
   // Fetch the views and strings the next page needs while nothing else is loading.
   const idle = globalThis.requestIdleCallback ?? ((f) => setTimeout(f, 1500));

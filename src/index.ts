@@ -35,12 +35,13 @@ export default {
     const versioned = VERSIONED.exec(url.pathname);
     if (versioned) {
       // Cached for good when it names this deploy. Another deploy's path (a page from before a
-      // deploy, or one that raced it) gets this deploy's file, kept by nobody.
+      // deploy, or one that raced it) gets this deploy's file, which nobody may keep under that
+      // name; the service worker keeps only its own deploy's (public/static/app/sw.js).
       const current = siteVersion(env);
       url.pathname = `/static${versioned[2]}`;
       const res = await env.ASSETS.fetch(new Request(url, request));
       const out = new Response(res.body, res);
-      out.headers.set("cache-control", versioned[1] === current && current !== "dev" ? "public, max-age=31536000, immutable" : "no-cache");
+      out.headers.set("cache-control", current === "dev" ? "no-cache" : versioned[1] === current ? "public, max-age=31536000, immutable" : "no-store");
       return out;
     }
     if (url.pathname.startsWith("/static/")) {

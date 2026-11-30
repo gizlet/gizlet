@@ -41,6 +41,22 @@ addEventListener("activate", (event) => {
 });
 
 addEventListener("message", (event) => {
+  // The page that was open before this worker took over (main.js): keep it like any page opened since.
+  if (event.data?.type === "keep" && typeof event.data.url === "string") {
+    const url = new URL(event.data.url);
+    if (url.origin === location.origin && !NOT_PAGES.test(url.pathname)) {
+      event.waitUntil(
+        fetch(url, { credentials: "same-origin" })
+          .then(async (res) => {
+            if (!keepablePage(res)) return;
+            const cache = await caches.open(PAGES);
+            await cache.put(url, res);
+            await trim(cache, PAGES);
+          })
+          .catch(() => {}),
+      );
+    }
+  }
   // The language changed: kept pages are in the other one, and so is the empty page.
   if (event.data?.type === "language") {
     event.waitUntil(caches.delete(PAGES).then(() => caches.open(PAGES)).then((cache) => cache.add(new Request(SHELL, { cache: "reload" }))).catch(() => {}));
@@ -130,6 +146,8 @@ addEventListener("fetch", (event) => {
     return;
   }
   if (path.startsWith("/_data/")) return event.respondWith(fromNetworkFirst(event, DATA));
+  // This deploy's files; another deploy's (a page from before this worker) go to the network, unkept.
+  if (path.startsWith("/static/v-") && !path.startsWith(`/static/v-${VERSION}/`)) return;
   if (path.startsWith("/static/v-") || path.startsWith("/static/fonts/") || path.startsWith("/_theme/")) {
     return event.respondWith(DEV ? fromNetworkFirst(event, STATIC) : fromCacheFirst(event, STATIC));
   }

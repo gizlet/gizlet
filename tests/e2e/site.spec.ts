@@ -206,6 +206,24 @@ test.describe("offline", () => {
     await expect(page.locator(".nav-error")).toBeHidden();
   });
 
+  test("the first page of a first visit opens offline too", async ({ page, context }) => {
+    await page.goto(SNAIL);
+    await ready(page, "gizlet");
+    await page.waitForFunction(() => navigator.serviceWorker.controller !== null, null, { timeout: 30_000 });
+    // Kept once the service worker has taken over.
+    await expect
+      .poll(() =>
+        page.evaluate(async () => {
+          const pages = (await caches.keys()).find((n) => n.startsWith("gizlet-pages-"));
+          return pages ? Boolean(await (await caches.open(pages)).match(location.href)) : false;
+        }),
+      )
+      .toBe(true);
+    await context.setOffline(true);
+    await page.reload();
+    await expect(page.locator("main h1")).toHaveText("Rocket Snail");
+  });
+
   test("signing up and in opens the account page in place, which is never kept", async ({ page, context }) => {
     await page.goto("/login");
     await ready(page, "login");

@@ -4,8 +4,9 @@
 //
 // For the home page in a cold browser: bytes on the wire (compressed, headers included) until the
 // network is idle, and first and largest contentful paint. Then, on an emulated slow connection
-// (400 ms round trips, 400 kbit/s), how long a click from the home page to Explore and to a gizlet
-// page takes until the new page's heading shows, and how long a second visit to the home page takes.
+// (400 ms round trips, 400 kbit/s), how long a click from the home page to Explore, from Explore to a
+// gizlet (its sheet, or its page where there are no sheets), from its sheet to its whole page, and back
+// home takes until the new page's heading shows, and how long a second visit to the home page takes.
 import { chromium } from "@playwright/test";
 
 const base = (process.argv[2] ?? "https://gizlet.io").replace(/\/$/, "");
@@ -70,12 +71,18 @@ async function slowNavigation(browser) {
     () => page.click('header nav a[href="/explore"]'),
     () => page.waitForURL(/\/explore$/).then(() => page.waitForSelector("section.band h1", { state: "visible" })),
   );
-  const cart = await page.$("a.cart[href^='/github.com/']");
+  const cart = await page.$("main a.cart[href^='/github.com/']");
   const href = cart && (await cart.getAttribute("href"));
   const gizlet = href
     ? await timed(
         () => cart.click(),
-        () => page.waitForURL(`**${href}`).then(() => page.waitForSelector(".gz-hero h1", { state: "visible" })),
+        () => page.waitForURL(`**${href}`).then(() => page.waitForSelector("dialog.sheet[open] #sheet-title, .gz-hero h1", { state: "visible" })),
+      )
+    : null;
+  const whole = (await page.$("dialog.sheet[open] a.sheet-open"))
+    ? await timed(
+        () => page.click("dialog.sheet[open] a.sheet-open"),
+        () => page.waitForSelector(".gz-hero h1", { state: "visible" }),
       )
     : null;
   const home = await timed(
@@ -92,7 +99,7 @@ async function slowNavigation(browser) {
     () => again.waitForSelector(".stage h1", { state: "visible" }),
   );
   await context.close();
-  return { explore, gizlet, home, revisit };
+  return { explore, gizlet, whole, home, revisit };
 }
 
 const browser = await chromium.launch();
@@ -108,4 +115,4 @@ const last = cold.at(-1);
 console.log(`# ${base} (${runs} runs, medians)`);
 console.log(`home, cold: ${median(cold.map((c) => c.bytes))} bytes on the wire, FCP ${Math.round(median(cold.map((c) => c.fcp)))} ms, LCP ${Math.round(median(cold.map((c) => c.lcp)))} ms`);
 for (const [url, n] of [...last.files].sort((a, b) => b[1] - a[1])) console.log(`  ${String(n).padStart(8)}  ${url}`);
-for (const k of ["explore", "gizlet", "home", "revisit"]) console.log(`slow network, ${k}: ${median(slow.map((s) => s[k]))} ms`);
+for (const k of ["explore", "gizlet", "whole", "home", "revisit"]) console.log(`slow network, ${k}: ${median(slow.map((s) => s[k]))} ms`);
