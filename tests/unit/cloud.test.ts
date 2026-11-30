@@ -8,7 +8,7 @@ import { PGlite } from "@electric-sql/pglite";
 import { PGLiteSocketServer } from "@electric-sql/pglite-socket";
 import pg from "pg";
 import type { Env } from "../../src/env.ts";
-import { commitRevision, createProfile, DELETE_BATCH, deleteProfile, KEEP_REVISIONS, MAX_FILE_BYTES, MAX_FILES, MAX_MANIFEST_BYTES, MAX_PROFILES, manifestBytes, parseFiles, purgeProfile, putBlob, sweepCloud, usedBytes } from "../../src/cloud.ts";
+import { commitRevision, createProfile, DELETE_BATCH, deleteProfile, emptyTrash, KEEP_REVISIONS, MAX_FILE_BYTES, MAX_FILES, MAX_MANIFEST_BYTES, MAX_PROFILES, manifestBytes, parseFiles, purgeProfile, putBlob, sweepCloud, usedBytes } from "../../src/cloud.ts";
 
 const DIR = new URL("../../migrations/pg/", import.meta.url);
 const sha = (data: string) => createHash("sha256").update(data).digest("hex");
@@ -258,6 +258,8 @@ test("a full account can commit when the revision it pushes out frees the room",
   const full = { ...env, CLOUD_QUOTA_BYTES: String(await usedBytes(pool, userId)) } as Env;
   const res = await commitRevision(full, pool, userId, profileId, { base, files: [file("f-next", "")], device: null, clientId: null });
   assert.ok(!("problem" in res) && res.created, JSON.stringify(res));
+  // As the API does once the commit is answered.
+  await emptyTrash(env, pool, res.trashed);
   assert.ok((await usedBytes(pool, userId)) < Number(full.CLOUD_QUOTA_BYTES));
 });
 
@@ -369,4 +371,22 @@ test("a deleted profile's files count against the quota until its purge removes 
   await purgeProfile(env, pool, userId, profileId);
   assert.equal(await usedBytes(pool, userId), 0);
   assert.deepEqual(await upload(userId, next.id, "w".repeat(400)), { status: "created" });
+});
+
+test("trashed files count against the quota until R2 has deleted them", async () => {
+  const { userId, profileId } = await account();
+  assert.deepEqual(await upload(userId, profileId, "t".repeat(700)), { status: "created" });
+  assert.ok(await deleteProfile(pool, userId, profileId));
+  r2.failNextDeletes(1);
+  await assert.rejects(purgeProfile(env, pool, userId, profileId));
+  assert.equal(await usedBytes(pool, userId), 700);
+  const next = await createProfile(pool, userId, "Next");
+  assert.ok(!("problem" in next));
+  const refused = await upload(userId, next.id, "u".repeat(400));
+  assert.ok("problem" in refused && refused.problem === "quota", JSON.stringify(refused));
+  await pool.query(`UPDATE cloud_profile SET "deletedAt" = now() - interval '10 minutes' WHERE id = $1`, [profileId]);
+  await pool.query(`UPDATE cloud_trash SET "createdAt" = now() - interval '10 minutes' WHERE "userId" = $1`, [userId]);
+  await sweepCloud(env, pool);
+  assert.equal(await usedBytes(pool, userId), 0);
+  assert.deepEqual(await upload(userId, next.id, "u".repeat(400)), { status: "created" });
 });

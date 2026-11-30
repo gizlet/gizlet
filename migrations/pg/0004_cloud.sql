@@ -43,8 +43,12 @@ CREATE TABLE cloud_blob (
 );
 CREATE INDEX cloud_blob_unused ON cloud_blob ("createdAt") WHERE "lastRevision" IS NULL;
 
--- R2 keys whose rows are deleted, kept until R2 has deleted them too, so none is ever lost.
+-- R2 keys whose rows are deleted, kept until R2 has deleted them too, so none is ever lost. Their
+-- bytes still count against their account's quota until then.
 CREATE TABLE cloud_trash (
   key text PRIMARY KEY,
+  "userId" text,
+  size bigint NOT NULL DEFAULT 0,
   "createdAt" timestamptz NOT NULL DEFAULT now()
 );
+CREATE INDEX cloud_trash_user ON cloud_trash ("userId");

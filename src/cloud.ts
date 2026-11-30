@@ -200,11 +200,13 @@ export async function getProfile(pool: Pool, userId: string, id: string): Promis
 /**
  * Bytes the account stores, history included. Uploads in progress count: they reserve their room.
  * So do deleted profiles until their purge has removed their files, or deleting a profile while an
- * upload to it is pending would free room the account still uses.
+ * upload to it is pending would free room the account still uses; and trashed files until R2 has
+ * deleted them.
  */
 export async function usedBytes(db: Pool | PoolClient, userId: string): Promise<number> {
   const { rows } = await db.query<{ n: string }>(
-    `SELECT COALESCE(sum(b.size), 0) AS n FROM cloud_blob b JOIN cloud_profile p ON p.id = b."profileId" WHERE p."userId" = $1`,
+    `SELECT COALESCE((SELECT sum(b.size) FROM cloud_blob b JOIN cloud_profile p ON p.id = b."profileId" WHERE p."userId" = $1), 0)
+          + COALESCE((SELECT sum(size) FROM cloud_trash WHERE "userId" = $1), 0) AS n`,
     [userId],
   );
   return Number(rows[0]!.n);
@@ -271,9 +273,14 @@ async function transaction<T>(pool: Pool, fn: (client: PoolClient) => Promise<T>
  */
 const lockAccount = (client: PoolClient, userId: string) => client.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [`cloud:${userId}`]);
 
-/** A DELETE of blob rows, with their keys put in the trash in the same statement; it returns every deleted key. */
+/**
+ * A DELETE of blob rows, with their keys put in the trash in the same statement, charged to their
+ * account until R2 has deleted them; it returns every deleted key.
+ */
 const trashing = (deleteBlobs: string) =>
-  `WITH gone AS (${deleteBlobs} RETURNING key), kept AS (INSERT INTO cloud_trash (key) SELECT key FROM gone ON CONFLICT DO NOTHING) SELECT key FROM gone`;
+  `WITH gone AS (${deleteBlobs} RETURNING key, size, "profileId"),
+    kept AS (INSERT INTO cloud_trash (key, "userId", size) SELECT g.key, p."userId", g.size FROM gone g JOIN cloud_profile p ON p.id = g."profileId" ON CONFLICT DO NOTHING)
+  SELECT key FROM gone`;
 
 /** Blob rows a purge or the sweep deletes in one transaction: a profile may hold a million, too many keys for one Worker to hold. */
 export const DELETE_BATCH = 1000;
