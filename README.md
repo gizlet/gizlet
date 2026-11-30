@@ -113,7 +113,7 @@ Run a mirror on your own domain with [Gizlet Mirror](https://github.com/gizlet/g
 
 Gizlet OS queries the TXT record at `sites.gizlet.io` for country codes and their mirror domains. The default HTTPS site at that same hostname serves the store API and OS releases from the Gizlet Worker.
 
-`/status` shows checks of the latest OS release API on `gizlet.io`, `sites.gizlet.io`, and `gizlet.cc`. The Worker asks Globalping for probes in mainland China, Japan, and the United States every ten minutes. It keeps seven days of probe results in D1 and shows the last 24 hours. An optional `GLOBALPING_TOKEN` Worker secret enables authenticated quota. The checks do not use device telemetry.
+`/status` redirects to [Gizlet Status](https://status.gizlet.io), which runs independently and shows regional checks of the latest OS release API on `gizlet.io`, `sites.gizlet.io`, and `gizlet.cc`.
 
 ## Credentials and deployment
 
