@@ -59,6 +59,26 @@ HTTP 200
 [Asserts]
 jsonpath "$.gizlets" count == 1
 jsonpath "$.gizlets[0].visibility" == "published"
+jsonpath "$.gizlets[0].tags" count == 1
+jsonpath "$.gizlets[0].tags[0]" == "puzzle"
+
+GET {{base}}/api/v1/gizlets?tag=logic&q=fan-favourite&scope=web
+HTTP 200
+[Asserts]
+jsonpath "$.gizlets[0].tags[0]" == "puzzle"
+
+GET {{fixture}}/token?repo=fixture-org/wrong-subcategory&ref=refs/tags/v1.0.0
+HTTP 200
+[Captures]
+wrong_subcategory_token: jsonpath "$.value"
+
+POST {{base}}/api/v1/publish
+Authorization: Bearer {{wrong_subcategory_token}}
+HTTP 422
+[Asserts]
+jsonpath "$.error.code" == "invalid_index"
+jsonpath "$.error.message" contains "emulator"
+jsonpath "$.error.message" contains "not available under game"
 
 GET {{base}}/api/v1/gizlets?scope=everything
 HTTP 400
@@ -92,7 +112,7 @@ HTTP 200
 [Asserts]
 body contains "href=\"/github.com/fixture-org/fan-favourite\""
 xpath "string(//p[@class='explore-count'])" == "1 gizlet"
-# The sidebar counts what the search found, by kind and genre (from tags).
+# The sidebar counts what the search found, by kind and subcategory.
 xpath "string(//nav[@aria-label='Browse']//a[@href='/explore?q=fan-favourite&kind=app&category=game']/span[@class='n'])" == "1"
 xpath "string(//nav[@aria-label='Browse']//a[@href='/explore?q=fan-favourite&genre=puzzle']/span[@class='n'])" == "1"
 xpath "count(//nav[@aria-label='Browse']//a[@href='/explore?q=fan-favourite&genre=action'])" == 0

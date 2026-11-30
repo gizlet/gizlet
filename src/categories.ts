@@ -1,7 +1,6 @@
 /**
- * Explore's sidebar: kinds and categories from gizlet.toml, and under each a few genres read from
- * its `tags`. A gizlet appears in a genre when it has any of the genre's tags, so developers
- * choose genres with the tags they already write; nothing else in gizlet.toml changes.
+ * The subcategories developers can select in gizlet.toml and Explore shows in its sidebar.
+ * Each also recognises aliases from older releases that used tags.
  */
 import type { Locale } from "./i18n";
 import type { Category, Kind } from "./schema";
@@ -53,3 +52,7 @@ export const genrePlace = (x: Genre): { kind: Kind; category?: Category } => (x.
 
 /** Whether tags put a gizlet in a genre. */
 export const inGenre = (x: Genre, tags: readonly string[]) => tags.some((t) => x.tags.includes(t));
+
+export function subcategoryIds(under: string, tags: readonly string[]): string[] {
+  return GENRES.filter((genre) => genre.under === under && inGenre(genre, tags)).map((genre) => genre.id);
+}

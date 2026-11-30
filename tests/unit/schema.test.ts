@@ -57,6 +57,7 @@ test("gizlet.toml: defaults", () => {
   const g = parseGizletToml(minimal);
   assert.equal(g.kind, "app");
   assert.equal(g.category, "app");
+  assert.deepEqual(g.tags, []);
   assert.equal(g.runtime, 1);
   assert.equal(g.icon, null);
   assert.deepEqual(g.screenshots, []);
@@ -90,6 +91,25 @@ test("gizlet.toml: kinds", () => {
   const game = parseGizletToml(`kind = "app"\ncategory = "game"\n${minimal}`);
   assert.equal(game.kind, "app");
   assert.equal(game.category, "game");
+});
+
+test("gizlet.toml: subcategories use only canonical IDs under their own category", () => {
+  assert.deepEqual(parseGizletToml(`subcategories = ["utility", "emulator", "utility"]\n${minimal}`).tags, ["emulator", "utility"]);
+  assert.deepEqual(parseGizletToml(`kind = "service"\nsubcategories = ["network"]\n${minimal}`).tags, ["network"]);
+  assert.throws(() => parseGizletToml(`subcategories = ["anything"]\n${minimal}`), /anything.*not available under app/);
+  assert.throws(() => parseGizletToml(`category = "game"\nsubcategories = ["emulator"]\n${minimal}`), /emulator.*not available under game/);
+  assert.throws(() => parseGizletToml(`kind = "service"\nsubcategories = ["vpn"]\n${minimal}`), /vpn.*choose from network, sync, server/);
+});
+
+test("gizlet.toml: legacy tags only provide recognised subcategories", () => {
+  const parsed = parseGizletToml(`category = "game"\ntags = ["logic", "PUZZLE", "custom", "emulator"]\n${minimal}`);
+  assert.deepEqual(parsed.tags, ["puzzle"]);
+  assert.deepEqual(parseGizletToml(`category = "game"\ntags = ["logic"]\nsubcategories = ["adventure"]\n${minimal}`).tags, ["adventure"]);
+  assert.deepEqual(parseGizletToml(`category = "game"\ntags = ["logic"]\nsubcategories = []\n${minimal}`).tags, []);
+  const legacy = JSON.stringify({ ...parsed, tags: ["logic", "puzzle", "custom", "emulator"] });
+  assert.deepEqual(storedSpec(legacy).tags, ["puzzle"]);
+  assert.ok(sameSpec(legacy, parsed), "normalising legacy tags does not trigger re-indexing");
+  assert.ok(!sameSpec(legacy, { ...parsed, tags: ["adventure"] }));
 });
 
 test("gizlet.toml: releases stored before kinds were apps", () => {

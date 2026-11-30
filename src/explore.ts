@@ -1,7 +1,7 @@
 /**
  * The Explore page: every gizlet published on the web as cartridges, with search, and a sidebar to
  * choose a kind (apps or services), a category of apps (games, apps and tools), a genre under
- * either (src/categories.ts, read from tags), the order, and whether to show only the Store's
+ * either (src/categories.ts), the order, and whether to show only the Store's
  * picks (listed gizlets, the ones handhelds browse). Cartridges open in a sheet (sheet.js).
  */
 import { html, raw } from "hono/html";
@@ -64,7 +64,7 @@ export async function explorePage(env: Env, lang: Locale, query: Record<string, 
   const f = filters(query);
   const offset = Math.max(Number.parseInt(query.cursor ?? "0", 10) || 0, 0);
   const [rows, facets] = await Promise.all([
-    listGizlets(env, { q: f.q, kind: f.kind, category: f.category, tags: f.genre?.tags, sort: f.sort, scope: f.picks ? "device" : "web", limit: PAGE + 1, offset }),
+    listGizlets(env, { q: f.q, kind: f.kind, category: f.category, genres: f.genre ? [f.genre] : undefined, sort: f.sort, scope: f.picks ? "device" : "web", limit: PAGE + 1, offset }),
     exploreFacets(env, { q: f.q, picks: f.picks }),
   ]);
   const gizlets = rows.slice(0, PAGE).map((g) => summary(env, g));

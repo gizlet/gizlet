@@ -17,7 +17,7 @@ name = "Rocket Snail"
 version = "0.1.0"
 category = "game"
 description = "The slowest racer in the galaxy straps on a rocket."
-tags = ["racing", "space", "arcade"]
+subcategories = ["racing", "arcade"]
 color = "#7b4dff"
 license = "MIT"
 runtime = 1
@@ -62,7 +62,8 @@ entry = "bin/rocket-snail"
 | `kind` | no | `app` or `service`; `app` if left out. See [Kinds](#kinds) |
 | `category` | no | For apps only: `game` or `app`, how the store presents it; `app` if left out. A service has none, and naming one is an error |
 | `description` | no | One or two sentences, at most 500 characters. Without one the gizlet stays unlisted |
-| `tags` | no | At most 12, each at most 32 characters, stored lowercase. Explore files a gizlet under genres by its tags: `puzzle` or `logic` under Puzzle, `emulator` under Emulators, and so on ([src/categories.ts](../src/categories.ts)) |
+| `subcategories` | no | List of supported IDs for the gizlet's kind and category. See [Subcategories](#subcategories) |
+| `tags` | no | Deprecated. When `subcategories` is absent, the registry maps recognised legacy tags to subcategory IDs and ignores the rest |
 | `color` | no | `#RRGGBB`: the gizlet's own colour, for its cartridge on the store's shelves, its page and the launcher. Without one, the store picks one of five shell colours per repository |
 | `license` | no | An SPDX expression (`MIT`, `Apache-2.0 OR MIT`), at most 64 characters |
 | `runtime` | no | The Gizlet runtime a dynamically linked entry needs; `1`, the only one today, if left out |
@@ -91,6 +92,18 @@ Repository paths are relative to the repository root, `/`-separated, with no emp
 | `service` | A background program with no screen of its own | Never shown or started as an app. From Gizlet OS v0.4.0, `gizlet install` installs it, systemd runs it in the background, and it starts at boot unless that is turned off in Settings → Services or with `gizlet service`. Earlier releases refuse to install one. The folders and environment it gets, its update and uninstall behavior are in [Services](https://github.com/gizlet/os/blob/main/launcher/README.md#services) |
 
 Every gizlet published before kinds existed is an app. ROM packages and platform categories for ROMs are not part of this format.
+
+### Subcategories
+
+Choose zero or more IDs from the row for your gizlet. Explore uses those choices to place it in the sidebar. Publishing refuses unknown IDs and IDs under a different category. Omitting the field, or setting `subcategories = []`, leaves the gizlet in its main category unless legacy `tags` supply a subcategory when the field is absent.
+
+| Main category | Subcategory IDs |
+| --- | --- |
+| `category = "game"` | `action`, `adventure`, `arcade`, `puzzle`, `platformer`, `rpg`, `racing`, `shooter`, `strategy`, `sports`, `simulation`, `casual` |
+| `category = "app"` (default) | `emulator`, `media`, `reading`, `productivity`, `education`, `utility`, `developer` |
+| `kind = "service"` | `network`, `sync`, `server` |
+
+The registry defines the IDs, their translated names and the legacy tag aliases in [src/categories.ts](../src/categories.ts). For example, the old game tag `logic` maps to `puzzle`. Write `subcategories = ["puzzle"]` for new releases.
 
 ### Packages
 
@@ -164,7 +177,7 @@ A service, schema 2:
 }
 ```
 
-`icon` is a path inside the package (the build copies `gizlet.toml`'s icon there); the other fields have the same names and rules as in `gizlet.toml`. Store-only fields (`category`, `tags`, `cover`, `screenshots`, `about`, `controls`, `license`, `publish`) are left out.
+`icon` is a path inside the package (the build copies `gizlet.toml`'s icon there); the other fields have the same names and rules as in `gizlet.toml`. Store-only fields (`category`, `subcategories`, `tags`, `cover`, `screenshots`, `about`, `controls`, `license`, `publish`) are left out.
 
 The registry fails a package whose `manifest.json` is missing, is not a JSON object, has a schema or kind it cannot read (above), or differs from `gizlet.toml` in `kind`, `id`, `name`, `version`, `runtime`, `target`, `tier` or `entry`, and one whose `entry` is not an executable for its target.
 
