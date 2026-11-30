@@ -169,6 +169,17 @@ HTTP 400
 [Asserts]
 jsonpath "$.error.code" == "bad_manifest"
 
+# A path that is not well-formed Unicode (a lone surrogate), which no page could link to.
+POST {{base}}/api/v1/me/cloud/profiles/{{profile}}/revisions
+Authorization: Bearer {{a}}
+Content-Type: application/json
+```
+{"base_revision": 0, "files": [{"path": "home/\ud800.srm", "size": 5, "sha256": "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"}]}
+```
+HTTP 400
+[Asserts]
+jsonpath "$.error.code" == "bad_manifest"
+
 POST {{base}}/api/v1/me/cloud/profiles/{{profile}}/revisions
 Authorization: Bearer {{a}}
 {"base_revision": 0, "files": [{"path": "launcher/settings.ini", "size": 6, "sha256": "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"}]}

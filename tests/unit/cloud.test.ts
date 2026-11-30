@@ -299,3 +299,13 @@ test("purging waits for an upload still being written, so its bytes are never le
   assert.deepEqual(keys(userId), []);
   assert.equal((await pool.query(`SELECT count(*)::int AS n FROM cloud_profile WHERE id = $1`, [profileId])).rows[0].n, 0);
 });
+
+test("paths must be well-formed Unicode, so every page can link to them", () => {
+  const entry = (path: string) => [{ path, size: 0, sha256: sha("") }];
+  for (const bad of ["home/\ud800.srm", "home/\udc00", "a\udbff"]) assert.ok("problem" in parseFiles(entry(bad)), bad);
+  for (const good of ["home/😀.srm", "apps/存档/セーブ.dat"]) {
+    const parsed = parseFiles(entry(good));
+    assert.ok(!("problem" in parsed), good);
+    encodeURIComponent(parsed.files[0]!.path);
+  }
+});

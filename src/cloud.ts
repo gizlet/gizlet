@@ -81,6 +81,7 @@ export function pathProblem(path: unknown): string | null {
   if (typeof path !== "string" || !path) return "a path cannot be empty";
   if (new TextEncoder().encode(path).length > MAX_PATH_BYTES) return `a path has at most ${MAX_PATH_BYTES} bytes`;
   if (/[\u0000-\u001f\u007f]/.test(path)) return "a path cannot hold control characters";
+  if (/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(path)) return "a path must be well-formed Unicode";
   if (path.split("/").some((s) => s === "" || s === "." || s === "..")) return "a path is relative, without empty, . or .. parts";
   return null;
 }
