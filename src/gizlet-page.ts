@@ -196,7 +196,7 @@ export function gizletSheet(env: Env, d: Detail, lang: Locale, around: Pick<Arou
     </div>
   </header>
   <div class="sheet-main">
-    <div class="sheet-social">${likeButton(lang, d.repo, name, d.likes, true)}${commentsLink(lang, d, `${page}#comments`)}<a class="btn small sheet-open" href="${page}">${c.gizlet.openPage}${icon("arrow-right")}</a></div>
+    <div class="sheet-social">${likeButton(lang, d.repo, name, d.likes, true)}${commentsLink(lang, d, `${page}?view=page#comments`)}<a class="btn small sheet-open" href="${page}">${c.gizlet.openPage}${icon("arrow-right")}</a></div>
     ${description ? html`<p class="sheet-text">${description}</p>` : ""}
     ${d.screenshots.length ? html`<div class="sheet-shots">${d.screenshots.slice(0, 3).map((u) => html`<img src="${u}" alt="" width="640" height="480" loading="lazy" decoding="async">`)}</div>` : ""}
     ${installBox(d, t)}

@@ -572,6 +572,47 @@ HTTP 302
 [Asserts]
 header "Location" contains "/fixture-org/taken-down/releases/download/v1.0.0/"
 
+# Blocked while its release is being mirrored: the job deletes what it wrote once it sees the block.
+POST {{fixture}}/_fixture/hold?repo=fixture-org/held-block
+HTTP 200
+
+GET {{base}}/api/v1/gizlets/github.com/fixture-org/held-block
+HTTP 200
+
+GET {{base}}/api/v1/gizlets/github.com/fixture-org/held-block/releases/v1.0.0
+[Options]
+retry: 40
+retry-interval: 250ms
+HTTP 200
+[Asserts]
+jsonpath "$.status" == "mirroring"
+
+POST {{base}}/api/v1/admin/gizlets/github.com/fixture-org/held-block/visibility
+Authorization: Bearer {{admin_token}}
+{"visibility": "blocked", "reason": "malware"}
+HTTP 200
+
+POST {{fixture}}/_fixture/release-hold?repo=fixture-org/held-block
+HTTP 200
+
+GET {{base}}/api/v1/gizlets/github.com/fixture-org/held-block/releases/v1.0.0
+[Options]
+retry: 40
+retry-interval: 250ms
+HTTP 200
+[Asserts]
+jsonpath "$.status" == "pending"
+jsonpath "$.error" == "blocked while mirroring"
+
+# Handed back, its art is not in R2: the download host sends it to GitHub.
+POST {{base}}/api/v1/admin/gizlets/github.com/fixture-org/held-block/visibility
+Authorization: Bearer {{admin_token}}
+{"visibility": "auto"}
+HTTP 200
+
+GET {{base}}/assets/github.com/fixture-org/held-block/v1.0.0/store/icon.png
+HTTP 302
+
 # Old names of the states still work.
 POST {{base}}/api/v1/admin/gizlets/github.com/fixture-org/taken-down/visibility
 Authorization: Bearer {{admin_token}}

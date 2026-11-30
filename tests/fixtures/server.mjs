@@ -401,6 +401,8 @@ addRelease("fixture-org/twin-a", "1.0.0", { targets: [["aarch64-unknown-linux-gn
 // Published on the web for likes and comments (13-community), and one taken down there.
 addRelease("fixture-org/fan-favourite", "1.0.0", { tags: ["puzzle", "logic"], category: "game", targets: handheld });
 addRelease("fixture-org/taken-down", "1.0.0", { tags: ["action"], targets: handheld });
+// Blocked while its downloads are held (13-community).
+addRelease("fixture-org/held-block", "1.0.0", { targets: handheld });
 {
   const src = repos.get("fixture-org/twin-a").tags["v1.0.0"];
   addTag("fixture-org/twin-b", "v1.0.0", new Map(src.assets), new Map(src.files), src.spec);

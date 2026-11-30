@@ -253,7 +253,8 @@ function removedPage(c: C, g: GizletRow) {
 
 /**
  * Share page: github.com/<owner>/<repo>. Opening it on a device installs the gizlet. With
- * `?view=sheet`, the gizlet in short, which Explore and the home page show over themselves.
+ * `?view=sheet`, the gizlet in short, which Explore and the home page show over themselves; its
+ * comments link adds `?view=page`, so the browser loads the page rather than scrolling the sheet's.
  */
 site.get("/github.com/:owner/:repo", async (c) => {
   const lang = langOf(c);

@@ -49,6 +49,12 @@ export function indexedFiles(spec: GizletToml): { packages: Set<string>; art: Se
 class Rejected extends Error {}
 /** The release was indexed again while this job ran. */
 class Superseded extends Error {}
+/** The gizlet was blocked while its release was mirrored. */
+class Blocked extends Error {}
+
+const isBlocked = async (env: Env, repo: string) =>
+  (await env.DB.prepare("SELECT visibility FROM gizlets WHERE repo = ?").bind(repo).first<{ visibility: string }>())?.visibility === "blocked";
+
 /** GitHub did not say which repository the path holds; the release waits until it does. */
 class Unverified extends UpstreamError {}
 
@@ -234,6 +240,9 @@ export async function mirrorRelease(env: Env, job: MirrorJob, attempt: number): 
     }
     const last = await checkRepository(env, src, ref, rel.repository_id, job.tag);
     if (rel.repository_id == null && !reused && typeof first === "number" && first === last) await learnRepository(env, job, first);
+    // Blocking deletes the gizlet's files once its visibility says so: files written before then go
+    // with them, and a job that sees the block after its last write deletes its own.
+    if (await isBlocked(env, job.repo)) throw new Blocked();
 
     if (!(await setStatus(env, job, "checking", null))) throw new Superseded();
     const errors: string[] = [];
@@ -253,6 +262,12 @@ export async function mirrorRelease(env: Env, job: MirrorJob, attempt: number): 
     }
     if (errors.length) throw new Rejected(errors.slice(0, 10).join("; "));
   } catch (e) {
+    if (e instanceof Blocked || (!(e instanceof Superseded) && (await isBlocked(env, job.repo)))) {
+      // Nothing of a blocked gizlet stays in R2. Pending, it is mirrored again if it is unblocked.
+      await deletePrefix(env, `${job.repo}/`);
+      await setStatus(env, job, "pending", "blocked while mirroring");
+      return;
+    }
     if (e instanceof Superseded) {
       // A newer revision is being indexed; nothing this job wrote will be served.
       await deletePrefix(env, packagesPrefix(job.repo, job.tag, job.revision));

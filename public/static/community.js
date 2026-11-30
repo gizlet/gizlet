@@ -240,7 +240,9 @@ function setUpComments(section) {
       f.addEventListener("submit", async (ev) => {
         ev.preventDefault();
         ok.disabled = true;
-        const c = await post(area.value, Number(top.dataset.id), (text) => (msg.textContent = text));
+        // The comment replied to: the server files a reply to a reply under its thread, which works
+        // when the thread's first comment was deleted too.
+        const c = await post(area.value, Number(comment.dataset.id), (text) => (msg.textContent = text));
         ok.disabled = false;
         if (!c) return;
         const li = commentNode(c, true);
