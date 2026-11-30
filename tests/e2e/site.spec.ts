@@ -3,7 +3,6 @@
 // forms and history change pages without loading a document; slow and failed loads keep the page on
 // screen; and pages seen before open offline (public/static/app/sw.js).
 import { createHash } from "node:crypto";
-import type { Page } from "@playwright/test";
 import { expect, markDocument, ready, sameDocument, test, waitForSamples } from "./helpers";
 import type { Page } from "@playwright/test";
 
