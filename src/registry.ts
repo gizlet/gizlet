@@ -7,6 +7,7 @@ import { queueMirror } from "./mirror";
 import { deletePrefix } from "./r2";
 import { repoRef, type RepoRef } from "./repo";
 import { compareVersions, IndexError, sameSpec, storedSpec, tierRunsOn, type Tier } from "./schema";
+import { releasesSnapshot, releasesSnapshotSql } from "./release-snapshot";
 import { rescore } from "./score";
 
 const MISS_TTL_MS = 10 * 60 * 1000;
@@ -108,24 +109,46 @@ export async function indexRelease(env: Env, ref: RepoRef, tag: string, opts: In
  * indexed, and a release that then fails does not bring back an older release's listing.
  */
 export async function refreshLatest(env: Env, repo: string): Promise<void> {
+  let newestReady: ReleaseRow | null = null;
+  for (let attempt = 1; ; attempt++) {
+    const copied = await copyLatest(env, repo);
+    newestReady = copied.newestReady;
+    if (copied.written || attempt >= COPY_ATTEMPTS) break;
+  }
+  await updateVisibility(env, repo, newestReady);
+  await rescore(env, repo);
+}
+
+/** How often refreshLatest reads the releases again when they changed before it could write. */
+const COPY_ATTEMPTS = 4;
+
+/**
+ * One attempt of refreshLatest's copy. It writes only while the releases are still the ones it
+ * read (src/release-snapshot.ts): a refresh that read them before another release was indexed,
+ * or before one changed state, must not overwrite what a newer refresh derived, such as an opt-out.
+ */
+async function copyLatest(env: Env, repo: string): Promise<{ written: boolean; newestReady: ReleaseRow | null }> {
   const { results: all } = await env.DB.prepare("SELECT * FROM releases WHERE repo = ?").bind(repo).all<ReleaseRow>();
+  const unchanged = `${releasesSnapshotSql("?")} = ?`;
+  const snapshot = releasesSnapshot(all);
   const byVersion = (a: ReleaseRow, b: ReleaseRow) => compareVersions(b.version, a.version) || b.published_at - a.published_at;
   const results = all.filter((r) => r.status !== "failed");
   const ready = results.filter((r) => r.status === "ready").sort(byVersion);
   const latest = ready[0] ?? [...results].sort(byVersion)[0];
   const newest = [...all].sort(byVersion)[0];
+  let written: D1Result;
   if (!latest) {
-    await env.DB.prepare("UPDATE gizlets SET latest_tag = NULL, version = NULL WHERE repo = ?").bind(repo).run();
+    written = await env.DB.prepare(`UPDATE gizlets SET latest_tag = NULL, version = NULL WHERE repo = ? AND ${unchanged}`).bind(repo, repo, snapshot).run();
   } else {
     const idx = storedSpec(latest.spec_json);
     const publish = idx.publish !== false && optedIn(newest!);
     const targets = [...new Set(idx.packages.map((p) => p.target))].sort();
     const tiers = [...new Set(idx.packages.map((p) => p.tier))].sort();
-    await env.DB.prepare(
+    written = await env.DB.prepare(
       `UPDATE gizlets SET app_id = ?, name = ?, names = ?, description = ?, descriptions = ?, kind = ?, category = ?, tags = ?, color = ?, license = ?, links = ?,
          icon = ?, cover = ?, pattern = ?, screenshots = ?, about = ?, controls = ?, targets = ?, tiers = ?, version = ?, publish = ?,
          updated_at = CASE WHEN latest_tag IS ? THEN updated_at ELSE ? END, latest_tag = ?
-       WHERE repo = ?`,
+       WHERE repo = ? AND ${unchanged}`,
     )
       .bind(
         idx.id,
@@ -153,11 +176,12 @@ export async function refreshLatest(env: Env, repo: string): Promise<void> {
         latest.published_at,
         latest.tag,
         repo,
+        repo,
+        snapshot,
       )
       .run();
   }
-  await updateVisibility(env, repo, ready[0] ?? null);
-  await rescore(env, repo);
+  return { written: written.meta.changes > 0, newestReady: ready[0] ?? null };
 }
 
 /** Whether a release's gizlet.toml leaves `publish` at its default. */
