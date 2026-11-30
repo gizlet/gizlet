@@ -1,6 +1,6 @@
 // The page around every view: the document head, the header with its navigation and language menu,
 // and the footer. The Worker renders the whole document; the browser re-renders the header and footer
-// when it changes pages or language (main.js).
+// when it changes pages or language (router.js).
 import { html, raw } from "./html.js";
 import { LOCALE_NAMES, LOCALES } from "./locales.js";
 import { icon, mark } from "./ui.js";
@@ -52,7 +52,7 @@ export const staticRoot = (version) => `/static/v-${version}`;
 
 /**
  * A whole page, as the Worker sends it. `view` is the page's module from views/, `name` its name,
- * `data` what it renders; the browser takes over from main.js. `rendered` is when the page was made,
+ * `data` what it renders; the browser takes over (main.js starts router.js). `rendered` is when the page was made,
  * so a copy kept for offline use knows to ask for fresh data.
  */
 export function documentHtml(ctx, name, view, data, rendered) {

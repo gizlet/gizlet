@@ -1,11 +1,11 @@
-// The site's service worker, served at /sw.js?v=<version> (src/index.ts) and registered by main.js.
+// The site's service worker, served at /sw.js?v=<version> (src/index.ts) and registered by router.js.
 //
 // - A deploy's scripts and stylesheet (/static/v-<version>/...), fonts and colour stylesheets never
 //   change under their names: kept, and served from the cache.
 // - Pages: a page seen before opens from its kept copy at once while a fresh copy is fetched for next
-//   time (main.js brings the page on screen up to date). Offline, a page never opened directly opens
-//   as an empty page that main.js fills in from the page's kept data, or says it is not saved.
-// - Page data (/_data/...): from the network, kept for offline use; main.js shows kept data first.
+//   time (router.js brings the page on screen up to date). Offline, a page never opened directly opens
+//   as an empty page that router.js fills in from the page's kept data, or says it is not saved.
+// - Page data (/_data/...): from the network, kept for offline use; router.js shows kept data first.
 // - Gizlets' art: served from the cache, and fetched again behind it (a re-indexed release can change it).
 // Nothing the server marks `no-store` is kept: the account page's data is not.
 // Each deploy starts its own caches and drops the previous deploy's; art is kept across deploys. The
@@ -24,7 +24,7 @@ const NOT_PAGES = /^\/(?:assets|api|static|_[a-z]|status(?:$|[/?])|flash\/|sw\.j
 
 /** The scripts pages load and render with (public/static/app); the empty page names the rest. */
 const APP_FILES = [
-  "main.js", "auth.js", "nav.js", "locales.js", "html.js", "text.js", "theme.js", "ui.js", "layout.js", "community.js",
+  "main.js", "router.js", "auth.js", "nav.js", "locales.js", "html.js", "text.js", "theme.js", "ui.js", "layout.js", "community.js",
   ...["home", "explore", "gizlet", "developer", "install", "handheld", "os", "account", "login", "device", "message", "shell"].map((v) => `views/${v}.js`),
   ...["ticker", "sheet", "community", "devices", "login", "device", "account"].map((b) => `behaviors/${b}.js`),
 ];
@@ -60,7 +60,7 @@ addEventListener("activate", (event) => {
 });
 
 addEventListener("message", (event) => {
-  // The page that was open before this worker took over (main.js): keep it like any page opened since.
+  // The page that was open before this worker took over (router.js): keep it like any page opened since.
   if (event.data?.type === "keep" && typeof event.data.url === "string") {
     const url = new URL(event.data.url);
     if (url.origin === location.origin && !NOT_PAGES.test(url.pathname)) {

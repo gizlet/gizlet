@@ -1,4 +1,4 @@
-// The site as one page that changes in place (public/static/app/main.js): pages opened directly come
+// The site as one page that changes in place (public/static/app/router.js): pages opened directly come
 // whole from the Worker, rendered by the same views the browser renders the next ones with; links,
 // forms and history change pages without loading a document; slow and failed loads keep the page on
 // screen; and pages seen before open offline (public/static/app/sw.js).
@@ -26,7 +26,7 @@ test("the browser renders a page exactly as the server did", async ({ page, prob
     const view = (await page.locator("main").getAttribute("data-view"))!;
     await ready(page, view);
     // The page as the server sent it (page scripts have since changed the live one), and the same
-    // page's data rendered with the same view in the browser, as main.js does on a click.
+    // page's data rendered with the same view in the browser, as router.js does on a click.
     const [server, client] = await page.evaluate(async () => {
       const sent = new DOMParser().parseFromString(await (await fetch(location.href)).text(), "text/html");
       const root = new URL("./", (document.querySelector('script[type="module"]') as HTMLScriptElement).src).href;
@@ -177,6 +177,27 @@ test("what is typed into the sign-in form never goes into an address, even befor
   expect(page.url()).not.toContain("secret");
   expect(asked.filter((u) => u.includes("secret"))).toEqual([]);
   await expect(page.locator("main")).toHaveAttribute("data-view", "login");
+});
+
+test("a sign-in form sent before the router starts stays on its page", async ({ page }) => {
+  await page.route("**/router.js", async (route) => {
+    await new Promise((r) => setTimeout(r, 3000));
+    await route.continue();
+  });
+  const posts: string[] = [];
+  page.on("request", (r) => {
+    if (r.method() === "POST" && !r.url().includes("/api/")) posts.push(r.url());
+  });
+  await page.goto("/login");
+  await page.fill('#signin input[name="email"]', "someone@example.com");
+  await page.fill('#signin input[name="password"]', "a secret password");
+  await page.press('#signin input[name="password"]', "Enter");
+  await page.waitForTimeout(500);
+  expect(posts).toEqual([]);
+  await expect(page).toHaveURL(/\/login$/);
+  await expect(page.locator('#signin input[name="email"]')).toHaveValue("someone@example.com");
+  // Once the router and the page's script are attached, the form works.
+  await ready(page, "login");
 });
 
 test("a slow page keeps the current one on screen, under a progress bar", async ({ page }) => {

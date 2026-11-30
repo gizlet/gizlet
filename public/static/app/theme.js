@@ -58,7 +58,7 @@ export function themeCss(hexes) {
 export const patternRule = (repo, url) => `.${patternClass(repo)} { --pattern: image-set(url(${JSON.stringify(url)}) 2x); }\n`;
 
 /**
- * The same rules as the page's stylesheets, written in the browser from the page's data (main.js), so
+ * The same rules as the page's stylesheets, written in the browser from the page's data (router.js), so
  * a page changed in place needs no request before it shows in its colours.
  */
 export function pageCss(gizlets) {

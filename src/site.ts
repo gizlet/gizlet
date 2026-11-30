@@ -4,7 +4,7 @@
  *
  * The site is one page that changes in place. Each route here loads its page's data and renders it
  * with the same view the browser uses (public/static/app/views), so a page opened directly arrives
- * whole; the browser then takes over (public/static/app/main.js) and asks for the next page's data
+ * whole; the browser then takes over (public/static/app/router.js) and asks for the next page's data
  * at /_data/<lang>/<path>?<query>, answered by the same route as JSON:
  * `{ view, status, lang, version, data }`, or `{ redirect }` where the page would redirect.
  */

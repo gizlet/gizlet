@@ -1,4 +1,4 @@
-// How page scripts move around the site: through the router once main.js has started (it replaces
+// How page scripts move around the site: through the router once router.js has started (it replaces
 // these), else by loading pages the ordinary way.
 export const router = {
   /** Open a page of the site in place; `replace` swaps the current history entry. */
