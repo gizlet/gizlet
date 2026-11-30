@@ -167,7 +167,9 @@ test("what is typed into the sign-in form never goes into an address, even befor
   const asked: string[] = [];
   page.on("request", (r) => asked.push(r.url()));
   await page.click("header a.login");
-  await ready(page, "login");
+  // The page is on screen; its script is not yet.
+  await expect(page.locator('main[data-view="login"]')).toHaveCount(1);
+  await expect(page.locator("main[data-ready]")).toHaveCount(0);
   await page.fill('#signin input[name="email"]', "someone@example.com");
   await page.fill('#signin input[name="password"]', "a secret password");
   await page.press('#signin input[name="password"]', "Enter");

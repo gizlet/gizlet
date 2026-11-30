@@ -30,8 +30,7 @@ export async function waitForSamples(baseURL: string) {
 export const markDocument = (page: Page) => page.evaluate(() => ((window as unknown as { gizletTest: number }).gizletTest = 1));
 export const sameDocument = (page: Page) => page.evaluate(() => (window as unknown as { gizletTest?: number }).gizletTest === 1);
 
-/** The page's view, once main.js has taken over. */
+/** The page's view, once main.js has taken over and attached its page scripts. */
 export async function ready(page: Page, view: string) {
-  await expect(page.locator("main")).toHaveAttribute("data-view", view);
-  await page.waitForFunction(() => document.querySelector(".nav-progress") !== null);
+  await expect(page.locator(`main[data-view="${view}"][data-ready]`)).toHaveCount(1);
 }
