@@ -88,6 +88,30 @@ test("links, forms and Back and Forward change pages in place", async ({ page })
   expect(await sameDocument(page)).toBe(true);
 });
 
+test("a page changed in place shows its gizlets' colours without asking for a stylesheet", async ({ page }) => {
+  await page.goto("/os");
+  await ready(page, "os");
+  const styles: string[] = [];
+  page.on("request", (r) => {
+    if (/\/_theme\/|\/_patterns\.css/.test(r.url())) styles.push(r.url());
+  });
+  await page.goto("/os");
+  await ready(page, "os");
+  styles.length = 0;
+  await page.click('header nav a[href="/explore"]');
+  await ready(page, "explore");
+  await page.fill("#q", "rocket");
+  await page.press("#q", "Enter");
+  await expect(page.locator("main a.cart")).toHaveCount(1);
+  await page.click("main a.cart");
+  await page.click("dialog.sheet a.sheet-open");
+  await ready(page, "gizlet");
+  const band = page.locator("section.gz-band");
+  expect(await band.evaluate((el) => getComputedStyle(el).getPropertyValue("--g").trim())).toBe("#7b4dff");
+  expect(await band.evaluate((el) => getComputedStyle(el).getPropertyValue("--pattern"))).toContain("pattern.png");
+  expect(styles).toEqual([]);
+});
+
 test("a gizlet opens in a sheet over Explore, and Back closes it", async ({ page }) => {
   await page.goto("/explore?q=rocket");
   await ready(page, "explore");

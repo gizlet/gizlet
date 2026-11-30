@@ -10,7 +10,10 @@ export const wide = true;
 
 export const title = (d) => `${d.developer.name ?? d.developer.login} · Gizlet`;
 
-export const styles = (d) => gizletStyles(d.gizlets);
+/** The gizlets the page shows, whose colours and patterns it needs. */
+export const shows = (d) => d.gizlets;
+
+export const styles = (d) => gizletStyles(shows(d));
 
 export function render(d, { t, lang }) {
   const c = t.community.developer;
