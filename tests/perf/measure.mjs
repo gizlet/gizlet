@@ -41,47 +41,59 @@ async function paints(page) {
 }
 
 // --- The site's service workers, reached over Chromium's debugging port ----------------------------
+// Attached as each one starts, before it runs, so none of its requests (the files it keeps as it is
+// installed) go unseen.
 
 const workers = new Map();
 let workersSlow = false;
-let watching = true;
+let browserCdp;
+let calls = 0;
+const replies = new Map();
 
-function send(worker, method, params = {}) {
-  worker.socket.send(JSON.stringify({ id: ++worker.calls, method, params }));
+function call(method, params = {}, sessionId) {
+  const id = ++calls;
+  browserCdp.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
+  return new Promise((done) => replies.set(id, done));
 }
 
-async function attachWorkers() {
-  let targets = [];
-  try {
-    targets = await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json();
-  } catch {
-    return;
-  }
-  for (const target of targets) {
-    if (target.type !== "service_worker" || !target.url.startsWith(base) || workers.has(target.id) || !target.webSocketDebuggerUrl) continue;
-    const worker = { socket: new WebSocket(target.webSocketDebuggerUrl), calls: 0, bytes: 0, slow: false };
-    workers.set(target.id, worker);
-    const open = await new Promise((done) => {
-      worker.socket.onopen = () => done(true);
-      worker.socket.onerror = () => done(false);
-    });
-    if (!open) continue;
-    worker.socket.onmessage = (m) => {
-      const e = JSON.parse(m.data);
-      if (e.method === "Network.loadingFinished") worker.bytes += e.params.encodedDataLength;
-    };
-    send(worker, "Network.enable");
-  }
-  for (const worker of workers.values()) {
-    if (workersSlow && !worker.slow && worker.socket.readyState === WebSocket.OPEN) {
-      send(worker, "Network.emulateNetworkConditions", SLOW);
-      worker.slow = true;
+async function watchWorkers() {
+  const { webSocketDebuggerUrl } = await (await fetch(`http://127.0.0.1:${PORT}/json/version`)).json();
+  browserCdp = new WebSocket(webSocketDebuggerUrl);
+  await new Promise((done, fail) => {
+    browserCdp.onopen = done;
+    browserCdp.onerror = fail;
+  });
+  browserCdp.onmessage = async (m) => {
+    const e = JSON.parse(m.data);
+    if (e.id) return replies.get(e.id)?.(e.result), replies.delete(e.id);
+    if (e.method === "Target.attachedToTarget") {
+      const { sessionId, targetInfo } = e.params;
+      if (targetInfo.url.startsWith(base)) {
+        const worker = { sessionId, bytes: 0, slow: false };
+        workers.set(sessionId, worker);
+        await call("Network.enable", {}, sessionId);
+        if (workersSlow) await slowWorker(worker);
+      }
+      await call("Runtime.runIfWaitingForDebugger", {}, sessionId);
+    } else if (e.method === "Network.loadingFinished" && workers.has(e.sessionId)) {
+      workers.get(e.sessionId).bytes += e.params.encodedDataLength;
     }
-  }
+  };
+  await call("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: true, flatten: true, filter: [{ type: "service_worker" }] });
+}
+
+async function slowWorker(worker) {
+  if (worker.slow) return;
+  worker.slow = true;
+  await call("Network.emulateNetworkConditions", SLOW, worker.sessionId);
+}
+
+async function slowWorkers() {
+  workersSlow = true;
+  await Promise.all([...workers.values()].map(slowWorker));
 }
 
 function forgetWorkers() {
-  for (const worker of workers.values()) worker.socket.close();
   workers.clear();
   workersSlow = false;
 }
@@ -173,8 +185,7 @@ async function slowNavigation(browser) {
     await cdp.send("Network.emulateNetworkConditions", SLOW);
   };
   await slow(page);
-  workersSlow = true;
-  await attachWorkers();
+  await slowWorkers();
 
   await page.click('header nav a[href="/explore"]');
   const explore = await shown(page, "explore");
@@ -201,21 +212,14 @@ async function slowNavigation(browser) {
 }
 
 const browser = await chromium.launch({ args: [`--remote-debugging-port=${PORT}`] });
-const watcher = (async () => {
-  while (watching) {
-    await attachWorkers();
-    await sleep(50);
-  }
-})();
+await watchWorkers();
 const cold = [];
 const slow = [];
 for (let i = 0; i < runs; i++) {
   cold.push(await coldHome(browser));
   slow.push(await slowNavigation(browser));
 }
-watching = false;
-await watcher;
-forgetWorkers();
+browserCdp.close();
 await browser.close();
 
 const last = cold.at(-1);
