@@ -63,6 +63,23 @@ jsonpath "$.gizlets[0].visibility" == "published"
 GET {{base}}/api/v1/gizlets?scope=everything
 HTTP 400
 
+# Private repositories stay off Explore, though their pages and links work.
+GET {{base}}/api/v1/gizlets/github.com/fixture-org/secret-gizlet
+HTTP 200
+[Asserts]
+jsonpath "$.private" == true
+
+GET {{base}}/api/v1/gizlets?q=secret-gizlet&scope=web
+HTTP 200
+[Asserts]
+jsonpath "$.gizlets" count == 0
+
+# Explore's Voting tab was Explore sorted by votes; it is Explore, sorted by likes, now.
+GET {{base}}/explore/voting?q=fan
+HTTP 301
+[Asserts]
+header "Location" == "/explore?q=fan"
+
 GET {{base}}/explore?q=fan-favourite&lang=en
 HTTP 200
 [Asserts]

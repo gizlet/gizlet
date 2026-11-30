@@ -294,13 +294,15 @@ const ORDER: Record<ListSort, string> = {
   comments: "comment_count DESC, like_count DESC, updated_at DESC, repo",
 };
 
+const readyRelease = (table: string) =>
+  `EXISTS (SELECT 1 FROM releases lr WHERE lr.repo = ${table}.repo AND lr.tag = ${table}.latest_tag AND lr.status = 'ready')`;
+
 /**
- * What public lists (search, Explore, featured) show of the gizlets table `g`: approved gizlets
- * whose shown release passed its checks. An approval outlives releases, so a gizlet whose only
- * ready release is being indexed again drops out of the lists until it is ready again.
+ * What handhelds browse (search, the Store's featured lists) of the gizlets table `g`: approved
+ * gizlets whose shown release passed its checks. An approval outlives releases, so a gizlet whose
+ * only ready release is being indexed again drops out of the lists until it is ready again.
  */
-export const publicListed = (g: string) =>
-  `${g}.visibility = 'listed' AND ${g}.latest_tag IS NOT NULL AND EXISTS (SELECT 1 FROM releases lr WHERE lr.repo = ${g}.repo AND lr.tag = ${g}.latest_tag AND lr.status = 'ready')`;
+export const publicListed = (table: string) => `${table}.visibility = 'listed' AND ${readyRelease(table)}`;
 
 /**
  * What Explore on the web shows of the gizlets table `g`: listed gizlets, and published ones of

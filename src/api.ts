@@ -252,7 +252,11 @@ api.get(`${GIZLET}/releases/:tag`, async (c) => {
   if (!rel) return apiError(c, 404, "not_found", `${r.key} has no indexed release ${tag}`);
   const { results } = await c.env.DB.prepare("SELECT * FROM packages WHERE repo = ? AND tag = ?").bind(r.key, tag).all<PackageRow>();
   const g = await getGizlet(c.env, r.key);
-  return c.json({ ...releaseJson(c.env, rel, results), visibility: g?.visibility ?? null, visibility_reason: g?.visibility_reason ?? null }, 200, { "cache-control": "no-store" });
+  return c.json({
+    ...releaseJson(c.env, rel, results),
+    visibility: g?.visibility ?? null,
+    visibility_reason: g?.visibility_reason ?? null,
+  }, 200, noStore);
 });
 
 api.get(`${GIZLET}/install`, async (c) => {

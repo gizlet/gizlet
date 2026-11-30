@@ -17,6 +17,11 @@ CREATE TABLE likes (
 );
 CREATE INDEX likes_user ON likes (user_id, created_at DESC);
 
+-- Votes from Explore's Voting tab (0013_gizlet_votes.sql) are likes now.
+INSERT OR IGNORE INTO likes (repo, user_id, created_at) SELECT repo, user_id, CAST(strftime('%s', 'now') AS INTEGER) * 1000 FROM gizlet_votes;
+UPDATE gizlets SET like_count = (SELECT COUNT(*) FROM likes WHERE likes.repo = gizlets.repo);
+DROP TABLE gizlet_votes;
+
 -- Comments on a gizlet's page; a reply names the comment it answers. The author's name, picture
 -- and GitHub login are kept as they were when they wrote it.
 CREATE TABLE comments (

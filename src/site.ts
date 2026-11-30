@@ -148,6 +148,9 @@ site.get("/open", async (c) => {
   return c.html(page(c, tr(c).meta.title, await homePage(c.env, langOf(c), url), SHEETS), 400);
 });
 
+/** Explore's Voting tab is Explore itself now, sorted by likes. */
+site.get("/explore/voting", (c) => c.redirect(`/explore${new URL(c.req.url).search}`, 301));
+
 site.get("/explore", async (c) =>
   c.html(page(c, `${tr(c).explore.title} · Gizlet`, await explorePage(c.env, langOf(c), c.req.query()), SHEETS)),
 );

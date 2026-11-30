@@ -338,6 +338,7 @@ addRelease("fixture-org/hello-gizlet", "0.1.0");
 addRelease("fixture-org/hello-gizlet", "0.2.0", { extra: ["unsafe.gzl"] });
 // Fine to install, but no icon or description: stays unlisted.
 addRelease("fixture-org/on-demand", "1.0.0", { category: "app", page: false, icon: false, description: false, targets: [["x86_64-unknown-linux-gnu", "full"]] });
+addRelease("fixture-org/voting-demo", "1.0.0", { targets: [["aarch64-unknown-linux-gnu", "lite"]] });
 // Used only by the device simulation (tests/sim/device.mjs).
 addRelease("fixture-org/pocket-sim", "1.0.0", { targets: [["aarch64-unknown-linux-gnu", "lite"]] });
 addRelease("fixture-org/missing-package", "0.1.0", { missing: true });
