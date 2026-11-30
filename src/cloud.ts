@@ -294,13 +294,17 @@ export async function emptyTrash(env: Env, pool: Pool, keys: string[]): Promise<
 /**
  * Delete a deleted profile's files: its blob rows (their keys going to the trash), the trash, then
  * everything left under its R2 prefix, and only then its row. Cut short anywhere, the row stays
- * deleted but present, so the cron's sweep finds it and tries again.
+ * deleted but present, so the cron's sweep finds it and tries again. While an upload is still
+ * being written it waits: a deleted profile takes no new uploads, so the cron finishes once they
+ * end, or after an hour count as cut short.
  */
 export async function purgeProfile(env: Env, pool: Pool, userId: string, id: string): Promise<void> {
   const keys = await transaction(pool, async (c) => {
     await lockAccount(c, userId);
     const p = await c.query(`SELECT 1 FROM cloud_profile WHERE id = $1 AND "deletedAt" IS NOT NULL FOR UPDATE`, [id]);
     if (!p.rowCount) return null;
+    const writing = await c.query(`SELECT 1 FROM cloud_blob WHERE "profileId" = $1 AND "uploadedAt" IS NULL AND "createdAt" > now() - interval '1 hour' LIMIT 1`, [id]);
+    if (writing.rowCount) return null;
     const trashed = await c.query<{ key: string }>(trashing(`DELETE FROM cloud_blob WHERE "profileId" = $1`), [id]);
     return trashed.rows.map((r) => r.key);
   });

@@ -281,3 +281,21 @@ test("a commit whose manifest key the sweep took meanwhile writes nothing", asyn
   assert.ok(!("problem" in again) && again.created);
   assert.deepEqual((await trash()).filter((k) => k.startsWith(`users/${userId}/profiles/${profileId}/`)), []);
 });
+
+test("purging waits for an upload still being written, so its bytes are never left behind", async () => {
+  const { userId, profileId } = await account();
+  // An upload reserved just now, its bytes on their way to R2.
+  const key = `users/${userId}/profiles/${profileId}/blobs/${sha("late")}/in-flight`;
+  await pool.query(`INSERT INTO cloud_blob ("profileId", sha256, size, key) VALUES ($1, $2, 4, $3)`, [profileId, sha("late"), key]);
+  assert.ok(await deleteProfile(pool, userId, profileId));
+  // A deleted profile takes no new upload.
+  assert.deepEqual(await upload(userId, profileId, "other"), { problem: "gone" });
+  await purgeProfile(env, pool, userId, profileId);
+  assert.equal((await pool.query(`SELECT count(*)::int AS n FROM cloud_profile WHERE id = $1`, [profileId])).rows[0].n, 1);
+  // The upload lands and is recorded; the next purge (the cron's) deletes it with the profile.
+  r2.store.set(key, new TextEncoder().encode("late"));
+  await pool.query(`UPDATE cloud_blob SET "uploadedAt" = now() WHERE key = $1`, [key]);
+  await purgeProfile(env, pool, userId, profileId);
+  assert.deepEqual(keys(userId), []);
+  assert.equal((await pool.query(`SELECT count(*)::int AS n FROM cloud_profile WHERE id = $1`, [profileId])).rows[0].n, 0);
+});
