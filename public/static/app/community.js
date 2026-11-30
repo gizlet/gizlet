@@ -1,7 +1,7 @@
 // Parts that gizlet pages, their sheets and developer pages share: like buttons, developers with their
 // links, and comments. behaviors/community.js makes them work: liking, commenting and signing in.
 import { html } from "./html.js";
-import { plural } from "./text.js";
+import { day, plural } from "./text.js";
 import { icon } from "./ui.js";
 
 const LINK_ICONS = {
@@ -83,7 +83,7 @@ export function developerCard(t, lang, d, links, repoUrl) {
 </section>`;
 }
 
-const when = (lang, iso) => html`<time datetime="${iso}">${new Intl.DateTimeFormat(lang, { dateStyle: "medium" }).format(new Date(iso))}</time>`;
+const when = (lang, iso) => html`<time datetime="${iso}">${day(lang, iso)}</time>`;
 
 /** One comment, and its replies. behaviors/community.js builds new ones the same way. */
 export function commentItem(t, lang, c) {

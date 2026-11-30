@@ -3,6 +3,7 @@
 // which comes back to this page. Comments are built with textContent, never parsed as HTML; they
 // match ../community.js, which renders the page's own.
 import { router } from "../nav.js";
+import { day } from "../text.js";
 
 /** The strings, from the JSON block the page carries (../layout.js); read again when the language changes. */
 export const t = {};
@@ -13,7 +14,7 @@ export function readMessages() {
 readMessages();
 const lang = () => document.documentElement.lang || "en";
 const numbers = { format: (n) => new Intl.NumberFormat(lang()).format(n) };
-const dates = { format: (d) => new Intl.DateTimeFormat(lang(), { dateStyle: "medium" }).format(d) };
+const dates = { format: (d) => day(lang(), d) };
 const fmt = (s, values) => s.replace(/\{(\w+)\}/g, (m, k) => (k in values ? values[k] : m));
 const plural = (forms, n) => fmt(n === 1 ? forms.one : forms.other, { n: numbers.format(n) });
 const api = (path, init = {}) => fetch(path, { credentials: "same-origin", cache: "no-store", ...init });

@@ -207,8 +207,8 @@ async function resizedArt(c: Context<App>, web: boolean) {
   const art = (web ? webArt(spec) : deviceArt(spec)).get(name);
   if (!art) return c.text("Not found", 404);
   const key = web ? webArtKey(r.key, tag, rel.revision, name) : deviceArtKey(r.key, tag, rel.revision, name);
-  // Web art is the release revision's for good; a re-index makes it again under the new revision.
-  const serve = () => fromR2(c, key, name, web ? "public, max-age=86400" : "public, max-age=3600", null, () => {});
+  // A re-index makes the art again under the new revision, at the same URL.
+  const serve = () => fromR2(c, key, name, "public, max-age=3600", null, () => {});
   const found = await serve();
   if (found) return found;
   // The mirrored copy only if this revision wrote it: a re-index that could not copy the art

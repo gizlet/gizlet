@@ -277,6 +277,15 @@ xpath "string(//li[@data-repo='github.com/fixture-org/hello-gizlet']//input/@val
 xpath "string(//*[@data-min]/@data-min)" == "6"
 body contains "@fixture-dev"
 
+# Its data, as the browser asks for it in place: someone's own, so never kept (public/static/app/sw.js).
+GET {{base}}/_data/en/account
+Authorization: Bearer {{dev}}
+HTTP 200
+[Asserts]
+header "cache-control" contains "no-store"
+jsonpath "$.view" == "account"
+jsonpath "$.data.user.name" == "Dev"
+
 GET {{base}}/account
 HTTP 302
 [Asserts]

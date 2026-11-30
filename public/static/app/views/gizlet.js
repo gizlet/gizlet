@@ -6,7 +6,7 @@
 // page works the same through a mirror that cannot reach GitHub. Data: src/pages.ts (gizletData).
 import { commentsSection, developerCard, developerChip, likeButton, signInDialog } from "../community.js";
 import { html, raw } from "../html.js";
-import { localized, plural, rich } from "../text.js";
+import { day, localized, plural, rich } from "../text.js";
 import { gizletStyles, patternClasses, themeClass } from "../theme.js";
 import { art, cart, handheld, icon, shell } from "../ui.js";
 
@@ -53,7 +53,7 @@ export function render(d, { t, lang }) {
   const name = localized(d.names, d.name, lang);
   const description = localized(d.descriptions, d.description, lang);
   const installable = d.packages.some((p) => p.url);
-  const updated = new Intl.DateTimeFormat(lang, { dateStyle: "medium" }).format(new Date(d.updated_at));
+  const updated = day(lang, d.updated_at);
   const category = t.home.category[d.category ?? d.kind] ?? t.home.category.app;
   const theme = themeClass(d.color) ? ` ${themeClass(d.color)}` : "";
   const screen = d.screenshots[0] ? html`<img class="shot" src="${d.screenshots[0].src}" alt="">` : html`<span class="now">${art(d, true)}</span>`;

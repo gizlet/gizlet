@@ -15,6 +15,8 @@ export default defineConfig({
     ...devices["Desktop Chrome"],
     baseURL: `http://localhost:${PORT}`,
     locale: "en-US",
+    // Far from the Worker's UTC, so a page the browser renders with the visitor's day shows up.
+    timezoneId: "Pacific/Kiritimati",
     // Tests that need the service worker allow it; the rest see the network as it is.
     serviceWorkers: "block",
   },

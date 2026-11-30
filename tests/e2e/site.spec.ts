@@ -114,6 +114,10 @@ test("the language changes in place", async ({ page }) => {
   await ready(page, "install");
   await markDocument(page);
   await page.click("details.langs summary");
+  // Pointing at a language does not choose it: its page is not fetched ahead.
+  await page.hover('a[hreflang="zh-TW"]');
+  await page.waitForTimeout(400);
+  expect((await page.context().cookies()).find((c) => c.name === "lang")).toBeUndefined();
   await page.click('a[hreflang="ja"]');
   await expect(page.locator("html")).toHaveAttribute("lang", "ja");
   await expect(page.locator("main h1")).toHaveText("インストール");
@@ -200,5 +204,43 @@ test.describe("offline", () => {
     await context.setOffline(false);
     await ready(page, "install");
     await expect(page.locator(".nav-error")).toBeHidden();
+  });
+
+  test("signing up and in opens the account page in place, which is never kept", async ({ page, context }) => {
+    await page.goto("/login");
+    await ready(page, "login");
+    await page.waitForFunction(() => navigator.serviceWorker.controller !== null, null, { timeout: 30_000 });
+    const email = `e2e-${Date.now()}@example.com`;
+    await page.click("#toggle");
+    await page.fill('#signin input[name="email"]', email);
+    await page.fill('#signin input[name="password"]', "an e2e password");
+    await page.click('#signin button[type="submit"]');
+    await expect(page.locator("#message")).toContainText(email);
+    // The emailed link signs in and comes back to the account page.
+    const mail = (await (await page.request.get(`/api/v1/dev/mail?to=${encodeURIComponent(email)}`)).json()) as { link: string };
+    await page.goto(mail.link);
+    await ready(page, "account");
+    await expect(page.locator("#acct-email")).toHaveText(email);
+
+    await page.click('header nav a[href="/"]');
+    await ready(page, "home");
+    await page.click("header a.login");
+    await ready(page, "account");
+    await page.click('header nav a[href="/"]');
+    await ready(page, "home");
+    // Someone's own page is not kept: offline, it is not shown from a copy.
+    expect(await page.evaluate(async () => (await caches.keys()).length)).toBeGreaterThan(0);
+    const kept = await page.evaluate(async () => {
+      const urls: string[] = [];
+      for (const name of await caches.keys()) for (const req of await (await caches.open(name)).keys()) urls.push(new URL(req.url).pathname);
+      return urls.filter((u) => u === "/account" || /^\/_data\/[^/]+\/account$/.test(u));
+    });
+    expect(kept).toEqual([]);
+    await context.setOffline(true);
+    await page.click("header a.login");
+    await expect(page.locator(".nav-error")).toBeVisible();
+    await expect(page.locator("main")).toHaveAttribute("data-view", "home");
+    await context.setOffline(false);
+    await ready(page, "account");
   });
 });

@@ -6,7 +6,8 @@
 //   time (main.js brings the page on screen up to date). Offline, a page never opened directly opens
 //   as an empty page that main.js fills in from the page's kept data, or says it is not saved.
 // - Page data (/_data/...): from the network, kept for offline use; main.js shows kept data first.
-// - Gizlets' art: kept, and served from the cache.
+// - Gizlets' art: served from the cache, and fetched again behind it (a re-indexed release can change it).
+// Nothing the server marks `no-store` is kept: the account page's data is not.
 // Each deploy starts its own caches and drops the previous deploy's; art is kept across deploys.
 const VERSION = new URL(location.href).searchParams.get("v") || "dev";
 const DEV = VERSION === "dev";
@@ -51,6 +52,9 @@ async function trim(cache, name) {
   for (const req of keys.slice(0, Math.max(0, keys.length - LIMITS[name]))) await cache.delete(req);
 }
 
+/** What may be kept: whole, and not marked `no-store` (someone's own, such as the account page's data). */
+const keepable = (res) => res.ok && !/no-store/.test(res.headers.get("cache-control") ?? "");
+
 async function put(name, req, res) {
   const cache = await caches.open(name);
   await cache.put(req, res);
@@ -61,14 +65,14 @@ async function fromCacheFirst(event, name) {
   const hit = await caches.match(event.request, { cacheName: name, ignoreVary: true });
   if (hit) return hit;
   const res = await fetch(event.request);
-  if (res.ok) event.waitUntil(put(name, event.request, res.clone()));
+  if (keepable(res)) event.waitUntil(put(name, event.request, res.clone()));
   return res;
 }
 
 async function fromNetworkFirst(event, name) {
   try {
     const res = await fetch(event.request);
-    if (res.ok) event.waitUntil(put(name, event.request, res.clone()));
+    if (keepable(res)) event.waitUntil(put(name, event.request, res.clone()));
     return res;
   } catch (e) {
     const hit = await caches.match(event.request, { cacheName: name, ignoreVary: true });
@@ -80,7 +84,7 @@ async function fromNetworkFirst(event, name) {
 async function fromCacheThenRefresh(event, name) {
   const hit = await caches.match(event.request, { cacheName: name, ignoreVary: true });
   const fresh = fetch(event.request).then((res) => {
-    if (res.ok) event.waitUntil(put(name, event.request, res.clone()));
+    if (keepable(res)) event.waitUntil(put(name, event.request, res.clone()));
     return res;
   });
   if (!hit) return fresh;
@@ -89,14 +93,14 @@ async function fromCacheThenRefresh(event, name) {
 }
 
 /** Pages worth keeping: whole, and not someone's own (the account page is not kept). */
-const keepable = (res) =>
+const keepablePage = (res) =>
   res.ok && !res.redirected && (res.headers.get("content-type") ?? "").startsWith("text/html") && !/no-store|private/.test(res.headers.get("cache-control") ?? "");
 
 async function page(event) {
   const cache = await caches.open(PAGES);
   const hit = await cache.match(event.request, { ignoreVary: true });
   const fresh = fetch(event.request).then(async (res) => {
-    if (keepable(res)) {
+    if (keepablePage(res)) {
       await cache.put(event.request, res.clone());
       await trim(cache, PAGES);
     }
@@ -130,5 +134,5 @@ addEventListener("fetch", (event) => {
     return event.respondWith(DEV ? fromNetworkFirst(event, STATIC) : fromCacheFirst(event, STATIC));
   }
   if (path === "/_patterns.css" || path.startsWith("/static/")) return event.respondWith(fromCacheThenRefresh(event, STATIC));
-  if (path.startsWith("/assets/github.com/") && req.destination === "image") return event.respondWith(fromCacheFirst(event, ART));
+  if (path.startsWith("/assets/github.com/") && req.destination === "image") return event.respondWith(fromCacheThenRefresh(event, ART));
 });

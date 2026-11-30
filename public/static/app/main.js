@@ -82,8 +82,11 @@ async function fetchData(key) {
     if (!(res.headers.get("content-type") ?? "").startsWith("application/json")) throw new LoadError(res.status >= 500 ? "failed" : "page");
     const text = await res.text();
     const kept = { text, at: Date.now() };
-    memory.set(key, kept);
-    if (memory.size > 60) memory.delete(memory.keys().next().value);
+    // Someone's own page (the account page's data is `no-store`) is shown, never kept.
+    if (!/no-store/.test(res.headers.get("cache-control") ?? "")) {
+      memory.set(key, kept);
+      if (memory.size > 60) memory.delete(memory.keys().next().value);
+    }
     return kept;
   } catch (e) {
     if (e instanceof LoadError) throw e;
@@ -316,7 +319,8 @@ const asked = new Map();
 function prefetch(a) {
   if (navigator.connection?.saveData) return;
   const url = new URL(a.href, location.href);
-  if (!ours(url) || url.pathname + url.search === here) return;
+  // A language link chooses the language (the server remembers it) only when it is followed.
+  if (!ours(url) || url.pathname + url.search === here || url.searchParams.has("lang")) return;
   const key = dataUrl(url);
   if (Date.now() - (asked.get(key) ?? 0) < FRESH_MS) return;
   asked.set(key, Date.now());

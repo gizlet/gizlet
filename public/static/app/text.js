@@ -38,3 +38,6 @@ export const fmt = (s, vars = {}) => s.replace(/\{(\w+)\}/g, (m, k) => (k in var
 
 /** One or many: `{n}` filled in with `n` written for the language. */
 export const plural = (lang, forms, n) => fmt(n === 1 ? forms.one : forms.other, { n: new Intl.NumberFormat(lang).format(n) });
+
+/** A date as pages show it, in UTC: the server and every browser write the same day. */
+export const day = (lang, date) => new Intl.DateTimeFormat(lang, { dateStyle: "medium", timeZone: "UTC" }).format(new Date(date));

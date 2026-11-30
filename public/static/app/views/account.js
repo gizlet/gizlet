@@ -2,7 +2,7 @@
 // in, their gizlets as cartridges, short links, and security. The forms work through
 // behaviors/account.js. Data: src/account.ts (accountData), as src/site.ts sends it.
 import { html, raw } from "../html.js";
-import { localized, rich } from "../text.js";
+import { day, localized, rich } from "../text.js";
 import { gizletStyles, patternClasses } from "../theme.js";
 import { art, ghostCart, handheld, icon, shell } from "../ui.js";
 
@@ -25,7 +25,6 @@ function avatar(user, size = "") {
 
 export function render(d, { t: all, lang }) {
   const t = all.account;
-  const day = (s) => new Intl.DateTimeFormat(lang, { dateStyle: "medium" }).format(new Date(s));
   const { user, mine, host } = d;
   const github = d.methods.find((m) => m.provider === "github");
   const hasPassword = d.methods.some((m) => m.provider === "email");
@@ -73,7 +72,7 @@ export function render(d, { t: all, lang }) {
 <div class="acct-head"><h2>${t.devices}</h2><p>${t.devicesText}</p></div>
 <ul class="device-list" id="devices"${d.devices.length ? "" : raw(" hidden")}>${d.devices.map((s) => {
     const name = t.deviceNames[s.client_id] ?? s.client_id;
-    return html`<li>${icon("game-controller")}<div><b>${name}</b><small>${t.deviceTimes(day(s.signed_in_at), day(s.last_active_at))}</small></div><button type="button" class="secondary small signout-device" data-session="${s.id}" data-name="${name}">${t.signOutDevice}</button></li>`;
+    return html`<li>${icon("game-controller")}<div><b>${name}</b><small>${t.deviceTimes(day(lang, s.signed_in_at), day(lang, s.last_active_at))}</small></div><button type="button" class="secondary small signout-device" data-session="${s.id}" data-name="${name}">${t.signOutDevice}</button></li>`;
   })}</ul>
 <p class="acct-note" id="no-devices"${d.devices.length ? raw(" hidden") : ""}>${rich(t.noDevices)}</p>`;
 
@@ -159,7 +158,7 @@ ${!mine.github_login
     <div class="acct-who">
       <p class="kicker">${t.title}</p>
       <h1 class="display" id="acct-name">${user.name}</h1>
-      <p class="acct-sub"><span id="acct-email">${user.email}</span>${mine.github_login ? html` · <a href="https://github.com/${mine.github_login}">@${mine.github_login}</a>` : ""} · ${t.since(day(user.createdAt))}</p>
+      <p class="acct-sub"><span id="acct-email">${user.email}</span>${mine.github_login ? html` · <a href="https://github.com/${mine.github_login}">@${mine.github_login}</a>` : ""} · ${t.since(day(lang, user.createdAt))}</p>
     </div>
   </div>
   <div class="wrap"><nav class="acct-tabs" aria-label="${t.tabsLabel}"><div role="tablist">${TABS.map(
