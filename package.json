@@ -15,6 +15,7 @@
     "test:e2e": "playwright test",
     "test:hurl": "bash tests/run-local.sh",
     "cf": "bash scripts/cf.sh",
+    "minify": "node scripts/minify.ts",
     "role": "bash scripts/role.sh"
   },
   "dependencies": {
@@ -31,6 +32,7 @@
     "@playwright/test": "^1.65.1",
     "@types/node": "26.6.7",
     "@types/pg": "8.23.1",
+    "esbuild": "0.28.2",
     "typescript": "7.0.2",
     "wrangler": "4.168.0"
   }

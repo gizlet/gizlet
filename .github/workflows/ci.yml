@@ -81,8 +81,12 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
       - run: pnpm test:unit
+      # The site's scripts, stylesheet and page templates as they are deployed (scripts/minify.ts): the
+      # bundle, the Hurl suite and the end-to-end tests below run on them.
+      - name: Minify the site
+        run: pnpm minify
       - name: Bundle the Worker
-        run: pnpm exec wrangler deploy --dry-run --outdir "$RUNNER_TEMP/bundle"
+        run: pnpm exec wrangler deploy --dry-run --minify --outdir "$RUNNER_TEMP/bundle"
       - name: Install Hurl
         run: |
           curl -fsSLO "https://github.com/Orange-OpenSource/hurl/releases/download/${HURL_VERSION}/hurl_${HURL_VERSION}_amd64.deb"
@@ -170,6 +174,9 @@ jobs:
             echo "::add-mask::$value"
             echo "$key=$value" >> "$GITHUB_ENV"
           done
+      # As the test job deployed them: no comments or indentation in the site's files and pages.
+      - name: Minify the site
+        run: pnpm minify
       - name: Migrate D1
         run: pnpm exec wrangler d1 migrations apply gizlet --remote
       - name: Migrate Postgres
@@ -188,6 +195,6 @@ jobs:
           (umask 077 && sops decrypt --output-type json secrets/worker.enc.yaml > "$secrets")
           vars=(--var "FEATURED_JSON:$FEATURED_JSON")
           if [[ -n "$SITE_DOMAINS" ]]; then vars+=(--var "SITE_DOMAINS:$SITE_DOMAINS"); fi
-          pnpm exec wrangler deploy --secrets-file "$secrets" "${vars[@]}"
+          pnpm exec wrangler deploy --minify --secrets-file "$secrets" "${vars[@]}"
       - name: Smoke test production
         run: hurl --test --variable "run=$(date +%s)" tests/prod/*.hurl

@@ -407,7 +407,7 @@ HTTP 200
 [Asserts]
 header "Content-Type" contains "javascript"
 header "Cache-Control" == "no-cache"
-body contains "export function render"
+body matches /export\s*(?:function render\b|\{[^}]*\brender\b)/
 
 # The service worker, at the root so it can open saved pages offline.
 GET {{base}}/sw.js

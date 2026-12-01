@@ -125,8 +125,15 @@ document.body.append(bar);
 let barTimer;
 function busy(on) {
   clearTimeout(barTimer);
-  if (on) barTimer = setTimeout(() => bar.classList.add("on"), 120);
-  else bar.classList.remove("on");
+  if (on) {
+    barTimer = setTimeout(() => {
+      bar.classList.remove("done");
+      bar.classList.add("on");
+    }, 120);
+  } else if (bar.classList.contains("on")) {
+    // Run to the end, then fade.
+    bar.classList.replace("on", "done");
+  }
 }
 
 const notice = document.createElement("div");
@@ -215,7 +222,48 @@ function scrollFor(url, scroll) {
   else scrollTo(0, 0);
 }
 
-/** Show a page's data: `how.history` is "push", "replace" or "none" (back and forward, refreshes). */
+const still = matchMedia("(prefers-reduced-motion: reduce)");
+let latest = null;
+
+/**
+ * Change what is on screen with `update`. Another page of the site (`motion` true: a link, Back or
+ * Forward to another path) fades in where the old one fades out, and nothing else on screen moves
+ * (site.css, "Motion"): through a view transition where the browser has them, else by fading the new
+ * page in. The same page with other filters, refreshes of the page on screen, and anyone who asks for
+ * less motion get the change at once.
+ */
+async function change(update, motion) {
+  if (!motion || still.matches || document.visibilityState !== "visible") return update();
+  const root = document.documentElement;
+  if (typeof document.startViewTransition === "function") {
+    root.dataset.motion = "";
+    const before = main.getBoundingClientRect().top;
+    const transition = document.startViewTransition(() => {
+      update();
+      // The old page is drawn where the new one starts: move it back to where it was on screen.
+      root.style.setProperty("--page-shift", `${Math.round(before - main.getBoundingClientRect().top)}px`);
+    });
+    transition.ready.catch(() => {});
+    transition.finished.catch(() => {}).then(() => {
+      if (transition !== latest) return;
+      delete root.dataset.motion;
+      root.style.removeProperty("--page-shift");
+    });
+    latest = transition;
+    // A transition the browser skips (another one started) still runs `update`.
+    return transition.updateCallbackDone;
+  }
+  update();
+  main.animate?.([{ opacity: 0 }, { opacity: 1 }], { duration: 180, easing: "ease-out" });
+}
+
+/** Whether going to `url` leaves this page for another one (and so moves), or shows this one with another query. */
+const elsewhere = (url) => url.pathname !== new URL(here, location.href).pathname;
+
+/**
+ * Show a page's data: `how.history` is "push", "replace" or "none" (back and forward, refreshes);
+ * `how.motion` is whether it moves in (`change`).
+ */
 async function show(url, page, how, n) {
   const langChanged = document.documentElement.lang !== page.lang;
   const [view, layout, strings, community, theme] = await Promise.all([
@@ -231,35 +279,41 @@ async function show(url, page, how, n) {
   if (css === null) await linkStyles(styles);
   if (n !== seq) return;
   const keepScroll = how.history === "none" && how.scroll === "keep" ? scrollY : null;
-  unmount();
-  // A gizlet's sheet (behaviors/sheet.js) is not a page of its own: what opens from it takes its place.
-  if (how.history === "push" && !history.state?.sheet) {
-    history.replaceState({ ...history.state, scroll: scrollY }, "");
-    history.pushState({ scroll: 0, at: ++at }, "", url);
-  } else if (how.history !== "none") history.replaceState({ scroll: 0, at }, "", url);
-  here = location.pathname + location.search;
-  document.title = view.title(page.data, strings, page.lang);
-  if (langChanged) {
-    document.documentElement.lang = page.lang;
-    document.querySelector("#i18n").textContent = JSON.stringify(strings.js);
-    document.querySelector("#community-i18n").textContent = JSON.stringify(strings.community.js);
-    readMessages();
-    community.readMessages();
-    document.querySelector("body > footer").outerHTML = layout.footer(ctx).toString();
-    navigator.serviceWorker?.controller?.postMessage({ type: "language" });
-  }
-  document.querySelector("body > header").outerHTML = layout.header(ctx).toString();
-  document.body.classList.toggle("home", Boolean(view.wide));
-  main.dataset.view = page.view;
-  main.dataset.rendered = String(Date.now());
-  if (css !== null) {
-    pageSheet.replaceSync(css);
-    if (!document.adoptedStyleSheets.includes(pageSheet)) document.adoptedStyleSheets = [...document.adoptedStyleSheets, pageSheet];
-  }
-  main.innerHTML = layout.mainContent(view, view.render(page.data, ctx)).toString();
-  unlinkStyles(css === null ? styles : []);
-  scrollFor(url, keepScroll ?? how.scroll ?? null);
-  mount(page.view);
+  const pushing = how.history === "push" && !history.state?.sheet;
+  // Where the page being left was scrolled to, before the change moves anything.
+  if (pushing) history.replaceState({ ...history.state, scroll: scrollY }, "");
+  let shown = false;
+  await change(() => {
+    if (n !== seq) return;
+    shown = true;
+    unmount();
+    // A gizlet's sheet (behaviors/sheet.js) is not a page of its own: what opens from it takes its place.
+    if (pushing) history.pushState({ scroll: 0, at: ++at }, "", url);
+    else if (how.history !== "none") history.replaceState({ scroll: 0, at }, "", url);
+    here = location.pathname + location.search;
+    document.title = view.title(page.data, strings, page.lang);
+    if (langChanged) {
+      document.documentElement.lang = page.lang;
+      document.querySelector("#i18n").textContent = JSON.stringify(strings.js);
+      document.querySelector("#community-i18n").textContent = JSON.stringify(strings.community.js);
+      readMessages();
+      community.readMessages();
+      document.querySelector("body > footer").outerHTML = layout.footer(ctx).toString();
+      navigator.serviceWorker?.controller?.postMessage({ type: "language" });
+    }
+    document.querySelector("body > header").outerHTML = layout.header(ctx).toString();
+    document.body.classList.toggle("home", Boolean(view.wide));
+    main.dataset.view = page.view;
+    main.dataset.rendered = String(Date.now());
+    if (css !== null) {
+      pageSheet.replaceSync(css);
+      if (!document.adoptedStyleSheets.includes(pageSheet)) document.adoptedStyleSheets = [...document.adoptedStyleSheets, pageSheet];
+    }
+    main.innerHTML = layout.mainContent(view, view.render(page.data, ctx)).toString();
+    unlinkStyles(css === null ? styles : []);
+    scrollFor(url, keepScroll ?? how.scroll ?? null);
+  }, how.motion);
+  if (shown) mount(page.view);
 }
 
 /**
@@ -312,20 +366,49 @@ async function open(url, page, how, n) {
     if (to.origin !== location.origin || NOT_PAGES.test(to.pathname)) return location.assign(to);
     // Keep the hash the link asked for, as a browser does through a redirect.
     if (!to.hash && url.hash) to.hash = url.hash;
-    return go(to.href, { ...how, history: how.history === "none" ? "replace" : how.history });
+    return go(to.href, { ...how, history: how.history === "none" ? "replace" : how.history, motion: how.motion && elsewhere(to) });
   }
-  if (page.version !== VERSION) return location.assign(url);
+  if (page.version !== VERSION) {
+    await forgetKeptPage(url);
+    // Another page was asked for meanwhile: that one is shown instead.
+    if (n !== seq) return;
+    return location.assign(url);
+  }
   await show(url, page, how, n);
 }
 
-/** Bring a page shown from kept data up to date; it is shown again only if it changed and nobody is typing. */
+/**
+ * Another deploy is out, whose views this page does not have, so `url` is about to be loaded whole.
+ * This deploy's service worker would open the copy of it that it kept (sw.js, `PAGES`): that copy is
+ * dropped, so the page comes from the network as the new deploy renders it. It registers the new
+ * deploy's worker, which replaces this one's caches, and the pages after it change in place again.
+ * The other kept pages and the empty page stay for offline use until then.
+ */
+async function forgetKeptPage(url) {
+  const page = new URL(url);
+  page.hash = "";
+  try {
+    const name = `gizlet-pages-${VERSION}`;
+    if (await caches.has(name)) await (await caches.open(name)).delete(page.href, { ignoreVary: true });
+  } catch {
+    // No Cache API (an insecure origin), so no service worker either: the page comes from the network.
+  }
+}
+
+/**
+ * Bring a page shown from kept data up to date; it is shown again only if it changed and nobody is
+ * typing. Data from another deploy is not loaded whole by itself: the next page opened is.
+ */
 async function refresh(url, key, text, n) {
   try {
     const fresh = await fetchData(key);
     if (n !== seq || fresh.text === text || here !== url.pathname + url.search) return;
     const typing = main.contains(document.activeElement) && document.activeElement.matches("input, textarea, select");
     if (typing || document.querySelector("dialog[open]")) return;
-    await open(url, JSON.parse(fresh.text), { history: "none", scroll: "keep" }, n);
+    const page = JSON.parse(fresh.text);
+    // Data from another deploy: the next page opened is loaded whole (`open`), not this one by itself.
+    if (!page.redirect && page.version !== VERSION) return;
+    await open(url, page, { history: "none", scroll: "keep" }, n);
   } catch {
     // Offline, or the data could not be had: what was shown stays.
   }
@@ -347,7 +430,7 @@ document.addEventListener("click", (e) => {
   e.preventDefault();
   if (!router.mayLeave()) return;
   a.closest("details[open]")?.removeAttribute("open");
-  go(url.href, { history: same ? "replace" : "push" });
+  go(url.href, { history: same ? "replace" : "push", motion: elsewhere(url) });
 });
 
 document.addEventListener("submit", (e) => {
@@ -364,7 +447,7 @@ document.addEventListener("submit", (e) => {
   e.preventDefault();
   if (!router.mayLeave()) return;
   url.search = new URLSearchParams(new FormData(form, e.submitter)).toString();
-  go(url.href, { history: url.pathname + url.search === here ? "replace" : "push" });
+  go(url.href, { history: url.pathname + url.search === here ? "replace" : "push", motion: elsewhere(url) });
 });
 
 /** The entry the browser made for a link within the page (a fragment) gets its place too. */
@@ -391,8 +474,9 @@ addEventListener("popstate", (e) => {
     if (typeof to === "number") return history.go(at - to);
     return history.pushState({ scroll: scrollY, at: ++at }, "", here);
   }
+  const motion = elsewhere(new URL(location.href));
   if (typeof to === "number") at = to;
-  go(location.href, { history: "none", scroll: e.state?.scroll ?? 0 });
+  go(location.href, { history: "none", scroll: e.state?.scroll ?? 0, motion });
 });
 
 // Ask for a page's data as soon as its link is pointed at, so it is there by the time it is pressed.
@@ -430,7 +514,8 @@ document.addEventListener("focusin", (e) => {
 
 // --- Starting ------------------------------------------------------------------------------------------
 
-router.navigate = (url, { replace = false } = {}) => (router.mayLeave() ? go(url, { history: replace ? "replace" : "push" }) : undefined);
+router.navigate = (url, { replace = false } = {}) =>
+  router.mayLeave() ? go(url, { history: replace ? "replace" : "push", motion: elsewhere(new URL(url, location.href)) }) : undefined;
 router.reload = () => (router.mayLeave() ? go(location.href, { history: "none", scroll: "keep", fresh: true }) : undefined);
 router.forget = async () => {
   signedInAs++;
