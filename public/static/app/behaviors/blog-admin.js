@@ -3,6 +3,7 @@
 // load or write runs at a time, with the editor inert meanwhile, so no answer overwrites newer edits.
 import { fmt } from "../auth.js";
 import { router } from "../nav.js";
+import { picker } from "../picker.js";
 import { busy, caller, el, say, strings } from "../staff.js";
 
 const STATE_PILL = { draft: "wait", published: "ok", changed: "warn" };
@@ -32,6 +33,12 @@ export async function mount(root, signal) {
   const none = root.querySelector("#blog-none");
   const editor = root.querySelector("#blog-editor");
   const f = editor.elements;
+  for (const select of [f.source_locale, f.edition]) {
+    const label = select.labels[0];
+    const button = picker(select).querySelector(".pick-button");
+    button.id = `${select.id}-button`;
+    label.htmlFor = button.id;
+  }
   const state = root.querySelector("#blog-state");
   const view = root.querySelector("#blog-view");
   const problem = root.querySelector("#blog-problem");
@@ -82,6 +89,7 @@ export async function mount(root, signal) {
 
   function showCopy(locale) {
     edition = f.edition.value = locale;
+    f.edition.dispatchEvent(new Event("change"));
     for (const field of ["title", "summary", "body"]) {
       f[field].value = copies[locale]?.[field] ?? "";
       f[field].lang = locale;
@@ -168,6 +176,7 @@ export async function mount(root, signal) {
       const p = id ? await api("GET", `/api/v1/me/blog/posts/${id}`) : {};
       current = p;
       source = f.source_locale.value = p.source_locale ?? lang;
+      f.source_locale.dispatchEvent(new Event("change"));
       copies = { ...p.translations, [source]: { title: p.title ?? "", summary: p.summary ?? "", body: p.body ?? "" } };
       showCopy(source);
       f.slug.value = p.slug ?? "";
@@ -202,12 +211,14 @@ export async function mount(root, signal) {
   }, { signal });
 
   f.edition.addEventListener("change", () => {
+    if (edition === f.edition.value) return;
     copies[edition] = readCopy();
     setProblem(null);
     showCopy(f.edition.value);
   }, { signal });
 
   f.source_locale.addEventListener("change", () => {
+    if (source === f.source_locale.value) return;
     copies[edition] = readCopy();
     const next = f.source_locale.value;
     if (!hasText(copies[next])) {

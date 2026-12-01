@@ -32,8 +32,11 @@ export function topics(post, t) {
 function filter(name, label, any, values, selected, display) {
   const choices = new Set(values);
   if (selected) choices.add(selected);
-  return html`<label>${label}<select name="${name}"><option value="">${any}</option>
-    ${[...choices].map((value) => html`<option value="${value}" ${value === selected ? "selected" : ""}>${display(value)}</option>`)}</select></label>`;
+  return html`<label>${label}<span class="blog-filter-control">
+    <select name="${name}"><option value="">${any}</option>
+      ${[...choices].map((value) => html`<option value="${value}" ${value === selected ? "selected" : ""}>${display(value)}</option>`)}</select>
+    ${icon("caret-down")}
+  </span></label>`;
 }
 
 export function render(d, { t: all, lang }) {
