@@ -9,7 +9,7 @@ export default {
     description: "Gizlet turns handhelds into pocket computers: native programs and games for Linux handhelds, macOS and Windows, released on GitHub and installed from their link.",
   },
   nav: { home: "Home", explore: "Explore", os: "OS", devices: "Install", blog: "Blog", account: "Account", brand: "Gizlet home", language: "Language" },
-  footer: { source: "Source", os: "Gizlet OS", status: "Status" },
+  footer: { source: "Source", os: "Gizlet OS", status: "Status", peetty: { title: "Peetty character", random: "Random on refresh", current: "Current character:", failed: "This character could not load. Try again or choose another." } },
   home: {
     stamp: "Open · No review",
     title: ["One link.", "One press.", "*Pocket* it."],

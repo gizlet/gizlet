@@ -36,9 +36,18 @@ export function header(ctx) {
 
 export function footer(ctx) {
   const { lang, t } = ctx;
+  const pet = t.footer.peetty;
   return html`<footer><div class="wrap">
   <span class="brand small">${mark}Gizlet</span><a href="https://github.com/gizlet/gizlet">${t.footer.source}</a><a href="https://github.com/gizlet/os">${t.footer.os}</a><a href="/status?lang=${lang}">${t.footer.status}</a><a href="https://github.com/gizlet/gizlet/blob/main/LICENSE">Apache-2.0</a>
-</div></footer>`;
+  <button type="button" id="peetty-open" class="link" aria-haspopup="dialog" aria-controls="peetty-settings">${pet.title}</button>
+</div>
+<dialog id="peetty-settings" class="modal" aria-labelledby="peetty-title" data-random="${pet.random}">
+  <div class="modal-body"><h2 id="peetty-title">${pet.title}</h2><p>${pet.current} <output></output></p>
+    <div class="peetty-choices" role="group" aria-labelledby="peetty-title"></div>
+    <p role="alert" hidden>${pet.failed}</p>
+    <form method="dialog"><button class="link">${t.community.js.close}</button></form>
+  </div>
+</dialog></footer>`;
 }
 
 /** What goes in <main>: pages that lay out their own `.wrap` containers (`wide`) as they are, others in a narrow column. */

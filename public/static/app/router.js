@@ -20,7 +20,7 @@ const VERSION = /\/static\/v-([a-z0-9]+)\//.exec(import.meta.url)?.[1] ?? "dev";
 const DATA_CACHE = `gizlet-data-${VERSION}`;
 /** What each view does once on screen (./behaviors). */
 const BEHAVIORS = {
-  home: ["ticker", "sheet", "community", "peetty"],
+  home: ["ticker", "sheet", "community"],
   explore: ["sheet", "community"],
   developer: ["sheet", "community"],
   gizlet: ["devices", "community", "code-copy"],
@@ -215,7 +215,10 @@ async function mount(view) {
       console.error("page script failed", name, e);
     }
   }
-  if (!controller.signal.aborted) main.dataset.ready = "";
+  if (!controller.signal.aborted) {
+    main.dataset.ready = "";
+    syncCompanion();
+  }
 }
 
 function scrollFor(url, scroll) {
@@ -227,6 +230,23 @@ function scrollFor(url, scroll) {
 }
 
 const still = matchMedia("(prefers-reduced-motion: reduce)");
+let companion;
+function syncCompanion() {
+  if (still.matches) {
+    companion?.abort();
+    companion = null;
+  } else if (!companion) {
+    const controller = new AbortController();
+    companion = controller;
+    load("peetty.js").then(({ start }) => start(controller.signal)).catch((error) => {
+      if (companion !== controller) return;
+      controller.abort();
+      companion = null;
+      console.warn("Peetty could not start", error);
+    });
+  }
+}
+still.addEventListener("change", syncCompanion);
 let latest = null;
 
 /**
