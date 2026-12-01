@@ -382,18 +382,27 @@ async function open(url, page, how, n) {
  * (it keeps none of this deploy's pages), so the page then loaded whole is that deploy's, and the
  * pages after it change in place again.
  */
+/** The hand-over under way, `{ script, done }`; it is forgotten once settled, so a later deploy, or another try, registers again. */
 let updating = null;
 async function takeNewDeploy(version) {
   const sw = navigator.serviceWorker;
   if (!sw?.controller || !/^[a-z0-9]+$/.test(version ?? "")) return;
   const script = new URL(`/sw.js?v=${version}`, location.href).href;
   if (sw.controller.scriptURL === script) return;
-  updating ??= new Promise((done) => {
-    const timer = setTimeout(done, 3000);
-    sw.addEventListener("controllerchange", () => (clearTimeout(timer), done()), { once: true });
-    sw.register(script).catch(() => (clearTimeout(timer), done()));
-  });
-  await updating;
+  if (updating?.script !== script) {
+    const attempt = {
+      script,
+      done: new Promise((done) => {
+        const timer = setTimeout(done, 3000);
+        sw.addEventListener("controllerchange", () => (clearTimeout(timer), done()), { once: true });
+        sw.register(script).catch(() => (clearTimeout(timer), done()));
+      }).finally(() => {
+        if (updating === attempt) updating = null;
+      }),
+    };
+    updating = attempt;
+  }
+  await updating.done;
 }
 
 /**
