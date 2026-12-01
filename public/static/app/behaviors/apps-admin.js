@@ -26,6 +26,15 @@ export async function mount(root, signal) {
 
   function row(g) {
     const name = localized(g.names, g.name, lang);
+    const placeholder = el("span", { class: "ph-icon ph-file", "aria-hidden": true });
+    const image = g.icon_url ? el("img", {
+      src: g.icon_url,
+      alt: "",
+      width: "44",
+      height: "44",
+      loading: "lazy",
+      onerror: (event) => event.currentTarget.replaceWith(placeholder),
+    }) : null;
     const select = el("select", { name: "visibility", "aria-label": fmt(t.label, { name }) }, CHOICES.map((v) => el("option", { value: v, selected: (g.locked ? g.visibility : "auto") === v }, t.set[v])));
     const reason = el("input", { type: "text", name: "reason", maxlength: "500", placeholder: t.reason, "aria-label": t.reason, value: g.locked ? (g.reason ?? "") : "" });
     const apply = el("button", { type: "submit", class: "small" }, t.save);
@@ -33,7 +42,7 @@ export async function mount(root, signal) {
     const li = el(
       "li",
       { class: "apps-row", "data-repo": g.repo },
-      el("span", { class: "apps-art" }, g.icon_url ? el("img", { src: g.icon_url, alt: "", width: "44", height: "44", loading: "lazy" }) : null),
+      el("span", { class: "apps-art" }, image ?? placeholder),
       el(
         "div",
         { class: "apps-who" },

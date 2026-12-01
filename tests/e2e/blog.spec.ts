@@ -288,14 +288,20 @@ test("leaving the page in place with unsaved edits asks first, by a link or by B
 });
 
 test("a curator finds a gizlet on the Apps tab and sets where it shows", async ({ page, problems }) => {
+  const repo = "github.com/fixture-org/voting-demo";
+  const iconUrl = `**/assets/${repo}/*/~web/icon.webp`;
+  await page.route(iconUrl, (route) => route.fulfill({ status: 404 }));
   await blogTab(page);
   await page.click("#tab-apps");
-  const repo = "github.com/fixture-org/voting-demo";
   await page.fill("#apps-q", "voting-demo");
   await page.press("#apps-q", "Enter");
   const row = page.locator(`#apps-list > li[data-repo="${repo}"]`);
   await expect(page.locator("#apps-list > li")).toHaveCount(1);
   await expect(row.locator(".pill")).toHaveText("Published");
+  const art = row.locator(".apps-art");
+  await expect(art.locator(".ph-file")).toBeVisible();
+  await expect(art.locator("img")).toHaveCount(0);
+  await page.unroute(iconUrl);
 
   // The visibility is the site's own drop-down (picker.js), over the hidden <select> that holds it.
   await expect(row.locator("select")).toBeHidden();
@@ -305,6 +311,7 @@ test("a curator finds a gizlet on the Apps tab and sets where it shows", async (
   await row.locator('button[type="submit"]').click();
   await expect(row.locator(".pill")).toHaveText("Listed");
   await expect(row.locator(".apps-reason")).toHaveText("Picked in e2e");
+  await expect.poll(() => art.locator("img").evaluate((image) => (image as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
   expect(((await (await page.request.get(`/api/v1/gizlets/${repo}`)).json()) as { visibility: string }).visibility).toBe("listed");
 
   // Taking it down asks first.
@@ -313,12 +320,20 @@ test("a curator finds a gizlet on the Apps tab and sets where it shows", async (
   await row.locator('button[type="submit"]').click();
   await expect(row.locator(".pill")).toHaveText("Listed");
 
-  // The filter shows only listed ones. Automatic hands it back to the checks, which publish it until
-  // it is listed again: as dev.sh left it.
   const filtered = page.waitForResponse((res) => res.url().includes("/api/v1/me/apps?") && res.url().includes("visibility=listed"));
   await pick(page.locator("#apps-find"), "Listed");
   await filtered;
   await expect(row.locator(".pill")).toHaveText("Listed");
+
+  await pick(row, "Taken down");
+  page.once("dialog", (dialog) => dialog.accept());
+  const takenDown = page.waitForResponse((res) => res.url().endsWith(`/api/v1/me/apps/${repo}/visibility`) && res.request().method() === "POST");
+  await row.locator('button[type="submit"]').click();
+  expect(await (await takenDown).json()).toMatchObject({ gizlet: { visibility: "unpublished", icon_url: null } });
+  await expect(row.locator(".pill")).toHaveText("Taken down");
+  await expect(art.locator(".ph-file")).toBeVisible();
+  await expect(art.locator("img")).toHaveCount(0);
+
   // By keyboard: open it, go to the first choice, take it.
   await row.locator(".pick-button").focus();
   await page.keyboard.press("ArrowDown");
