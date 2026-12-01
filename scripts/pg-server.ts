@@ -42,6 +42,10 @@ export class SessionQueue {
   #queue: Item[] = [];
   /** The handler holding the session, mid-query or in a transaction; null when it is idle. */
   #owner: number | null = null;
+  /** The handler whose message is executing now. */
+  #active: number | null = null;
+  /** Handlers that closed while executing or holding the session: the loop releases it for them. */
+  #gone = new Set<number>();
   #running = false;
 
   constructor(db: PGlite) {
@@ -60,12 +64,15 @@ export class SessionQueue {
     this.#running = true;
     try {
       for (;;) {
+        if (this.#owner !== null && this.#gone.has(this.#owner)) await this.#release().catch(() => {});
         const i = this.#owner === null ? (this.#queue.length ? 0 : -1) : this.#queue.findIndex((q) => q.handlerId === this.#owner);
         // The session's holder has sent nothing more yet: the others wait for it.
         if (i < 0) return;
         const item = this.#queue.splice(i, 1)[0]!;
         const out: Uint8Array[] = [];
         let bytes = 0;
+        let failed: { e: unknown } | null = null;
+        this.#active = item.handlerId;
         try {
           await this.#db.runExclusive(() =>
             this.#db.execProtocolRawStream(item.message, {
@@ -77,15 +84,31 @@ export class SessionQueue {
             }),
           );
         } catch (e) {
-          this.#owner = this.#db.isInTransaction() ? item.handlerId : null;
-          item.reject(e);
-          continue;
+          failed = { e };
+        } finally {
+          this.#active = null;
         }
-        this.#owner = readyStatus(out) === IDLE ? null : item.handlerId;
-        item.resolve(bytes);
+        if (failed) this.#owner = this.#db.isInTransaction() ? item.handlerId : null;
+        else this.#owner = readyStatus(out) === IDLE ? null : item.handlerId;
+        // Closed while this message ran and left the session idle: nothing to release.
+        if (this.#owner === null) this.#gone.delete(item.handlerId);
+        if (failed) item.reject(failed.e);
+        else item.resolve(bytes);
       }
     } finally {
       this.#running = false;
+    }
+  }
+
+  /** End the holder's query group and roll back its transaction: the session is idle again. */
+  async #release(): Promise<void> {
+    const owner = this.#owner!;
+    try {
+      await this.#db.runExclusive(() => this.#db.execProtocolRawStream(SYNC, { onRawData: () => {} }));
+      if (this.#db.isInTransaction()) await this.#db.exec("ROLLBACK");
+    } finally {
+      this.#owner = null;
+      this.#gone.delete(owner);
     }
   }
 
@@ -101,13 +124,15 @@ export class SessionQueue {
     });
   }
 
-  /** A connection that closed while holding the session: end its query group, roll back its transaction. */
+  /**
+   * A connection closed. If it holds the session, or its message is executing and may leave it
+   * holding it, the loop ends its query group and rolls back its transaction once nothing of it
+   * is executing, so cleanup never interleaves with its last message.
+   */
   async clearTransactionIfNeeded(handlerId: number): Promise<void> {
-    if (this.#owner !== handlerId) return;
-    await this.#db.runExclusive(() => this.#db.execProtocolRawStream(SYNC, { onRawData: () => {} }));
-    if (this.#db.isInTransaction()) await this.#db.exec("ROLLBACK");
-    this.#owner = null;
-    void this.#run();
+    if (this.#owner !== handlerId && this.#active !== handlerId) return;
+    this.#gone.add(handlerId);
+    await this.#run();
   }
 }
 

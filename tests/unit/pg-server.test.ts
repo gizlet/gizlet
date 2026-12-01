@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { PGlite } from "@electric-sql/pglite";
 import pg from "pg";
-import { servePGlite } from "../../scripts/pg-server.ts";
+import { SessionQueue, servePGlite } from "../../scripts/pg-server.ts";
 
 let db: PGlite;
 let server: Awaited<ReturnType<typeof servePGlite>>;
@@ -72,4 +72,44 @@ test("a connection that closes mid-transaction gives the session back, rolled ba
   } finally {
     await b.end();
   }
+});
+
+test("a connection that closes while its message executes gives the session back once it ends", async () => {
+  // A stand-in for PGlite whose execution waits on `gate`: a message starting with B begins a
+  // transaction, SYNC and ROLLBACK are logged, and every reply ends with ReadyForQuery.
+  const log: string[] = [];
+  let inTransaction = false;
+  let open!: () => void;
+  const gate = new Promise<void>((r) => (open = r));
+  const ready = () => new Uint8Array([0x5a, 0, 0, 0, 5, inTransaction ? 0x54 : 0x49]);
+  const stub = {
+    runExclusive: <T>(fn: () => Promise<T>) => fn(),
+    isInTransaction: () => inTransaction,
+    exec: async (sql: string) => {
+      log.push(sql);
+      if (sql === "ROLLBACK") inTransaction = false;
+    },
+    execProtocolRawStream: async (message: Uint8Array, { onRawData }: { onRawData: (d: Uint8Array) => void }) => {
+      const name = message[0] === 0x53 ? "SYNC" : String.fromCharCode(message[0]!);
+      log.push(name);
+      if (name === "B") {
+        await gate;
+        inTransaction = true;
+      }
+      onRawData(ready());
+    },
+  };
+  const queue = new SessionQueue(stub as unknown as PGlite);
+  const first = queue.enqueue(1, new Uint8Array([0x42]), () => {});
+  await new Promise((r) => setImmediate(r));
+  // Handler 1 disconnects mid-BEGIN, as PGLiteSocketHandler.detach does.
+  queue.clearQueueForHandler(1);
+  const cleared = queue.clearTransactionIfNeeded(1);
+  open();
+  await Promise.all([first, cleared]);
+  const second = queue.enqueue(2, new Uint8Array([0x51]), () => {});
+  const stalled = new Promise((_, reject) => setTimeout(() => reject(new Error("the session stayed with the closed connection")), 1000).unref());
+  await Promise.race([second, stalled]);
+  assert.deepEqual(log, ["B", "SYNC", "ROLLBACK", "Q"]);
+  assert.equal(inTransaction, false);
 });
