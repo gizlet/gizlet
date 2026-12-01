@@ -293,6 +293,19 @@ test("signing in while the account page's data is on its way asks for it again, 
   await expect(page.locator("main")).toHaveAttribute("data-view", "account");
 });
 
+test("the Flash tab opens the published R36S guide", async ({ page }) => {
+  await page.goto("/install?lang=zh-CN");
+  await ready(page, "install");
+  await expect(page.locator("header nav a")).toHaveText(["首页", "Gizlets", "OS", "刷机", "Blog"]);
+  const guide = page.locator(".install-band a");
+  await expect(guide).toHaveText("R36S 刷机教程（macOS / Windows）");
+  await guide.click();
+  await ready(page, "post");
+  await expect(page.locator(".blog-body")).toHaveAttribute("lang", "zh-CN");
+  await expect(page.locator(".blog-body h3")).toHaveText(["准备一张备用卡", "用 macOS 写卡", "用 Windows 写卡", "从 TF1 卡槽开机"]);
+  await expect(page.locator(".blog-body a").filter({ hasText: "R36S 烧录方法" }).first()).toHaveAttribute("href", "https://gizlet.io/install/r36s#flash");
+});
+
 test("the language changes in place", async ({ page }) => {
   await page.goto("/install");
   await ready(page, "install");
@@ -304,8 +317,8 @@ test("the language changes in place", async ({ page }) => {
   expect((await page.context().cookies()).find((c) => c.name === "lang")).toBeUndefined();
   await page.click('a[hreflang="ja"]');
   await expect(page.locator("html")).toHaveAttribute("lang", "ja");
-  await expect(page.locator("main h1")).toHaveText("インストール");
-  await expect(page.locator('header nav a[href="/explore"]')).toHaveText("探す");
+  await expect(page.locator("main h1")).toHaveText("Gizlet OS の書き込み");
+  await expect(page.locator('header nav a[href="/explore"]')).toHaveText("Gizlets");
   await page.click('header nav a[href="/explore"]');
   await expect(page).toHaveTitle("探す · Gizlet");
   // Chosen once, the language stays: the cookie the server set.
