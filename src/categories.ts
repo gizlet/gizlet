@@ -1,5 +1,5 @@
 /**
- * The subcategories developers can select in gizlet.toml and Explore shows in its sidebar.
+ * The subcategories developers can select in gizlet.toml and Explore shows as tag filters.
  * Each also recognises aliases from older releases that used tags.
  */
 import type { Locale } from "./i18n";
@@ -20,6 +20,9 @@ const g = (id: string, under: Genre["under"], tags: string[], en: string, zhCN: 
   names: { en, "zh-CN": zhCN, "zh-TW": zhTW, ja },
 });
 
+export const LEARNING = g("learning", "app", ["education", "language", "math", "science"], "Learning", "学习", "學習", "学習");
+export const EMULATOR = g("emulator", "game", ["emulators", "emulation", "retroarch", "libretro"], "Emulators", "模拟器", "模擬器", "エミュレーター");
+
 export const GENRES: readonly Genre[] = [
   g("action", "game", ["fighting", "beat-em-up", "hack-and-slash"], "Action", "动作", "動作", "アクション"),
   g("adventure", "game", ["story", "exploration", "narrative"], "Adventure", "冒险", "冒險", "アドベンチャー"),
@@ -33,11 +36,11 @@ export const GENRES: readonly Genre[] = [
   g("sports", "game", ["football", "soccer", "golf", "tennis"], "Sports", "体育", "體育", "スポーツ"),
   g("simulation", "game", ["sim", "management", "farming", "sandbox"], "Simulation", "模拟经营", "模擬經營", "シミュレーション"),
   g("casual", "game", ["party", "relaxing", "idle", "kids"], "Casual & family", "休闲与亲子", "休閒與親子", "カジュアル・ファミリー"),
-  g("emulator", "app", ["emulators", "emulation", "retroarch", "libretro"], "Emulators", "模拟器", "模擬器", "エミュレーター"),
+  EMULATOR,
   g("media", "app", ["music", "video", "audio", "player", "podcast", "photo"], "Music & media", "音乐与影音", "音樂與影音", "音楽・メディア"),
   g("reading", "app", ["books", "ebook", "comics", "manga", "news", "rss"], "Reading", "阅读", "閱讀", "読書"),
   g("productivity", "app", ["notes", "calendar", "todo", "office"], "Productivity", "效率", "效率", "仕事効率化"),
-  g("education", "app", ["learning", "language", "math", "science"], "Education", "教育", "教育", "教育"),
+  LEARNING,
   g("utility", "app", ["utilities", "tool", "tools", "files", "system", "settings"], "Utilities", "实用工具", "實用工具", "ユーティリティ"),
   g("developer", "app", ["development", "programming", "terminal", "code", "shell"], "Developer tools", "开发者工具", "開發者工具", "開発ツール"),
   g("network", "service", ["vpn", "networking", "proxy", "dns", "remote"], "Network & remote", "网络与远程", "網路與遠端", "ネットワーク・リモート"),
@@ -45,7 +48,9 @@ export const GENRES: readonly Genre[] = [
   g("server", "service", ["web", "http", "media-server", "streaming"], "Servers", "服务器", "伺服器", "サーバー"),
 ];
 
-export const findGenre = (id: string | undefined) => GENRES.find((x) => x.id === id);
+export const findGenre = (id: string | undefined) => id === "education" ? LEARNING : GENRES.find((x) => x.id === id);
+
+export const canonicalCategory = (category: string) => category === "learning" ? "app" : category;
 
 /** Where a genre is in Explore: its kind and, for apps, its category. */
 export const genrePlace = (x: Genre): { kind: Kind; category?: Category } => (x.under === "service" ? { kind: "service" } : { kind: "app", category: x.under });
@@ -54,5 +59,6 @@ export const genrePlace = (x: Genre): { kind: Kind; category?: Category } => (x.
 export const inGenre = (x: Genre, tags: readonly string[]) => tags.some((t) => x.tags.includes(t));
 
 export function subcategoryIds(under: string, tags: readonly string[]): string[] {
+  if (under === "learning") return subcategoryIds("app", [...tags, LEARNING.id]);
   return GENRES.filter((genre) => genre.under === under && inGenre(genre, tags)).map((genre) => genre.id);
 }

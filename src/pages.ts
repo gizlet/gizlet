@@ -3,7 +3,7 @@
  * a page (src/site.ts), or sends it as JSON to the browser, which renders the same views. Art comes
  * sized for the web (src/device-art.ts, `~web`).
  */
-import { findGenre, genrePlace, GENRES, inGenre, type Genre } from "./categories";
+import { findGenre, genrePlace, GENRES, inGenre, LEARNING, type Genre } from "./categories";
 import { listComments } from "./community";
 import { exploreFacets, featured, gizletDetail, listGizlets, parse, summary, type GizletRow, type ListSort } from "./db";
 import { webArtUrl } from "./device-art";
@@ -61,7 +61,7 @@ type Sort = Extract<ListSort, "likes" | "updated" | "downloads" | "comments">;
 /** Explore's filters from its query; anything it does not know is left out. */
 function exploreFilters(query: Record<string, string | undefined>) {
   const q = query.q?.trim().slice(0, 100) || undefined;
-  const genre = findGenre(query.genre);
+  const genre = findGenre(query.genre) ?? (query.category === "learning" && query.kind !== "service" ? LEARNING : undefined);
   const place = genre ? genrePlace(genre) : undefined;
   const asKind = place?.kind ?? (KINDS.includes(query.kind as Kind) ? (query.kind as Kind) : undefined);
   // A category is an app's; asking for one (as links from before kinds did) asks for apps.
@@ -72,7 +72,7 @@ function exploreFilters(query: Record<string, string | undefined>) {
   return { q, kind, category, genre, sort, picks: query.picks === "1" };
 }
 
-/** Explore (public/static/app/views/explore.js): a page of gizlets, and how many each choice of the sidebar has. */
+/** Explore (public/static/app/views/explore.js): a page of gizlets and the counts for its filters. */
 export async function exploreData(env: Env, lang: Locale, query: Record<string, string | undefined>) {
   const pageSize = Math.min(Math.max(Number.parseInt(env.EXPLORE_PAGE_SIZE ?? "", 10) || 24, 1), 100);
   const f = exploreFilters(query);
@@ -98,7 +98,6 @@ export async function exploreData(env: Env, lang: Locale, query: Record<string, 
       all: count({}),
       games: count({ kind: "app", category: "game" }),
       apps: count({ kind: "app", category: "app" }),
-      learning: count({ kind: "app", category: "learning" }),
       services: count({ kind: "service" }),
     },
     genres: { game: genres("game"), app: genres("app"), service: genres("service") },

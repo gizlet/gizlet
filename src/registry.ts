@@ -52,8 +52,8 @@ export async function indexRelease(env: Env, ref: RepoRef, tag: string, opts: In
   const learnedId = opts.repositoryId ?? opts.info?.id ?? null;
   const boundId = learnedId ?? (await env.DB.prepare("SELECT repository_id FROM gizlets WHERE repo = ?").bind(ref.key).first<{ repository_id: number | null }>())?.repository_id ?? null;
   const sameRepository = (existing?.repository_id ?? null) === boundId;
-  if (existing?.status === "failed" && sameRepository && sameSpec(existing.spec_json, spec) && !opts.force) return existing;
-  const unchanged = existing && sameRepository && sameSpec(existing.spec_json, spec) && !opts.force;
+  if (existing?.status === "failed" && sameRepository && sameSpec(existing.spec_json, spec, ref.key) && !opts.force) return existing;
+  const unchanged = existing && sameRepository && sameSpec(existing.spec_json, spec, ref.key) && !opts.force;
   const display = opts.display ?? (opts.info ? { owner: opts.info.owner, name: opts.info.name } : undefined);
   const owner = display?.owner ?? ref.owner;
   const name = display?.name ?? ref.name;
@@ -140,7 +140,7 @@ async function copyLatest(env: Env, repo: string): Promise<{ written: boolean; n
   if (!latest) {
     written = await env.DB.prepare(`UPDATE gizlets SET latest_tag = NULL, version = NULL WHERE repo = ? AND ${unchanged}`).bind(repo, repo, snapshot).run();
   } else {
-    const idx = storedSpec(latest.spec_json);
+    const idx = storedSpec(latest.spec_json, repo);
     const publish = idx.publish !== false && optedIn(newest!);
     const targets = [...new Set(idx.packages.map((p) => p.target))].sort();
     const tiers = [...new Set(idx.packages.map((p) => p.tier))].sort();
