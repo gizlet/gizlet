@@ -369,7 +369,7 @@ async function open(url, page, how, n) {
     return go(to.href, { ...how, history: how.history === "none" ? "replace" : how.history, motion: how.motion && elsewhere(to) });
   }
   if (page.version !== VERSION) {
-    await forgetKeptPages();
+    await forgetKeptPage(url);
     // Another page was asked for meanwhile: that one is shown instead.
     if (n !== seq) return;
     return location.assign(url);
@@ -378,14 +378,18 @@ async function open(url, page, how, n) {
 }
 
 /**
- * Another deploy is out, whose views this page does not have. The pages this deploy's service worker
- * kept (sw.js, `PAGES`) are dropped, so the page then loaded whole comes from the network as the new
- * deploy renders it, not from a copy of this deploy's; it registers the new deploy's worker, and the
- * pages after it change in place again.
+ * Another deploy is out, whose views this page does not have, so `url` is about to be loaded whole.
+ * This deploy's service worker would open the copy of it that it kept (sw.js, `PAGES`): that copy is
+ * dropped, so the page comes from the network as the new deploy renders it. It registers the new
+ * deploy's worker, which replaces this one's caches, and the pages after it change in place again.
+ * The other kept pages and the empty page stay for offline use until then.
  */
-async function forgetKeptPages() {
+async function forgetKeptPage(url) {
+  const page = new URL(url);
+  page.hash = "";
   try {
-    await caches.delete(`gizlet-pages-${VERSION}`);
+    const name = `gizlet-pages-${VERSION}`;
+    if (await caches.has(name)) await (await caches.open(name)).delete(page.href, { ignoreVary: true });
   } catch {
     // No Cache API (an insecure origin), so no service worker either: the page comes from the network.
   }
@@ -402,7 +406,8 @@ async function refresh(url, key, text, n) {
     const typing = main.contains(document.activeElement) && document.activeElement.matches("input, textarea, select");
     if (typing || document.querySelector("dialog[open]")) return;
     const page = JSON.parse(fresh.text);
-    if (!page.redirect && page.version !== VERSION) return forgetKeptPages();
+    // Data from another deploy: the next page opened is loaded whole (`open`), not this one by itself.
+    if (!page.redirect && page.version !== VERSION) return;
     await open(url, page, { history: "none", scroll: "keep" }, n);
   } catch {
     // Offline, or the data could not be had: what was shown stays.
