@@ -1332,7 +1332,7 @@ function appJson(env: Env, g: GizletRow) {
     owner: g.owner,
     kind: g.kind,
     version: g.version,
-    icon_url: card(env, sum).icon_url,
+    icon_url: isRemoved(g.visibility) ? null : card(env, sum).icon_url,
     private: g.private === 1,
     /** As an admin or curator set it, or as the checks left it. */
     visibility: g.visibility,
