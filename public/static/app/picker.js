@@ -3,36 +3,20 @@
 // sends `change`, so forms and the scripts that read them work as before. Without this script the
 // <select> shows as it is, styled like the button (site.css, "Drop-downs").
 //
-// Pages never call it: the router starts `watch`, so every single-choice <select> on the page, whether
-// a view rendered it, a sheet holds it or a page script added it, becomes one. `data-native` keeps the
-// system's menu.
+// Pages never call it: components.js gives it to every single-choice <select> on the page, whether a
+// view rendered it, a sheet holds it or a page script added it. `data-native` keeps the system's menu.
+// Its list is a `.menu` (site.css, "Menus"), like the language menu's.
 //
 // The list follows the select-only combobox pattern: Enter, Space or the arrows open it; the arrows,
 // Home, End and typed letters move through it; Enter or Space chooses; Escape or Tab closes it.
 
 let count = 0;
 
-// Every <select> in the document, kept current by the browser: a page has a handful, so checking them
-// all when the page changes costs less than searching what was added.
-const selects = document.getElementsByTagName("select");
-const done = new WeakSet();
-
-function enhance() {
-  for (const select of [...selects]) {
-    if (done.has(select) || select.multiple || select.size > 1 || select.hasAttribute("data-native")) continue;
-    done.add(select);
-    picker(select);
-  }
-}
-
-/** Give the site's drop-down to the <select>s in `root` now and to any added to it later. */
-export function watch(root) {
-  enhance();
-  new MutationObserver(enhance).observe(root, { childList: true, subtree: true });
-}
+/** Whether a <select> gets the site's drop-down: one choice at a time, shown as a button. */
+export const wantsPicker = (select) => !select.multiple && !(select.size > 1) && !select.hasAttribute("data-native");
 
 /** Replace a <select>'s menu with the site's; the select stays inside, in its place. */
-function picker(select) {
+export function picker(select) {
   const id = `pick-${++count}`;
   const wrap = document.createElement("div");
   wrap.className = "pick";
@@ -52,7 +36,7 @@ function picker(select) {
   button.append(value, caret);
 
   const list = document.createElement("ul");
-  list.className = "pick-list";
+  list.className = "menu pick-list";
   list.id = `${id}-list`;
   list.setAttribute("role", "listbox");
   list.tabIndex = -1;
@@ -60,6 +44,7 @@ function picker(select) {
   const items = [...select.options].map((option, i) => {
     const li = document.createElement("li");
     li.id = `${id}-${i}`;
+    li.className = "menu-item";
     li.setAttribute("role", "option");
     li.dataset.value = option.value;
     const check = document.createElement("span");

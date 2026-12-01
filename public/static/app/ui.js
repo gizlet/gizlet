@@ -10,6 +10,37 @@ export const STORE_HOST = "store.gizlet.io";
 /** A Phosphor icon from the site's icon fonts (public/static/fonts). */
 export const icon = (name) => html`<span class="ph-icon ph-${name}" aria-hidden="true"></span>`;
 
+/** A button that copies `text` (copy.js), labelled `label` and then `done`; hidden until its script runs. */
+export const copyButton = (text, label, done) => html`<button type="button" class="copy-btn" data-copy="${text}" data-done="${done}" hidden>${label}</button>`;
+
+/** A status pill: `kind` is "ok", "wait" or "warn"; `glyph` names an icon before the text. */
+export const pill = (kind, text, glyph) => html`<span class="pill ${kind}">${glyph ? icon(glyph) : ""}${text}</span>`;
+
+/** A number beside a label, as tabs and filters show how many they hold; nothing when `n` is null. */
+export const count = (n, shown = n) => (n == null ? "" : html`<span class="n">${shown}</span>`);
+
+/** A link in a `.navlist`, marked as the page shown when it is. */
+export const navLink = (href, content, current) => html`<a href="${href}"${current ? html` aria-current="page"` : ""}>${content}</a>`;
+
+/**
+ * An empty state: a picture (an icon's name, or markup such as `ghostCart`), what is missing, and an
+ * optional `action` (a link or button). `cls`, `id` and `hidden` are for the page that shows or styles it.
+ */
+export const empty = (picture, text, { action = "", cls = "", id, hidden = false } = {}) =>
+  html`<div class="empty${cls ? ` ${cls}` : ""}"${id ? html` id="${id}"` : ""}${hidden ? html` hidden` : ""}>${typeof picture === "string" ? icon(picture) : picture}<p>${text}</p>${action}</div>`;
+
+/**
+ * Tabs, which tabs.js switches: `items` are `{ id, text, panel, href? }`, where `panel` is the id of
+ * what the tab shows. Tabs with an `href` are links (an address keeps the tab), others buttons.
+ * `variant` is "folder" (cut into the page below a band) or "segmented" (switches one field's view).
+ */
+export const tablist = (label, items, { variant = "", selected = items[0]?.id } = {}) =>
+  html`<div class="tablist ${variant}" role="tablist" aria-label="${label}">${items.map(({ id, text, panel, href }) => {
+    const on = id === selected;
+    const attrs = html` role="tab" id="${id}" aria-controls="${panel}" aria-selected="${String(on)}" tabindex="${on ? "0" : "-1"}"`;
+    return href ? html`<a href="${href}"${attrs}>${text}</a>` : html`<button type="button"${attrs}>${text}</button>`;
+  })}</div>`;
+
 /**
  * A drop-down, which the router gives the site's own menu (picker.js). `options` are
  * `[value, text, lang?]`; `label` names it (and its menu) for assistive technology.

@@ -231,7 +231,7 @@ function setUpComments(section) {
       const comment = reply.closest(".comment");
       top.querySelector(".reply-form")?.remove();
       const f = el("form", "reply-form comment-form");
-      const area = el("textarea");
+      const area = el("textarea", "soft");
       Object.assign(area, { rows: 2, maxLength: 2000, required: true, placeholder: fmt(t.replyTo, { name: comment.dataset.name }) });
       const send = el("div", "comment-send");
       const msg = el("p", "comment-message");
@@ -313,20 +313,6 @@ export function setUp(root) {
     });
   }
   for (const section of root.querySelectorAll("section.comments[data-repo]")) setUpComments(section);
-  // Commands to copy: devices.js shows the page's own; these came later, with a sheet.
-  for (const b of root.querySelectorAll("button.copy-btn[hidden]")) {
-    b.hidden = false;
-    const label = b.textContent;
-    b.addEventListener("click", async () => {
-      try {
-        await navigator.clipboard.writeText(b.dataset.copy);
-        b.textContent = b.dataset.done;
-        setTimeout(() => (b.textContent = label), 1600);
-      } catch {
-        // No clipboard access: the command is still there to select.
-      }
-    });
-  }
 }
 
 /** A page with likes or comments is on screen: who is signed in is asked again, once. */

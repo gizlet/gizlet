@@ -6,7 +6,7 @@ import { html, raw } from "../html.js";
 import { LOCALES, LOCALE_NAMES } from "../locales.js";
 import { bytes, day, localized, moment, rich } from "../text.js";
 import { gizletStyles, patternClasses } from "../theme.js";
-import { art, dropdown, ghostCart, handheld, icon, shell } from "../ui.js";
+import { art, copyButton, count, dropdown, empty, ghostCart, handheld, icon, pill, shell, tablist } from "../ui.js";
 import { amount, madeBy } from "./cloud.js";
 
 export const wide = true;
@@ -56,7 +56,7 @@ export function render(d, { t: all, lang }) {
   </section>
   <section class="acct-card">
     <h2>${t.email}</h2>
-    <p class="acct-email"><b>${user.email}</b>${user.emailVerified ? html` <span class="pill ok">${icon("circle")}${t.confirmed}</span>` : ""}</p>
+    <p class="acct-email"><b>${user.email}</b>${user.emailVerified ? html` ${pill("ok", t.confirmed, "circle")}` : ""}</p>
     <form id="email-form" class="acct-form" method="post">
       <label>${t.newEmail} <input name="email" type="email" autocomplete="email" required></label>
       <button type="submit" class="secondary">${t.sendLink}</button>
@@ -73,7 +73,7 @@ export function render(d, { t: all, lang }) {
   <div class="want-txt">
     <h3>${h.name}</h3>
     ${h.maker || h.soc ? html`<p>${[h.maker, h.soc].filter(Boolean).join(" · ")}</p>` : ""}
-    <span class="pill ${supported ? "ok" : "wait"}">${icon("circle")}${supported ? t.supported : t.wantCount(h.wants)}</span>
+    ${supported ? pill("ok", t.supported, "circle") : pill("wait", t.wantCount(h.wants), "circle")}
   </div>
   <div class="want-acts">
     ${supported ? html`<a class="btn small sun" href="/install/${h.id}">${t.flash}</a>` : ""}
@@ -81,7 +81,7 @@ export function render(d, { t: all, lang }) {
   </div>
 </li>`;
   })}</ul>
-<div class="empty" id="no-wants"${d.wants.length ? raw(" hidden") : ""}>${icon("game-controller")}<p>${t.noWants}</p><a class="btn" href="/install?status=all#handhelds">${t.findHandhelds}</a></div>
+${empty("game-controller", t.noWants, { id: "no-wants", hidden: d.wants.length > 0, action: html`<a class="btn" href="/install?status=all#handhelds">${t.findHandhelds}</a>` })}
 <div class="acct-head"><h2>${t.devices}</h2><p>${t.devicesText}</p></div>
 <ul class="device-list" id="devices"${d.devices.length ? "" : raw(" hidden")}>${d.devices.map((s) => {
     const name = t.deviceNames[s.client_id] ?? s.client_id;
@@ -99,7 +99,7 @@ ${store.profiles.length
   ? html`<ul class="cloud-cards">${store.profiles.map(
       (p) => html`<li><a class="cloud-card" href="/account/cloud/${p.id}">${icon("folder")}<div><b>${p.name}</b><small>${amount(all, lang, p.files, p.bytes)}</small><small>${p.synced_at ? all.cloud.synced(moment(lang, p.synced_at), madeBy(all, p)) : all.cloud.never}</small></div>${icon("arrow-right")}</a></li>`,
     )}</ul>`
-  : html`<div class="empty cloud-empty">${icon("folder")}<p>${t.noCloud}</p></div>`}
+  : empty("folder", t.noCloud, { cls: "cloud-empty" })}
 ${store.profiles.length < store.max_profiles
   ? html`<form id="cloud-new" class="acct-card acct-form cloud-new" method="post">
   <label>${t.cloudNew} <input name="name" maxlength="24" autocomplete="off" placeholder="${t.cloudNewPlaceholder}" required></label>
@@ -126,7 +126,7 @@ ${store.profiles.length < store.max_profiles
   const gizlets = mine.github_login
     ? html`<div class="acct-head"><h2>${t.gizlets}</h2><p>${t.gizletsText(mine.github_login)}</p></div>
 ${githubNote}
-${mine.gizlets.length ? html`<div class="carts">${mine.gizlets.map(cartOf)}</div>` : html`<div class="empty">${ghostCart}<p>${rich(t.noGizlets)}</p></div>`}`
+${mine.gizlets.length ? html`<div class="carts">${mine.gizlets.map(cartOf)}</div>` : empty(ghostCart, rich(t.noGizlets))}`
     : html`<div class="empty acct-link">${ghostCart}<div><h2>${t.linkTitle}</h2><p>${t.linkText}</p>${linkButton(t.linkGithub)}</div></div>`;
 
   const linkRow = (g, i) => {
@@ -141,7 +141,7 @@ ${mine.gizlets.length ? html`<div class="carts">${mine.gizlets.map(cartOf)}</div
     <label class="visually-hidden" for="link-${i}">${t.linkFor(name)}</label>
     <div class="addr"><span class="prefix">${host}/</span><input id="link-${i}" name="id" value="${current}" maxlength="32" autocomplete="off" autocapitalize="off" spellcheck="false"><button type="submit">${t.save}</button></div>
     <p class="link-state" aria-live="polite"></p>
-    <div class="link-tools"${current ? "" : raw(" hidden")}><a class="link-url" href="/${current}">${host}/${current}</a><button type="button" class="copy-btn" data-copy="${url}" data-done="${all.devices.copied}">${all.devices.copy}</button><button type="button" class="link remove-link">${t.removeLink}</button></div>
+    <div class="link-tools"${current ? "" : raw(" hidden")}><a class="link-url" href="/${current}">${host}/${current}</a>${copyButton(url, all.devices.copy, all.devices.copied)}<button type="button" class="link remove-link">${t.removeLink}</button></div>
   </form>`
     : html`<div class="link-ro">${current ? html`<a class="link-url" href="/${current}">${host}/${current}</a>` : ""}<p class="note">${t.notManager}</p></div>`}
 </li>`;
@@ -183,6 +183,7 @@ ${!mine.github_login
 </div>`;
 
   const tabs = tabsOf(d);
+  const counts = { handhelds: d.wants.length, cloud: store.profiles.length, gizlets: mine.gizlets.length };
   const panels = { profile, handhelds, cloud, gizlets, links, security, blog: can(d.staff, "blog") && blogPanel(all, host), apps: can(d.staff, "apps") && appsPanel(all), users: can(d.staff, "users") && usersPanel(d.staff, all) };
   return html`<section class="band acct-band">
   <div class="wrap acct-hero">
@@ -193,11 +194,13 @@ ${!mine.github_login
       <p class="acct-sub"><span id="acct-email">${user.email}</span>${mine.github_login ? html` · <a href="https://github.com/${mine.github_login}">@${mine.github_login}</a>` : ""} · ${t.since(day(lang, user.createdAt))}</p>
     </div>
   </div>
-  <div class="wrap"><nav class="acct-tabs" aria-label="${t.tabsLabel}"><div role="tablist">${tabs.map(
+  <div class="wrap acct-tabs">${tablist(
+    t.tabsLabel,
     // The first tab is open until behaviors/account.js opens the one the address names, so the page
     // never shows every panel at once while its script loads.
-    (id, i) => html`<a role="tab" id="tab-${id}" href="#${id}" aria-controls="panel-${id}" aria-selected="${String(i === 0)}" tabindex="${i === 0 ? "0" : "-1"}">${t.tabs[id]}${id === "handhelds" && d.wants.length ? html`<span class="n">${d.wants.length}</span>` : ""}${id === "cloud" && store.profiles.length ? html`<span class="n">${store.profiles.length}</span>` : ""}${id === "gizlets" && mine.gizlets.length ? html`<span class="n">${mine.gizlets.length}</span>` : ""}</a>`,
-  )}</div></nav></div>
+    tabs.map((id) => ({ id: `tab-${id}`, href: `#${id}`, panel: `panel-${id}`, text: html`${t.tabs[id]}${count(counts[id] || null)}` })),
+    { variant: "folder" },
+  )}</div>
 </section>
 <div class="wrap acct" data-min="${mine.link_min_length}" data-host="${host}">
 ${tabs.map((id, i) => html`<section class="acct-panel" id="panel-${id}" role="tabpanel" aria-labelledby="tab-${id}"${i ? raw(" hidden") : ""}>${panels[id]}</section>\n`)}
@@ -217,7 +220,7 @@ function blogPanel(all, host) {
   <p class="acct-note" id="blog-none" hidden>${t.none}</p>
   <form id="blog-editor" class="acct-card blog-editor" method="post" hidden novalidate>
     <div class="blog-editor-head"><span class="pill" id="blog-state"></span><a id="blog-view" target="_blank" hidden>${t.view} ${icon("arrow-square-out")}</a><button type="button" class="link" id="blog-close">${t.close}</button></div>
-    <label>${t.slug} <span class="addr blog-slug"><span class="prefix">${host}/blog/</span><input name="slug" maxlength="80" autocomplete="off" autocapitalize="off" spellcheck="false" required></span><small class="note" id="blog-slug-hint"></small></label>
+    <label>${t.slug} <span class="addr field blog-slug"><span class="prefix">${host}/blog/</span><input name="slug" maxlength="80" autocomplete="off" autocapitalize="off" spellcheck="false" required></span><small class="note" id="blog-slug-hint"></small></label>
     <div class="blog-fields">
       <label>${b.topics.category}<input name="category" maxlength="80" placeholder="${b.topics.uncategorized}" list="blog-categories"></label>
       <label>${t.tags}<input name="tags" placeholder="${t.tagsHint}"></label>
@@ -232,7 +235,7 @@ function blogPanel(all, host) {
     <label>${t.title} <input name="title" maxlength="200" autocomplete="off"></label>
     <label>${t.summary} <textarea name="summary" rows="2" maxlength="500"></textarea><small class="note">${t.summaryHint}</small></label>
     <div class="blog-field">
-      <div class="blog-modes" role="tablist" aria-label="${t.body}"><button type="button" role="tab" id="blog-write" aria-selected="true" aria-controls="blog-body">${t.write}</button><button type="button" role="tab" id="blog-show" aria-selected="false" aria-controls="blog-preview">${t.preview}</button></div>
+      ${tablist(t.body, [{ id: "blog-write", panel: "blog-body", text: t.write }, { id: "blog-show", panel: "blog-preview", text: t.preview }], { variant: "segmented" })}
       <textarea id="blog-body" name="body" rows="22" aria-label="${t.body}"></textarea>
       <div class="prose blog-body blog-preview" id="blog-preview" role="tabpanel" hidden></div>
     </div>

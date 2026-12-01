@@ -4,10 +4,10 @@
 // gizlets, the ones handhelds browse). Cartridges open in a sheet (behaviors/sheet.js).
 // Data: src/pages.ts (exploreData).
 import { signInDialog } from "../community.js";
-import { html, raw } from "../html.js";
+import { html } from "../html.js";
 import { plural } from "../text.js";
 import { gizletStyles } from "../theme.js";
-import { cart, ghostCart, icon } from "../ui.js";
+import { cart, count, empty, ghostCart, icon, navLink } from "../ui.js";
 
 export const wide = true;
 
@@ -42,7 +42,7 @@ export function render(d, { t, lang }) {
   const { f, counts, gizlets } = d;
   const numbers = new Intl.NumberFormat(lang);
   const link = (to, current, text, n) =>
-    html`<a href="${href({ ...f, ...to })}"${current ? raw(' aria-current="page"') : ""}><span>${text}</span>${n !== undefined ? html`<span class="n">${numbers.format(n)}</span>` : ""}</a>`;
+    navLink(href({ ...f, ...to }), html`<span>${text}</span>${count(n, n == null ? n : numbers.format(n))}`, current);
   const genres = (under) => {
     const list = d.genres[under] ?? [];
     return list.length
@@ -51,7 +51,7 @@ export function render(d, { t, lang }) {
   };
   const place = (kind, category) => !f.genre && f.kind === kind && f.category === category;
   const sidebar = html`<aside class="explore-side" aria-label="${x.filters}">
-    <nav class="side-group" aria-label="${x.browse}">
+    <nav class="side-group navlist" aria-label="${x.browse}">
       <h2>${x.browse}</h2>
       <ul>
         <li>${link({ kind: undefined, category: undefined, genre: undefined }, place(undefined, undefined), x.everything, counts.all)}</li>
@@ -60,11 +60,11 @@ export function render(d, { t, lang }) {
         <li>${link({ kind: "service", category: undefined, genre: undefined }, place("service", undefined), x.services, counts.services)}${genres("service")}</li>
       </ul>
     </nav>
-    <nav class="side-group" aria-label="${x.sort}">
+    <nav class="side-group navlist" aria-label="${x.sort}">
       <h2>${x.sort}</h2>
       <ul>${SORTS.map((s) => html`<li>${link({ sort: s }, f.sort === s, x.sorts[s] ?? s)}</li>`)}</ul>
     </nav>
-    <nav class="side-group" aria-label="${x.show}">
+    <nav class="side-group navlist" aria-label="${x.show}">
       <h2>${x.show}</h2>
       <ul><li>${link({ picks: false }, !f.picks, x.allPublished)}</li><li>${link({ picks: true }, f.picks, x.picksOnly)}</li></ul>
     </nav>
@@ -92,7 +92,7 @@ export function render(d, { t, lang }) {
     <div class="explore-head"><p class="explore-count">${plural(lang, x.count, counts.shown)}</p>${filtered ? html`<a class="explore-clear" href="${href({ q: f.q, sort: f.sort, picks: false })}"><span class="x-mark" aria-hidden="true"></span>${x.clear}</a>` : ""}</div>
     ${gizlets.length
       ? html`<div class="carts">${gizlets.map((g) => cart(g, t, lang))}</div>`
-      : html`<div class="empty">${ghostCart}<p>${f.q || filtered ? e.none : x.none}</p></div>`}
+      : empty(ghostCart, f.q || filtered ? e.none : x.none)}
     ${d.more ? html`<p class="more"><a class="btn" href="${href(f, d.offset + d.pageSize)}">${e.more}</a></p>` : ""}
   </div>
 </div>

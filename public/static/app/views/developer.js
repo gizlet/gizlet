@@ -4,7 +4,7 @@ import { avatar, devName, linkList, signInDialog } from "../community.js";
 import { html } from "../html.js";
 import { fmt, plural } from "../text.js";
 import { gizletStyles } from "../theme.js";
-import { cart, icon } from "../ui.js";
+import { cart, empty, icon } from "../ui.js";
 
 export const wide = true;
 
@@ -35,7 +35,7 @@ export function render(d, { t, lang }) {
 </section>
 <section class="wrap shelf dev-gizlets">
   <div class="row-head"><h2>${fmt(c.gizlets, { name })}</h2></div>
-  ${d.gizlets.length ? html`<div class="carts">${d.gizlets.map((g) => cart(g, t, lang))}</div>` : html`<p class="empty">${c.none}</p>`}
+  ${d.gizlets.length ? html`<div class="carts">${d.gizlets.map((g) => cart(g, t, lang))}</div>` : empty(null, c.none)}
 </section>
 ${signInDialog(t)}`;
 }

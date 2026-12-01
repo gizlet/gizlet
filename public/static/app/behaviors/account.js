@@ -2,6 +2,7 @@
 // Better Auth (/api/v1/auth) and the API (/api/v1/me, /api/v1/links). The page is rendered signed in.
 import { api, call, fmt, message, t } from "../auth.js";
 import { router } from "../nav.js";
+import { selectTab } from "../tabs.js";
 
 const LINK_ID = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
 
@@ -14,45 +15,13 @@ export function mount(root, signal) {
   const MIN = Number(acct.dataset.min);
   const HOST = acct.dataset.host;
 
-  // --- Tabs: the hash names the open one, so links and reloads keep it. Panels are `panel-<tab>`, so
-  // the browser does not scroll to them. ----------------------------------------------------------------
+  // --- Tabs (tabs.js): the hash names the open one, so links and reloads keep it. Panels are
+  // `panel-<tab>`, so the browser does not scroll to them. ---------------------------------------------
 
-  const tabOf = (tab) => tab.getAttribute("href").slice(1);
-
-  function show(id, focus = false) {
-    if (!TABS.includes(id)) id = "profile";
-    for (const tab of tabs) {
-      const on = tabOf(tab) === id;
-      tab.setAttribute("aria-selected", String(on));
-      tab.tabIndex = on ? 0 : -1;
-      if (on && focus) tab.focus();
-      // On a narrow screen the tabs scroll sideways; keep the open one in view.
-      if (on) {
-        const list = tab.parentElement;
-        if (tab.offsetLeft < list.scrollLeft || tab.offsetLeft + tab.offsetWidth > list.scrollLeft + list.clientWidth) list.scrollLeft = tab.offsetLeft - 16;
-      }
-    }
-    for (const panel of document.querySelectorAll(".acct-panel")) panel.hidden = panel.id !== `panel-${id}`;
-  }
-
-  function open(id, focus = false) {
-    history.replaceState(history.state, "", `${location.pathname}${location.search}#${id}`);
-    show(id, focus);
-  }
-
-  for (const tab of tabs) {
-    tab.addEventListener("click", (e) => {
-      e.preventDefault();
-      open(tabOf(tab));
-    }, { signal });
-    tab.addEventListener("keydown", (e) => {
-      const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
-      if (!step) return;
-      e.preventDefault();
-      const i = (tabs.indexOf(tab) + step + tabs.length) % tabs.length;
-      open(tabOf(tabs[i]), true);
-    }, { signal });
-  }
+  const show = (id) => selectTab(tabs[Math.max(0, TABS.indexOf(id))]);
+  root.querySelector(".acct-tabs").addEventListener("tabselect", (e) => {
+    history.replaceState(history.state, "", `${location.pathname}${location.search}${e.target.getAttribute("href")}`);
+  }, { signal });
   addEventListener("hashchange", () => show(location.hash.slice(1)), { signal });
   show(location.hash.slice(1));
 
@@ -271,15 +240,6 @@ export function mount(root, signal) {
         say(fmt(t.linkRemoved, { url: `${HOST}/${old}` }));
       }),
     );
-  }
-
-  for (const button of document.querySelectorAll(".copy-btn")) {
-    button.addEventListener("click", async () => {
-      await navigator.clipboard?.writeText(button.dataset.copy).catch(() => {});
-      const label = button.textContent;
-      button.textContent = button.dataset.done;
-      setTimeout(() => (button.textContent = label), 1500);
-    });
   }
 
   // --- Security --------------------------------------------------------------------------------------

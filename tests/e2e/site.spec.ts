@@ -67,7 +67,7 @@ test("links, forms and Back and Forward change pages in place", async ({ page })
   await ready(page, "os");
   await page.click('header nav a[href="/install"]');
   await ready(page, "install");
-  await page.click('nav.tabs a:has-text("Voting")');
+  await page.click('nav.chips a:has-text("Voting")');
   await expect(page).toHaveURL(/\/install\?status=voting#handhelds$/);
 
   await page.goBack();

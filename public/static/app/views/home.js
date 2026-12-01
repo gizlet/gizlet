@@ -4,7 +4,7 @@ import { signInDialog } from "../community.js";
 import { html, raw } from "../html.js";
 import { localized, rich } from "../text.js";
 import { gizletStyles, patternClasses } from "../theme.js";
-import { art, bootScreen, cart, ghostCart, handheld, icon, nameOf, shell, STORE_HOST } from "../ui.js";
+import { art, bootScreen, cart, empty, ghostCart, handheld, icon, nameOf, shell, STORE_HOST } from "../ui.js";
 
 export const wide = true;
 
@@ -64,7 +64,7 @@ ${ticker(t)}
   <div class="carts">${s.gizlets.map((g) => cart(g, t, lang))}</div>`,
       )
     : html`<div class="row-head"><h2>${t.home.emptyTitle}</h2></div>
-  <div class="empty">${ghostCart}<p>${t.home.emptyText}</p><a class="btn" href="#make">${t.home.emptyButton}</a></div>`}
+  ${empty(ghostCart, t.home.emptyText, { action: html`<a class="btn" href="#make">${t.home.emptyButton}</a>` })}`}
 </section>
 
 <section id="how" class="wrap how">

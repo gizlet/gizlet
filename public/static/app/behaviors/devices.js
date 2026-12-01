@@ -50,20 +50,6 @@ export function mount(root, signal) {
   const wantDialog = root.querySelector("#want-signin");
   if (results && wantDialog) setUpWants(results, wantDialog, filterHandhelds, signal);
 
-  for (const b of root.querySelectorAll("button.copy-btn")) {
-    b.hidden = false;
-    const label = b.textContent;
-    b.addEventListener("click", async () => {
-      try {
-        await navigator.clipboard.writeText(b.dataset.copy);
-        b.textContent = b.dataset.done;
-        setTimeout(() => (b.textContent = label), 1600);
-      } catch {
-        // No clipboard access: the command is still there to select.
-      }
-    }, { signal });
-  }
-
   // Gizlet pages: a screenshot opens full size; clicking outside the image or Esc closes it.
   const shots = root.querySelector(".gz-shots");
   if (shots && typeof HTMLDialogElement === "function") {
