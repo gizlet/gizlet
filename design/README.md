@@ -35,7 +35,8 @@ Pages are built from shared parts, never restyled one page at a time. The parts 
 | Empty state | `empty(picture, text, { action })` | None | None |
 | Field | `input`, `textarea` | None | `input.small`, `textarea.soft`, `.addr` (a bar with an icon or prefix, and a button), `.addr.field` |
 | Copy button | `copyButton(text, label, done)` | `copy.js`: copies, says so, shows the button (hidden without scripts) | None |
-| Button | `<button>`, or `.btn` for a link | None | `.secondary`, `.small`, `.link`; `.btn.sun`, `.cobalt`, `.ghost`, `.small` |
+| Button | `<button>`, or `.btn` for a link | None | `.secondary`, `.small`, `.link`; `.btn.sun`, `.cobalt`, `.ghost`, `.small`, `.discord` |
+| Discord link | `DISCORD_URL` from `ui.js`, in Discord's blurple (`--discord`, `#5865f2`) | None | The header's `.discord-link` (its logo alone below 1000 px, hidden from 561 to 860 px where the nav has no room), the footer's `.footer-discord`, the home page's `.community` band with `.btn.discord` |
 
 Before a `<select>`'s script runs, it already looks like the button that replaces it.
 

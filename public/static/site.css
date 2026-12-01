@@ -115,9 +115,9 @@ header nav a { padding: 8px 14px; font-weight: 600; font-size: 15px; border-radi
 .login { padding: 9px 16px; font-weight: 700; font-size: 15px; text-decoration: none; white-space: nowrap; color: #fff; background: var(--cobalt); border-radius: 10px; }
 .login:hover { background: var(--cobalt-deep); }
 /* Discord beside Account, in Discord's own blurple; it draws close to Account rather than the header's wide gap. */
-.discord-link { display: inline-flex; align-items: center; gap: 7px; margin-inline-end: -12px; padding: 9px 14px; font-weight: 700; font-size: 15px; text-decoration: none; white-space: nowrap; color: #fff; background: var(--discord); border-radius: 10px; transition: background .12s, transform .12s; }
+.discord-link { display: inline-flex; align-items: center; gap: 7px; margin-inline-end: -12px; padding: 9px 14px; font-weight: 700; font-size: 15px; text-decoration: none; white-space: nowrap; color: #fff; background: var(--discord); border-radius: 10px; transition: background .12s; }
 .discord-link .ph-discord-logo { font-size: 19px; }
-.discord-link:hover { background: var(--discord-deep); transform: translateY(-1px); }
+.discord-link:hover { background: var(--discord-deep); }
 footer .footer-discord { display: inline-flex; align-items: center; gap: 6px; font-weight: 650; color: var(--discord); }
 footer .footer-discord:hover { color: var(--discord-deep); }
 footer .footer-discord .ph-discord-logo { font-size: 17px; }
@@ -335,7 +335,7 @@ a.rig-cart:hover { top: -10px; transform: rotate(var(--cart-tilt)); }
 .channel li:nth-child(1) b { color: var(--sun); } .channel li:nth-child(2) b { color: #ff9a8c; } .channel li:nth-child(3) b { color: #8fa0ff; }
 .channel li p { margin-top: 2px; font-size: 15px; line-height: 1.45; }
 .channel-input { margin: 16px; padding: 12px 16px; font-size: 14px; color: #80848e; background: #383a40; border-radius: 8px; }
-@media (prefers-reduced-motion: reduce) { .channel li { animation: none; } .discord-link:hover, .btn.discord:hover .ph-arrow-right { transform: none; } }
+@media (prefers-reduced-motion: reduce) { .channel li { animation: none; } .btn.discord:hover .ph-arrow-right { transform: none; } }
 
 /* Page bands: Explore and Devices */
 .band { color: #fff; background: var(--cobalt); }
