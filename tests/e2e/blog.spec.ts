@@ -96,7 +96,7 @@ test("an editor adds an image, and readers see it with the post's contents besid
   await page.fill('#blog-editor input[name="title"]', "A long guide");
   await page.fill('#blog-editor input[name="slug"]', slug);
   const filler = Array.from({ length: 12 }, (_, i) => `Paragraph ${i} of a long section.`).join("\n\n");
-  await page.fill("#blog-body", `## First steps\n\n${filler}\n\n## 无线网络\n\n${filler}\n\n### Details\n\n${filler}`);
+  await page.fill("#blog-body", `## First steps\n\n${filler}\n\n## 无线网络\n\n${filler}\n\n### Details\n\n${filler}\n\n## Next\n\nShort.\n\n## Last words\n\nShort.`);
   // The image goes in where the cursor is, on its own line.
   await page.locator("#blog-body").evaluate((area: HTMLTextAreaElement) => area.setSelectionRange(15, 15));
   await page.setInputFiles("#blog-image-file", "tests/fixtures/repos/rocket-snail/store/icon.png");
@@ -112,17 +112,21 @@ test("an editor adds an image, and readers see it with the post's contents besid
   await expect.poll(() => figure.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth)).toBeGreaterThan(0);
 
   const toc = page.locator("nav.blog-toc");
-  await expect(toc.locator("a")).toHaveText(["First steps", "无线网络", "Details"]);
+  await expect(toc.locator("a")).toHaveText(["First steps", "无线网络", "Details", "Next", "Last words"]);
   await page.evaluate(() => scrollTo(0, 0));
   await expect(toc.locator('a[aria-current="true"]')).toHaveText("First steps");
   await toc.locator('a[href="#无线网络"]').click();
   await expect(page).toHaveURL(new RegExp(`/blog/${slug}#`));
   await expect(toc.locator('a[aria-current="true"]')).toHaveText("无线网络");
   await expect.poll(() => page.locator("#无线网络").evaluate((h) => Math.round(h.getBoundingClientRect().top))).toBeLessThan(60);
-  // Beside the post, and still there further down.
+  // Beside the post, and still there further down, where the end of the page is the last section read.
   await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
   await expect(toc).toBeInViewport();
-  await expect(toc.locator('a[aria-current="true"]')).toHaveText("Details");
+  await expect(toc.locator('a[aria-current="true"]')).toHaveText("Last words");
+  // A short section near the end never reaches the top: going to it marks it all the same.
+  await toc.locator('a[href="#next"]').click();
+  await expect(page).toHaveURL(/#next$/);
+  await expect(toc.locator('a[aria-current="true"]')).toHaveText("Next");
 
   // Opened in place, the browser renders the list as the server does.
   const sent = await toc.evaluate((nav) => nav.outerHTML);
