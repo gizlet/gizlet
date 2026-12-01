@@ -4,6 +4,9 @@ import { readdirSync, readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { publishedPost } from "../../src/blog.ts";
+import { genreCondition } from "../../src/catalog-filters.ts";
+import { findGenre } from "../../src/categories.ts";
+import { parseGizletToml, sameSpec, storedSpec } from "../../src/schema.ts";
 
 const DIR = new URL("../../migrations/d1/", import.meta.url);
 const files = readdirSync(DIR).filter((f) => f.endsWith(".sql")).sort();
@@ -16,6 +19,44 @@ function before(name: string): DatabaseSync {
 }
 
 const apply = (db: DatabaseSync, name: string) => db.exec(readFileSync(new URL(name, DIR), "utf8"));
+
+test("unmodified upstream releases stay discoverable and do not need re-indexing across both backfills", () => {
+  const db = before("0019_learning_tag.sql");
+  const add = db.prepare(`INSERT INTO gizlets (repo, owner, name_repo, app_id, name, kind, version, category, tags, created_at, updated_at, checked_at)
+    VALUES (?, 'owner', 'name', ?, 'Name', 'app', '0.1.3', ?, ?, 1, 2, 3)`);
+  const release = db.prepare("INSERT INTO releases (repo, tag, version, status, spec_json, published_at, updated_at) VALUES (?, 'v0.1.3', '0.1.3', 'ready', ?, 1, 2)");
+  const sources = [
+    ["github.com/owner/reader", "dev.reader", "learning", []],
+    ["github.com/owner/emulator", "dev.emulator", "app", ["emulator", "utility"]],
+    ["github.com/gizlet/browser", "io.gizlet.browser", "app", ["utility"]],
+  ] as const;
+  const fresh = sources.map(([repo, id, category, tags]) => {
+    const upstream = `id = "${id}"\nname = "Name"\nversion = "0.1.3"\ncategory = "${category}"\nsubcategories = ${JSON.stringify(tags)}
+[[packages]]\ntarget = "aarch64-unknown-linux-gnu"\ntier = "lite"\nentry = "bin/app"`;
+    const parsed = parseGizletToml(upstream, repo);
+    add.run(repo, id, category, JSON.stringify(tags));
+    release.run(repo, JSON.stringify({ ...parsed, category, tags }));
+    return { repo, parsed };
+  });
+  const verify = () => {
+    for (const { repo, parsed } of fresh) {
+      const { spec_json } = db.prepare("SELECT spec_json FROM releases WHERE repo = ?").get(repo)!;
+      assert.ok(sameSpec(String(spec_json), parsed, repo), repo);
+      assert.deepEqual(storedSpec(String(spec_json), repo), parsed, repo);
+    }
+    for (const tag of ["learning", "emulator", "productivity", "utility"]) {
+      const params: string[] = [];
+      const where = genreCondition(findGenre(tag)!, (value) => { params.push(String(value)); return "?"; });
+      const found = db.prepare(`SELECT repo FROM gizlets WHERE ${where} ORDER BY repo`).all(...params);
+      assert.deepEqual(found.map((row) => row.repo), fresh.filter(({ parsed }) => parsed.tags.includes(tag)).map(({ repo }) => repo).sort(), tag);
+    }
+  };
+  verify();
+  apply(db, "0019_learning_tag.sql");
+  apply(db, "0020_emulators_and_browser.sql");
+  verify();
+  db.close();
+});
 
 test("0020 moves emulator listings and corrects only the released Gizlet Browser metadata", () => {
   const migration = "0020_emulators_and_browser.sql";
