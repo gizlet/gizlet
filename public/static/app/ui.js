@@ -10,6 +10,14 @@ export const STORE_HOST = "store.gizlet.io";
 /** A Phosphor icon from the site's icon fonts (public/static/fonts). */
 export const icon = (name) => html`<span class="ph-icon ph-${name}" aria-hidden="true"></span>`;
 
+/**
+ * A drop-down, which the router gives the site's own menu (picker.js). `options` are
+ * `[value, text, lang?]`; `label` names it (and its menu) for assistive technology.
+ */
+export const dropdown = (name, options, { label, id, selected = "" } = {}) =>
+  html`<select name="${name}"${id ? html` id="${id}"` : ""}${label ? html` aria-label="${label}"` : ""}>${options.map(([value, text, lang]) =>
+    html`<option value="${value}"${lang ? html` lang="${lang}"` : ""}${value === selected ? " selected" : ""}>${text}</option>`)}</select>`;
+
 // The Gizlet mark, inline so its cursor can blink: a cobalt handheld, tilted like the cartridges,
 // whose dark screen shows a sun g and a white cursor, as at a shell prompt. public/static/icon.svg and
 // design/icon/ are the same drawing.

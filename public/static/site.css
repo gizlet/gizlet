@@ -62,7 +62,7 @@
 
 :root {
   color-scheme: light;
-  --bg: #eceef1; --surface: #fff; --ink: #101114; --dim: #585d68; --line: #1011141f;
+  --bg: #eceef1; --surface: #fff; --ink: #101114; --dim: #585d68; --line: #1011141f; --field-line: #10111433;
   --cobalt: #2b45ff; --cobalt-deep: #1a2fd6; --sun: #ffd23a;
   --mint: #2fd39a; --coral: #ff6b57; --sky: #5cc6ff; --pink: #ff8bc6;
   --sans: "Schibsted Grotesk", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
@@ -526,9 +526,11 @@ html:has(.lightbox[open]) { overflow: hidden; }
 .narrow h2 { font-weight: 820; }
 .card { display: grid; gap: 14px; max-width: 440px; margin: 20px 0; padding: 26px; background: #fff; border: 1px solid var(--line); border-radius: 20px; }
 label { display: grid; gap: 6px; font-weight: 600; }
-/* What is typed reads at the body's weight, not its label's; a field may shrink to its column. */
-input { min-width: 0; font: inherit; font-weight: 400; padding: 11px 13px; color: var(--ink); background: #fff; border: 2px solid #10111433; border-radius: 10px; }
-input:focus { border-color: var(--ink); outline: 0; }
+/* Fields: what is typed reads at the body's weight, not its label's; a field may shrink to its column.
+   Pages size them, never restyle them. Drop-downs are under "Drop-downs" below. */
+input, textarea { min-width: 0; font: inherit; font-weight: 400; padding: 11px 13px; color: var(--ink); background: #fff; border: 2px solid var(--field-line); border-radius: 10px; }
+textarea { resize: vertical; }
+input:focus, textarea:focus { border-color: var(--ink); outline: 0; }
 /* A transparent border, so a button is as tall as a field or a secondary button beside it. */
 button { font: inherit; font-weight: 700; padding: 11px 18px; color: #fff; background: var(--cobalt); border: 2px solid transparent; border-radius: 10px; cursor: pointer; }
 button.secondary { color: var(--ink); background: #fff; border: 2px solid var(--ink); }
@@ -716,13 +718,6 @@ button:disabled { opacity: .6; cursor: progress; }
 .blog-languages label { font-size: 14px; }
 .blog-language .pick-list { min-width: 100%; }
 .blog-filters label { min-width: 0; max-width: 100%; font-size: 14px; }
-.blog-filter-control { position: relative; display: grid; min-width: 0; }
-.blog-filter-control select {
-  appearance: none; min-width: 0; max-width: 100%; min-height: 40px; padding: 8px 36px 8px 12px;
-  font: 500 15px/1.4 var(--sans); text-overflow: ellipsis; color: var(--ink); background: var(--surface);
-  border: 1px solid var(--line); border-radius: 10px; cursor: pointer;
-}
-.blog-filter-control .ph-caret-down { position: absolute; right: 12px; top: 50%; transform: translateY(-50%); font-size: 12px; color: var(--dim); pointer-events: none; }
 .blog-filters button { min-height: 40px; }
 .blog-topics { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 10px; font-size: 14px; overflow-wrap: anywhere; }
 .blog-list { display: grid; max-width: 820px; margin: 0; padding: 0; list-style: none; }
@@ -771,16 +766,14 @@ button:disabled { opacity: .6; cursor: progress; }
 .blog-editor-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; }
 .blog-editor-head a { display: inline-flex; align-items: center; gap: 6px; font-weight: 650; font-size: 15px; }
 .blog-editor-head .link { margin-left: auto; }
-.blog-editor input, .blog-editor textarea { width: 100%; font-weight: 400; }
+.blog-editor input, .blog-editor textarea { width: 100%; }
 .blog-editor > label > input[name="title"] { font-weight: 700; font-size: 20px; }
 .blog-editor .note { margin: 0; font-weight: 400; }
 .blog-editor [aria-invalid="true"] { border-color: var(--coral); }
-.blog-slug { padding: 4px 6px 4px 14px; border-width: 2px; border-color: #10111433; border-radius: 10px; }
+.blog-slug { padding: 4px 6px 4px 14px; border-width: 2px; border-color: var(--field-line); border-radius: 10px; }
 .blog-slug:focus-within { border-color: var(--ink); outline: 0; }
 .blog-slug .prefix { font-size: 14px; }
 .blog-slug input { padding: 8px 2px; }
-textarea { font: inherit; padding: 11px 13px; color: var(--ink); background: #fff; border: 2px solid #10111433; border-radius: 10px; resize: vertical; }
-textarea:focus { border-color: var(--ink); outline: 0; }
 #blog-body { min-height: 360px; font: 15px/1.6 var(--mono); }
 .blog-field { display: grid; gap: 10px; }
 .blog-modes { display: flex; gap: 4px; }
@@ -800,7 +793,6 @@ textarea:focus { border-color: var(--ink); outline: 0; }
 .staff-role input { width: 18px; height: 18px; margin: 0; accent-color: var(--cobalt); }
 .staff-role:has(input:disabled) { cursor: default; color: var(--dim); }
 .apps-find { max-width: 760px; margin-bottom: 18px; }
-.apps-find select { flex: none; padding: 9px 12px; font: 600 14px var(--sans); color: var(--ink); background: var(--bg); border: 0; border-radius: 9px; }
 .apps-find .pick { flex: none; }
 .apps-find .pick .pick-button { min-width: 8.5em; font-weight: 600; background: var(--bg); border-color: transparent; }
 .apps-find .pick .pick-button:hover, .apps-find .pick[data-open] .pick-button { background: #dfe2e7; border-color: transparent; }
@@ -817,9 +809,7 @@ textarea:focus { border-color: var(--ink); outline: 0; }
 .apps-state { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-top: 4px; font-size: 13.5px; color: var(--dim); }
 .apps-reason { margin-top: 2px; font-size: 13.5px; color: var(--dim); overflow-wrap: anywhere; }
 .apps-set { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
-.apps-set select, .apps-set input { padding: 8px 12px; font: 14px var(--sans); color: var(--ink); background: #fff; border: 2px solid #10111433; border-radius: 9px; }
-.apps-set input { width: 12em; }
-.apps-set select:focus, .apps-set input:focus { border-color: var(--ink); outline: 0; }
+.apps-set input { width: 12em; padding: 8px 12px; font-size: 14px; }
 .apps-set .pick-button { min-width: 9.5em; }
 .apps-more { margin-bottom: 24px; }
 @media (max-width: 720px) {
@@ -965,7 +955,7 @@ textarea:focus { border-color: var(--ink); outline: 0; }
   .empty { padding: 22px 20px; gap: 14px 20px; }
   .acct-hero .avatar.initial { font-size: 32px; }
   /* At least 16px in fields, or iOS Safari zooms the page when one is tapped. */
-  .addr input, .apps-set input, .apps-set select, .apps-find select, #blog-body { font-size: 16px; }
+  .addr input, .apps-set input, select, #blog-body { font-size: 16px; }
   .link-row { grid-template-columns: 48px minmax(0, 1fr); padding: 18px; }
   .link-art { width: 48px; height: 48px; padding: 5px; }
   .link-form, .link-ro { grid-column: 1 / -1; }
@@ -1066,7 +1056,7 @@ textarea:focus { border-color: var(--ink); outline: 0; }
 .comments .section-title { display: flex; align-items: baseline; gap: 12px; }
 .comment-count { font-size: .6em; color: var(--dim); }
 .comment-form { display: grid; gap: 10px; padding: 14px; background: #fff; border: 1px solid var(--line); border-radius: 16px; }
-.comment-form textarea { width: 100%; min-height: 84px; padding: 10px 12px; font: 16px/1.5 var(--sans); color: var(--ink); background: var(--bg); border: 1.5px solid transparent; border-radius: 10px; resize: vertical; }
+.comment-form textarea { width: 100%; min-height: 84px; padding: 10px 12px; font: 16px/1.5 var(--sans); background: var(--bg); border: 1.5px solid transparent; }
 .comment-form textarea:focus { background: #fff; border-color: var(--ink); outline: 0; }
 .comment-send { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
 .comment-send .btns { gap: 8px; }
@@ -1156,9 +1146,11 @@ html:has(.sheet[open]) { overflow: hidden; }
 
 /* Drop-downs: the site's own list in place of the system menu (public/static/app/picker.js). */
 .pick { position: relative; display: inline-flex; }
-.pick .pick-button { display: inline-flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; padding: 8px 12px 8px 14px; font: 500 14px/1.45 var(--sans); color: var(--ink); text-align: start; white-space: nowrap; background: #fff; border: 2px solid #10111433; border-radius: 10px; }
-.pick .pick-button:hover { background: #fff; border-color: #10111466; }
-.pick[data-open] .pick-button, .pick .pick-button:focus-visible { border-color: var(--ink); outline: 0; }
+/* Without scripts, or before picker.js runs, a <select> looks like the button that replaces it. */
+select, .pick .pick-button { max-width: 100%; padding: 8px 12px 8px 14px; font: 500 14px/1.45 var(--sans); color: var(--ink); background: #fff; border: 2px solid var(--field-line); border-radius: 10px; cursor: pointer; }
+.pick .pick-button { display: inline-flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; text-align: start; white-space: nowrap; }
+.pick .pick-button:hover { border-color: #10111466; }
+select:focus-visible, .pick[data-open] .pick-button, .pick .pick-button:focus-visible { border-color: var(--ink); outline: 0; }
 .pick .pick-button:active { transform: none; }
 .pick-value { overflow: hidden; text-overflow: ellipsis; }
 .pick .ph-caret-down { font-size: 12px; color: var(--dim); transition: transform .2s cubic-bezier(.2, .8, .2, 1); }

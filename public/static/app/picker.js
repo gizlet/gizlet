@@ -1,17 +1,38 @@
 // The site's own drop-down for a <select>: a button that opens a list in the site's look, in place of
 // the system's menu. The <select> stays in its form, hidden, and holds the value: the list sets it and
 // sends `change`, so forms and the scripts that read them work as before. Without this script the
-// <select> shows as it is.
+// <select> shows as it is, styled like the button (site.css, "Drop-downs").
+//
+// Pages never call it: the router starts `watch`, so every single-choice <select> on the page, whether
+// a view rendered it, a sheet holds it or a page script added it, becomes one. `data-native` keeps the
+// system's menu.
 //
 // The list follows the select-only combobox pattern: Enter, Space or the arrows open it; the arrows,
 // Home, End and typed letters move through it; Enter or Space chooses; Escape or Tab closes it.
 
 let count = 0;
 
-/** Replace a <select>'s menu with the site's. Returns the picker, which holds the select (in its place, if it had one). */
-export function picker(select) {
-  const had = select.closest(".pick");
-  if (had) return had;
+// Every <select> in the document, kept current by the browser: a page has a handful, so checking them
+// all when the page changes costs less than searching what was added.
+const selects = document.getElementsByTagName("select");
+const done = new WeakSet();
+
+function enhance() {
+  for (const select of [...selects]) {
+    if (done.has(select) || select.multiple || select.size > 1 || select.hasAttribute("data-native")) continue;
+    done.add(select);
+    picker(select);
+  }
+}
+
+/** Give the site's drop-down to the <select>s in `root` now and to any added to it later. */
+export function watch(root) {
+  enhance();
+  new MutationObserver(enhance).observe(root, { childList: true, subtree: true });
+}
+
+/** Replace a <select>'s menu with the site's; the select stays inside, in its place. */
+function picker(select) {
   const id = `pick-${++count}`;
   const wrap = document.createElement("div");
   wrap.className = "pick";
@@ -44,10 +65,16 @@ export function picker(select) {
     const check = document.createElement("span");
     check.className = "ph-icon ph-check-regular";
     check.setAttribute("aria-hidden", "true");
-    li.append(Object.assign(document.createElement("span"), { textContent: option.textContent }), check);
+    li.append(Object.assign(document.createElement("span"), { textContent: option.textContent, lang: option.lang }), check);
     return li;
   });
   list.append(...items);
+
+  // The select's labels now name and focus the button.
+  if (select.labels.length) {
+    button.id = `${id}-button`;
+    for (const l of select.labels) l.htmlFor = button.id;
+  }
 
   select.replaceWith(wrap);
   select.hidden = true;
@@ -60,6 +87,7 @@ export function picker(select) {
   function sync() {
     const at = Math.max(0, select.selectedIndex);
     value.textContent = select.options[at]?.textContent ?? "";
+    value.lang = select.options[at]?.lang ?? "";
     items.forEach((li, i) => li.setAttribute("aria-selected", String(i === at)));
   }
 
@@ -74,6 +102,8 @@ export function picker(select) {
 
   function open() {
     if (isOpen() || select.disabled) return;
+    // A script may have set the value without saying so.
+    sync();
     // Upwards when there is no room below and more above.
     const box = button.getBoundingClientRect();
     const below = innerHeight - box.bottom;
@@ -159,6 +189,8 @@ export function picker(select) {
     if (li) point(items.indexOf(li));
   });
   list.addEventListener("click", (e) => {
+    // A <label> around the drop-down would pass the click on to the button, opening the list again.
+    e.preventDefault();
     const li = e.target.closest?.('[role="option"]');
     if (li) choose(items.indexOf(li));
   });
@@ -169,5 +201,4 @@ export function picker(select) {
   select.addEventListener("change", sync);
   select.form?.addEventListener("reset", () => setTimeout(sync));
   sync();
-  return wrap;
 }

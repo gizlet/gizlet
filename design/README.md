@@ -20,6 +20,14 @@ On the site the mark is inline (`src/mark.ts`), so the cursor can blink: in the 
 
 `src/mark.ts` repeats the drawing; change it together with the SVG files. PNGs are rendered from the SVGs in headless Chromium.
 
+## Components
+
+Pages are built from shared parts, never restyled one page at a time. The parts are template helpers in `public/static/app/ui.js` and their styles in `site.css`:
+
+- **Drop-downs**: render them with `dropdown(name, options, { label, id, selected })`. The router gives every single-choice `<select>` the site's own menu (`picker.js`), including any rendered by a view, opened in a sheet or added by a page script. Pages don't call `picker` themselves. Use `data-native` to keep the system menu. Until the script runs, a `<select>` looks like the button that replaces it. A page only sets a drop-down's width.
+- **Fields**: `input` and `textarea` share one rule for border, radius and focus. A page only sets their size.
+- **Buttons**: `<button>` for actions, with `.secondary`, `.small` and `.link`. `.btn` (with `.sun`, `.cobalt`, `.ghost`, `.small`) is for links that look like buttons.
+
 ## What the site leaves out
 
 Generated sites share a set of visual defaults, and several together make a page read as a template ([avoid-ai-design](https://github.com/funboy322/avoid-ai-design), [Tells of a Slop UI](https://news.ycombinator.com/item?id=49867038)). The cartridge direction sits close to the "tasteful" set (cream and orange, heavy shadows), so the cartridges are the one loud element and the rest stays plain:

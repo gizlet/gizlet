@@ -24,7 +24,7 @@ const NOT_PAGES = /^\/(?:assets|api|static|_[a-z]|status(?:$|[/?])|flash\/|blog\
 
 /** The scripts pages load and render with (public/static/app); the empty page names the rest. */
 const APP_FILES = [
-  "main.js", "router.js", "auth.js", "nav.js", "locales.js", "html.js", "text.js", "theme.js", "ui.js", "layout.js", "community.js",
+  "main.js", "router.js", "auth.js", "nav.js", "locales.js", "html.js", "text.js", "theme.js", "ui.js", "picker.js", "layout.js", "community.js",
   ...["home", "explore", "gizlet", "developer", "install", "handheld", "os", "account", "login", "device", "message", "shell"].map((v) => `views/${v}.js`),
   ...["ticker", "sheet", "community", "devices", "login", "device", "account"].map((b) => `behaviors/${b}.js`),
 ];

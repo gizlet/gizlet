@@ -157,9 +157,14 @@ test("one address serves published translations and filters only published categ
     await expect(filters.locator("option", { hasText: "Field notes" })).toHaveCount(0);
     await expect(filters.locator("option", { hasText: "travel" })).toHaveCount(0);
     const apply = async (category: string, tag: string) => {
-      await filters.locator('[name="category"]').selectOption(category);
-      await filters.locator('[name="tag"]').selectOption(tag);
-      await filters.getByRole("button").click();
+      // The filters are the site's own drop-downs too, with no call of their own (picker.js `watch`).
+      for (const [name, value] of [["category", category], ["tag", tag]]) {
+        const scope = filters.locator(".pick").filter({ has: reader.locator(`select[name="${name}"]`) });
+        await scope.locator(".pick-button").click();
+        await scope.locator(`[role="option"][data-value="${value}"]`).click();
+        await expect(scope.getByRole("listbox")).toBeHidden();
+      }
+      await filters.locator('button[type="submit"]').click();
       await expect(reader).toHaveURL((url) => url.searchParams.get("category") === category && url.searchParams.get("tag") === tag);
     };
     await apply("Hardware", "portable");

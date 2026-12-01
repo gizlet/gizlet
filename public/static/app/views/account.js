@@ -6,7 +6,7 @@ import { html, raw } from "../html.js";
 import { LOCALES, LOCALE_NAMES } from "../locales.js";
 import { bytes, day, localized, moment, rich } from "../text.js";
 import { gizletStyles, patternClasses } from "../theme.js";
-import { art, ghostCart, handheld, icon, shell } from "../ui.js";
+import { art, dropdown, ghostCart, handheld, icon, shell } from "../ui.js";
 import { amount, madeBy } from "./cloud.js";
 
 export const wide = true;
@@ -209,7 +209,7 @@ ${tabs.map((id, i) => html`<section class="acct-panel" id="panel-${id}" role="ta
 function blogPanel(all, host) {
   const b = all.blog;
   const t = b.js;
-  const languages = LOCALES.map((locale) => html`<option value="${locale}" lang="${locale}">${LOCALE_NAMES[locale]}</option>`);
+  const languages = LOCALES.map((locale) => [locale, LOCALE_NAMES[locale], locale]);
   return html`<div class="acct-head"><h2>${b.account.blog}</h2><p>${b.account.blogText}</p></div>
 <div class="blog-admin" id="blog-admin">
   <div class="blog-bar"><button type="button" id="blog-new">${icon("plus")}${t.newPost}</button><a href="/blog">${b.index.title} ${icon("arrow-right")}</a></div>
@@ -226,7 +226,7 @@ function blogPanel(all, host) {
     <div class="blog-fields blog-languages">
       ${[["source_locale", t.sourceLanguage], ["edition", t.editLanguage]].map(([name, label]) => html`
         <div class="blog-language"><label for="blog-${name}">${label}</label>
-          <select id="blog-${name}" name="${name}" aria-label="${label}">${languages}</select>
+          ${dropdown(name, languages, { id: `blog-${name}`, label })}
         </div>`)}
     </div>
     <label>${t.title} <input name="title" maxlength="200" autocomplete="off"></label>
@@ -248,7 +248,7 @@ function appsPanel(all) {
   return html`<div class="acct-head"><h2>${t.title}</h2><p>${t.text}</p></div>
 <form id="apps-find" class="apps-find" method="post" novalidate>
   <label for="apps-q" class="visually-hidden">${t.search}</label>
-  <div class="addr">${icon("magnifying-glass")}<input id="apps-q" name="q" type="search" placeholder="${t.placeholder}" autocomplete="off" spellcheck="false"><select name="visibility" aria-label="${t.filter}"><option value="">${t.all}</option>${Object.entries(t.states).map(([v, label]) => html`<option value="${v}">${label}</option>`)}</select><button type="submit">${t.search}</button></div>
+  <div class="addr">${icon("magnifying-glass")}<input id="apps-q" name="q" type="search" placeholder="${t.placeholder}" autocomplete="off" spellcheck="false">${dropdown("visibility", [["", t.all], ...Object.entries(t.states)], { label: t.filter })}<button type="submit">${t.search}</button></div>
 </form>
 <ul class="apps-rows" id="apps-list" hidden></ul>
 <p class="acct-note" id="apps-none" hidden>${t.none}</p>

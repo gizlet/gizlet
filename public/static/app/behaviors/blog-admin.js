@@ -3,7 +3,6 @@
 // load or write runs at a time, with the editor inert meanwhile, so no answer overwrites newer edits.
 import { fmt } from "../auth.js";
 import { router } from "../nav.js";
-import { picker } from "../picker.js";
 import { busy, caller, el, say, strings } from "../staff.js";
 
 const STATE_PILL = { draft: "wait", published: "ok", changed: "warn" };
@@ -33,12 +32,6 @@ export async function mount(root, signal) {
   const none = root.querySelector("#blog-none");
   const editor = root.querySelector("#blog-editor");
   const f = editor.elements;
-  for (const select of [f.source_locale, f.edition]) {
-    const label = select.labels[0];
-    const button = picker(select).querySelector(".pick-button");
-    button.id = `${select.id}-button`;
-    label.htmlFor = button.id;
-  }
   const state = root.querySelector("#blog-state");
   const view = root.querySelector("#blog-view");
   const problem = root.querySelector("#blog-problem");
