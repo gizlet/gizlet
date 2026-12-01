@@ -9,10 +9,10 @@
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
-import { PGLiteSocketServer } from "@electric-sql/pglite-socket";
 import { getMigrations } from "better-auth/db/migration";
 import pg from "pg";
 import { authOptions } from "../src/auth.ts";
+import { servePGlite } from "./pg-server.ts";
 
 const DIR = join(import.meta.dirname, "..", "migrations", "pg");
 
@@ -39,12 +39,11 @@ async function migrate(pool: pg.Pool): Promise<string[]> {
   return applied;
 }
 
-async function serve(port: number, maxConnections = 8, dataDir?: string): Promise<{ url: string; stop: () => Promise<void> }> {
+async function serve(port: number, dataDir?: string): Promise<{ url: string; stop: () => Promise<void> }> {
   const db = await PGlite.create(dataDir);
-  const server = new PGLiteSocketServer({ db, port, host: "127.0.0.1", maxConnections });
-  await server.start();
+  const server = await servePGlite(db, port);
   return {
-    url: `postgresql://postgres:postgres@127.0.0.1:${port}/postgres?sslmode=disable`,
+    url: server.url,
     stop: async () => {
       await server.stop();
       await db.close();
@@ -65,7 +64,7 @@ if (command === "migrate") {
   }
 } else if (command === "generate") {
   if (!arg || !/^[a-z0-9_]+$/.test(arg)) throw new Error("usage: node scripts/pg.ts generate <snake_case_name>");
-  const db = await serve(40000 + Math.floor(Math.random() * 20000), 1);
+  const db = await serve(0);
   const pool = new pg.Pool({ connectionString: db.url, max: 1 });
   try {
     await migrate(pool);
@@ -85,7 +84,7 @@ if (command === "migrate") {
     await db.stop();
   }
 } else if (command === "serve") {
-  const db = await serve(Number(arg ?? 54320), 8, dir);
+  const db = await serve(Number(arg ?? 54320), dir);
   console.log(db.url);
   const stop = () => db.stop().then(() => process.exit(0));
   process.on("SIGTERM", stop);
