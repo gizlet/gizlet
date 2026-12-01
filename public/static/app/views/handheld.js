@@ -61,8 +61,8 @@ export function render(d, ctx) {
   </div>
   <details class="manual">
     <summary>${icon("caret-down")} ${t.manual}</summary>
-    <p>${t.manualText} ${t.manualPanel}</p>
-    <div class="images"><div class="image"><div><b>${t.panels.original}</b><code>${release.filename}</code></div><a class="btn small" href="${release.image}">${t.download}</a></div></div>
+    <p>${t.manualText}</p>
+    <div class="images"><div class="image"><div><b>${d.name}</b><code>${release.filename}</code></div><a class="btn small" href="${release.image}">${t.download}</a></div></div>
     <p class="note"><a href="${release.checksum}">${t.checksums}</a></p>
   </details>
   ` : html`<p role="status">${t.releaseUnavailable}</p>`}

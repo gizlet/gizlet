@@ -71,10 +71,11 @@ export function render(d, ctx) {
   const t = ctx.t.devices;
   const { view, q, canVote } = d;
   const tab = (selected, text) => navLink(href(d, selected), text, selected === view);
-  return html`<section class="band">
+  return html`<section class="band install-band">
   <div class="wrap">
     <h1 class="display">${t.title}</h1>
     <p class="lede">${t.lede}</p>
+    <div class="btns"><a class="btn sun" href="/blog/flash-gizlet-os-r36s">${t.guideLink}</a></div>
   </div>
 </section>
 
