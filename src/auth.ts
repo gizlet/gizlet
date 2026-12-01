@@ -30,6 +30,8 @@ export interface AuthEnv {
   BETTER_AUTH_SECRET: string;
   GITHUB_CLIENT_ID?: string;
   GITHUB_CLIENT_SECRET?: string;
+  /** Trusted mirror domains whose callback URLs are registered in the GitHub OAuth app. */
+  GITHUB_OAUTH_MIRRORS?: string;
   /** Cloudflare Email Sending, from MAIL_FROM. */
   MAIL?: SendEmail;
   MAIL_FROM: string;
@@ -154,9 +156,16 @@ function useDevGithub(env: AuthEnv) {
   devEnv = env;
 }
 
-export function authOptions(env: AuthEnv, pool: Pool): BetterAuthOptions {
+export function authOptions(env: AuthEnv, pool: Pool, request?: Request): BetterAuthOptions {
   const site = new URL(env.SITE_ORIGIN);
-  const github = env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET ? { clientId: env.GITHUB_CLIENT_ID, clientSecret: env.GITHUB_CLIENT_SECRET } : null;
+  const github = env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET
+    ? {
+        clientId: env.GITHUB_CLIENT_ID,
+        clientSecret: env.GITHUB_CLIENT_SECRET,
+        redirectURI: `${linkOrigin({ SITE_ORIGIN: env.SITE_ORIGIN, SITE_DOMAINS: env.GITHUB_OAUTH_MIRRORS }, request)}/api/v1/auth/callback/github`,
+        scope: ["read:org"],
+      }
+    : null;
   return {
     appName: "Gizlet",
     baseURL: env.SITE_ORIGIN,
@@ -206,7 +215,7 @@ export function authOptions(env: AuthEnv, pool: Pool): BetterAuthOptions {
         : undefined,
     },
     // read:org, besides the provider's read:user and user:email, lists the organizations whose gizlets the account may manage.
-    socialProviders: github ? { github: { ...github, scope: ["read:org"] } } : {},
+    socialProviders: github ? { github } : {},
     account: {
       // Signing in with GitHub never joins an existing account by email: an unverified
       // password account could otherwise capture it. Users link GitHub while signed in.
@@ -262,10 +271,10 @@ export function authOptions(env: AuthEnv, pool: Pool): BetterAuthOptions {
 }
 
 /** One Better Auth instance per request: Workers cannot share a database connection between requests. */
-export function createAuth(env: AuthEnv & { HYPERDRIVE: Hyperdrive }) {
+export function createAuth(env: AuthEnv & { HYPERDRIVE: Hyperdrive }, request?: Request) {
   useDevGithub(env);
   const pool = new Pool({ connectionString: env.HYPERDRIVE.connectionString, max: 1 });
-  return { auth: betterAuth(authOptions(env, pool)), pool, close: () => pool.end().catch(() => {}) };
+  return { auth: betterAuth(authOptions(env, pool, request)), pool, close: () => pool.end().catch(() => {}) };
 }
 
 export type Auth = ReturnType<typeof createAuth>["auth"];

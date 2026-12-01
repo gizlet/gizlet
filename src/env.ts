@@ -45,6 +45,7 @@ export interface Env {
   /** GitHub OAuth app; GitHub sign-in is off without it. */
   GITHUB_CLIENT_ID?: string;
   GITHUB_CLIENT_SECRET?: string;
+  GITHUB_OAUTH_MIRRORS?: string;
   /** Account emails (Cloudflare Email Sending), from MAIL_FROM. Local runs log them instead. */
   MAIL?: SendEmail;
   MAIL_FROM: string;
