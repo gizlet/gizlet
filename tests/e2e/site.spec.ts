@@ -10,6 +10,26 @@ const SNAIL = "/github.com/fixture-org/rocket-snail";
 
 test.beforeAll(async ({ baseURL }) => waitForSamples(baseURL!));
 
+test("the homepage companion mounts once and leaves with the home view", async ({ page, problems }) => {
+  await page.goto("/");
+  const pet = page.locator("peetty-companion");
+  await expect(pet.locator("svg").first()).toBeVisible();
+  await expect(pet.getByRole("button", { name: "Say hi" })).toBeVisible();
+  await markDocument(page);
+  await page.locator("main a[href='/explore']").first().click();
+  await ready(page, "explore");
+  await expect(pet).toHaveCount(0);
+  await page.goBack();
+  await ready(page, "home");
+  await expect(pet).toHaveCount(1);
+  expect(await sameDocument(page)).toBe(true);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.reload();
+  await ready(page, "home");
+  await expect(pet).toHaveCount(0);
+  expect(problems).toEqual([]);
+});
+
 test("Learning filters Explore to learning apps", async ({ page, request }) => {
   const path = "/github.com/fixture-org/flashcards";
   expect((await request.get(`/api/v1/gizlets${path}`)).ok()).toBe(true);

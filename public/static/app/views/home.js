@@ -34,7 +34,7 @@ export function render(d, { t, lang }) {
       <p class="kicker">${t.home.stamp}</p>
       <h1 class="display">${heroTitle(t)}</h1>
       <p class="lede">${t.home.lede}</p>
-      <form class="open" action="/open" method="get">
+      <form class="open" action="/open" method="get" data-peetty="avoid">
         <label for="open-url">${t.home.openLabel}</label>
         <div class="addr">
           <span class="prefix" aria-hidden="true">${STORE_HOST}/</span>
@@ -45,7 +45,7 @@ export function render(d, { t, lang }) {
       </form>
       <div class="btns"><a class="btn sun" href="/explore">${t.home.browse}${icon("play")}</a><a class="btn ghost" href="#make">${t.home.make}</a></div>
     </div>
-    <div class="rig">
+    <div class="rig" data-peetty="perch">
       ${star
         ? html`<a class="rig-cart cart ${shell(star)}${patternClasses(star)}" href="/${star.repo}" tabindex="-1" aria-hidden="true"><span class="grip"></span><span class="label">${art(star)}</span></a>`
         : html`<span class="rig-cart cart s1" aria-hidden="true"><span class="grip"></span><span class="label"><span class="pic p1"></span></span></span>`}
