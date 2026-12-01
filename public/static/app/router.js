@@ -370,6 +370,8 @@ async function open(url, page, how, n) {
   }
   if (page.version !== VERSION) {
     await takeNewDeploy(page.version);
+    // Another page was asked for while the new deploy's worker took over: that one is shown instead.
+    if (n !== seq) return;
     return location.assign(url);
   }
   await show(url, page, how, n);
