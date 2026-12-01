@@ -6,14 +6,14 @@ const OS = "https://github.com/gizlet/os";
 export default {
   meta: {
     title: "Gizlet · Native games and apps for handhelds",
-    description: "Gizlet turns handhelds into pocket computers: native programs and games for Linux handhelds, macOS and Windows, released on GitHub and installed from their link.",
+    description: "Gizlet turns your handheld into a Pocket AI device. Find native programs and games for Linux handhelds, macOS and Windows, released on GitHub and installed from their link.",
   },
   nav: { home: "Home", explore: "Explore", os: "OS", devices: "Install", blog: "Blog", account: "Account", brand: "Gizlet home", language: "Language" },
   footer: { source: "Source", os: "Gizlet OS", status: "Status", peetty: { title: "Peetty character", random: "Random on refresh", current: "Current character:", failed: "This character could not load. Try again or choose another." } },
   home: {
     stamp: "Open · No review",
     title: ["One link.", "One press.", "*Pocket* it."],
-    lede: "Gizlet turns handhelds into pocket computers. Every gizlet is one native program or game that runs on Linux handhelds, macOS and Windows, released on GitHub and installed straight from its link.",
+    lede: "Gizlet turns your handheld into a Pocket AI device. Every gizlet is one native program or game that runs on Linux handhelds, macOS and Windows, released on GitHub and installed straight from its link.",
     browse: "Browse gizlets",
     seeAll: "See all",
     make: "Make a gizlet",

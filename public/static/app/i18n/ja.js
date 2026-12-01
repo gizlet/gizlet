@@ -6,14 +6,14 @@ const OS = "https://github.com/gizlet/os";
 export default {
   meta: {
     title: "Gizlet · 携帯ゲーム機のためのネイティブなゲームとアプリ",
-    description: "Gizlet は携帯ゲーム機をポケットコンピューターに。Linux の携帯機、macOS、Windows で動くネイティブなプログラムやゲームを GitHub でリリースし、リンクからインストールできます。",
+    description: "Gizlet は携帯ゲーム機を Pocket AI に。Linux の携帯機、macOS、Windows で動くネイティブなプログラムやゲームを GitHub でリリースし、リンクからインストールできます。",
   },
   nav: { home: "ホーム", explore: "探す", os: "OS", devices: "インストール", blog: "ブログ", account: "アカウント", brand: "Gizlet ホーム", language: "言語" },
   footer: { source: "ソースコード", os: "Gizlet OS", status: "サービス稼働状況", peetty: { title: "Peetty のキャラクター", random: "再読み込みするたびにランダム", current: "現在のキャラクター：", failed: "このキャラクターを読み込めませんでした。もう一度試すか、別のキャラクターを選んでください。" } },
   home: {
     stamp: "オープン · 審査なし",
     title: ["リンクひとつ。", "ボタンひとつ。", "*ポケット*に。"],
-    lede: "Gizlet は携帯ゲーム機をポケットコンピューターに変えます。gizlet はどれも Linux の携帯機、macOS、Windows で動くネイティブなプログラムやゲームで、GitHub でリリースされ、リンクからそのままインストールできます。",
+    lede: "Gizlet は携帯ゲーム機を Pocket AI に変えます。gizlet はどれも Linux の携帯機、macOS、Windows で動くネイティブなプログラムやゲームで、GitHub でリリースされ、リンクからそのままインストールできます。",
     browse: "gizlet を見る",
     seeAll: "すべて見る",
     make: "gizlet を作る",

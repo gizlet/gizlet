@@ -1,6 +1,6 @@
 # Gizlet
 
-Gizlet turns handhelds into pocket computers. A **gizlet** is one native Linux program or game, written in Rust, Go, Zig, C, Flutter or anything else that builds a native executable, with raylib, Slint or any UI engine. It is released on GitHub and shared by its repository link: `gizlet.io/github.com/<owner>/<repo>`.
+Gizlet turns your handheld into a Pocket AI device. A **gizlet** is one native Linux program or game, written in Rust, Go, Zig, C, Flutter or anything else that builds a native executable, with raylib, Slint or any UI engine. It is released on GitHub and shared by its repository link: `gizlet.io/github.com/<owner>/<repo>`.
 
 - **No review to install.** Anyone with the link can install a gizlet, like a Go module or an npm package.
 - **No store tax.** Developers will sell software and services through the platform directly.
