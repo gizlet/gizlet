@@ -32,9 +32,8 @@ env:
   SOPS_VERSION: v3.13.3
 
 # Triage, Codex review and the check start/finish jobs run on GitHub-hosted
-# runners. Build, test and deploy run on the runner the RUNNERS organization
-# variable maps to linux-x64 (Hurl and sops are amd64 builds), falling back to
-# GitHub's Ubuntu runner.
+# runners. Build, test and deploy use the ARM64 runner named by the RUNNERS
+# organization variable, falling back to GitHub's ARM64 Ubuntu runner.
 jobs:
   start:
     # Every new comment starts this workflow; only one with a /ci line goes on.
@@ -60,7 +59,7 @@ jobs:
       !cancelled() && (
         needs.start.outputs.run == 'true'
         || (needs.start.result == 'skipped' && github.event_name != 'issue_comment'))
-    runs-on: ${{ fromJSON(vars.RUNNERS || '{}')['linux-x64'] || 'ubuntu-24.04' }}
+    runs-on: ${{ fromJSON(vars.RUNNERS || '{}')['linux-arm64'] || 'ubuntu-24.04-arm' }}
     timeout-minutes: 20
     # The job runs pull-request code: read-only token and no secrets.
     permissions:
@@ -89,10 +88,13 @@ jobs:
         run: pnpm exec wrangler deploy --dry-run --minify --outdir "$RUNNER_TEMP/bundle"
       - name: Install Hurl
         run: |
-          curl -fsSLO "https://github.com/Orange-OpenSource/hurl/releases/download/${HURL_VERSION}/hurl_${HURL_VERSION}_amd64.deb"
-          curl -fsSLO "https://github.com/Orange-OpenSource/hurl/releases/download/${HURL_VERSION}/hurl_${HURL_VERSION}_amd64.deb.sha256"
-          echo "$(cut -d' ' -f1 "hurl_${HURL_VERSION}_amd64.deb.sha256")  hurl_${HURL_VERSION}_amd64.deb" | sha256sum -c
-          sudo apt-get install -y "./hurl_${HURL_VERSION}_amd64.deb"
+          package="hurl_${HURL_VERSION}_arm64.deb"
+          base="https://github.com/Orange-OpenSource/hurl/releases/download/${HURL_VERSION}"
+          curl -fsSLO "$base/$package"
+          curl -fsSLO "$base/$package.sha256"
+          echo "$(cut -d' ' -f1 "$package.sha256")  $package" | sha256sum -c
+          sudo apt-get update
+          sudo apt-get install -y "./$package"
       # wrangler dev with a fake GitHub and PGlite: the Hurl suite, then the device
       # simulation (a developer publishes, a player approves a console, the console
       # signs in and installs).
@@ -126,7 +128,7 @@ jobs:
       !cancelled() && needs.test.result == 'success' && github.ref == 'refs/heads/main'
       && (github.event_name == 'push'
           || (github.event_name == 'workflow_dispatch' && inputs.pull_request_number == ''))
-    runs-on: ${{ fromJSON(vars.RUNNERS || '{}')['linux-x64'] || 'ubuntu-24.04' }}
+    runs-on: ${{ fromJSON(vars.RUNNERS || '{}')['linux-arm64'] || 'ubuntu-24.04-arm' }}
     timeout-minutes: 20
     environment:
       name: production
@@ -155,17 +157,23 @@ jobs:
             const collections = parseFeaturedConfig(process.env.FEATURED_JSON);
             appendFileSync(process.env.GITHUB_OUTPUT, `json=${JSON.stringify(collections)}\n`);
           '
-      - name: Install sops and Hurl
+      - name: Install sops
         run: |
           base="https://github.com/getsops/sops/releases/download/${SOPS_VERSION}"
-          curl -fsSLO "$base/sops-${SOPS_VERSION}.linux.amd64"
+          binary="sops-${SOPS_VERSION}.linux.arm64"
+          curl -fsSLO "$base/$binary"
           curl -fsSLO "$base/sops-${SOPS_VERSION}.checksums.txt"
-          grep " sops-${SOPS_VERSION}.linux.amd64\$" "sops-${SOPS_VERSION}.checksums.txt" | sha256sum -c
-          sudo install -m 0755 "sops-${SOPS_VERSION}.linux.amd64" /usr/local/bin/sops
-          curl -fsSLO "https://github.com/Orange-OpenSource/hurl/releases/download/${HURL_VERSION}/hurl_${HURL_VERSION}_amd64.deb"
-          curl -fsSLO "https://github.com/Orange-OpenSource/hurl/releases/download/${HURL_VERSION}/hurl_${HURL_VERSION}_amd64.deb.sha256"
-          echo "$(cut -d' ' -f1 "hurl_${HURL_VERSION}_amd64.deb.sha256")  hurl_${HURL_VERSION}_amd64.deb" | sha256sum -c
-          sudo apt-get install -y "./hurl_${HURL_VERSION}_amd64.deb"
+          awk -v binary="$binary" '$2 == binary' "sops-${SOPS_VERSION}.checksums.txt" | sha256sum -c
+          sudo install -m 0755 "$binary" /usr/local/bin/sops
+      - name: Install Hurl
+        run: |
+          package="hurl_${HURL_VERSION}_arm64.deb"
+          base="https://github.com/Orange-OpenSource/hurl/releases/download/${HURL_VERSION}"
+          curl -fsSLO "$base/$package"
+          curl -fsSLO "$base/$package.sha256"
+          echo "$(cut -d' ' -f1 "$package.sha256")  $package" | sha256sum -c
+          sudo apt-get update
+          sudo apt-get install -y "./$package"
       - name: Decrypt deploy credentials
         env:
           SOPS_AGE_KEY: ${{ secrets.SOPS_AGE_KEY }}
