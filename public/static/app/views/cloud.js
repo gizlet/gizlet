@@ -63,7 +63,7 @@ export function render(d, { t: all, lang }) {
       ? html`<div class="empty">${icon("folder")}<p>${t.noFiles}</p></div>`
       : groups(shown.files).map(
           ([key, list]) => html`<details class="cloud-group" open>
-  <summary>${icon("folder")}<b>${groupLabel(t, key)}</b><small>${amount(all, lang, list.length, list.reduce((n, f) => n + f.size, 0))}</small></summary>
+  <summary>${icon("caret-down")}${icon("folder")}<b>${groupLabel(t, key)}</b><small>${amount(all, lang, list.length, list.reduce((n, f) => n + f.size, 0))}</small></summary>
   ${fileList(shown.revision, list)}
 </details>`,
         );
@@ -73,7 +73,7 @@ export function render(d, { t: all, lang }) {
   const history = revisions.length
     ? html`<ol class="cloud-revs">${revisions.map(
         (r) => html`<li${r.revision === viewing ? html` class="on"` : ""}>
-  <div class="rev-top"><a href="/account/cloud/${profile.id}${r.revision === newest ? "" : `?revision=${r.revision}`}">${t.revision(r.revision)}</a>${r.revision === newest ? html`<span class="pill ok">${t.newest}</span>` : ""}</div>
+  <div class="rev-top"><a href="/account/cloud/${profile.id}${r.revision === newest ? "" : `?revision=${r.revision}`}"${r.revision === viewing ? html` aria-current="page"` : ""}>${t.revision(r.revision)}</a>${r.revision === newest ? html`<span class="pill ok">${t.newest}</span>` : ""}</div>
   <small>${moment(lang, r.created_at)} · ${madeBy(all, r)}</small>
   <small>${amount(all, lang, r.files, r.bytes)}${r.restored_from ? ` · ${t.restoredFrom(r.restored_from)}` : ""}</small>
   ${r.revision === newest ? "" : html`<button type="button" class="secondary small restore" data-revision="${r.revision}">${t.restore}</button>`}
@@ -81,7 +81,7 @@ export function render(d, { t: all, lang }) {
       )}</ol>`
     : html`<p class="note">${t.noHistory}</p>`;
 
-  return html`<section class="band acct-band">
+  return html`<section class="band acct-band cloud-band">
   <div class="wrap acct-hero">
     <div class="acct-who">
       <p class="kicker"><a class="cloud-back" href="/account#cloud">${icon("arrow-left")} ${all.account.cloud}</a></p>

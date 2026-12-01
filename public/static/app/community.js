@@ -112,7 +112,7 @@ export function commentsSection(t, lang, repo, name, count, page) {
   </form>
   <div class="comment-signin"><p>${s.signInText}</p><a class="btn small" href="/login?next=${encodeURIComponent(`/${repo}#comments`)}">${s.signIn}</a></div>
   <ol class="comment-list">${page.comments.map((c) => commentItem(t, lang, c))}</ol>
-  ${page.comments.length ? "" : html`<p class="comment-empty">${s.empty}</p>`}
+  <p class="comment-empty"${page.comments.length ? html` hidden` : ""}>${s.empty}</p>
   ${page.next_cursor ? html`<p class="comment-more"><button type="button" class="btn small" data-cursor="${page.next_cursor}">${s.more}</button></p>` : ""}
 </section>`;
 }

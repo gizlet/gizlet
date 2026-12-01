@@ -29,7 +29,7 @@ export function render(d, { t: all, lang }) {
 <div class="wrap blog">
   ${d.posts.length ? html`<ol class="blog-list">${d.posts.map(item)}</ol>` : html`<div class="empty">${icon("file")}<p>${t.none}</p></div>`}
   ${d.page > 1 || d.more
-    ? html`<nav class="blog-pages">${d.page > 1 ? html`<a class="btn small" href="${d.page === 2 ? "/blog" : `/blog?page=${d.page - 1}`}">${icon("arrow-left")}${t.newer}</a>` : ""}${d.more ? html`<a class="btn small" href="/blog?page=${d.page + 1}">${t.older}${icon("arrow-right")}</a>` : ""}</nav>`
+    ? html`<nav class="blog-pages">${d.page > 1 ? html`<a class="btn small" rel="prev" href="${d.page === 2 ? "/blog" : `/blog?page=${d.page - 1}`}">${icon("arrow-left")}${t.newer}</a>` : ""}${d.more ? html`<a class="btn small" rel="next" href="/blog?page=${d.page + 1}">${t.older}${icon("arrow-right")}</a>` : ""}</nav>`
     : ""}
   <p class="blog-feed"><a href="/blog/feed.xml">${t.feed}</a></p>
 </div>`;
