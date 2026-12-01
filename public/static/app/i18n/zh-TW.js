@@ -6,14 +6,14 @@ const OS = "https://github.com/gizlet/os";
 export default {
   meta: {
     title: "Gizlet · 掌機上的原生遊戲與應用程式",
-    description: "Gizlet 讓掌機變成口袋電腦：原生程式和遊戲，可在 Linux 掌機、macOS 和 Windows 上執行，在 GitHub 上發布，憑連結即可安裝。",
+    description: "Gizlet 讓掌機變成口袋 AI：原生程式和遊戲，可在 Linux 掌機、macOS 和 Windows 上執行，在 GitHub 上發布，憑連結即可安裝。",
   },
   nav: { home: "首頁", explore: "探索", os: "OS", devices: "安裝", blog: "Blog", account: "帳號", brand: "Gizlet 首頁", language: "語言" },
   footer: { source: "原始碼", os: "Gizlet OS", status: "服務狀態", peetty: { title: "Peetty 角色", random: "每次重新整理隨機換一個", current: "目前角色：", failed: "暫時無法載入這個角色，請重試或選擇其他角色。" } },
   home: {
     stamp: "開放 · 免審核",
     title: ["一個連結。", "一鍵安裝。", "*隨身*帶走。"],
-    lede: "Gizlet 讓掌機變成口袋電腦。每個 gizlet 都是一個原生程式或遊戲，能在 Linux 掌機、macOS 和 Windows 上執行，在 GitHub 上發布，憑連結直接安裝。",
+    lede: "Gizlet 讓掌機變成口袋 AI。每個 gizlet 都是一個原生程式或遊戲，能在 Linux 掌機、macOS 和 Windows 上執行，在 GitHub 上發布，憑連結直接安裝。",
     browse: "瀏覽 gizlet",
     seeAll: "查看全部",
     make: "開發 gizlet",
