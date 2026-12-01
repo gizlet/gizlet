@@ -99,7 +99,7 @@ ${store.profiles.length
   ? html`<ul class="cloud-cards">${store.profiles.map(
       (p) => html`<li><a class="cloud-card" href="/account/cloud/${p.id}">${icon("folder")}<div><b>${p.name}</b><small>${amount(all, lang, p.files, p.bytes)}</small><small>${p.synced_at ? all.cloud.synced(moment(lang, p.synced_at), madeBy(all, p)) : all.cloud.never}</small></div>${icon("arrow-right")}</a></li>`,
     )}</ul>`
-  : html`<div class="empty">${icon("folder")}<p>${t.noCloud}</p></div>`}
+  : html`<div class="empty cloud-empty">${icon("folder")}<p>${t.noCloud}</p></div>`}
 ${store.profiles.length < store.max_profiles
   ? html`<form id="cloud-new" class="acct-card acct-form cloud-new" method="post">
   <label>${t.cloudNew} <input name="name" maxlength="24" autocomplete="off" placeholder="${t.cloudNewPlaceholder}" required></label>
@@ -194,11 +194,13 @@ ${!mine.github_login
     </div>
   </div>
   <div class="wrap"><nav class="acct-tabs" aria-label="${t.tabsLabel}"><div role="tablist">${tabs.map(
-    (id) => html`<a role="tab" id="tab-${id}" href="#${id}" aria-controls="panel-${id}">${t.tabs[id]}${id === "handhelds" && d.wants.length ? html`<span class="n">${d.wants.length}</span>` : ""}${id === "cloud" && store.profiles.length ? html`<span class="n">${store.profiles.length}</span>` : ""}${id === "gizlets" && mine.gizlets.length ? html`<span class="n">${mine.gizlets.length}</span>` : ""}</a>`,
+    // The first tab is open until behaviors/account.js opens the one the address names, so the page
+    // never shows every panel at once while its script loads.
+    (id, i) => html`<a role="tab" id="tab-${id}" href="#${id}" aria-controls="panel-${id}" aria-selected="${String(i === 0)}" tabindex="${i === 0 ? "0" : "-1"}">${t.tabs[id]}${id === "handhelds" && d.wants.length ? html`<span class="n">${d.wants.length}</span>` : ""}${id === "cloud" && store.profiles.length ? html`<span class="n">${store.profiles.length}</span>` : ""}${id === "gizlets" && mine.gizlets.length ? html`<span class="n">${mine.gizlets.length}</span>` : ""}</a>`,
   )}</div></nav></div>
 </section>
 <div class="wrap acct" data-min="${mine.link_min_length}" data-host="${host}">
-${tabs.map((id) => html`<section class="acct-panel" id="panel-${id}" role="tabpanel" aria-labelledby="tab-${id}">${panels[id]}</section>\n`)}
+${tabs.map((id, i) => html`<section class="acct-panel" id="panel-${id}" role="tabpanel" aria-labelledby="tab-${id}"${i ? raw(" hidden") : ""}>${panels[id]}</section>\n`)}
 </div>
 <p id="message" class="toast" role="status"></p>`;
 }

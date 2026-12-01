@@ -121,7 +121,9 @@ export function mount(root, signal) {
       const failed = note((t.failed ?? "").replace("{status}", "?"));
       const again = Object.assign(document.createElement("button"), { type: "button", className: "btn small", textContent: JSON.parse(document.querySelector("#i18n")?.textContent ?? "{}").nav?.retry ?? "Retry" });
       again.addEventListener("click", () => show(path));
-      content.replaceChildren(failed, again);
+      // Inside the note, so the button sits centred under its text, clear of the sheet's rounded edges.
+      failed.append(again);
+      content.replaceChildren(failed);
     } finally {
       if (n === request) sheet.removeAttribute("aria-busy");
     }

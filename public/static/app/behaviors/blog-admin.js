@@ -149,7 +149,9 @@ export async function mount(root, signal) {
     state.className = `pill ${STATE_PILL[s]}`;
     state.textContent = t.states[s];
     view.hidden = !current?.url;
+    // A post without a published copy has no link: not the one an earlier post left.
     if (current?.url) view.href = current.url;
+    else view.removeAttribute("href");
     publish.textContent = s === "draft" ? t.publish : t.publishUpdate;
     publish.disabled = s === "published" && !dirty;
     withdraw.hidden = s === "draft";

@@ -33,8 +33,10 @@ function toast(text) {
   let el = document.querySelector(".toast.community");
   if (!el) {
     el = Object.assign(document.createElement("p"), { className: "toast community", role: "status" });
-    document.body.append(el);
   }
+  // An open sheet is a modal dialog, drawn over everything on the page: the toast goes inside it then.
+  const host = document.querySelector("dialog[open]") ?? document.body;
+  if (el.parentElement !== host) host.append(el);
   el.textContent = text;
   el.classList.add("on");
   clearTimeout(toastTimer);
@@ -200,7 +202,8 @@ function setUpComments(section) {
       span.dataset.n = String(total);
       section.querySelector(".section-title").append(" ", span);
     }
-    section.querySelector(".comment-empty")?.remove();
+    const empty = section.querySelector(".comment-empty");
+    if (empty) empty.hidden = true;
     return c;
   }
 
@@ -267,15 +270,22 @@ function setUpComments(section) {
       if (!res?.ok) return toast(fmt(t.failed, { status: res?.status ?? 0 }));
       const n = count();
       const total = Math.max(0, (Number(n?.dataset.n ?? n?.textContent.replace(/\D/g, "")) || 1) - 1);
-      if (n) {
+      // As the page renders it (../community.js): no count at none.
+      if (n && total) {
         n.dataset.n = String(total);
         n.textContent = numbers.format(total);
+      } else if (n) {
+        const space = n.previousSibling;
+        if (space?.nodeType === Node.TEXT_NODE && space.textContent === " ") space.remove();
+        n.remove();
       }
       if (li.querySelector(".replies .comment")) {
         li.classList.add("deleted");
         for (const child of [...li.children]) if (!child.classList.contains("replies")) child.remove();
         li.prepend(el("p", "comment-body", t.deleted));
       } else li.remove();
+      const empty = section.querySelector(".comment-empty");
+      if (empty && !list.querySelector(".comment")) empty.hidden = false;
       return;
     }
     const more = e.target.closest(".comment-more button");
