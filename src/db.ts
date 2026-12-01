@@ -1,8 +1,9 @@
 import type { Env } from "./env";
-import { genrePlace, subcategoryIds, type Genre } from "./categories";
+import { LEARNING, type Genre } from "./categories";
+import { appCategoryCondition, genreCondition, tagSql } from "./catalog-filters";
 import { deviceArtUrl } from "./device-art";
 import { parseFeaturedConfig } from "./featured-config";
-import { compareVersions, tierRunsOn, type Control, type Kind, type Tier } from "./schema";
+import { compareVersions, storedClassification, tierRunsOn, type Control, type Kind, type Tier } from "./schema";
 import { ratingAverage } from "./score";
 
 /**
@@ -146,7 +147,14 @@ export function dlUrl(env: Env, repo: string, tag: string, file: string): string
 
 export const fame = (g: Pick<GizletRow, "downloads" | "like_count" | "comment_count">) => g.downloads + 10 * g.like_count + 5 * g.comment_count;
 
+type ListingRow = Pick<GizletRow, "repo" | "app_id" | "version" | "kind" | "category" | "tags">;
+
+export function rowClassification(row: ListingRow) {
+  return storedClassification({ id: row.app_id, version: row.version, kind: row.kind, category: row.category, tags: parse<string[]>(row.tags, []) }, row.repo);
+}
+
 export function summary(env: Env, g: GizletRow) {
+  const { category, tags } = rowClassification(g);
   return {
     repo: g.repo,
     owner: g.owner,
@@ -157,8 +165,8 @@ export function summary(env: Env, g: GizletRow) {
     descriptions: parse<Record<string, string>>(g.descriptions, {}),
     kind: g.kind,
     /** How an app is presented in the store. */
-    category: g.kind === "service" ? null : g.category,
-    tags: subcategoryIds(g.kind === "service" ? g.kind : g.category, parse<string[]>(g.tags, [])),
+    category: g.kind === "service" ? null : category,
+    tags,
     color: g.color,
     license: g.license,
     icon_url: g.icon && g.latest_tag ? dlUrl(env, g.repo, g.latest_tag, g.icon) : null,
@@ -342,17 +350,10 @@ const developerListed = (g: string) =>
 
 const SCOPES = { device: publicListed, web: webListed, developer: developerListed };
 
-function genreCondition(genre: Genre, bind: (value: unknown) => string): string {
-  const { kind, category } = genrePlace(genre);
-  const place = category ? `kind = 'app' AND category = ${bind(category)}` : `kind = ${bind(kind)}`;
-  const tags = bind(JSON.stringify(genre.tags));
-  return `(${place} AND EXISTS (SELECT 1 FROM json_each(gizlets.tags) WHERE value IN (SELECT value FROM json_each(${tags}))))`;
-}
-
 /** Search words: a gizlet whose name, description, tags or repository holds `q`. */
 function searchCondition(q: string, bind: (v: unknown) => string): string {
   const p = bind(`%${q.toLowerCase().replace(/[%_\\]/g, (m) => `\\${m}`)}%`);
-  const cols = ["lower(name)", "lower(names)", "lower(coalesce(description,''))", "lower(descriptions)", "tags", "repo"];
+  const cols = ["lower(name)", "lower(names)", "lower(coalesce(description,''))", "lower(descriptions)", tagSql, "repo"];
   return `(${cols.map((c) => `${c} LIKE ${p} ESCAPE '\\'`).join(" OR ")})`;
 }
 
@@ -395,7 +396,8 @@ export async function listGizlets(env: Env, query: ListQuery): Promise<GizletRow
   const bind = binder(binds);
   if (query.q) where.push(searchCondition(query.q, bind));
   where.push(...deviceConditions("gizlets", query, bind));
-  if (query.category) where.push(`kind = 'app' AND category = ${bind(query.category)}`);
+  if (query.category === "learning") where.push(genreCondition(LEARNING, bind));
+  else if (query.category) where.push(appCategoryCondition(query.category, bind));
   if (query.owner) where.push(`owner = ${bind(query.owner)} COLLATE NOCASE`);
   if (query.mark) where.push(`EXISTS (SELECT 1 FROM json_each(gizlets.marks) WHERE value = ${bind(query.mark)})`);
   if (query.genres) {
@@ -414,8 +416,8 @@ export async function exploreFacets(env: Env, query: { q?: string; picks?: boole
   const binds: unknown[] = [];
   const where = [query.picks ? publicListed("gizlets") : webListed("gizlets")];
   if (query.q) where.push(searchCondition(query.q, binder(binds)));
-  const { results } = await env.DB.prepare(`SELECT kind, category, tags FROM gizlets WHERE ${where.join(" AND ")}`).bind(...binds).all<{ kind: Kind; category: string; tags: string }>();
-  return results.map((r) => ({ kind: r.kind, category: r.category, tags: parse<string[]>(r.tags, []) }));
+  const { results } = await env.DB.prepare(`SELECT repo, app_id, version, kind, category, tags FROM gizlets WHERE ${where.join(" AND ")}`).bind(...binds).all<ListingRow>();
+  return results.map(rowClassification);
 }
 
 /** Home lists: hand-picked collections plus automatic sections, all of listed gizlets; a device passes what it can install. */
@@ -451,9 +453,8 @@ export async function featured(env: Env, filter: DeviceFilter = {}) {
   const sections = [
     ...curated.filter((c) => c.layout !== "hero"),
     section("new", "New & updated", { "zh-CN": "最新上架与更新" }, "row", recent.slice(0, 12)),
-    section("games", "Games", { "zh-CN": "游戏" }, "grid", recent.filter((g) => g.kind === "app" && g.category === "game")),
-    section("apps", "Apps & tools", { "zh-CN": "应用" }, "grid", recent.filter((g) => g.kind === "app" && g.category === "app")),
-    section("learning", "Learning", { "zh-CN": "学习" }, "grid", recent.filter((g) => g.kind === "app" && g.category === "learning")),
+    section("games", "Games", { "zh-CN": "游戏" }, "grid", recent.filter((g) => g.kind === "app" && rowClassification(g).category === "game")),
+    section("apps", "Apps & tools", { "zh-CN": "应用" }, "grid", recent.filter((g) => g.kind === "app" && rowClassification(g).category === "app")),
     section("services", "Services", { "zh-CN": "服务" }, "grid", recent.filter((g) => g.kind === "service")),
     section("popular", "Most downloaded", { "zh-CN": "下载最多" }, "row", popular),
   ].filter((s) => s.gizlets.length > 0);

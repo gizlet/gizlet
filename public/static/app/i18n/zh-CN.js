@@ -24,8 +24,8 @@ export default {
     emptyTitle: "新卡带",
     emptyText: "货架上还空着。gizlet 通过检查并由编辑上架后，就会出现在这里。",
     emptyButton: "发布第一个",
-    sections: { new: "最新上架与更新", games: "游戏", apps: "应用", learning: "学习", services: "服务", popular: "下载最多" },
-    category: { game: "游戏", app: "应用", learning: "学习", service: "服务" },
+    sections: { new: "最新上架与更新", games: "游戏", apps: "应用", services: "服务", popular: "下载最多" },
+    category: { game: "游戏", app: "应用", service: "服务" },
     facts: ["安装无需审核", "开源，Apache-2.0", "Rust · Go · Zig · C · Flutter", "凭 GitHub 链接安装"],
     howTitle: "如何运作",
     steps: [
@@ -626,7 +626,7 @@ export default {
   community: {
     explore: {
       lede: "Gizlet 上发布的所有作品。喜欢就点个赞：赞最多的 gizlet 会被选进掌机商店。",
-      browse: "浏览",
+      tags: "标签",
       everything: "全部",
       games: "游戏",
       apps: "应用",

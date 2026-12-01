@@ -77,7 +77,7 @@ Authorization: Bearer {{wrong_subcategory_token}}
 HTTP 422
 [Asserts]
 jsonpath "$.error.code" == "invalid_index"
-jsonpath "$.error.message" contains "emulator"
+jsonpath "$.error.message" contains "utility"
 jsonpath "$.error.message" contains "not available under game"
 
 GET {{base}}/api/v1/gizlets?scope=everything
@@ -112,10 +112,10 @@ HTTP 200
 [Asserts]
 body contains "href=\"/github.com/fixture-org/fan-favourite\""
 xpath "string(//p[@class='explore-count'])" == "1 gizlet"
-# The sidebar counts what the search found, by kind and subcategory.
-xpath "string(//nav[@aria-label='Browse']//a[@href='/explore?q=fan-favourite&kind=app&category=game']/span[@class='n'])" == "1"
-xpath "string(//nav[@aria-label='Browse']//a[@href='/explore?q=fan-favourite&genre=puzzle']/span[@class='n'])" == "1"
-xpath "count(//nav[@aria-label='Browse']//a[@href='/explore?q=fan-favourite&genre=action'])" == 0
+# The category rail and tag chips count matches within the search.
+xpath "string(//nav[@aria-labelledby='explore-categories']//a[@href='/explore?q=fan-favourite&kind=app&category=game']/span[@class='n'])" == "1"
+xpath "string(//nav[@aria-label='Tags']//a[@href='/explore?q=fan-favourite&genre=puzzle']/span[@class='n'])" == "1"
+xpath "count(//nav[@aria-label='Tags']//a[@href='/explore?q=fan-favourite&genre=action'])" == 0
 # Cartridges open in a sheet over the page (public/static/app/behaviors/sheet.js, on Explore).
 xpath "string(//main/@data-view)" == "explore"
 xpath "count(//script[@id='community-i18n'])" == 1
@@ -123,7 +123,8 @@ xpath "count(//script[@id='community-i18n'])" == 1
 GET {{base}}/explore?genre=puzzle&lang=en
 HTTP 200
 [Asserts]
-xpath "string(//nav[@aria-label='Browse']//a[@aria-current='page']/span[1])" == "Puzzle"
+xpath "string(//nav[@aria-labelledby='explore-categories']//a[@aria-current='page']/span[1])" == "Games"
+xpath "string(//nav[@aria-label='Tags']//a[@aria-current='page']/span[1])" == "Puzzle"
 body contains "href=\"/github.com/fixture-org/fan-favourite\""
 body not contains "href=\"/github.com/fixture-org/rocket-snail\""
 xpath "string(//form[@role='search']//input[@name='genre']/@value)" == "puzzle"
@@ -138,7 +139,7 @@ xpath "string(//nav[@aria-label='Show']//a[@aria-current='page'])" == "Store pic
 GET {{base}}/explore?genre=nonsense&sort=sideways&lang=en
 HTTP 200
 [Asserts]
-xpath "string(//nav[@aria-label='Browse']//a[@aria-current='page']/span[1])" == "Everything"
+xpath "string(//nav[@aria-labelledby='explore-categories']//a[@aria-current='page']/span[1])" == "Everything"
 xpath "string(//nav[@aria-label='Sort by']//a[@aria-current='page'])" == "Most liked"
 
 # The sheet: the gizlet in short, without the page around it; and its data, which the browser renders the same.

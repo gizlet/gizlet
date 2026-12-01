@@ -136,20 +136,80 @@ test("Peetty links to its project and chats with the visitor's chosen model", as
   expect(problems).toEqual([]);
 });
 
-test("Learning filters Explore to learning apps", async ({ page, request }) => {
+test("Learning is an app tag, including on old Explore and API links", async ({ page, request }) => {
   const path = "/github.com/fixture-org/flashcards";
   expect((await request.get(`/api/v1/gizlets${path}`)).ok()).toBe(true);
   await expect.poll(async () => {
     const list = await request.get("/api/v1/gizlets?scope=web&category=learning");
     return (await list.json()).gizlets.map((gizlet: { repo: string }) => gizlet.repo);
   }, { timeout: 30_000 }).toContain("github.com/fixture-org/flashcards");
-  await page.goto("/explore");
-  await page.getByRole("link", { name: /^Learning\b/ }).click();
-  await expect(page).toHaveURL(/category=learning$/);
+  for (const filter of ["tag=learning", "tag=education", "category=learning"]) {
+    const list = await request.get(`/api/v1/gizlets?scope=web&${filter}`);
+    const { gizlets } = await list.json();
+    expect(gizlets).toHaveLength(1);
+    expect(gizlets[0]).toMatchObject({ repo: path.slice(1), category: "app", tags: ["learning"] });
+  }
+  await page.goto("/explore?category=app");
+  const categories = page.getByRole("navigation", { name: "Categories" });
+  await expect(categories.getByRole("link")).toHaveCount(4);
+  await page.getByRole("navigation", { name: "Tags" }).getByRole("link", { name: /^Learning\b/ }).click();
+  await expect(page).toHaveURL(/genre=learning$/);
   const cards = page.locator("main a.cart");
-  await expect(cards).toHaveCount(1);
-  await expect(cards).toHaveAttribute("href", path);
-  await expect(cards).toContainText("Learning");
+  for (const query of ["genre=learning", "genre=education", "category=learning"]) {
+    await page.goto(`/explore?${query}`);
+    await expect(cards).toHaveCount(1);
+    await expect(cards).toHaveAttribute("href", path);
+    await expect(cards).toContainText("App");
+    await expect(categories.locator("[aria-current]")).toContainText("Apps");
+    await expect(page.getByRole("navigation", { name: "Tags" }).locator("[aria-current]")).toHaveText("Learning1");
+  }
+});
+
+test("Explore tags refine the current category and preserve the other filters", async ({ page }) => {
+  await page.goto("/explore?q=rocket&sort=downloads&picks=1");
+  await ready(page, "explore");
+  const categories = page.getByRole("navigation", { name: "Categories" });
+  const tags = page.getByRole("navigation", { name: "Tags" });
+  await page.locator(".explore-tags summary").click();
+  await tags.getByRole("link", { name: /^Racing/ }).click();
+  await expect(page).toHaveURL(/q=rocket&genre=racing&sort=downloads&picks=1$/);
+  await expect(categories.locator("[aria-current]")).toContainText("Games");
+  await expect(tags.locator("[aria-current]")).toContainText("Racing");
+  await tags.getByRole("link", { name: "All", exact: true }).click();
+  await expect(page).toHaveURL(/q=rocket&kind=app&category=game&sort=downloads&picks=1$/);
+  const sort = page.getByRole("navigation", { name: "Sort by" });
+  await sort.locator("summary").click();
+  await sort.getByRole("link", { name: "Newest" }).click();
+  await expect(page).toHaveURL(/category=game&sort=updated&picks=1$/);
+  await categories.getByRole("link", { name: /^Services/ }).click();
+  await expect(page).toHaveURL(/kind=service&sort=updated&picks=1$/);
+  await expect(page.locator(".explore-tags")).toHaveCount(0);
+});
+
+test("Explore keeps the categories visible while a long list scrolls", async ({ page }) => {
+  for (const width of [1200, 390]) {
+    await page.setViewportSize({ width, height: 600 });
+    await page.goto("/explore");
+    await ready(page, "explore");
+    const categories = page.getByRole("navigation", { name: "Categories" });
+    const list = page.locator(".explore .carts");
+    await list.evaluate((grid) => {
+      const card = grid.querySelector("a")!;
+      for (let index = 0; index < 30; index++) grid.append(card.cloneNode(true));
+    });
+    await page.evaluate(() => window.scrollTo(0, 700));
+    const first = await categories.boundingBox();
+    expect(first!.y).toBeGreaterThanOrEqual(0);
+    expect(first!.y + first!.height).toBeLessThan(600);
+    const listTop = (await list.boundingBox())!.y;
+    await page.evaluate(() => window.scrollBy(0, 300));
+    expect((await categories.boundingBox())!.y).toBe(first!.y);
+    expect((await list.boundingBox())!.y).toBeLessThan(listTop);
+    await categories.getByRole("link", { name: /^Games/ }).click();
+    await expect(page).toHaveURL(/category=game$/);
+    await expect(page.locator(".explore-count")).toBeInViewport();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  }
 });
 
 test("a page opened directly arrives whole, without running a script", async ({ browser, baseURL }) => {

@@ -453,8 +453,10 @@ document.addEventListener("click", (e) => {
   if (same && url.hash) return;
   e.preventDefault();
   if (!router.mayLeave()) return;
+  const list = url.pathname === location.pathname && !url.hash && a.closest("[data-filter-list]");
+  const scroll = list ? Math.min(scrollY, scrollY + list.getBoundingClientRect().top) : undefined;
   a.closest("details[open]")?.removeAttribute("open");
-  go(url.href, { history: same ? "replace" : "push", motion: elsewhere(url) });
+  go(url.href, { history: same ? "replace" : "push", motion: elsewhere(url), scroll });
 });
 
 document.addEventListener("submit", (e) => {
