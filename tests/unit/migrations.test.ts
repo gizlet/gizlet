@@ -26,12 +26,14 @@ test("unmodified upstream releases stay discoverable and do not need re-indexing
     VALUES (?, 'owner', 'name', ?, 'Name', 'app', '0.1.3', ?, ?, 1, 2, 3)`);
   const release = db.prepare("INSERT INTO releases (repo, tag, version, status, spec_json, published_at, updated_at) VALUES (?, 'v0.1.3', '0.1.3', 'ready', ?, 1, 2)");
   const sources = [
-    ["github.com/owner/reader", "dev.reader", "learning", []],
-    ["github.com/owner/emulator", "dev.emulator", "app", ["emulator", "utility"]],
-    ["github.com/gizlet/browser", "io.gizlet.browser", "app", ["utility"]],
+    ["github.com/owner/reader", "dev.reader", "learning", "subcategories", []],
+    ["github.com/owner/lessons", "dev.lessons", "learning", "tags", ["emulation", "reading"]],
+    ["github.com/owner/emulator", "dev.emulator", "app", "subcategories", ["emulator", "utility"]],
+    ["github.com/owner/retro", "dev.retro", "app", "tags", ["education", "libretro"]],
+    ["github.com/gizlet/browser", "io.gizlet.browser", "app", "subcategories", ["utility"]],
   ] as const;
-  const fresh = sources.map(([repo, id, category, tags]) => {
-    const upstream = `id = "${id}"\nname = "Name"\nversion = "0.1.3"\ncategory = "${category}"\nsubcategories = ${JSON.stringify(tags)}
+  const fresh = sources.map(([repo, id, category, field, tags]) => {
+    const upstream = `id = "${id}"\nname = "Name"\nversion = "0.1.3"\ncategory = "${category}"\n${field} = ${JSON.stringify(tags)}
 [[packages]]\ntarget = "aarch64-unknown-linux-gnu"\ntier = "lite"\nentry = "bin/app"`;
     const parsed = parseGizletToml(upstream, repo);
     add.run(repo, id, category, JSON.stringify(tags));
