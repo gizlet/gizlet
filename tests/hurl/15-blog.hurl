@@ -266,7 +266,7 @@ Authorization: Bearer {{writer}}
 {"body": "![a](https://x.test/a.png) <b>x</b>"}
 HTTP 200
 [Asserts]
-jsonpath "$.html" == "<p><img src=\"https://x.test/a.png\" alt=\"a\" loading=\"lazy\"> &#60;b&#62;x&#60;/b&#62;</p>"
+jsonpath "$.html" == "<p><img src=\"https://x.test/a.png\" alt=\"a\" loading=\"lazy\" decoding=\"async\"> &#60;b&#62;x&#60;/b&#62;</p>"
 
 POST {{base}}/api/v1/me/blog/posts/{{post}}/publish
 Authorization: Bearer {{writer}}
@@ -299,6 +299,8 @@ xpath "string(//title)" == "Hello, handhelds · Gizlet"
 xpath "string(//meta[@name='description']/@content)" == "The first post."
 xpath "string(//article//h1)" == "Hello, handhelds"
 xpath "string(//div[contains(@class, 'blog-body')]/h2)" == "Why"
+xpath "string(//div[contains(@class, 'blog-body')]/h2/@id)" == "why"
+xpath "count(//nav[@class='blog-toc'])" == 0
 xpath "string(//div[contains(@class, 'blog-body')]//strong)" == "native"
 xpath "count(//div[contains(@class, 'blog-body')]//script)" == 0
 xpath "string(//link[@type='application/rss+xml']/@href)" == "/blog/feed.xml"
@@ -334,6 +336,107 @@ HTTP 200
 header "content-type" startsWith "application/rss+xml"
 xpath "string(//item[1]/title)" == "Hello, handhelds"
 xpath "string(//item[1]/link)" == "{{site}}/blog/hello-{{run}}"
+
+# --- Images and the contents list ------------------------------------------------------------------
+
+# An image is uploaded as its bytes, made WebP and kept under its hash.
+POST {{base}}/api/v1/me/blog/images
+Authorization: Bearer {{writer}}
+Content-Type: image/png
+file,fixtures/repos/rocket-snail/store/icon.png;
+HTTP 201
+[Captures]
+image: jsonpath "$.path"
+[Asserts]
+jsonpath "$.path" matches "^/assets/blog/images/[a-f0-9]{32}\\.webp$"
+jsonpath "$.type" == "image/webp"
+
+POST {{base}}/api/v1/me/blog/images
+Authorization: Bearer {{writer}}
+Content-Type: image/png
+file,fixtures/repos/rocket-snail/store/icon.png;
+HTTP 201
+[Asserts]
+jsonpath "$.path" == "{{image}}"
+
+GET {{base}}{{image}}
+HTTP 200
+[Asserts]
+header "content-type" == "image/webp"
+header "cache-control" contains "immutable"
+header "x-content-type-options" == "nosniff"
+bytes startsWith hex,52494646;
+
+GET {{base}}/assets/blog/images/00000000000000000000000000000000.webp
+HTTP 404
+
+GET {{base}}/assets/blog/images/icon.svg
+HTTP 404
+
+# Only image bytes, and only images.
+POST {{base}}/api/v1/me/blog/images
+Authorization: Bearer {{writer}}
+Content-Type: image/png
+```
+not an image
+```
+HTTP 400
+[Asserts]
+jsonpath "$.error.code" == "bad_image"
+
+POST {{base}}/api/v1/me/blog/images
+Authorization: Bearer {{writer}}
+{"body": "x"}
+HTTP 400
+[Asserts]
+jsonpath "$.error.code" == "bad_request"
+
+POST {{base}}/api/v1/me/blog/images
+Content-Type: image/png
+file,fixtures/repos/rocket-snail/store/icon.png;
+HTTP 401
+
+# A post with headings lists them beside it; an image alone on its line is a captioned figure.
+POST {{base}}/api/v1/me/blog/posts
+Authorization: Bearer {{writer}}
+{"slug": "guide-{{run}}", "title": "A guide", "body": "## Install\n\n![The home screen]({{image}} \"Home, after the first start\")\n\n### Wi-Fi\n\nText.\n\n## Play\n\nMore."}
+HTTP 201
+[Captures]
+guide: jsonpath "$.id"
+
+POST {{base}}/api/v1/me/blog/posts/{{guide}}/publish
+Authorization: Bearer {{writer}}
+{"revision": 1}
+HTTP 200
+
+GET {{base}}/blog/guide-{{run}}?lang=en
+HTTP 200
+[Asserts]
+xpath "string(//nav[@class='blog-toc']/h2)" == "On this page"
+xpath "count(//nav[@class='blog-toc']//a)" == 3
+xpath "string(//nav[@class='blog-toc']/ol/li[1]/a/@href)" == "#install"
+xpath "string(//nav[@class='blog-toc']/ol/li[1]/ol/li[1]/a/@href)" == "#wi-fi"
+xpath "string(//nav[@class='blog-toc']/ol/li[2]/a)" == "Play"
+xpath "string(//div[contains(@class, 'blog-body')]/h4/@id)" == "wi-fi"
+xpath "string(//figure/img/@src)" == "{{image}}"
+xpath "string(//figure/figcaption)" == "Home, after the first start"
+
+GET {{base}}/_data/en/blog/guide-{{run}}
+HTTP 200
+[Asserts]
+jsonpath "$.data.headings" count == 3
+jsonpath "$.data.headings[1].id" == "wi-fi"
+jsonpath "$.data.headings[1].level" == 4
+
+# The feed links the image from the site.
+GET {{base}}/blog/feed.xml
+HTTP 200
+[Asserts]
+body contains "src=&#34;{{site}}{{image}}&#34;"
+
+DELETE {{base}}/api/v1/me/blog/posts/{{guide}}
+Authorization: Bearer {{writer}}
+HTTP 204
 
 # A save names the revision it was made from.
 PUT {{base}}/api/v1/me/blog/posts/{{post}}
@@ -481,6 +584,12 @@ jsonpath "$.user.roles" count == 0
 
 GET {{base}}/api/v1/me/blog/posts
 Authorization: Bearer {{boss}}
+HTTP 403
+
+POST {{base}}/api/v1/me/blog/images
+Authorization: Bearer {{boss}}
+Content-Type: image/png
+file,fixtures/repos/rocket-snail/store/icon.png;
 HTTP 403
 
 # --- Pages that are not there ---------------------------------------------------------------------

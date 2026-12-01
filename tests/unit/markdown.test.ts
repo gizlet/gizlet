@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { renderMarkdown } from "../../src/markdown.ts";
+import { renderBlogPost, renderMarkdown } from "../../src/markdown.ts";
 
 test("about pages: blocks and inline markup", () => {
   const out = renderMarkdown("# Title\n\nSome **bold**, *em* and `x < y`.\n\n- one\n- two\n  wrapped\n\n1. first\n\n> quoted\n\n```\na <b>\n```");
@@ -43,9 +43,9 @@ test("blog posts: images and rules, about pages without them", () => {
   assert.equal(
     renderMarkdown(src, { blog: true }),
     [
-      '<p><img src="https://x.test/a.png" alt="A handheld" loading="lazy"></p>',
+      '<figure><img src="https://x.test/a.png" alt="A handheld" loading="lazy" decoding="async"></figure>',
       "<hr>",
-      '<p><a href="https://gizlet.io" rel="nofollow noopener"><img src="/static/icon.svg" alt="logo" loading="lazy"></a></p>',
+      '<p><a href="https://gizlet.io" rel="nofollow noopener"><img src="/static/icon.svg" alt="logo" loading="lazy" decoding="async"></a></p>',
     ].join("\n"),
   );
   assert.equal(renderMarkdown("![a](https://x.test/a.png)\n\n---"), '<p>!<a href="https://x.test/a.png" rel="nofollow noopener">a</a></p>\n<p>---</p>');
@@ -55,12 +55,44 @@ test("blog posts: images only from https: and this site, never scripts or other 
   assert.equal(renderMarkdown("![a](javascript:alert(1))", { blog: true }), "<p>![a](javascript:alert(1))</p>");
   assert.equal(renderMarkdown("![a](http://x.test/a.png)", { blog: true }), '<p>!<a href="http://x.test/a.png" rel="nofollow noopener">a</a></p>');
   assert.equal(renderMarkdown("![a](//evil.test/a.png)", { blog: true }), "<p>![a](//evil.test/a.png)</p>");
-  assert.equal(renderMarkdown('![a" onerror="x](https://x.test/a.png)', { blog: true }), '<p><img src="https://x.test/a.png" alt="a&#34; onerror=&#34;x" loading="lazy"></p>');
+  assert.equal(renderMarkdown('![a" onerror="x](https://x.test/a.png)', { blog: true }), '<figure><img src="https://x.test/a.png" alt="a&#34; onerror=&#34;x" loading="lazy" decoding="async"></figure>');
+  assert.equal(
+    renderMarkdown('![a](https://x.test/a.png "<b onclick=x>hi</b>")', { blog: true }),
+    '<figure><img src="https://x.test/a.png" alt="a" loading="lazy" decoding="async"><figcaption>&#60;b onclick=x&#62;hi&#60;/b&#62;</figcaption></figure>',
+  );
+});
+
+test("blog posts: an image alone in its paragraph is a figure, captioned by its title", () => {
+  assert.equal(
+    renderMarkdown('![Home](/assets/blog/images/a.webp "The *home* screen")', { blog: true }),
+    '<figure><img src="/assets/blog/images/a.webp" alt="Home" loading="lazy" decoding="async"><figcaption>The <em>home</em> screen</figcaption></figure>',
+  );
+  assert.equal(
+    renderMarkdown('See ![x](https://x.test/x.png "Tip") here', { blog: true }),
+    '<p>See <img src="https://x.test/x.png" alt="x" loading="lazy" decoding="async" title="Tip"> here</p>',
+  );
+});
+
+test("blog posts: headings get anchors, unique and never the page's own ids", () => {
+  const { html, headings } = renderBlogPost("# 安装 Gizlet\n\n## Setup `x`\n\n## Setup x\n\n## main\n\n## ???");
+  assert.equal(
+    html,
+    ['<h2 id="安装-gizlet">安装 Gizlet</h2>', '<h3 id="setup-x">Setup <code>x</code></h3>', '<h3 id="setup-x-2">Setup x</h3>', '<h3 id="main-2">main</h3>', '<h3 id="section">???</h3>'].join("\n"),
+  );
+  assert.deepEqual(headings, [
+    { id: "安装-gizlet", text: "安装 Gizlet", level: 2 },
+    { id: "setup-x", text: "Setup x", level: 3 },
+    { id: "setup-x-2", text: "Setup x", level: 3 },
+    { id: "main-2", text: "main", level: 3 },
+    { id: "section", text: "???", level: 3 },
+  ]);
+  // Previews and the feed keep plain headings.
+  assert.equal(renderMarkdown("## Setup", { blog: true }), "<h3>Setup</h3>");
 });
 
 test("underscores and asterisks in URLs stay in them", () => {
-  assert.equal(renderMarkdown("![Screenshot](https://images.example/_cover_.png)", { blog: true }), '<p><img src="https://images.example/_cover_.png" alt="Screenshot" loading="lazy"></p>');
-  assert.equal(renderMarkdown("![a *b*](/static/*x*.png)", { blog: true }), '<p><img src="/static/*x*.png" alt="a *b*" loading="lazy"></p>');
+  assert.equal(renderMarkdown("![Screenshot](https://images.example/_cover_.png)", { blog: true }), '<figure><img src="https://images.example/_cover_.png" alt="Screenshot" loading="lazy" decoding="async"></figure>');
+  assert.equal(renderMarkdown("x ![a *b*](/static/*x*.png)", { blog: true }), '<p>x <img src="/static/*x*.png" alt="a *b*" loading="lazy" decoding="async"></p>');
   assert.equal(renderMarkdown("[the _notes_](https://x.test/_a_/**b**)"), '<p><a href="https://x.test/_a_/**b**" rel="nofollow noopener">the <em>notes</em></a></p>');
   assert.equal(renderMarkdown("**[bold](https://x.test/_y_)**"), '<p><strong><a href="https://x.test/_y_" rel="nofollow noopener">bold</a></strong></p>');
   // The placeholders' markers never come from the text.

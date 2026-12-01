@@ -235,8 +235,13 @@ function blogPanel(all, host) {
     <label>${t.title} <input name="title" maxlength="200" autocomplete="off"></label>
     <label>${t.summary} <textarea name="summary" rows="2" maxlength="500"></textarea><small class="note">${t.summaryHint}</small></label>
     <div class="blog-field">
-      ${tablist(t.body, [{ id: "blog-write", panel: "blog-body", text: t.write }, { id: "blog-show", panel: "blog-preview", text: t.preview }], { variant: "segmented" })}
+      <div class="blog-body-bar">
+        ${tablist(t.body, [{ id: "blog-write", panel: "blog-body", text: t.write }, { id: "blog-show", panel: "blog-preview", text: t.preview }], { variant: "segmented" })}
+        <button type="button" class="secondary small" id="blog-image">${icon("image")}${t.image}</button>
+        <input type="file" id="blog-image-file" accept="image/png,image/jpeg,image/webp,image/avif,image/gif" multiple hidden>
+      </div>
       <textarea id="blog-body" name="body" rows="22" aria-label="${t.body}"></textarea>
+      <small class="note" id="blog-image-hint">${t.imageHint}</small>
       <div class="prose blog-body blog-preview" id="blog-preview" role="tabpanel" hidden></div>
     </div>
     <p class="blog-problem" id="blog-problem" role="alert"></p>

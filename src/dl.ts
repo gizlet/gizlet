@@ -3,6 +3,7 @@ import { Hono, type Context } from "hono";
 import { dlUrl, isRemoved, packageUrl, type ReleaseRow } from "./db";
 import { deviceArt, deviceArtKey, storeDeviceArt, WEB_DIR, webArt, webArtKey } from "./device-art";
 import type { Env } from "./env";
+import { BLOG_IMAGE_NAME, blogImageKey } from "./blog-images";
 import { assetUrl, rawUrl, readCapped, reader } from "./github";
 import { artKey, contentType, indexedFiles, MAX_ART_BYTES } from "./mirror";
 import { OS_FILE, OS_TAG } from "./os-release";
@@ -183,6 +184,13 @@ dl.on(["GET", "HEAD"], "/developers/github.com/:login/:file", async (c) => {
   if (!/^[a-z0-9][a-z0-9-]{0,38}$/.test(login) || !/^[0-9a-f]{16}\.png$/.test(file)) return c.text("Not found", 404);
   const key = `developers/github.com/${login}/${file}`;
   return (await fromR2(c, key, file, IMMUTABLE, null, () => {})) ?? c.text("Not found", 404);
+});
+
+/** An image of a blog post (src/blog-images.ts), named by its hash, so it never changes. */
+dl.on(["GET", "HEAD"], "/blog/images/:file", async (c) => {
+  const file = c.req.param("file");
+  if (!BLOG_IMAGE_NAME.test(file)) return c.text("Not found", 404);
+  return (await fromR2(c, blogImageKey(file), file, IMMUTABLE, null, () => {}, true)) ?? c.text("Not found", 404);
 });
 
 /**

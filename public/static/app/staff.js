@@ -14,14 +14,15 @@ export class ApiError extends Error {
   }
 }
 
-/** Calls to this site's API; `t` holds `errors` by code and `requestFailed`. */
+/** Calls to this site's API, with a JSON body or a file's bytes; `t` holds `errors` by code and `requestFailed`. */
 export const caller = (t) =>
   async function api(method, path, body) {
+    const file = body instanceof Blob;
     const res = await fetch(path, {
       method,
       credentials: "same-origin",
-      headers: body === undefined ? {} : { "content-type": "application/json" },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      headers: body === undefined ? {} : { "content-type": file ? body.type : "application/json" },
+      body: body === undefined ? undefined : file ? body : JSON.stringify(body),
     });
     if (res.ok) return res.status === 204 ? null : res.json();
     const error = (await res.json().catch(() => null))?.error;

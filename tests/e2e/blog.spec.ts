@@ -87,6 +87,53 @@ test("an editor writes, previews and publishes a post, which readers find in pla
   expect(problems).toEqual([]);
 });
 
+test("an editor adds an image, and readers see it with the post's contents beside it", async ({ page, problems }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await blogTab(page);
+  const slug = `e2e-toc-${Date.now()}`;
+
+  await page.click("#blog-new");
+  await page.fill('#blog-editor input[name="title"]', "A long guide");
+  await page.fill('#blog-editor input[name="slug"]', slug);
+  const filler = Array.from({ length: 12 }, (_, i) => `Paragraph ${i} of a long section.`).join("\n\n");
+  await page.fill("#blog-body", `## First steps\n\n${filler}\n\n## 无线网络\n\n${filler}\n\n### Details\n\n${filler}`);
+  // The image goes in where the cursor is, on its own line.
+  await page.locator("#blog-body").evaluate((area: HTMLTextAreaElement) => area.setSelectionRange(15, 15));
+  await page.setInputFiles("#blog-image-file", "tests/fixtures/repos/rocket-snail/store/icon.png");
+  await expect(page.locator("#blog-body")).toHaveValue(/^## First steps\n\n!\[icon\]\(\/assets\/blog\/images\/[a-f0-9]{32}\.webp\)\n\nParagraph 0/);
+  await page.click("#blog-publish");
+  await expect(page.locator("#blog-state")).toHaveText("Published");
+
+  await page.goto(`/blog/${slug}`);
+  await ready(page, "post");
+  const figure = page.locator(".blog-body figure img");
+  await expect(figure).toHaveAttribute("alt", "icon");
+  await figure.scrollIntoViewIfNeeded();
+  await expect.poll(() => figure.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth)).toBeGreaterThan(0);
+
+  const toc = page.locator("nav.blog-toc");
+  await expect(toc.locator("a")).toHaveText(["First steps", "无线网络", "Details"]);
+  await page.evaluate(() => scrollTo(0, 0));
+  await expect(toc.locator('a[aria-current="true"]')).toHaveText("First steps");
+  await toc.locator('a[href="#无线网络"]').click();
+  await expect(page).toHaveURL(new RegExp(`/blog/${slug}#`));
+  await expect(toc.locator('a[aria-current="true"]')).toHaveText("无线网络");
+  await expect.poll(() => page.locator("#无线网络").evaluate((h) => Math.round(h.getBoundingClientRect().top))).toBeLessThan(60);
+  // Beside the post, and still there further down.
+  await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
+  await expect(toc).toBeInViewport();
+  await expect(toc.locator('a[aria-current="true"]')).toHaveText("Details");
+
+  // Opened in place, the browser renders the list as the server does.
+  const sent = await toc.evaluate((nav) => nav.outerHTML);
+  await page.goto("/blog");
+  await ready(page, "blog");
+  await page.click(`a[href="/blog/${slug}"]`);
+  await ready(page, "post");
+  expect(await toc.evaluate((nav) => nav.outerHTML.replace(/ aria-current="true"/g, ""))).toBe(sent.replace(/ aria-current="true"/g, ""));
+  expect(problems).toEqual([]);
+});
+
 test("one address serves published translations and filters only published categories and tags", async ({ page, browser, problems }) => {
   await blogTab(page);
   const slug = `translations-${Date.now()}`;

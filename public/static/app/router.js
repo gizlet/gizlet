@@ -30,6 +30,7 @@ const BEHAVIORS = {
   device: ["device"],
   account: ["account", "blog-admin", "apps-admin", "staff-admin"],
   cloud: ["cloud"],
+  post: ["blog-toc"],
 };
 /** Paths that are not pages of this site: downloads, the API, files, redirects elsewhere. */
 const NOT_PAGES = /^\/(?:assets|api|static|_[a-z]|status(?:$|[/?])|flash\/|blog\/feed\.xml|sw\.js|favicon\.ico)/;
