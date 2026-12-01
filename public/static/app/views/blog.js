@@ -2,7 +2,7 @@
 // Data: src/blog-page.ts (blogIndexData), as src/site.ts sends it.
 import { html } from "../html.js";
 import { day } from "../text.js";
-import { icon } from "../ui.js";
+import { dropdown, icon } from "../ui.js";
 
 export const wide = true;
 
@@ -32,11 +32,7 @@ export function topics(post, t) {
 function filter(name, label, any, values, selected, display) {
   const choices = new Set(values);
   if (selected) choices.add(selected);
-  return html`<label>${label}<span class="blog-filter-control">
-    <select name="${name}"><option value="">${any}</option>
-      ${[...choices].map((value) => html`<option value="${value}" ${value === selected ? "selected" : ""}>${display(value)}</option>`)}</select>
-    ${icon("caret-down")}
-  </span></label>`;
+  return html`<label>${label}${dropdown(name, [["", any], ...[...choices].map((value) => [value, display(value)])], { label, selected })}</label>`;
 }
 
 export function render(d, { t: all, lang }) {
