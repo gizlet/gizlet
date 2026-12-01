@@ -9,7 +9,7 @@ export default {
     description: "Gizlet 让掌机变成口袋电脑：原生程序和游戏，可在 Linux 掌机、macOS 和 Windows 上运行，在 GitHub 上发布，凭链接即可安装。",
   },
   nav: { home: "首页", explore: "探索", os: "OS", devices: "安装", blog: "Blog", account: "账号", brand: "Gizlet 首页", language: "语言" },
-  footer: { source: "源代码", os: "Gizlet OS", status: "服务状态" },
+  footer: { source: "源代码", os: "Gizlet OS", status: "服务状态", peetty: { title: "Peetty 角色", random: "每次刷新随机换一个", current: "当前角色：", failed: "这个角色暂时加载不了，请重试或选择其他角色。" } },
   home: {
     stamp: "开放 · 免审核",
     title: ["一个链接。", "一键安装。", "*随身*带走。"],
