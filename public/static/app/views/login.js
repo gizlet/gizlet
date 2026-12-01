@@ -1,5 +1,6 @@
 // Sign in or sign up, with email and password or GitHub (behaviors/login.js).
 import { html } from "../html.js";
+import { icon } from "../ui.js";
 
 export const wide = false;
 
@@ -15,6 +16,6 @@ export function render(d, { t: all }) {
   <button type="submit" data-mode="signin">${t.submit}</button>
   <button type="button" id="toggle" class="link">${t.toggle}</button>
 </form>
-${d.github ? html`<button id="github" class="card">${t.github}</button>` : ""}
+${d.github ? html`<button type="button" id="github" class="btn">${icon("github-logo")}${t.github}</button>` : ""}
 <p id="message" role="status"></p>`;
 }
