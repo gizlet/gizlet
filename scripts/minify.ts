@@ -21,6 +21,7 @@ if (!process.argv.includes("--in-place") && process.env.CI !== "true") {
 }
 
 async function* files(dir: string): AsyncGenerator<string> {
+  if (dir === join(ROOT, "vendor")) return;
   for (const entry of await readdir(dir, { withFileTypes: true })) {
     const path = join(dir, entry.name);
     if (entry.isDirectory()) yield* files(path);

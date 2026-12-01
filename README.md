@@ -165,6 +165,12 @@ Gizlet OS queries `sites.gizlet.io` for its DNS TXT table of country codes and m
 
 `/status` redirects to [Gizlet Status](https://status.gizlet.io), which runs independently and shows regional checks of the latest OS release API on `gizlet.io` and `gizlet.cc`.
 
+## Homepage companion
+
+The home view mounts Miru from [Peetty v0.4.0](https://github.com/idy/peetty/releases/tag/v0.4.0) after its main controls are ready. Visitors can greet, move, mute or hide her from her menu. She starts silent, skips mounting for reduced motion, and leaves when the visitor navigates away. Chat is disabled.
+
+The upstream ESM distribution, runtime figure catalog and license notices live in `public/static/vendor/peetty-0.4.0/`. Keep the upstream bytes intact when updating. The SHA-256 in `src/site.ts` allows the exact shadow-root stylesheet from the pinned SDK.
+
 ## Credentials and deployment
 
 Credentials are SOPS files encrypted to one age key:

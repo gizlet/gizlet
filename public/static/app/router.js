@@ -20,7 +20,7 @@ const VERSION = /\/static\/v-([a-z0-9]+)\//.exec(import.meta.url)?.[1] ?? "dev";
 const DATA_CACHE = `gizlet-data-${VERSION}`;
 /** What each view does once on screen (./behaviors). */
 const BEHAVIORS = {
-  home: ["ticker", "sheet", "community"],
+  home: ["ticker", "sheet", "community", "peetty"],
   explore: ["sheet", "community"],
   developer: ["sheet", "community"],
   gizlet: ["devices", "community", "code-copy"],
