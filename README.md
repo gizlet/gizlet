@@ -167,9 +167,11 @@ Gizlet OS queries `sites.gizlet.io` for its DNS TXT table of country codes and m
 
 ## Site companion
 
-[Peetty v0.4.0](https://github.com/idy/peetty/releases/tag/v0.4.0) shares one companion across the site's pages, including Back, Forward and language changes. Open **Peetty character** in the companion's menu or the footer to choose a character for this browser. **Random on refresh** is the default and picks a different character from the last one shown in the tab. The companion starts silent, respects reduced motion and offers local actions with chat disabled.
+[Peetty v0.4.0](https://github.com/idy/peetty/releases/tag/v0.4.0) shares one companion across the site's pages, including Back, Forward and language changes. Open **Peetty character** in the companion's menu or the footer to choose a character for this browser or star the project on GitHub. **Random on refresh** is the default and picks a different character from the last one shown in the tab. The companion starts silent and respects reduced motion.
 
-The upstream ESM distribution, runtime figure catalog and license notices live in `public/static/vendor/peetty-0.4.0/`. Keep the upstream bytes intact when updating. The SHA-256 in `src/site.ts` allows the exact shadow-root stylesheet from the pinned SDK.
+Double-click Peetty to chat, or choose **Chat & API settings** in the character picker. Enter an OpenAI-compatible HTTPS API URL, a personal key if required and a model. The provider must accept browser requests from the site. The SDK also offers local Magpie at `http://127.0.0.1:3425/v1`. The browser connects directly to the chosen endpoint. Peetty keeps profiles and conversations in the browser, and its connection form controls whether it remembers credentials.
+
+The upstream ESM distribution, runtime figure catalog and license notices live in `public/static/vendor/peetty-0.4.0/`. Keep the upstream bytes intact when updating. The versioned `/peetty/` asset alias loads the site's chat adapter in place of the SDK's panel entry. The adapter creates the native panel in a separate same-origin JavaScript context with its own `connect-src` policy for model requests. The three SHA-256 hashes in `src/site.ts` allow the pinned SDK's companion and chat styles.
 
 ## Credentials and deployment
 

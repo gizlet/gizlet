@@ -16,7 +16,7 @@ test("the same Peetty follows navigation and changes character and language in p
   const settings = page.getByRole("dialog", { name: "Peetty character" });
   await expect(pet.locator("svg").first()).toBeVisible();
   const original = await pet.elementHandle();
-  await pet.getByRole("button", { name: "Say hi", exact: true }).first().press("Shift+F10");
+  await pet.getByRole("button", { name: /^Peetty\. Double-click/ }).press("Shift+F10");
   await pet.getByRole("button", { name: "Peetty character" }).press("Enter");
   await settings.getByRole("button", { name: "Shiori" }).click();
   await expect(pet.locator('[data-part="book"]')).toHaveCount(1);
@@ -28,7 +28,7 @@ test("the same Peetty follows navigation and changes character and language in p
   await page.locator("header .langs summary").click();
   await page.locator('header a[hreflang="zh-CN"]').click();
   await expect(page.locator("html")).toHaveAttribute("lang", "zh-CN");
-  await expect(pet.getByRole("button", { name: "打招呼", exact: true }).first()).toBeVisible();
+  await expect(pet.getByRole("button", { name: /^Peetty。双击聊天/ })).toBeVisible();
   await expect(pet).toHaveCount(1);
   expect(await pet.evaluate((node, first) => node === first, original)).toBe(true);
   await expect(pet.locator('[data-part="book"]')).toHaveCount(1);
@@ -50,7 +50,9 @@ test("Peetty shuffles once per reload and respects reduced motion", async ({ pag
   await open.click();
   await expect(random).toHaveAttribute("aria-pressed", "true");
   const first = await current.innerText();
-  await settings.getByRole("button", { name: "Close" }).click();
+  const chat = page.frameLocator("peetty-companion iframe.pc-frame");
+  await settings.getByRole("button", { name: "Chat & API settings" }).click();
+  await chat.getByRole("button", { name: "Close chat" }).click();
   await page.locator("header nav a[href='/blog']").click();
   await ready(page, "blog");
   await open.click();
@@ -58,6 +60,15 @@ test("Peetty shuffles once per reload and respects reduced motion", async ({ pag
   await page.reload();
   await open.click();
   await expect(current).not.toHaveText(first);
+  const refreshed = await current.innerText();
+  const artwork = page.locator("peetty-companion .pet svg [data-part]");
+  const parts = await artwork.evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-part")));
+  await settings.getByRole("button", { name: "Chat & API settings" }).click();
+  await chat.getByRole("button", { name: "Close chat" }).click();
+  await open.click();
+  await expect(current).toHaveText(refreshed);
+  await expect(random).toHaveAttribute("aria-pressed", "true");
+  expect(await artwork.evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-part")))).toEqual(parts);
   await settings.getByRole("button", { name: "Koharu" }).click();
   await open.click();
   await expect(current).toHaveText("Koharu");
@@ -75,6 +86,53 @@ test("Peetty shuffles once per reload and respects reduced motion", async ({ pag
   await ready(page, "blog");
   await expect(open).toBeHidden();
   await expect(page.locator("peetty-companion")).toHaveCount(0);
+  expect(problems).toEqual([]);
+});
+
+test("Peetty links to its project and chats with the visitor's chosen model", async ({ page, problems }) => {
+  const provider = "https://models.example.test/v1";
+  const calls: string[] = [];
+  await page.route(`${provider}/**`, async (route) => {
+    const request = route.request();
+    const headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "*", "access-control-allow-methods": "GET, POST, OPTIONS" };
+    if (request.method() === "OPTIONS") return route.fulfill({ status: 204, headers });
+    expect(request.headers().authorization).toBe("Bearer fixture-peetty-key");
+    expect(request.headers().cookie).toBeUndefined();
+    const path = new URL(request.url()).pathname;
+    calls.push(path);
+    if (path === "/v1/models") return route.fulfill({ json: { data: [{ id: "fixture-chat" }] }, headers });
+    expect(path).toBe("/v1/chat/completions");
+    expect(request.postDataJSON().model).toBe("fixture-chat");
+    expect(request.postDataJSON().messages.at(-1).content).toContain("Hello from Gizlet");
+    const reply = { id: "fixture", object: "chat.completion.chunk", created: 1, model: "fixture-chat", choices: [{ index: 0, delta: { role: "assistant", content: "Hello from Peetty!" }, finish_reason: "stop" }] };
+    return route.fulfill({ contentType: "text/event-stream", body: `data: ${JSON.stringify(reply)}\n\ndata: [DONE]\n\n`, headers });
+  });
+  const response = await page.goto("/explore");
+  expect(response?.headers()["content-security-policy"]).toContain("connect-src 'self';");
+  const pet = page.locator("peetty-companion");
+  const chat = pet.frameLocator("iframe.pc-frame");
+  const picker = page.getByRole("dialog", { name: "Peetty character" });
+  await page.locator("#peetty-open").click();
+  const star = picker.getByRole("link", { name: "Star on GitHub" });
+  await expect(star).toHaveAttribute("href", "https://github.com/idy/peetty");
+  await expect(star).toHaveAttribute("target", "_blank");
+  await picker.getByRole("button", { name: "Chat & API settings" }).click();
+  await chat.getByLabel("API URL").fill(provider);
+  await chat.getByLabel("API key").fill("fixture-peetty-key");
+  expect(calls).toEqual([]);
+  await chat.getByRole("button", { name: "Load models" }).click();
+  await expect(chat.getByRole("option", { name: "fixture-chat" })).toHaveCount(1);
+  await chat.getByRole("checkbox", { name: "Remember authentication on this device" }).uncheck();
+  await chat.getByRole("button", { name: "Save and start chatting" }).click();
+  await chat.getByPlaceholder("Say something…").fill("Hello from Gizlet");
+  await chat.getByRole("button", { name: "Send message" }).click();
+  await expect(chat.getByText("Hello from Peetty!", { exact: true }).first()).toBeVisible();
+  expect(calls).toEqual(["/v1/models", "/v1/chat/completions"]);
+  await chat.getByRole("button", { name: "Close chat" }).click();
+  await page.locator("header nav a[href='/blog']").click();
+  await ready(page, "blog");
+  await pet.getByRole("button", { name: /^Peetty\. Double-click/ }).press("Enter");
+  await expect(chat.getByText("Hello from Peetty!", { exact: true }).first()).toBeVisible();
   expect(problems).toEqual([]);
 });
 
