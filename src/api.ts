@@ -60,7 +60,7 @@ import { card } from "./pages";
 import { can, findStaffUser, GRANTABLE, isRole, rolesOf, setRole, staffMembers, type Ability, type Role } from "./roles";
 import { ADMIN_MARKS, MARKS, ratingAverage, rescore, type Mark } from "./score";
 import { parseRepoAddress, repoRef, type RepoRef } from "./repo";
-import { GENRES } from "./categories";
+import { canonicalCategory, GENRES } from "./categories";
 import { CATEGORIES, compareVersions, IndexError, KINDS, type Category, type Kind, type Tier } from "./schema";
 
 export const VERSION = "2.4.0";
@@ -236,7 +236,7 @@ api.get("/api/v1/gizlets", async (c) => {
   if (mark && !MARKS.includes(mark as Mark)) return apiError(c, 400, "bad_request", `mark must be ${MARKS.join(" or ")}`);
   if (!LIST_SORTS.includes(sort)) return apiError(c, 400, "bad_request", `sort must be ${LIST_SORTS.join(", ")}`);
   if (scope !== "device" && scope !== "web") return apiError(c, 400, "bad_request", "scope must be device or web");
-  if (category && !CATEGORIES.includes(category as Category)) return apiError(c, 400, "bad_request", `category must be one of ${CATEGORIES.join(", ")}`);
+  if (category && !CATEGORIES.includes(canonicalCategory(category) as Category)) return apiError(c, 400, "bad_request", `category must be one of ${CATEGORIES.join(", ")}`);
   if (category && kind === "service") return apiError(c, 400, "bad_request", "category is for apps; services have none");
   const limit = Math.min(Math.max(Number.parseInt(c.req.query("limit") ?? "24", 10) || 24, 1), 100);
   const offset = Math.max(Number.parseInt(c.req.query("cursor") ?? "0", 10) || 0, 0);
@@ -340,7 +340,7 @@ api.get(`${GIZLET}/install`, async (c) => {
     return apiError(c, 404, "no_compatible_package", `${r.gizlet.name} has no package for ${target} (${tier})`);
   }
   // The picked release's id and name: an older release can be the newest one for this target.
-  return c.json({ repo: r.gizlet.repo, repository_id: pkg.repository_id, id: pkg.app_id, name: r.gizlet.name, kind: pkg.kind, category: pkg.kind === "app" ? r.gizlet.category : null, version: pkg.version, tag: pkg.tag, package: packageJson(c.env, pkg) }, 200, { "cache-control": "no-store" });
+  return c.json({ repo: r.gizlet.repo, repository_id: pkg.repository_id, id: pkg.app_id, name: r.gizlet.name, kind: pkg.kind, category: pkg.kind === "app" ? canonicalCategory(r.gizlet.category) : null, version: pkg.version, tag: pkg.tag, package: packageJson(c.env, pkg) }, 200, { "cache-control": "no-store" });
 });
 
 const MAX_UPDATES = 200;

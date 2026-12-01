@@ -74,7 +74,7 @@ test("gizlet.toml: mistakes are refused", () => {
   bad('pattern = "store/tile.svg"', /pattern must be a .png, .jpg or .webp file/);
   bad("runtime = 2", /runtime must be one of 1/);
   bad('color = "red"', /color must be #RRGGBB/);
-  bad('category = "tool"', /category must be one of game, app, learning/);
+  bad('category = "tool"', /category must be one of game, app/);
   bad('publish = "no"', /publish must be true or false/);
   assert.throws(() => parseGizletToml(minimal.replace('id = "dev.test.game"', 'id = "Game"')), /reverse-DNS/);
   assert.throws(() => parseGizletToml(minimal.replace('entry = "bin/game"', 'entry = "../game"')), /canonical path inside the package/);
@@ -93,23 +93,59 @@ test("gizlet.toml: kinds", () => {
   assert.equal(game.category, "game");
   const learning = parseGizletToml(`category = "learning"\n${minimal}`);
   assert.equal(learning.kind, "app");
-  assert.equal(learning.category, "learning");
+  assert.equal(learning.category, "app");
+  assert.deepEqual(learning.tags, ["learning"]);
+  const current = parseGizletToml(`category = "app"\nsubcategories = ["learning", "reading"]\n${minimal}`);
+  for (const fields of ['category = "learning"\nsubcategories = ["reading"]', 'subcategories = ["education", "reading", "learning"]', 'tags = ["education", "books"]']) {
+    assert.deepEqual(parseGizletToml(`${fields}\n${minimal}`), current);
+  }
+  const snapshot = JSON.stringify({ ...current, category: "learning", tags: ["reading"] });
+  assert.deepEqual(storedSpec(snapshot), current);
+  assert.ok(sameSpec(snapshot, current));
 });
 
 test("gizlet.toml: subcategories use only canonical IDs under their own category", () => {
-  assert.deepEqual(parseGizletToml(`subcategories = ["utility", "emulator", "utility"]\n${minimal}`).tags, ["emulator", "utility"]);
+  assert.deepEqual(parseGizletToml(`subcategories = ["utility", "productivity", "utility"]\n${minimal}`).tags, ["productivity", "utility"]);
   assert.deepEqual(parseGizletToml(`kind = "service"\nsubcategories = ["network"]\n${minimal}`).tags, ["network"]);
   assert.throws(() => parseGizletToml(`subcategories = ["anything"]\n${minimal}`), /anything.*not available under app/);
-  assert.throws(() => parseGizletToml(`category = "game"\nsubcategories = ["emulator"]\n${minimal}`), /emulator.*not available under game/);
+  assert.throws(() => parseGizletToml(`category = "game"\nsubcategories = ["utility"]\n${minimal}`), /utility.*not available under game/);
   assert.throws(() => parseGizletToml(`kind = "service"\nsubcategories = ["vpn"]\n${minimal}`), /vpn.*choose from network, sync, server/);
 });
 
+test("game emulators and their older app listings share the emulator tag", () => {
+  const current = parseGizletToml(`category = "game"\nsubcategories = ["emulator"]\n${minimal}`);
+  assert.equal(current.category, "game");
+  assert.deepEqual(current.tags, ["emulator"]);
+  for (const field of ['subcategories = ["utility", "emulator"]', 'tags = ["emulation", "retro", "utilities"]']) {
+    assert.deepEqual(parseGizletToml(`category = "app"\n${field}\n${minimal}`), current);
+  }
+  const snapshot = JSON.stringify({ ...current, category: "app", tags: ["libretro", "utility"] });
+  assert.deepEqual(storedSpec(snapshot), current);
+  assert.ok(sameSpec(snapshot, current));
+  const service = parseGizletToml(`kind = "service"\ntags = ["emulator"]\n${minimal}`);
+  assert.deepEqual([service.kind, service.tags], ["service", []]);
+});
+
+test("published Browser releases retain their corrected tags on re-index", () => {
+  const repo = "github.com/gizlet/browser";
+  const browser = minimal.replace("dev.test.game", "io.gizlet.browser").replace("1.0.0", "0.1.3");
+  const old = `subcategories = ["utility"]\n${browser}`;
+  const current = parseGizletToml(`subcategories = ["productivity", "learning"]\n${browser}`, repo);
+  assert.deepEqual(current.tags, ["productivity", "learning"]);
+  assert.deepEqual(parseGizletToml(old, repo), current);
+  const snapshot = JSON.stringify({ ...current, tags: ["utility"] });
+  assert.ok(sameSpec(snapshot, current, repo));
+  assert.deepEqual(storedSpec(snapshot, repo), current);
+  assert.deepEqual(parseGizletToml(old, "github.com/other/browser").tags, ["utility"]);
+  assert.deepEqual(parseGizletToml(old.replace("0.1.3", "0.2.0"), repo).tags, ["utility"]);
+});
+
 test("gizlet.toml: legacy tags only provide recognised subcategories", () => {
-  const parsed = parseGizletToml(`category = "game"\ntags = ["logic", "PUZZLE", "custom", "emulator"]\n${minimal}`);
+  const parsed = parseGizletToml(`category = "game"\ntags = ["logic", "PUZZLE", "custom", "utility"]\n${minimal}`);
   assert.deepEqual(parsed.tags, ["puzzle"]);
   assert.deepEqual(parseGizletToml(`category = "game"\ntags = ["logic"]\nsubcategories = ["adventure"]\n${minimal}`).tags, ["adventure"]);
   assert.deepEqual(parseGizletToml(`category = "game"\ntags = ["logic"]\nsubcategories = []\n${minimal}`).tags, []);
-  const legacy = JSON.stringify({ ...parsed, tags: ["logic", "puzzle", "custom", "emulator"] });
+  const legacy = JSON.stringify({ ...parsed, tags: ["logic", "puzzle", "custom", "utility"] });
   assert.deepEqual(storedSpec(legacy).tags, ["puzzle"]);
   assert.ok(sameSpec(legacy, parsed), "normalising legacy tags does not trigger re-indexing");
   assert.ok(!sameSpec(legacy, { ...parsed, tags: ["adventure"] }));

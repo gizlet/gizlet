@@ -107,7 +107,7 @@ export async function fetchGizletToml(src: Reader, ref: RepoRef, tag: string): P
   } catch {
     throw new IndexError("gizlet.toml is not UTF-8");
   }
-  return parseGizletToml(text);
+  return parseGizletToml(text, ref.key);
 }
 
 class WebReader implements Reader {

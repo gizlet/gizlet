@@ -306,8 +306,8 @@ jsonpath "$.sections[?(@.id == 'games')].gizlets[?(@.kind == 'service')]" not ex
 GET {{base}}/explore?kind=service&lang=en
 HTTP 200
 [Asserts]
-xpath "string(//nav[@aria-label='Browse']//a[@aria-current='page']/span[1])" == "Services"
-xpath "count(//nav[@aria-label='Browse']//a[@aria-current='page'])" == 1
+xpath "string(//nav[@aria-labelledby='explore-categories']//a[@aria-current='page']/span[1])" == "Services"
+xpath "count(//nav[@aria-labelledby='explore-categories']//a[@aria-current='page'])" == 1
 xpath "count(//a[contains(@class, 'cart')])" >= 1
 body contains "href=\"/github.com/fixture-org/clock-service\""
 xpath "string(//a[@href='/github.com/fixture-org/clock-service']//span[@class='meta']/span[1])" == "Service"
@@ -329,7 +329,7 @@ HTTP 200
 [Captures]
 more: xpath "string(//p[@class='more']/a/@href)"
 [Asserts]
-xpath "count(//nav[@aria-label='Browse']//a[@aria-current='page'])" == 0
+xpath "count(//nav[@aria-labelledby='explore-categories']//a[@aria-current='page'])" == 0
 xpath "count(//a[contains(@class, 'cart')])" == 2
 body not contains "href=\"/github.com/fixture-org/clock-service\""
 xpath "string(//p[@class='more']/a/@href)" == "/explore?kind=app&cursor=2"
@@ -351,13 +351,13 @@ xpath "string(//p[@class='more']/a/@href)" == "/explore?q=fixture&kind=app&curso
 GET {{base}}/explore?category=game&lang=en
 HTTP 200
 [Asserts]
-xpath "string(//nav[@aria-label='Browse']//a[@aria-current='page']/span[1])" == "Games"
+xpath "string(//nav[@aria-labelledby='explore-categories']//a[@aria-current='page']/span[1])" == "Games"
 body not contains "href=\"/github.com/fixture-org/v2-app\""
 
 GET {{base}}/explore?kind=app&category=app&lang=en
 HTTP 200
 [Asserts]
-xpath "string(//nav[@aria-label='Browse']//a[@aria-current='page']/span[1])" == "Apps & tools"
+xpath "string(//nav[@aria-labelledby='explore-categories']//a[@aria-current='page']/span[1])" == "Apps & tools"
 body contains "href=\"/github.com/fixture-org/v2-app\""
 body not contains "href=\"/github.com/fixture-org/clock-service\""
 

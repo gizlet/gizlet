@@ -3,14 +3,14 @@
  * (docs/gizlet-toml.md). The registry reads it at a release's tag.
  */
 import { parse as parseToml } from "smol-toml";
-import { GENRES, subcategoryIds } from "./categories.ts";
+import { canonicalCategory, EMULATOR, findGenre, GENRES, inGenre, subcategoryIds } from "./categories.ts";
 
 export type Tier = "lite" | "full";
 /** What a gizlet's packages are: `app`, a foreground program (games included), or `service`, a background one. */
 export type Kind = "app" | "service";
 export const KINDS: readonly Kind[] = ["app", "service"];
 /** How an app is presented in the store. Services have none. */
-export const CATEGORIES = ["game", "app", "learning"] as const;
+export const CATEGORIES = ["game", "app"] as const;
 export type Category = (typeof CATEGORIES)[number];
 
 export interface PackageSpec {
@@ -211,28 +211,46 @@ const FIELDS = ["id", "name", "names", "version", "description", "descriptions",
 function parseSubcategories(doc: Table, under: string): string[] {
   if (doc.subcategories === undefined) {
     const legacy = list(doc.tags, "tags", 12).map((tag, index) => str(tag, `tags[${index}]`, 32).toLowerCase());
+    if (under === "app" && inGenre(EMULATOR, legacy)) return [EMULATOR.id];
     return subcategoryIds(under, legacy);
   }
-  const allowed = GENRES.filter((genre) => genre.under === under).map((genre) => genre.id);
+  const allowed = GENRES.filter((genre) => genre.under === canonicalCategory(under)).map((genre) => genre.id);
+  if (under === "app") allowed.push(EMULATOR.id);
   const chosen = new Set(list(doc.subcategories, "subcategories", allowed.length).map((value, index) => {
     const id = str(value, `subcategories[${index}]`, 32);
-    if (!allowed.includes(id)) {
+    const genre = findGenre(id);
+    if (!genre || !allowed.includes(genre.id)) {
       throw new IndexError(`subcategories[${index}] ${JSON.stringify(id)} is not available under ${under}; choose from ${allowed.join(", ")}`);
     }
-    return id;
+    return genre.id;
   }));
-  return allowed.filter((id) => chosen.has(id));
+  if (under === "app" && chosen.has(EMULATOR.id)) return [EMULATOR.id];
+  return subcategoryIds(under, [...chosen]);
+}
+
+function listingCategory(under: string, tags: readonly string[]): Category {
+  if (under === "app" && inGenre(EMULATOR, tags)) return "game";
+  return canonicalCategory(under) as Category;
+}
+
+function browserReleaseTags(repo: string | undefined, spec: Partial<GizletToml>, tags: string[]): string[] {
+  const oldRelease = repo === "github.com/gizlet/browser" && spec.id === "io.gizlet.browser" &&
+    ["0.1.1", "0.1.2", "0.1.3"].includes(spec.version ?? "");
+  return oldRelease && spec.category === "app" && spec.kind !== "service" && tags.every((tag) => tag === "utility")
+    ? ["productivity", "learning"] : tags;
 }
 
 /** Parse and validate gizlet.toml. */
-export function parseGizletToml(text: string): GizletToml {
+export function parseGizletToml(text: string, repo?: string): GizletToml {
   let doc: Table;
   try {
     doc = parseToml(text) as Table;
   } catch (e) {
     throw new IndexError(`gizlet.toml is not valid TOML: ${(e instanceof Error ? e.message : String(e)).split("\n")[0]}`);
   }
-  return parseSpec(doc);
+  const spec = parseSpec(doc);
+  spec.tags = browserReleaseTags(repo, spec, spec.tags);
+  return spec;
 }
 
 export function parseSpec(o: Table): GizletToml {
@@ -244,8 +262,10 @@ export function parseSpec(o: Table): GizletToml {
   const kind = o.kind ?? "app";
   if (!KINDS.includes(kind as Kind)) throw new IndexError(`kind must be ${KINDS.join(" or ")}`);
   if (kind === "service" && o.category !== undefined) throw new IndexError("category is for apps; a service has none");
-  const category = o.category ?? "app";
+  const under = o.category ?? "app";
+  const category = under === "learning" ? "app" : under;
   if (!CATEGORIES.includes(category as Category)) throw new IndexError(`category must be one of ${CATEGORIES.join(", ")}`);
+  const tags = parseSubcategories(o, kind === "service" ? kind : under as string);
   const color = optStr(o.color, "color", 7);
   if (color && !COLOR.test(color)) throw new IndexError("color must be #RRGGBB");
   const runtime = o.runtime ?? 1;
@@ -289,8 +309,8 @@ export function parseSpec(o: Table): GizletToml {
     description: optStr(o.description, "description", 500),
     descriptions: langMap(o.descriptions, "descriptions", 500),
     kind: kind as Kind,
-    category: category as Category,
-    tags: parseSubcategories(o, kind === "service" ? kind : category as Category),
+    category: kind === "service" ? "app" : listingCategory(under as string, tags),
+    tags,
     color,
     license: optStr(o.license, "license", 64),
     links: linkMap(o.links),
@@ -307,24 +327,31 @@ export function parseSpec(o: Table): GizletToml {
 }
 
 /** A release's stored gizlet.toml, including releases indexed before kinds and subcategories. */
-export function storedSpec(json: string): GizletToml {
-  const spec = JSON.parse(json) as Partial<GizletToml>;
+function normalizeStoredSpec(spec: Partial<GizletToml>, repo?: string): GizletToml {
   const kind = spec.kind ?? "app";
-  return { ...spec, kind, tags: subcategoryIds(kind === "service" ? kind : spec.category ?? "app", spec.tags ?? []) } as GizletToml;
+  const under = spec.category ?? "app";
+  const rawTags = spec.tags ?? [];
+  const category = kind === "service" ? "app" : listingCategory(under, rawTags);
+  const tags = under === "app" && category === "game" ? [EMULATOR.id] : subcategoryIds(kind === "service" ? kind : under, rawTags);
+  return { ...spec, kind, category, tags: browserReleaseTags(repo, spec, tags) } as GizletToml;
+}
+
+export function storedSpec(json: string, repo?: string): GizletToml {
+  return normalizeStoredSpec(JSON.parse(json), repo);
 }
 
 /**
  * Whether a stored release describes the same gizlet.toml as a freshly parsed one, including
  * releases whose stored metadata predates kinds or subcategories.
  */
-export function sameSpec(storedJson: string, spec: GizletToml): boolean {
+export function sameSpec(storedJson: string, spec: GizletToml, repo?: string): boolean {
   if (storedJson === JSON.stringify(spec)) return true;
   try {
     const stored = JSON.parse(storedJson) as Partial<GizletToml>;
     const kind = stored.kind ?? "app";
     if (kind !== spec.kind) return false;
-    const tags = subcategoryIds(kind === "service" ? kind : stored.category ?? "app", stored.tags ?? []);
-    return JSON.stringify({ ...stored, tags }) === JSON.stringify({ ...spec, kind: stored.kind });
+    const { category, tags } = normalizeStoredSpec(stored, repo);
+    return JSON.stringify({ ...stored, category, tags }) === JSON.stringify({ ...spec, kind: stored.kind });
   } catch {
     return false;
   }

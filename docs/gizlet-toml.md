@@ -60,7 +60,7 @@ entry = "bin/rocket-snail"
 | `name` | yes | At most 80 characters |
 | `version` | yes | The release tag must be `v<version>` |
 | `kind` | no | `app` or `service`; `app` if left out. See [Kinds](#kinds) |
-| `category` | no | How the store groups a foreground app. Choose `game`, `app` (default), or `learning`. Services omit this field. |
+| `category` | no | How the store groups a foreground app. Choose `game` or `app` (default). Services omit this field. |
 | `description` | no | One or two sentences, at most 500 characters. Without one the gizlet stays unlisted |
 | `subcategories` | no | List of supported IDs for the gizlet's kind and category. See [Subcategories](#subcategories) |
 | `tags` | no | Deprecated. When `subcategories` is absent, the registry maps recognised legacy tags to subcategory IDs and ignores the rest |
@@ -95,16 +95,19 @@ Every gizlet published before kinds existed is an app. ROM packages and platform
 
 ### Subcategories
 
-Choose zero or more IDs from the row for your gizlet. Explore uses those choices to place it in the sidebar. Publishing refuses unknown IDs and IDs under a different category. Omitting the field, or setting `subcategories = []`, leaves the gizlet in its main category unless legacy `tags` supply a subcategory when the field is absent.
+Choose zero or more IDs from the row for your gizlet. Explore shows them as tags above the results. Publishing refuses unknown IDs and IDs under a different category. Omitting the field, or setting `subcategories = []`, leaves the gizlet in its main category unless legacy `tags` supply a subcategory when the field is absent.
 
 | Main category | Subcategory IDs |
 | --- | --- |
-| `category = "game"` | `action`, `adventure`, `arcade`, `puzzle`, `platformer`, `rpg`, `racing`, `shooter`, `strategy`, `sports`, `simulation`, `casual` |
-| `category = "app"` (default) | `emulator`, `media`, `reading`, `productivity`, `education`, `utility`, `developer` |
-| `category = "learning"` | None |
+| `category = "game"` | `action`, `adventure`, `arcade`, `puzzle`, `platformer`, `rpg`, `racing`, `shooter`, `strategy`, `sports`, `simulation`, `casual`, `emulator` |
+| `category = "app"` (default) | `media`, `reading`, `productivity`, `learning`, `utility`, `developer` |
 | `kind = "service"` | `network`, `sync`, `server` |
 
 The registry defines the IDs, their translated names and the legacy tag aliases in [src/categories.ts](../src/categories.ts). For example, the old game tag `logic` maps to `puzzle`. Write `subcategories = ["puzzle"]` for new releases.
+
+Learning apps use `category = "app"` and `subcategories = ["learning"]`. The registry also reads earlier releases that used the category `learning` or the subcategory `education` and returns the canonical app category and learning tag.
+
+The [learning tag rollout](learning-tag-rollout.md) covers deployment order and verification of existing registry data.
 
 ### Packages
 
@@ -180,7 +183,7 @@ A service, schema 2:
 }
 ```
 
-`icon` is a path inside the package (the build copies `gizlet.toml`'s icon there); the other fields have the same names and rules as in `gizlet.toml`. Store-only fields (`category`, `subcategories`, `tags`, `cover`, `screenshots`, `about`, `controls`, `license`, `publish`) are left out.
+`icon` is a path inside the package (the build copies `gizlet.toml`'s icon there). The other fields have the same names and rules as in `gizlet.toml`. An app can include its `category` so the Launcher can group sideloaded packages. Store-only fields (`subcategories`, `tags`, `cover`, `screenshots`, `about`, `controls`, `license`, `publish`) are left out.
 
 The registry fails a package whose `manifest.json` is missing, is not a JSON object, has a schema or kind it cannot read (above), or differs from `gizlet.toml` in `kind`, `id`, `name`, `version`, `runtime`, `target`, `tier`, `entry` or `settings`, one whose `entry` is not an executable for its target, and one without its `settings` file.
 
