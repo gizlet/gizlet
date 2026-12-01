@@ -11,6 +11,12 @@ const STATE_PILL = { draft: "wait", published: "ok", changed: "warn" };
 /** As src/blog-images.ts takes them. */
 const IMAGE_MAX_BYTES = 20 * 1024 * 1024;
 const IMAGE_TYPES = /^image\/(?:png|jpeg|webp|avif|gif)$/;
+/**
+ * A line break as text, made when the script runs. Minifying writes a "\n" string (or one esbuild can
+ * work out, like String.fromCharCode(10)) as a template literal holding a real break, which
+ * scripts/minify.ts then folds into a space like the views' markup.
+ */
+const NL = JSON.parse('"\\n"');
 
 /** An address from a title: Latin letters and digits, the rest as hyphens. */
 const slugOf = (title) =>
@@ -319,9 +325,10 @@ export async function mount(root, signal) {
   function insertImage(markdown, at) {
     const text = f.body.value;
     const before = text.slice(0, at).replace(/[ \t]+$/, "");
-    const lead = !before ? "" : before.endsWith("\n\n") ? "" : before.endsWith("\n") ? "\n" : "\n\n";
+    // A blank line on either side, adding only the breaks that are missing.
+    const lead = before ? NL.repeat(2 - /\n{0,2}$/.exec(before)[0].length) : "";
     const after = text.slice(at);
-    const trail = after.startsWith("\n\n") ? "" : after.startsWith("\n") || !after ? "\n" : "\n\n";
+    const trail = NL.repeat(after ? 2 - /^\n{0,2}/.exec(after)[0].length : 1);
     f.body.value = `${before}${lead}${markdown}${trail}${after}`;
     const end = before.length + lead.length + markdown.length;
     f.body.setSelectionRange(end, end);
