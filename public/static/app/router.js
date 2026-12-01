@@ -226,16 +226,17 @@ const still = matchMedia("(prefers-reduced-motion: reduce)");
 let latest = null;
 
 /**
- * Change what is on screen with `update`. A page opened from a link (`motion` "forward") or by Back
- * (`motion` "back") moves in: the old page fades out as the new one rises in (site.css, "Motion"),
- * through a view transition where the browser has them, else by fading the new page in.
- * Refreshes of the page on screen, and anyone who asks for less motion, get the change at once.
+ * Change what is on screen with `update`. Another page of the site (`motion` true: a link, Back or
+ * Forward to another path) fades in where the old one fades out, and nothing else on screen moves
+ * (site.css, "Motion"): through a view transition where the browser has them, else by fading the new
+ * page in. The same page with other filters, refreshes of the page on screen, and anyone who asks for
+ * less motion get the change at once.
  */
 async function change(update, motion) {
   if (!motion || still.matches || document.visibilityState !== "visible") return update();
   const root = document.documentElement;
   if (typeof document.startViewTransition === "function") {
-    root.dataset.motion = motion;
+    root.dataset.motion = "";
     const before = main.getBoundingClientRect().top;
     const transition = document.startViewTransition(() => {
       update();
@@ -253,15 +254,15 @@ async function change(update, motion) {
     return transition.updateCallbackDone;
   }
   update();
-  main.animate?.(
-    [{ opacity: 0, transform: `translateY(${motion === "back" ? -10 : 10}px)` }, { opacity: 1, transform: "none" }],
-    { duration: 260, easing: "cubic-bezier(.2, .8, .2, 1)" },
-  );
+  main.animate?.([{ opacity: 0 }, { opacity: 1 }], { duration: 180, easing: "ease-out" });
 }
+
+/** Whether going to `url` leaves this page for another one (and so moves), or shows this one with another query. */
+const elsewhere = (url) => url.pathname !== new URL(here, location.href).pathname;
 
 /**
  * Show a page's data: `how.history` is "push", "replace" or "none" (back and forward, refreshes);
- * `how.motion` is how it moves in (`change`).
+ * `how.motion` is whether it moves in (`change`).
  */
 async function show(url, page, how, n) {
   const langChanged = document.documentElement.lang !== page.lang;
@@ -365,20 +366,49 @@ async function open(url, page, how, n) {
     if (to.origin !== location.origin || NOT_PAGES.test(to.pathname)) return location.assign(to);
     // Keep the hash the link asked for, as a browser does through a redirect.
     if (!to.hash && url.hash) to.hash = url.hash;
-    return go(to.href, { ...how, history: how.history === "none" ? "replace" : how.history });
+    return go(to.href, { ...how, history: how.history === "none" ? "replace" : how.history, motion: how.motion && elsewhere(to) });
   }
-  if (page.version !== VERSION) return location.assign(url);
+  if (page.version !== VERSION) {
+    await forgetKeptPage(url);
+    // Another page was asked for meanwhile: that one is shown instead.
+    if (n !== seq) return;
+    return location.assign(url);
+  }
   await show(url, page, how, n);
 }
 
-/** Bring a page shown from kept data up to date; it is shown again only if it changed and nobody is typing. */
+/**
+ * Another deploy is out, whose views this page does not have, so `url` is about to be loaded whole.
+ * This deploy's service worker would open the copy of it that it kept (sw.js, `PAGES`): that copy is
+ * dropped, so the page comes from the network as the new deploy renders it. It registers the new
+ * deploy's worker, which replaces this one's caches, and the pages after it change in place again.
+ * The other kept pages and the empty page stay for offline use until then.
+ */
+async function forgetKeptPage(url) {
+  const page = new URL(url);
+  page.hash = "";
+  try {
+    const name = `gizlet-pages-${VERSION}`;
+    if (await caches.has(name)) await (await caches.open(name)).delete(page.href, { ignoreVary: true });
+  } catch {
+    // No Cache API (an insecure origin), so no service worker either: the page comes from the network.
+  }
+}
+
+/**
+ * Bring a page shown from kept data up to date; it is shown again only if it changed and nobody is
+ * typing. Data from another deploy is not loaded whole by itself: the next page opened is.
+ */
 async function refresh(url, key, text, n) {
   try {
     const fresh = await fetchData(key);
     if (n !== seq || fresh.text === text || here !== url.pathname + url.search) return;
     const typing = main.contains(document.activeElement) && document.activeElement.matches("input, textarea, select");
     if (typing || document.querySelector("dialog[open]")) return;
-    await open(url, JSON.parse(fresh.text), { history: "none", scroll: "keep" }, n);
+    const page = JSON.parse(fresh.text);
+    // Data from another deploy: the next page opened is loaded whole (`open`), not this one by itself.
+    if (!page.redirect && page.version !== VERSION) return;
+    await open(url, page, { history: "none", scroll: "keep" }, n);
   } catch {
     // Offline, or the data could not be had: what was shown stays.
   }
@@ -400,7 +430,7 @@ document.addEventListener("click", (e) => {
   e.preventDefault();
   if (!router.mayLeave()) return;
   a.closest("details[open]")?.removeAttribute("open");
-  go(url.href, { history: same ? "replace" : "push", motion: "forward" });
+  go(url.href, { history: same ? "replace" : "push", motion: elsewhere(url) });
 });
 
 document.addEventListener("submit", (e) => {
@@ -417,7 +447,7 @@ document.addEventListener("submit", (e) => {
   e.preventDefault();
   if (!router.mayLeave()) return;
   url.search = new URLSearchParams(new FormData(form, e.submitter)).toString();
-  go(url.href, { history: url.pathname + url.search === here ? "replace" : "push", motion: "forward" });
+  go(url.href, { history: url.pathname + url.search === here ? "replace" : "push", motion: elsewhere(url) });
 });
 
 /** The entry the browser made for a link within the page (a fragment) gets its place too. */
@@ -444,7 +474,7 @@ addEventListener("popstate", (e) => {
     if (typeof to === "number") return history.go(at - to);
     return history.pushState({ scroll: scrollY, at: ++at }, "", here);
   }
-  const motion = typeof to === "number" && to > at ? "forward" : "back";
+  const motion = elsewhere(new URL(location.href));
   if (typeof to === "number") at = to;
   go(location.href, { history: "none", scroll: e.state?.scroll ?? 0, motion });
 });
@@ -484,7 +514,8 @@ document.addEventListener("focusin", (e) => {
 
 // --- Starting ------------------------------------------------------------------------------------------
 
-router.navigate = (url, { replace = false } = {}) => (router.mayLeave() ? go(url, { history: replace ? "replace" : "push", motion: "forward" }) : undefined);
+router.navigate = (url, { replace = false } = {}) =>
+  router.mayLeave() ? go(url, { history: replace ? "replace" : "push", motion: elsewhere(new URL(url, location.href)) }) : undefined;
 router.reload = () => (router.mayLeave() ? go(location.href, { history: "none", scroll: "keep", fresh: true }) : undefined);
 router.forget = async () => {
   signedInAs++;
