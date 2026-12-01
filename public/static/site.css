@@ -1112,22 +1112,19 @@ html:has(.sheet[open]) { overflow: hidden; }
 .pick-list .ph-check-regular { color: var(--cobalt); visibility: hidden; }
 .pick-list [aria-selected="true"] .ph-check-regular { visibility: visible; }
 
-/* Motion. Pages fade out and the next rises in as they change in place (router.js `change`, which
- * sets `data-motion` for the change and `--page-shift`, so the page being left fades where it was);
- * a page loaded whole rises in once. Menus, sheets and dialogs ease in and out, arrows lean towards
- * where their link goes, and controls answer the pointer. Nothing moves for those who ask for less motion. */
-main { animation: page-in .36s cubic-bezier(.2, .8, .2, 1) backwards; }
+/* Motion. Moving to another page of the site in place, only the page's content cross-fades, where it
+ * is: the header and footer stay still, and nothing slides (router.js `change`, which sets `data-motion`
+ * for the change and `--page-shift`, so the page being left fades where it was on screen). The same
+ * page with other filters changes at once. Menus, sheets and dialogs ease in and out, arrows lean
+ * towards where their link goes, and controls answer the pointer. Nothing moves for those who ask for less motion. */
 :root[data-motion] main { view-transition-name: page; }
 ::view-transition-group(page) { animation: none; }
-::view-transition-old(page) { animation: page-out .16s ease-in both; }
-::view-transition-new(page) { animation: page-in .32s cubic-bezier(.2, .8, .2, 1) .04s both; }
-:root[data-motion="back"]::view-transition-old(page) { animation-name: page-out-back; }
-:root[data-motion="back"]::view-transition-new(page) { animation-name: page-in-back; }
-::view-transition-old(root), ::view-transition-new(root) { animation-duration: .22s; }
-@keyframes page-out { from { transform: translateY(var(--page-shift, 0px)); } to { opacity: 0; transform: translateY(calc(var(--page-shift, 0px) - 6px)); } }
-@keyframes page-out-back { from { transform: translateY(var(--page-shift, 0px)); } to { opacity: 0; transform: translateY(calc(var(--page-shift, 0px) + 6px)); } }
-@keyframes page-in { from { opacity: 0; transform: translateY(12px); } }
-@keyframes page-in-back { from { opacity: 0; transform: translateY(-12px); } }
+::view-transition-old(page) { animation: page-out .12s ease-out both; }
+::view-transition-new(page) { animation: page-in .18s ease-out .04s both; }
+::view-transition-old(root) { display: none; }
+::view-transition-new(root) { animation: none; }
+@keyframes page-out { from { transform: translateY(var(--page-shift, 0px)); } to { opacity: 0; transform: translateY(var(--page-shift, 0px)); } }
+@keyframes page-in { from { opacity: 0; } }
 @keyframes menu-in { from { opacity: 0; transform: translateY(-4px) scale(.97); } }
 @keyframes panel-in { from { opacity: 0; transform: translateY(8px); } }
 
@@ -1152,7 +1149,7 @@ button { transition: color .15s, background-color .15s, border-color .15s, opaci
 button:active:not(:disabled), .login:active, .addr button:active { transform: scale(.97); }
 
 @media (prefers-reduced-motion: reduce) {
-  main, .acct-panel:not([hidden]) { animation: none; }
+  .acct-panel:not([hidden]) { animation: none; }
   ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
   .sheet, .modal, .sheet::backdrop, .modal::backdrop, .pick-list, .pick .ph-caret-down { transition: none; }
   a:hover .ph-arrow-right, a:hover .ph-arrow-left, button:active:not(:disabled), .login:active, .addr button:active { transform: none; }
