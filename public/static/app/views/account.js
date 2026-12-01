@@ -223,9 +223,11 @@ function blogPanel(all, host) {
       <label>${t.tags}<input name="tags" placeholder="${t.tagsHint}"></label>
       <datalist id="blog-categories"></datalist>
     </div>
-    <div class="blog-fields">
-      <label>${t.sourceLanguage}<select name="source_locale">${languages}</select></label>
-      <label>${t.editLanguage}<select name="edition">${languages}</select></label>
+    <div class="blog-fields blog-languages">
+      ${[["source_locale", t.sourceLanguage], ["edition", t.editLanguage]].map(([name, label]) => html`
+        <div class="blog-language"><label for="blog-${name}">${label}</label>
+          <select id="blog-${name}" name="${name}" aria-label="${label}">${languages}</select>
+        </div>`)}
     </div>
     <label>${t.title} <input name="title" maxlength="200" autocomplete="off"></label>
     <label>${t.summary} <textarea name="summary" rows="2" maxlength="500"></textarea><small class="note">${t.summaryHint}</small></label>
