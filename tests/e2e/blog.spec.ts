@@ -1,7 +1,7 @@
 // The account page's staff tabs: an admin writes on the Blog editor tab (behaviors/blog-admin.js),
 // and readers see what was published at /blog, in place, rendered the same by the server and the
 // browser; the Apps tab sets gizlets' visibility (behaviors/apps-admin.js).
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { expect, ready, test, waitForSamples } from "./helpers";
 
 // One blog admin for every test here, signed in with its cookies: sign-ups are rate limited.
@@ -175,11 +175,14 @@ test("a curator finds a gizlet on the Apps tab and sets where it shows", async (
   const repo = "github.com/fixture-org/voting-demo";
   await page.fill("#apps-q", "voting-demo");
   await page.press("#apps-q", "Enter");
-  const row = page.locator(`#apps-list li[data-repo="${repo}"]`);
-  await expect(page.locator("#apps-list li")).toHaveCount(1);
+  const row = page.locator(`#apps-list > li[data-repo="${repo}"]`);
+  await expect(page.locator("#apps-list > li")).toHaveCount(1);
   await expect(row.locator(".pill")).toHaveText("Published");
 
-  await row.locator("select").selectOption("listed");
+  // The visibility is the site's own drop-down (picker.js), over the hidden <select> that holds it.
+  await expect(row.locator("select")).toBeHidden();
+  await pick(row, "Listed");
+  await expect(row.locator("select")).toHaveValue("listed");
   await row.locator('input[name="reason"]').fill("Picked in e2e");
   await row.locator('button[type="submit"]').click();
   await expect(row.locator(".pill")).toHaveText("Listed");
@@ -188,19 +191,34 @@ test("a curator finds a gizlet on the Apps tab and sets where it shows", async (
 
   // Taking it down asks first.
   page.once("dialog", (d) => d.dismiss());
-  await row.locator("select").selectOption("unpublished");
+  await pick(row, "Taken down");
   await row.locator('button[type="submit"]').click();
   await expect(row.locator(".pill")).toHaveText("Listed");
 
   // The filter shows only listed ones. Automatic hands it back to the checks, which publish it until
   // it is listed again: as dev.sh left it.
   const filtered = page.waitForResponse((res) => res.url().includes("/api/v1/me/apps?") && res.url().includes("visibility=listed"));
-  await page.locator('#apps-find select[name="visibility"]').selectOption("listed");
+  await pick(page.locator("#apps-find"), "Listed");
   await filtered;
   await expect(row.locator(".pill")).toHaveText("Listed");
-  await row.locator("select").selectOption("auto");
+  // By keyboard: open it, go to the first choice, take it.
+  await row.locator(".pick-button").focus();
+  await page.keyboard.press("ArrowDown");
+  await expect(row.getByRole("listbox")).toBeVisible();
+  await page.keyboard.press("Home");
+  await page.keyboard.press("Enter");
+  await expect(row.getByRole("listbox")).toBeHidden();
+  await expect(row.locator(".pick-button")).toBeFocused();
+  await expect(row.locator("select")).toHaveValue("auto");
   await row.locator('button[type="submit"]').click();
   await expect(row.locator(".apps-state")).toContainText("Set by the checks");
   await expect(row.locator(".pill")).toHaveText("Published");
   expect(problems).toEqual([]);
 });
+
+/** Choose `label` in the drop-down within `scope`. */
+async function pick(scope: Locator, label: string) {
+  await scope.locator(".pick-button").click();
+  await scope.getByRole("option", { name: label, exact: true }).click();
+  await expect(scope.getByRole("listbox")).toBeHidden();
+}

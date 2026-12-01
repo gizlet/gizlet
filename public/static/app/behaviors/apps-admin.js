@@ -2,6 +2,7 @@
 // listed, published, taken down or back to the checks (/api/v1/me/apps, src/api.ts). Blocking a
 // gizlet for malware, and unblocking it, stay with admins.
 import { fmt } from "../auth.js";
+import { picker } from "../picker.js";
 import { busy, caller, el, say, strings } from "../staff.js";
 import { localized } from "../text.js";
 
@@ -19,6 +20,7 @@ export async function mount(root, signal) {
   const form = root.querySelector("#apps-find");
   const none = root.querySelector("#apps-none");
   const more = root.querySelector("#apps-more");
+  picker(form.elements.visibility);
   let query = { q: "", visibility: "" };
   let offset = 0;
 
@@ -42,7 +44,7 @@ export async function mount(root, signal) {
       ),
       g.visibility === "blocked"
         ? null
-        : el("form", { class: "apps-set", method: "post", onsubmit: (e) => (e.preventDefault(), set(g, name, li, select.value, reason.value, apply)) }, select, reason, apply),
+        : el("form", { class: "apps-set", method: "post", onsubmit: (e) => (e.preventDefault(), set(g, name, li, select.value, reason.value, apply)) }, picker(select), reason, apply),
     );
     return li;
   }
