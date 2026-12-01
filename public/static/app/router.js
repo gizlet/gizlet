@@ -369,8 +369,8 @@ async function open(url, page, how, n) {
     return go(to.href, { ...how, history: how.history === "none" ? "replace" : how.history, motion: how.motion && elsewhere(to) });
   }
   if (page.version !== VERSION) {
-    await takeNewDeploy(page.version);
-    // Another page was asked for while the new deploy's worker took over: that one is shown instead.
+    await forgetKeptPages();
+    // Another page was asked for meanwhile: that one is shown instead.
     if (n !== seq) return;
     return location.assign(url);
   }
@@ -378,31 +378,17 @@ async function open(url, page, how, n) {
 }
 
 /**
- * Another deploy is out, whose views this page does not have: its service worker takes over first
- * (it keeps none of this deploy's pages), so the page then loaded whole is that deploy's, and the
+ * Another deploy is out, whose views this page does not have. The pages this deploy's service worker
+ * kept (sw.js, `PAGES`) are dropped, so the page then loaded whole comes from the network as the new
+ * deploy renders it, not from a copy of this deploy's; it registers the new deploy's worker, and the
  * pages after it change in place again.
  */
-/** The hand-over under way, `{ script, done }`; it is forgotten once settled, so a later deploy, or another try, registers again. */
-let updating = null;
-async function takeNewDeploy(version) {
-  const sw = navigator.serviceWorker;
-  if (!sw?.controller || !/^[a-z0-9]+$/.test(version ?? "")) return;
-  const script = new URL(`/sw.js?v=${version}`, location.href).href;
-  if (sw.controller.scriptURL === script) return;
-  if (updating?.script !== script) {
-    const attempt = {
-      script,
-      done: new Promise((done) => {
-        const timer = setTimeout(done, 3000);
-        sw.addEventListener("controllerchange", () => (clearTimeout(timer), done()), { once: true });
-        sw.register(script).catch(() => (clearTimeout(timer), done()));
-      }).finally(() => {
-        if (updating === attempt) updating = null;
-      }),
-    };
-    updating = attempt;
+async function forgetKeptPages() {
+  try {
+    await caches.delete(`gizlet-pages-${VERSION}`);
+  } catch {
+    // No Cache API (an insecure origin), so no service worker either: the page comes from the network.
   }
-  await updating.done;
 }
 
 /**
@@ -416,7 +402,7 @@ async function refresh(url, key, text, n) {
     const typing = main.contains(document.activeElement) && document.activeElement.matches("input, textarea, select");
     if (typing || document.querySelector("dialog[open]")) return;
     const page = JSON.parse(fresh.text);
-    if (!page.redirect && page.version !== VERSION) return takeNewDeploy(page.version);
+    if (!page.redirect && page.version !== VERSION) return forgetKeptPages();
     await open(url, page, { history: "none", scroll: "keep" }, n);
   } catch {
     // Offline, or the data could not be had: what was shown stays.
