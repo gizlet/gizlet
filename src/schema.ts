@@ -233,7 +233,9 @@ function listingCategory(under: string, tags: readonly string[]): Category {
   return canonicalCategory(under) as Category;
 }
 
-function browserReleaseTags(repo: string | undefined, spec: Partial<GizletToml>, tags: string[]): string[] {
+type Listing = { id?: string; version?: string | null; kind?: Kind; category?: string; tags?: string[] };
+
+function browserReleaseTags(repo: string | undefined, spec: Listing, tags: string[]): string[] {
   const oldRelease = repo === "github.com/gizlet/browser" && spec.id === "io.gizlet.browser" &&
     ["0.1.1", "0.1.2", "0.1.3"].includes(spec.version ?? "");
   return oldRelease && spec.category === "app" && spec.kind !== "service" && tags.every((tag) => tag === "utility")
@@ -326,18 +328,18 @@ export function parseSpec(o: Table): GizletToml {
   };
 }
 
-/** A release's stored gizlet.toml, including releases indexed before kinds and subcategories. */
-function normalizeStoredSpec(spec: Partial<GizletToml>, repo?: string): GizletToml {
+export function storedClassification(spec: Listing, repo?: string) {
   const kind = spec.kind ?? "app";
   const under = spec.category ?? "app";
   const rawTags = spec.tags ?? [];
   const category = kind === "service" ? "app" : listingCategory(under, rawTags);
   const tags = under === "app" && category === "game" ? [EMULATOR.id] : subcategoryIds(kind === "service" ? kind : under, rawTags);
-  return { ...spec, kind, category, tags: browserReleaseTags(repo, spec, tags) } as GizletToml;
+  return { kind, category, tags: browserReleaseTags(repo, spec, tags) };
 }
 
 export function storedSpec(json: string, repo?: string): GizletToml {
-  return normalizeStoredSpec(JSON.parse(json), repo);
+  const spec = JSON.parse(json) as GizletToml;
+  return { ...spec, ...storedClassification(spec, repo) };
 }
 
 /**
@@ -350,7 +352,7 @@ export function sameSpec(storedJson: string, spec: GizletToml, repo?: string): b
     const stored = JSON.parse(storedJson) as Partial<GizletToml>;
     const kind = stored.kind ?? "app";
     if (kind !== spec.kind) return false;
-    const { category, tags } = normalizeStoredSpec(stored, repo);
+    const { category, tags } = storedClassification(stored, repo);
     return JSON.stringify({ ...stored, category, tags }) === JSON.stringify({ ...spec, kind: stored.kind });
   } catch {
     return false;

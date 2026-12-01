@@ -44,7 +44,7 @@ import {
   type CommitResult,
 } from "./cloud";
 import { addComment, deleteComment, listComments, myComments, myLikes, setLike, type CommentProblem } from "./community";
-import { featured, getGizlet, gizletDetail, isRemoved, LIST_SORTS, shownReason, shownVisibility, listGizlets, listReleases, packageJson, pickInstall, releaseJson, summary, VISIBILITIES, type GizletRow, type ListSort, type PackageRow, type ReleaseRow, type Visibility } from "./db";
+import { featured, getGizlet, gizletDetail, isRemoved, LIST_SORTS, shownReason, shownVisibility, listGizlets, listReleases, packageJson, pickInstall, releaseJson, rowClassification, summary, VISIBILITIES, type GizletRow, type ListSort, type PackageRow, type ReleaseRow, type Visibility } from "./db";
 import { developerFor, developerJson } from "./developers";
 import { deviceView, findCatalogHandheld, findHandheld, handheldImage, handheldJson, listHandhelds, portProgress, wantCounts } from "./devices";
 import type { Env } from "./env";
@@ -340,7 +340,7 @@ api.get(`${GIZLET}/install`, async (c) => {
     return apiError(c, 404, "no_compatible_package", `${r.gizlet.name} has no package for ${target} (${tier})`);
   }
   // The picked release's id and name: an older release can be the newest one for this target.
-  return c.json({ repo: r.gizlet.repo, repository_id: pkg.repository_id, id: pkg.app_id, name: r.gizlet.name, kind: pkg.kind, category: pkg.kind === "app" ? canonicalCategory(r.gizlet.category) : null, version: pkg.version, tag: pkg.tag, package: packageJson(c.env, pkg) }, 200, { "cache-control": "no-store" });
+  return c.json({ repo: r.gizlet.repo, repository_id: pkg.repository_id, id: pkg.app_id, name: r.gizlet.name, kind: pkg.kind, category: pkg.kind === "app" ? rowClassification(r.gizlet).category : null, version: pkg.version, tag: pkg.tag, package: packageJson(c.env, pkg) }, 200, { "cache-control": "no-store" });
 });
 
 const MAX_UPDATES = 200;
