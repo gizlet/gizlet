@@ -8,6 +8,16 @@ import { selectTab } from "../tabs.js";
 
 const STATE_PILL = { draft: "wait", published: "ok", changed: "warn" };
 
+/** As src/blog-images.ts takes them. */
+const IMAGE_MAX_BYTES = 20 * 1024 * 1024;
+const IMAGE_TYPES = /^image\/(?:png|jpeg|webp|avif|gif)$/;
+/**
+ * A line break as text, made when the script runs. Minifying writes a "\n" string (or one esbuild can
+ * work out, like String.fromCharCode(10)) as a template literal holding a real break, which
+ * scripts/minify.ts then folds into a space like the views' markup.
+ */
+const NL = JSON.parse('"\\n"');
+
 /** An address from a title: Latin letters and digits, the rest as hyphens. */
 const slugOf = (title) =>
   title
@@ -44,6 +54,8 @@ export async function mount(root, signal) {
   const show = root.querySelector("#blog-show");
   const preview = root.querySelector("#blog-preview");
   const newPost = root.querySelector("#blog-new");
+  const imageButton = root.querySelector("#blog-image");
+  const imageFile = root.querySelector("#blog-image-file");
 
   let posts = [];
   /** The post open in the editor: its JSON, `{}` for a new one, or null when closed. */
@@ -304,6 +316,67 @@ export async function mount(root, signal) {
 
   addEventListener("beforeunload", (e) => {
     if (dirty) e.preventDefault();
+  }, { signal });
+
+  // Images: chosen, pasted or dropped into the post, uploaded (src/blog-images.ts) and written into
+  // the Markdown where the cursor was, each on its own line, so readers see it as a figure.
+  const imagesOf = (list) => [...(list ?? [])].filter((file) => file.type.startsWith("image/"));
+
+  function insertImage(markdown, at) {
+    const text = f.body.value;
+    const before = text.slice(0, at).replace(/[ \t]+$/, "");
+    // A blank line on either side, adding only the breaks that are missing.
+    const lead = before ? NL.repeat(2 - /\n{0,2}$/.exec(before)[0].length) : "";
+    const after = text.slice(at);
+    const trail = NL.repeat(after ? 2 - /^\n{0,2}/.exec(after)[0].length : 1);
+    f.body.value = `${before}${lead}${markdown}${trail}${after}`;
+    const end = before.length + lead.length + markdown.length;
+    f.body.setSelectionRange(end, end);
+    return end;
+  }
+
+  function upload(files) {
+    if (!files.length || working || !current) return;
+    const bad = files.find((file) => !IMAGE_TYPES.test(file.type) || file.size > IMAGE_MAX_BYTES);
+    if (bad) return say(fmt(bad.size > IMAGE_MAX_BYTES ? t.imageTooLarge : t.imageType, { name: bad.name }));
+    showWrite();
+    let at = f.body.selectionEnd ?? f.body.value.length;
+    exclusive(imageButton, async () => {
+      for (const file of files) {
+        const { path } = await api("POST", "/api/v1/me/blog/images", file);
+        const alt = file.name.replace(/\.[a-z0-9]+$/i, "").replace(/[[\]\n]+/g, " ").trim().slice(0, 200) || t.image;
+        at = insertImage(`![${alt}](${path})`, at);
+        edits++;
+        dirty = true;
+      }
+      say(files.length > 1 ? fmt(t.imagesAdded, { count: files.length }) : t.imageAdded);
+    }).then(() => f.body.focus());
+  }
+
+  imageButton.addEventListener("click", () => imageFile.click(), { signal });
+  imageFile.addEventListener("change", () => {
+    upload(imagesOf(imageFile.files));
+    imageFile.value = "";
+  }, { signal });
+  f.body.addEventListener("paste", (e) => {
+    const files = imagesOf(e.clipboardData?.files);
+    if (!files.length) return;
+    e.preventDefault();
+    upload(files);
+  }, { signal });
+  f.body.addEventListener("dragover", (e) => {
+    if (![...(e.dataTransfer?.types ?? [])].includes("Files")) return;
+    e.preventDefault();
+    f.body.classList.add("dropping");
+  }, { signal });
+  f.body.addEventListener("dragleave", () => f.body.classList.remove("dropping"), { signal });
+  f.body.addEventListener("drop", (e) => {
+    f.body.classList.remove("dropping");
+    const files = imagesOf(e.dataTransfer?.files);
+    if (!files.length) return;
+    e.preventDefault();
+    f.body.focus();
+    upload(files);
   }, { signal });
 
   // Leaving the page in place (router.js) with unsaved edits asks first, as closing the tab does:

@@ -6,7 +6,7 @@
 import { postUrl, publishedFacets, publishedPost, publishedPosts, type PublishedPost } from "./blog";
 import type { Env } from "./env";
 import { DEFAULT_LOCALE, MESSAGES, type Locale } from "./i18n";
-import { renderMarkdown } from "./markdown";
+import { renderBlogPost, renderMarkdown } from "./markdown";
 
 export const BLOG_PAGE_SIZE = 10;
 
@@ -31,11 +31,15 @@ function postSummary(post: PublishedPost) {
   return { slug: post.slug, title: post.title, summary: post.summary, locale: post.locale, category: post.category, tags: JSON.parse(post.tags) as string[], published_at: iso(post.published_at) };
 }
 
-/** A published post at /blog/<slug>, its Markdown rendered as the editor's preview shows it; or null. */
+/**
+ * A published post at /blog/<slug>, its Markdown rendered as the editor's preview shows it, with
+ * anchors on its headings and those headings as its contents list; or null.
+ */
 export async function blogPostData(env: Env, slug: string, lang: Locale) {
   const p = await publishedPost(env, slug, lang);
   if (!p) return null;
-  return { ...postSummary(p), revised_at: iso(p.revised_at), html: renderMarkdown(p.body, { blog: true }) };
+  const { html, headings } = renderBlogPost(p.body);
+  return { ...postSummary(p), revised_at: iso(p.revised_at), html, headings };
 }
 
 const xml = (s: string) => s.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);

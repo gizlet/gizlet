@@ -17,6 +17,7 @@ import {
   type PostRow,
   type PostWrite,
 } from "./blog";
+import { BLOG_IMAGE_MAX_BYTES, storeBlogImage } from "./blog-images";
 import {
   cloudSummary,
   commitRevision,
@@ -1284,6 +1285,23 @@ api.post("/api/v1/me/blog/preview", (c) =>
     if (typeof b?.body !== "string") return apiError(c, 400, "bad_request", 'body must be {"body": "<markdown>"}');
     if (b.body.length > 200_000) return apiError(c, 400, "too_long", "body is too long", { field: "body" });
     return c.json({ html: renderMarkdown(b.body, { blog: true }) }, 200, noStore);
+  }),
+);
+
+/**
+ * An image for a post: the body is its bytes, sent with its `image/*` content type (which no form of
+ * another site can send). Answers `201 {"path", "name", "type"}`, the path to write in the post.
+ */
+api.post("/api/v1/me/blog/images", (c) =>
+  staff(c, "blog", async () => {
+    if (!(c.req.header("content-type") ?? "").toLowerCase().startsWith("image/")) return apiError(c, 400, "bad_request", "send the image's bytes with its image/* content type");
+    if (Number(c.req.header("content-length") ?? 0) > BLOG_IMAGE_MAX_BYTES) return apiError(c, 413, "too_large", `images are at most ${BLOG_IMAGE_MAX_BYTES / 1024 / 1024} MB`);
+    const bytes = new Uint8Array(await c.req.arrayBuffer());
+    if (bytes.length > BLOG_IMAGE_MAX_BYTES) return apiError(c, 413, "too_large", `images are at most ${BLOG_IMAGE_MAX_BYTES / 1024 / 1024} MB`);
+    if (!bytes.length) return apiError(c, 400, "bad_image", "the image is empty");
+    const image = await storeBlogImage(c.env, bytes);
+    if (!image) return apiError(c, 400, "bad_image", "not an image this site can show: use PNG, JPEG, WebP, AVIF or GIF");
+    return c.json(image, 201, noStore);
   }),
 );
 
