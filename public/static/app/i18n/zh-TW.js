@@ -562,6 +562,8 @@ export default {
     deleteText: "從 Gizlet 刪除它的檔案和歷史紀錄。掌機上的 Profile 不受影響。",
   },
   js: {
+    copy: "複製",
+    copied: "已複製",
     signIn: "登入",
     createAccount: "建立帳號",
     toggleSignIn: "改為建立帳號",

@@ -138,6 +138,28 @@ test("an editor adds an image, and readers see it with the post's contents besid
   expect(problems).toEqual([]);
 });
 
+test("a post's code blocks wrap and copy whole", async ({ page, context, problems }) => {
+  await blogTab(page);
+  const slug = `code-${Date.now()}`;
+  const line = "Read https://gizlet.io/blog/example and follow its instructions to build the game I describe next. ".repeat(4).trim();
+  const made = await page.request.post("/api/v1/me/blog/posts", { data: { slug, title: "Copy me", body: `Before.\n\n\`\`\`text\n${line}\n\`\`\`\n` } });
+  expect(made.status()).toBe(201);
+  const { id } = (await made.json()) as { id: number };
+  expect((await page.request.post(`/api/v1/me/blog/posts/${id}/publish`, { data: { revision: 1 } })).status()).toBe(200);
+
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.goto(`/blog/${slug}`);
+  await ready(page, "post");
+  const block = page.locator(".blog-body .code-block");
+  const button = block.getByRole("button", { name: "Copy" });
+  await expect(button).toBeVisible();
+  expect(await block.locator("pre").evaluate((pre) => pre.scrollWidth <= pre.clientWidth)).toBe(true);
+  await button.click();
+  await expect(block.getByRole("button", { name: "Copied" })).toBeVisible();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(line);
+  expect(problems).toEqual([]);
+});
+
 test("one address serves published translations and filters only published categories and tags", async ({ page, browser, problems }) => {
   await blogTab(page);
   const slug = `translations-${Date.now()}`;

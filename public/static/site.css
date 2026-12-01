@@ -486,6 +486,10 @@ html:has(.lightbox[open]) { overflow: hidden; }
 .prose blockquote { padding: 2px 16px; color: var(--dim); border-left: 3px solid var(--line); }
 .prose pre { overflow-x: auto; padding: 16px 18px; font: 14px/1.6 var(--mono); color: #e9ebf0; background: #1b1d23; border-radius: 14px; }
 .prose pre code { padding: 0; color: inherit; background: none; }
+.prose pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.code-block { position: relative; margin: 0 0 16px; }
+.code-block pre { margin: 0; padding-right: 84px; }
+.code-block .code-copy { position: absolute; top: 8px; right: 8px; }
 .gz-side { display: grid; gap: 16px; margin-top: 56px; }
 .gz-card { padding: 22px 24px; background: #fff; border: 1px solid var(--line); border-radius: 22px; }
 .gz-card h3 { margin: 0 0 14px; font-weight: 800; font-size: 18px; }

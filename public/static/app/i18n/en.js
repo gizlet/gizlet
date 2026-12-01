@@ -565,6 +565,8 @@ export default {
     },
   },
   js: {
+    copy: "Copy",
+    copied: "Copied",
     signIn: "Sign in",
     createAccount: "Create account",
     toggleSignIn: "Create an account instead",

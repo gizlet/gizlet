@@ -562,6 +562,8 @@ export default {
     deleteText: "Gizlet からファイルと履歴を削除します。携帯機上のプロファイルはそのまま残ります。",
   },
   js: {
+    copy: "コピー",
+    copied: "コピーしました",
     signIn: "ログイン",
     createAccount: "アカウントを作成",
     toggleSignIn: "アカウントを作成する",
