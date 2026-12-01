@@ -17,6 +17,83 @@ function before(name: string): DatabaseSync {
 
 const apply = (db: DatabaseSync, name: string) => db.exec(readFileSync(new URL(name, DIR), "utf8"));
 
+test("0020 moves emulator listings and corrects only the released Gizlet Browser metadata", () => {
+  const migration = "0020_emulators_and_browser.sql";
+  const db = before(migration);
+  const add = db.prepare(`INSERT INTO gizlets (repo, owner, name_repo, app_id, name, kind, category, tags, version, created_at, updated_at, checked_at)
+    VALUES (?, 'owner', 'name', ?, 'Name', ?, ?, ?, ?, 1, 2, 3)`);
+  const release = db.prepare("INSERT INTO releases (repo, tag, version, status, spec_json, published_at, updated_at) VALUES (?, ?, ?, 'ready', ?, 1, 2)");
+  const browser = "github.com/gizlet/browser";
+  const rows = [
+    ["emulation-center", "emulation-center", "app", "app", ["emulator", "utility"], "1", "game", ["emulator"]],
+    ["retroarch", "retroarch", "app", "app", ["retro", "libretro"], "1", "game", ["emulator"]],
+    ["a-service", "a-service", "service", "app", ["network"], "1", "app", ["network"]],
+    ["a-game", "a-game", "app", "game", ["puzzle", "emulator"], "1", "game", ["puzzle", "emulator"]],
+    [browser, "io.gizlet.browser", "app", "app", ["utility"], "0.1.3", "app", ["productivity", "learning"]],
+    ["github.com/other/browser", "io.gizlet.browser", "app", "app", ["utility"], "0.1.3", "app", ["utility"]],
+  ] as const;
+  for (const [repo, id, kind, category, tags, version] of rows) {
+    add.run(repo, id, kind, category, JSON.stringify(tags), version);
+    release.run(repo, `v${version}`, version, JSON.stringify({ id, kind, category, tags, version, publish: false }));
+  }
+  release.run(browser, "v0.1.1", "0.1.1", JSON.stringify({ id: "io.gizlet.browser", category: "app", tags: [] }));
+  release.run(browser, "v0.2.0", "0.2.0", JSON.stringify({ id: "io.gizlet.browser", category: "app", tags: ["utility"] }));
+  for (let pass = 0; pass < 2; pass++) {
+    apply(db, migration);
+    for (const [repo, , , , , version, category, tags] of rows) {
+      const listing = db.prepare("SELECT category, tags FROM gizlets WHERE repo = ?").get(repo)!;
+      const snapshot = JSON.parse(String(db.prepare("SELECT spec_json FROM releases WHERE repo = ? AND tag = ?").get(repo, `v${version}`)!.spec_json));
+      assert.deepEqual([listing.category, JSON.parse(String(listing.tags))], [category, tags], repo);
+      assert.deepEqual([snapshot.category, snapshot.tags, snapshot.publish], [category, tags, false], repo);
+    }
+    const releaseTags = (tag: string) => JSON.parse(String(db.prepare("SELECT spec_json FROM releases WHERE repo = ? AND tag = ?").get(browser, tag)!.spec_json)).tags;
+    assert.deepEqual(releaseTags("v0.1.1"), ["productivity", "learning"]);
+    assert.deepEqual(releaseTags("v0.2.0"), ["utility"]);
+  }
+  db.close();
+});
+
+test("0019 migrates current and historical learning classifications exactly once", () => {
+  const migration = "0019_learning_tag.sql";
+  const db = before(migration);
+  const add = db.prepare("INSERT INTO gizlets (repo, owner, name_repo, app_id, name, kind, category, tags, created_at, updated_at, checked_at) VALUES (?, 'o', ?, ?, ?, ?, ?, ?, 11, 12, 13)");
+  const release = db.prepare("INSERT INTO releases (repo, tag, version, status, spec_json, published_at, updated_at) VALUES (?, ?, '1', 'ready', ?, 14, 15)");
+  for (const [repo, kind, category, tags] of [
+    ["library", "app", "learning", ["reading", "education", "learning"]],
+    ["vocabulary", "app", "app", ["education", "media"]],
+    ["puzzle", "app", "learning", []],
+    ["game", "app", "game", ["puzzle"]],
+    ["service", "service", "app", ["network"]],
+  ] as const) {
+    add.run(repo, repo, repo, repo, kind, category, JSON.stringify(tags));
+    release.run(repo, "v1", JSON.stringify({ kind, category, tags, color: "#123456" }));
+  }
+  release.run("library", "v0", JSON.stringify({ category: "learning", color: "#123456" }));
+  const snapshot = () => [
+    db.prepare("SELECT * FROM gizlets ORDER BY repo").all(),
+    db.prepare("SELECT * FROM releases ORDER BY repo, tag").all(),
+  ];
+  apply(db, migration);
+  const expected: Record<string, string[]> = { library: ["reading", "learning"], vocabulary: ["media", "learning"], puzzle: ["learning"], game: ["puzzle"], service: ["network"] };
+  for (const row of db.prepare("SELECT repo, category, tags, updated_at FROM gizlets").all()) {
+    assert.equal(row.category, row.repo === "game" ? "game" : "app");
+    assert.deepEqual(JSON.parse(String(row.tags)), expected[String(row.repo)]);
+    assert.equal(row.updated_at, 12);
+  }
+  for (const row of db.prepare("SELECT repo, tag, spec_json, status, revision FROM releases").all()) {
+    const spec = JSON.parse(String(row.spec_json));
+    assert.equal(spec.category, row.repo === "game" ? "game" : "app");
+    assert.deepEqual(spec.tags, row.tag === "v0" ? ["learning"] : expected[String(row.repo)]);
+    assert.equal(spec.color, "#123456");
+    assert.equal(row.status, "ready");
+    assert.equal(row.revision, 1);
+  }
+  const once = snapshot();
+  apply(db, migration);
+  assert.deepEqual(snapshot(), once);
+  db.close();
+});
+
 test("0017_blog_languages keeps legacy published slugs, dates and original copy separate from drafts", async () => {
   const db = before("0017_blog_languages.sql");
   db.exec(`INSERT INTO blog_posts (slug, title, created_by, updated_by, created_at, updated_at)
