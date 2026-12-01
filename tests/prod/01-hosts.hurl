@@ -11,8 +11,24 @@ jsonpath "$.name" == "Gizlet API"
 
 GET https://gizlet.io/
 HTTP 200
+[Captures]
+static_root: xpath "string(//script[@type='module']/@src)" regex "^(/static/v-[a-z0-9]+)/"
 [Asserts]
 header "content-security-policy" exists
+# Deployed minified (scripts/minify.ts): the page's head is not one tag a line.
+body not contains "</title>\n"
+
+GET https://gizlet.io{{static_root}}/site.css
+HTTP 200
+[Asserts]
+body not contains "/*"
+body not contains "\n  "
+
+GET https://gizlet.io{{static_root}}/app/router.js
+HTTP 200
+[Asserts]
+body not contains "// "
+body not matches /\n./
 
 GET https://www.gizlet.io/github.com/gizlet/gizlet
 HTTP 301

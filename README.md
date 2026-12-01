@@ -106,6 +106,7 @@ pnpm test:hurl            # the Hurl suite, then the device simulation
 pnpm test:hurl 05-auth    # Hurl files matching a pattern
 pnpm test:hurl sim        # the device simulation only
 pnpm test:e2e             # the site in Chromium (Playwright), against a local Gizlet
+pnpm minify --in-place    # minify public/static as CI does before testing and deploying; undo with git checkout public/static
 node tests/perf/measure.mjs https://gizlet.io   # the home page's weight and speed, and changing pages on a slow connection
 ```
 
@@ -114,6 +115,8 @@ node tests/perf/measure.mjs https://gizlet.io   # the home page's weight and spe
 `pnpm test:hurl` starts the fixture server (`tests/fixtures/server.mjs`: a fake github.com, raw.githubusercontent.com, api.github.com as the Gizlet App sees it (installed on some repositories, one of them private) and as users of the OAuth app see it, and OIDC issuer serving `gizlet.toml` files and real `.gzl` zips, good and broken), an in-memory Postgres on port 18789 (`hyperdrive.localConnectionString` in `wrangler.jsonc`) and `wrangler dev` on 18787, applies both sets of migrations and runs `tests/hurl/*.hurl`, through the production site, API and asset paths. The Worker gets the fixture's app key, the fixture OAuth app and `REFRESH_AFTER_SECONDS=3`. Then `tests/sim/device.mjs` plays the whole loop as Gizlet OS will: a developer publishes, a player signs up and approves a console's code, and the console signs in with the device flow, opens the share link, downloads the package with a dropped connection and a Range resume, verifies its sha256 and unpacks it.
 
 `pnpm test:e2e` starts `scripts/dev.sh` on port 8791 and runs `tests/e2e/` in Chromium with Playwright (install the browser once with `pnpm exec playwright install chromium`). It uses the same fixture and Postgres ports as `pnpm dev` and `pnpm test:hurl`, so run one at a time.
+
+The site's scripts and stylesheet are written to be read, and deployed minified: `scripts/minify.ts` runs esbuild on each file in `public/static` in place, without bundling, so pages still load their scripts by path. It also folds the line breaks and indentation of the HTML templates in the views into single spaces, except in `<pre>` and `<textarea>`, so the pages the Worker and the browser render are compact too. CI minifies before the Worker bundle, the Hurl suite and the end-to-end tests, so they test what is deployed, and deploys with `wrangler deploy --minify`.
 
 | Path | Holds |
 | --- | --- |
@@ -179,7 +182,7 @@ CI follows the [gizlet/.github](https://github.com/gizlet/.github) setup, as in 
 | --- | --- |
 | `triage.yml` | On every pull-request push, gizlet-bot comments `/ci` and `/codex-review` for the head, which starts the two workflows below. A writer's comment with either command runs it again. GitHub-hosted, never checks out PR code. |
 | `codex-review.yml` | The `Codex Code Review` check. GitHub-hosted. |
-| `ci.yml` | The `CI` check: typecheck, a Worker bundle, the Hurl suite and the device simulation, with no secrets. On `main`, then the deploy: decrypt the credentials, apply the D1 and Postgres migrations, deploy with the Worker secrets and run `tests/prod`. |
+| `ci.yml` | The `CI` check: typecheck, unit tests, minifying the site (`scripts/minify.ts`), a minified Worker bundle, the Hurl suite, the device simulation and the end-to-end tests, with no secrets. On `main`, then the deploy: decrypt the credentials, minify the site, apply the D1 and Postgres migrations, deploy the minified Worker with its secrets and run `tests/prod`, which checks that the pages, stylesheet and scripts served are minified. |
 
 Build, test and deploy run on the runner the `RUNNERS` organization variable maps to `linux-x64`, falling back to GitHub's Ubuntu runner. Comment-triggered workflows run their copy on `main`, so a pull request that changes them is tested by the old ones.
 
