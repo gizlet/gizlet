@@ -3,7 +3,7 @@
 // when it changes pages or language (router.js).
 import { html, raw } from "./html.js";
 import { LOCALE_NAMES, LOCALES } from "./locales.js";
-import { icon, mark, navLink } from "./ui.js";
+import { DISCORD_URL, icon, mark, navLink } from "./ui.js";
 
 /**
  * What a page is rendered for. `path` and `search` are the page's URL (`search` without "?"); `version`
@@ -31,14 +31,14 @@ function langMenu(ctx) {
 
 export function header(ctx) {
   const { t } = ctx;
-  return html`<header class="wrap"><a class="brand" href="/" aria-label="${t.nav.brand}">${mark}Gizlet</a><nav class="navlist">${nav(ctx, "/", t.nav.home)}${nav(ctx, "/explore", t.nav.explore)}${nav(ctx, "/os", t.nav.os)}${nav(ctx, "/install", t.nav.devices)}${nav(ctx, "/blog", t.nav.blog)}</nav>${langMenu(ctx)}<a class="login" href="/account">${t.nav.account}</a></header>`;
+  return html`<header class="wrap"><a class="brand" href="/" aria-label="${t.nav.brand}">${mark}Gizlet</a><nav class="navlist">${nav(ctx, "/", t.nav.home)}${nav(ctx, "/explore", t.nav.explore)}${nav(ctx, "/os", t.nav.os)}${nav(ctx, "/install", t.nav.devices)}${nav(ctx, "/blog", t.nav.blog)}</nav>${langMenu(ctx)}<a class="discord-link" href="${DISCORD_URL}" title="${t.nav.discordTitle}">${icon("discord-logo")}<span class="discord-name">${t.nav.discord}</span></a><a class="login" href="/account">${t.nav.account}</a></header>`;
 }
 
 export function footer(ctx) {
   const { lang, t } = ctx;
   const pet = t.footer.peetty;
   return html`<footer><div class="wrap">
-  <span class="brand small">${mark}Gizlet</span><a href="https://github.com/gizlet/gizlet">${t.footer.source}</a><a href="https://github.com/gizlet/os">${t.footer.os}</a><a href="/status?lang=${lang}">${t.footer.status}</a><a href="https://github.com/gizlet/gizlet/blob/main/LICENSE">Apache-2.0</a>
+  <span class="brand small">${mark}Gizlet</span><a href="https://github.com/gizlet/gizlet">${t.footer.source}</a><a href="https://github.com/gizlet/os">${t.footer.os}</a><a class="footer-discord" href="${DISCORD_URL}">${icon("discord-logo")}Discord</a><a href="/status?lang=${lang}">${t.footer.status}</a><a href="https://github.com/gizlet/gizlet/blob/main/LICENSE">Apache-2.0</a>
   <button type="button" id="peetty-open" class="link" aria-haspopup="dialog" aria-controls="peetty-settings">${pet.title}</button>
 </div>
 <dialog id="peetty-settings" class="modal" aria-labelledby="peetty-title" data-random="${pet.random}">
