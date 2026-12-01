@@ -405,6 +405,10 @@ export default {
   },
   /** The blog (views/blog.js, views/post.js) and the account page's Blog editor and Users tabs (behaviors/blog-admin.js). */
   blog: {
+    topics: {
+      category: "分類", tag: "標籤", uncategorized: "未分類", allCategories: "全部分類", allTags: "全部標籤",
+      apply: "篩選", clear: "清除篩選", noMatches: "沒有符合這些條件的文章。",
+    },
     index: {
       title: "Blog",
       lede: "Gizlet 的最新動態：版本發布、掌機支援，以及背後的製作故事。",
@@ -424,6 +428,7 @@ export default {
     },
     js: {
       newPost: "新增文章",
+      sourceLanguage: "原文語言", editLanguage: "目前編輯語言", tags: "標籤", tagsHint: "以逗號分隔多個標籤",
       edit: "編輯",
       title: "標題",
       slug: "網址",
@@ -454,6 +459,7 @@ export default {
       requestFailed: "發生錯誤（{status}）。",
       errors: {
         bad_slug: "網址只能使用小寫字母、數字和單一連字號。",
+        bad_value: "請檢查標示的欄位。",
         no_title: "請填寫標題。",
         too_long: "內容太長了。",
         slug_taken: "已有文章使用這個網址。",

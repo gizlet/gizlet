@@ -4,6 +4,7 @@
 import { html, raw } from "../html.js";
 import { day } from "../text.js";
 import { icon } from "../ui.js";
+import { topics } from "./blog.js";
 
 export const wide = true;
 
@@ -22,9 +23,10 @@ export function render(d, { t: all, lang }) {
   <a class="blog-back" href="/blog">${icon("arrow-left")}${t.back}</a>
   <header>
     <p class="blog-date"><time datetime="${d.published_at}">${day(lang, d.published_at)}</time>${revised ? ` · ${t.updated(day(lang, d.revised_at))}` : ""}</p>
-    <h1 class="display">${d.title}</h1>
-    ${d.summary ? html`<p class="lede">${d.summary}</p>` : ""}
+    <h1 class="display" lang="${d.locale ?? lang}">${d.title}</h1>
+    ${d.summary ? html`<p class="lede" lang="${d.locale ?? lang}">${d.summary}</p>` : ""}
+    ${topics(d, all.blog.topics)}
   </header>
-  <div class="prose blog-body">${raw(d.html)}</div>
+  <div class="prose blog-body" lang="${d.locale ?? lang}">${raw(d.html)}</div>
 </article>`;
 }

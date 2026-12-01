@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
+import { publishedPost } from "../../src/blog.ts";
 
 const DIR = new URL("../../migrations/d1/", import.meta.url);
 const files = readdirSync(DIR).filter((f) => f.endsWith(".sql")).sort();
@@ -15,6 +16,26 @@ function before(name: string): DatabaseSync {
 }
 
 const apply = (db: DatabaseSync, name: string) => db.exec(readFileSync(new URL(name, DIR), "utf8"));
+
+test("0017_blog_languages keeps legacy published slugs, dates and original copy separate from drafts", async () => {
+  const db = before("0017_blog_languages.sql");
+  db.exec(`INSERT INTO blog_posts (slug, title, created_by, updated_by, created_at, updated_at)
+    VALUES ('next-address', '私有草稿', 'editor', 'editor', 1, 3), ('never-live', 'Draft', 'editor', 'editor', 1, 1);
+    UPDATE blog_posts SET published_slug = 'old-address', published_title = '原文', published_summary = '摘要',
+    published_body = '正文', published_at = 2, revised_at = 2, revision = 3 WHERE slug = 'next-address'`);
+  apply(db, "0017_blog_languages.sql");
+  const env = { DB: { prepare: (sql: string) => ({ bind: (...args: string[]) => ({ first: () => db.prepare(sql).get(...args) ?? null }) }) } } as never;
+  const post = await publishedPost(env, "old-address", "ja");
+  assert.deepEqual({ ...post }, {
+    slug: "old-address", title: "原文", summary: "摘要", body: "正文", published_at: 2, revised_at: 2,
+    category: "uncategorized", tags: "[]", locale: "en",
+  });
+  assert.equal(await publishedPost(env, "next-address", "en"), null);
+  assert.equal(await publishedPost(env, "never-live", "en"), null);
+  assert.deepEqual({ ...db.prepare("SELECT title, revision, category FROM blog_posts WHERE slug = 'next-address'").get() },
+    { title: "私有草稿", revision: 3, category: "uncategorized" });
+  db.close();
+});
 
 test("0014_community keeps unpublished gizlets unpublished and makes votes likes", () => {
   const db = before("0014_community.sql");

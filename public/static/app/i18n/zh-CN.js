@@ -405,6 +405,10 @@ export default {
   },
   /** The blog (views/blog.js, views/post.js) and the account page's Blog editor and Users tabs (behaviors/blog-admin.js). */
   blog: {
+    topics: {
+      category: "分类", tag: "标签", uncategorized: "未分类", allCategories: "全部分类", allTags: "全部标签",
+      apply: "筛选", clear: "清除筛选", noMatches: "没有符合这些条件的文章。",
+    },
     index: {
       title: "Blog",
       lede: "Gizlet 的最新动态：版本发布、掌机适配，以及背后的制作故事。",
@@ -424,6 +428,7 @@ export default {
     },
     js: {
       newPost: "新建文章",
+      sourceLanguage: "原文语言", editLanguage: "当前编辑语言", tags: "标签", tagsHint: "用逗号分隔多个标签",
       edit: "编辑",
       title: "标题",
       slug: "地址",
@@ -454,6 +459,7 @@ export default {
       requestFailed: "出错了（{status}）。",
       errors: {
         bad_slug: "地址只能使用小写字母、数字和单个连字符。",
+        bad_value: "请检查标出的字段。",
         no_title: "请填写标题。",
         too_long: "内容太长了。",
         slug_taken: "已有文章使用这个地址。",

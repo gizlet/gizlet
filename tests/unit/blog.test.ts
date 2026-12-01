@@ -20,3 +20,13 @@ test("posts: draft, published, or published with changes", () => {
   assert.equal(postState({ ...published, body: "y" }), "changed");
   assert.equal(postState({ ...published, slug: "b" }), "changed");
 });
+
+test("translations are whole editions and share one normalized category and set of tags", () => {
+  const original = { slug: "notes", title: "記事", source_locale: "ja" };
+  assert.deepEqual(parsePostInput({ ...original, category: "  ", tags: [" 機器 ", "", "機器", "café"], translations: { en: { title: " Journal ", body: "a\r\nb" } } }),
+    { ...original, body: "", summary: "", category: "uncategorized", tags: ["機器", "café"], translations: { en: { title: "Journal", summary: "", body: "a\nb" } } });
+  for (const locale of ["fr", "ja"]) assert.deepEqual(parsePostInput({ ...original, translations: { [locale]: { title: "Title" } } }),
+    { code: "bad_value", field: "translations" });
+  assert.deepEqual(parsePostInput({ ...original, translations: { en: { body: "Unfinished" } } }), { code: "no_title", field: "translations.en.title" });
+  assert.deepEqual(parsePostInput({ ...original, tags: "one, two" }), { code: "bad_value", field: "tags" });
+});

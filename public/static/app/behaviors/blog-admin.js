@@ -47,6 +47,9 @@ export async function mount(root, signal) {
   let posts = [];
   /** The post open in the editor: its JSON, `{}` for a new one, or null when closed. */
   let current = null;
+  let copies = {};
+  let edition = lang;
+  let source = lang;
   let dirty = false;
   /** A new post's address follows its title until edited by hand. */
   let slugByHand = false;
@@ -74,7 +77,26 @@ export async function mount(root, signal) {
     }
   }
 
-  const fields = () => ({ title: f.title.value, slug: f.slug.value.trim().toLowerCase(), summary: f.summary.value, body: f.body.value });
+  const readCopy = () => ({ title: f.title.value, summary: f.summary.value, body: f.body.value });
+  const hasText = (copy) => copy && Object.values(copy).some((value) => value.trim());
+
+  function showCopy(locale) {
+    edition = f.edition.value = locale;
+    for (const field of ["title", "summary", "body"]) {
+      f[field].value = copies[locale]?.[field] ?? "";
+      f[field].lang = locale;
+    }
+    showWrite();
+  }
+
+  function fields() {
+    copies[edition] = readCopy();
+    const translations = Object.fromEntries(Object.entries(copies).filter(([locale, copy]) => locale !== source && hasText(copy)));
+    return {
+      ...copies[source], slug: f.slug.value.trim().toLowerCase(), source_locale: source, translations,
+      category: f.category.value.trim(), tags: f.tags.value.split(/[,，]/).map((tag) => tag.trim()).filter(Boolean),
+    };
+  }
 
   function row(p) {
     return el(
@@ -90,6 +112,8 @@ export async function mount(root, signal) {
     list.replaceChildren(...posts.map(row));
     list.hidden = !posts.length;
     none.hidden = posts.length > 0;
+    const categories = [...new Set(posts.map((post) => post.category))].filter((value) => value && value !== "uncategorized").sort();
+    root.querySelector("#blog-categories").replaceChildren(...categories.map((value) => el("option", { value })));
   }
 
   async function loadPosts() {
@@ -98,15 +122,21 @@ export async function mount(root, signal) {
   }
 
   function keep(p) {
-    const { body, ...summary } = p;
+    const { body, translations, ...summary } = p;
     posts = [summary, ...posts.filter((x) => x.id !== p.id)];
     renderList();
   }
 
   function setProblem(err) {
-    for (const input of [f.title, f.slug, f.summary, f.body]) input.removeAttribute("aria-invalid");
+    for (const input of editor.querySelectorAll("[aria-invalid]")) input.removeAttribute("aria-invalid");
     problem.textContent = err?.message ?? "";
-    const input = err?.field && f[err.field];
+    let field = err?.field;
+    if (field?.startsWith("translations.")) {
+      const [, locale, name] = field.split(".");
+      showCopy(locale);
+      field = name;
+    } else if (["title", "summary", "body"].includes(field)) showCopy(source);
+    const input = field && f[field];
     if (input) {
       input.setAttribute("aria-invalid", "true");
       if (input === f.body) showWrite();
@@ -126,7 +156,7 @@ export async function mount(root, signal) {
     publish.disabled = s === "published" && !dirty;
     withdraw.hidden = s === "draft";
     remove.hidden = !current?.id;
-    slugHint.textContent = fmt(t.slugHint, { slug: fields().slug || "…" });
+    slugHint.textContent = fmt(t.slugHint, { slug: f.slug.value.trim().toLowerCase() || "…" });
   }
 
   const discard = () => !dirty || confirm(t.discard);
@@ -137,10 +167,12 @@ export async function mount(root, signal) {
     await exclusive(button, async () => {
       const p = id ? await api("GET", `/api/v1/me/blog/posts/${id}`) : {};
       current = p;
-      f.title.value = p.title ?? "";
+      source = f.source_locale.value = p.source_locale ?? lang;
+      copies = { ...p.translations, [source]: { title: p.title ?? "", summary: p.summary ?? "", body: p.body ?? "" } };
+      showCopy(source);
       f.slug.value = p.slug ?? "";
-      f.summary.value = p.summary ?? "";
-      f.body.value = p.body ?? "";
+      f.category.value = p.category === "uncategorized" ? "" : p.category ?? "";
+      f.tags.value = (p.tags ?? []).join(", ");
       slugByHand = Boolean(p.id);
       dirty = false;
       setProblem(null);
@@ -161,10 +193,32 @@ export async function mount(root, signal) {
   }
 
   editor.addEventListener("input", (e) => {
+    if (e.target === f.edition || e.target === f.source_locale) return;
     if (e.target === f.slug) slugByHand = true;
-    if (e.target === f.title && !slugByHand) f.slug.value = slugOf(f.title.value);
+    if (e.target === f.title && edition === source && !slugByHand) f.slug.value = slugOf(f.title.value);
     edits++;
     dirty = true;
+    refresh();
+  }, { signal });
+
+  f.edition.addEventListener("change", () => {
+    copies[edition] = readCopy();
+    setProblem(null);
+    showCopy(f.edition.value);
+  }, { signal });
+
+  f.source_locale.addEventListener("change", () => {
+    copies[edition] = readCopy();
+    const next = f.source_locale.value;
+    if (!hasText(copies[next])) {
+      copies[next] = copies[source];
+      delete copies[source];
+    }
+    source = next;
+    setProblem(null);
+    showCopy(next);
+    dirty = true;
+    edits++;
     refresh();
   }, { signal });
 

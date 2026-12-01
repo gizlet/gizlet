@@ -405,6 +405,10 @@ export default {
   },
   /** The blog (views/blog.js, views/post.js) and the account page's Blog editor and Users tabs (behaviors/blog-admin.js). */
   blog: {
+    topics: {
+      category: "カテゴリー", tag: "タグ", uncategorized: "未分類", allCategories: "すべてのカテゴリー", allTags: "すべてのタグ",
+      apply: "絞り込む", clear: "絞り込みを解除", noMatches: "条件に一致する記事はありません。",
+    },
     index: {
       title: "ブログ",
       lede: "Gizlet の最新情報：リリース、対応携帯機、そして開発の裏側。",
@@ -424,6 +428,7 @@ export default {
     },
     js: {
       newPost: "新しい記事",
+      sourceLanguage: "原文の言語", editLanguage: "編集する言語", tags: "タグ", tagsHint: "複数のタグはコンマで区切ってください",
       edit: "編集",
       title: "タイトル",
       slug: "アドレス",
@@ -454,6 +459,7 @@ export default {
       requestFailed: "問題が発生しました（{status}）。",
       errors: {
         bad_slug: "アドレスには小文字、数字、単一のハイフンを使ってください。",
+        bad_value: "強調表示された項目を確認してください。",
         no_title: "タイトルを入力してください。",
         too_long: "長すぎます。",
         slug_taken: "このアドレスは別の記事が使っています。",
