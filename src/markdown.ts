@@ -23,7 +23,8 @@ export interface Heading {
 const IMAGE = /!\[([^[\]\n]{0,200})\]\((https:\/\/[^)\s]{1,500}|\/[^/)\s][^)\s]{0,499})(?:\s+&#34;((?:(?!&#34;)[^\n)]){0,200})&#34;)?\)/g;
 const ONLY_IMAGE = new RegExp(`^${IMAGE.source}$`);
 
-const img = (src: string, alt: string) => `<img src="${src}" alt="${alt}" loading="lazy" decoding="async">`;
+/** `src`, `alt` and `title` come escaped; `title` only when the image has one. */
+const img = (src: string, alt: string, title?: string) => `<img src="${src}" alt="${alt}" loading="lazy" decoding="async"${title ? ` title="${title}"` : ""}>`;
 
 function inline(text: string, { blog = false }: MarkdownOptions = {}): string {
   const codes: string[] = [];
@@ -33,7 +34,7 @@ function inline(text: string, { blog = false }: MarkdownOptions = {}): string {
   const hold = (tag: string) => `\u0001${tags.push(tag) - 1}\u0001`;
   let s = escape(text.replace(/[\u0000\u0001]/g, "")).replace(/`([^`]+)`/g, (_, c: string) => `\u0000${codes.push(c) - 1}\u0000`);
   // Before links, so an image can be a link's text: [![alt](https://img)](https://page).
-  if (blog) s = s.replace(IMAGE, (_, alt: string, src: string, title?: string) => hold(title ? img(src, alt).replace(">", ` title="${title}">`) : img(src, alt)));
+  if (blog) s = s.replace(IMAGE, (_, alt: string, src: string, title?: string) => hold(img(src, alt, title)));
   s = s
     // Bounded, and link text cannot hold "[": every attempt stops within a few hundred characters,
     // so text full of unmatched brackets renders in linear time.
@@ -61,6 +62,8 @@ const plain = (s: string) => s.replace(/<[^>]*>/g, "").replace(/&#(\d+);/g, (_, 
 function render(src: string, options: MarkdownOptions, headings?: Heading[]): string {
   const span = (text: string) => inline(text, options);
   const used = new Set(RESERVED);
+  /** The next number to try for each heading's anchor, so repeated headings never search from 2 again. */
+  const next = new Map<string, number>();
   const lines = src.replace(/\r\n?/g, "\n").split("\n");
   const out: string[] = [];
   let para: string[] = [];
@@ -101,7 +104,12 @@ function render(src: string, options: MarkdownOptions, headings?: Heading[]): st
       const text = plain(content).trim();
       const base = text.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-+|-+$/g, "").slice(0, 64).replace(/-+$/, "") || "section";
       let id = base;
-      for (let n = 2; used.has(id); n++) id = `${base}-${n}`;
+      if (used.has(id)) {
+        let n = next.get(base) ?? 2;
+        while (used.has(`${base}-${n}`)) n++;
+        id = `${base}-${n}`;
+        next.set(base, n + 1);
+      }
       used.add(id);
       headings.push({ id, text, level });
       out.push(`<h${level} id="${escape(id)}">${content}</h${level}>`);

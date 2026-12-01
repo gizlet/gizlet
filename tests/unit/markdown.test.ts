@@ -60,6 +60,11 @@ test("blog posts: images only from https: and this site, never scripts or other 
     renderMarkdown('![a](https://x.test/a.png "<b onclick=x>hi</b>")', { blog: true }),
     '<figure><img src="https://x.test/a.png" alt="a" loading="lazy" decoding="async"><figcaption>&#60;b onclick=x&#62;hi&#60;/b&#62;</figcaption></figure>',
   );
+  // A title is text, never a replacement pattern: "$`" and "$&" stay as they are.
+  assert.equal(
+    renderMarkdown('See ![x](/bad "$` onerror=alert a $&") here', { blog: true }),
+    '<p>See <img src="/bad" alt="x" loading="lazy" decoding="async" title="$` onerror=alert a $&#38;"> here</p>',
+  );
 });
 
 test("blog posts: an image alone in its paragraph is a figure, captioned by its title", () => {
@@ -88,6 +93,19 @@ test("blog posts: headings get anchors, unique and never the page's own ids", ()
   ]);
   // Previews and the feed keep plain headings.
   assert.equal(renderMarkdown("## Setup", { blog: true }), "<h3>Setup</h3>");
+});
+
+test("blog posts: many repeated headings render in linear time", () => {
+  const src = "## Same\n\n".repeat(20_000) + "## Same 3\n";
+  const start = performance.now();
+  const { headings } = renderBlogPost(src);
+  const ms = performance.now() - start;
+  assert.ok(ms < 500, `${ms.toFixed(0)} ms`);
+  assert.equal(headings[1]!.id, "same-2");
+  assert.equal(headings[19_999]!.id, "same-20000");
+  // A heading that names a number already taken by a repeat still gets an anchor of its own.
+  assert.equal(headings[20_000]!.id, "same-3-2");
+  assert.equal(new Set(headings.map((h) => h.id)).size, headings.length);
 });
 
 test("underscores and asterisks in URLs stay in them", () => {
