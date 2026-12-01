@@ -2,7 +2,7 @@
 // Data: src/site.ts (handheldData, from src/devices.ts).
 import { html, raw } from "../html.js";
 import { rich } from "../text.js";
-import { bootScreen, handheld, icon } from "../ui.js";
+import { bootScreen, copyButton, handheld, icon } from "../ui.js";
 
 export const wide = true;
 
@@ -15,7 +15,7 @@ export function render(d, ctx) {
   const sh = release && `curl -fsSL ${release.shell} | bash -s -- --board ${d.board} --release ${release.base}`;
   const ps1 = release && `& ([scriptblock]::Create((irm ${release.powershell}))) -Board ${d.board} -Release ${release.base}`;
   const cmd = (label, prompt, line) => html`<div class="cmd">
-        <div class="cmd-head"><span>${label}</span><button type="button" class="copy-btn" data-copy="${line}" data-done="${t.copied}" hidden>${t.copy}</button></div>
+        <div class="cmd-head"><span>${label}</span>${copyButton(line, t.copy, t.copied)}</div>
         <pre><code><span class="p" aria-hidden="true">${prompt}</span>${line}</code></pre>
       </div>`;
   const step = (n, s, extra = "", cls = "") =>

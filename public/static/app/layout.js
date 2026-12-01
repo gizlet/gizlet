@@ -3,7 +3,7 @@
 // when it changes pages or language (router.js).
 import { html, raw } from "./html.js";
 import { LOCALE_NAMES, LOCALES } from "./locales.js";
-import { icon, mark } from "./ui.js";
+import { icon, mark, navLink } from "./ui.js";
 
 /**
  * What a page is rendered for. `path` and `search` are the page's URL (`search` without "?"); `version`
@@ -11,8 +11,7 @@ import { icon, mark } from "./ui.js";
  */
 // ctx: { lang, t, path, search, origin, version }
 
-const navLink = (ctx, path, text) =>
-  html`<a href="${path}"${ctx.path === path || (path !== "/" && ctx.path.startsWith(`${path}/`)) ? raw(' aria-current="page"') : ""}>${text}</a>`;
+const nav = (ctx, path, text) => navLink(path, text, ctx.path === path || (path !== "/" && ctx.path.startsWith(`${path}/`)));
 
 /** This page in another language: the same path and query, with `lang` set. */
 function langHref(ctx, lang) {
@@ -21,15 +20,18 @@ function langHref(ctx, lang) {
   return `?${q}`;
 }
 
-/** The language switcher in the header: a disclosure that opens a list of this page in each language. */
+/**
+ * The language switcher in the header: a menu (menu.js) of this page in each language, a disclosure so
+ * it opens without scripts. Its list is the same `.menu` as the drop-downs' (picker.js).
+ */
 function langMenu(ctx) {
   const { lang, t } = ctx;
-  return html`<details class="langs"><summary title="${t.nav.language}">${icon("globe")}<span class="visually-hidden">${t.nav.language}: </span><span class="lang-now">${LOCALE_NAMES[lang]}</span>${icon("caret-down")}</summary><ul>${LOCALES.map((l) => html`<li><a href="${langHref(ctx, l)}" hreflang="${l}" lang="${l}"${l === lang ? raw(' aria-current="true"') : ""}>${LOCALE_NAMES[l]}${l === lang ? icon("check-regular") : ""}</a></li>`)}</ul></details>`;
+  return html`<details class="langs menu-host"><summary title="${t.nav.language}">${icon("globe")}<span class="visually-hidden">${t.nav.language}: </span><span class="lang-now">${LOCALE_NAMES[lang]}</span>${icon("caret-down")}</summary><ul class="menu">${LOCALES.map((l) => html`<li><a class="menu-item" href="${langHref(ctx, l)}" hreflang="${l}" lang="${l}"${l === lang ? raw(' aria-current="true"') : ""}>${LOCALE_NAMES[l]}${icon("check-regular")}</a></li>`)}</ul></details>`;
 }
 
 export function header(ctx) {
   const { t } = ctx;
-  return html`<header class="wrap"><a class="brand" href="/" aria-label="${t.nav.brand}">${mark}Gizlet</a><nav>${navLink(ctx, "/", t.nav.home)}${navLink(ctx, "/explore", t.nav.explore)}${navLink(ctx, "/os", t.nav.os)}${navLink(ctx, "/install", t.nav.devices)}${navLink(ctx, "/blog", t.nav.blog)}</nav>${langMenu(ctx)}<a class="login" href="/account">${t.nav.account}</a></header>`;
+  return html`<header class="wrap"><a class="brand" href="/" aria-label="${t.nav.brand}">${mark}Gizlet</a><nav class="navlist">${nav(ctx, "/", t.nav.home)}${nav(ctx, "/explore", t.nav.explore)}${nav(ctx, "/os", t.nav.os)}${nav(ctx, "/install", t.nav.devices)}${nav(ctx, "/blog", t.nav.blog)}</nav>${langMenu(ctx)}<a class="login" href="/account">${t.nav.account}</a></header>`;
 }
 
 export function footer(ctx) {

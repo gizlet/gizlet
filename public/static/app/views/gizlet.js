@@ -8,7 +8,7 @@ import { commentsSection, developerCard, developerChip, likeButton, signInDialog
 import { html, raw } from "../html.js";
 import { day, localized, plural, rich } from "../text.js";
 import { gizletStyles, patternClasses, themeClass } from "../theme.js";
-import { art, cart, handheld, icon, shell } from "../ui.js";
+import { art, cart, copyButton, handheld, icon, pill, shell } from "../ui.js";
 
 export const wide = true;
 
@@ -33,7 +33,7 @@ function glyph(b, t) {
 function installBox(d, t) {
   const [source, path] = [d.repo.slice(0, d.repo.indexOf("/")), d.repo.slice(d.repo.indexOf("/") + 1)];
   return html`<div class="cmd gz-get">
-        <div class="cmd-head"><span>${t.share.installText}</span><button type="button" class="copy-btn" data-copy="${d.repo}" data-done="${t.devices.copied}" hidden>${t.devices.copy}</button></div>
+        <div class="cmd-head"><span>${t.share.installText}</span>${copyButton(d.repo, t.devices.copy, t.devices.copied)}</div>
         <pre><code><span class="p">${source}/</span>${path}</code></pre>
       </div>`;
 }
@@ -41,10 +41,10 @@ function installBox(d, t) {
 /** Listed in the handheld Store, published on the web only and why not listed yet, or kept out of the lists by its developer. */
 function status(d, t) {
   const c = t.community.gizlet;
-  if (!d.publish) return html`<p class="gz-status"><span class="pill wait">${icon("circle")}${c.optedOut}</span>${c.optedOutText}</p>`;
-  if (d.visibility === "listed") return html`<p class="gz-status"><span class="pill ok">${icon("storefront")}${c.pick}</span>${c.pickText}</p>`;
+  if (!d.publish) return html`<p class="gz-status">${pill("wait", c.optedOut, "circle")}${c.optedOutText}</p>`;
+  if (d.visibility === "listed") return html`<p class="gz-status">${pill("ok", c.pick, "storefront")}${c.pickText}</p>`;
   const why = d.why ? html` <code>${d.why}</code>` : "";
-  return html`<p class="gz-status"><span class="pill wait">${icon("circle")}${c.published}</span>${c.publishedText}${why}</p>`;
+  return html`<p class="gz-status">${pill("wait", c.published, "circle")}${c.publishedText}${why}</p>`;
 }
 
 const commentsLink = (t, lang, d, href) => html`<a class="gz-comments" href="${href}">${icon("chat-circle")}${plural(lang, t.community.gizlet.comments, d.comments)}</a>`;

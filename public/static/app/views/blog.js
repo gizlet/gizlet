@@ -2,7 +2,7 @@
 // Data: src/blog-page.ts (blogIndexData), as src/site.ts sends it.
 import { html } from "../html.js";
 import { day } from "../text.js";
-import { dropdown, icon } from "../ui.js";
+import { dropdown, empty, icon } from "../ui.js";
 
 export const wide = true;
 
@@ -57,7 +57,7 @@ export function render(d, { t: all, lang }) {
     <button type="submit" class="secondary small">${labels.apply}</button>
     ${d.category || d.tag ? html`<a href="/blog">${labels.clear}</a>` : ""}
   </form>
-  ${d.posts.length ? html`<ol class="blog-list">${d.posts.map(item)}</ol>` : html`<div class="empty">${icon("file")}<p>${d.category || d.tag ? labels.noMatches : t.none}</p></div>`}
+  ${d.posts.length ? html`<ol class="blog-list">${d.posts.map(item)}</ol>` : empty("file", d.category || d.tag ? labels.noMatches : t.none)}
   ${d.page > 1 || d.more
     ? html`<nav class="blog-pages">${d.page > 1 ? html`<a class="btn small" rel="prev" href="${blogUrl(d.category, d.tag, d.page - 1)}">${icon("arrow-left")}${t.newer}</a>` : ""}${d.more ? html`<a class="btn small" rel="next" href="${blogUrl(d.category, d.tag, d.page + 1)}">${t.older}${icon("arrow-right")}</a>` : ""}</nav>`
     : ""}

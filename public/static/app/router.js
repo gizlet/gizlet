@@ -12,7 +12,7 @@
 import { readMessages, t } from "./auth.js";
 import { matchLocale } from "./locales.js";
 import { router } from "./nav.js";
-import { watch } from "./picker.js";
+import { watch } from "./components.js";
 
 const APP = new URL("./", import.meta.url).href;
 /** This deploy (src/version.ts): the data of another deploy's pages is rendered by a fresh load instead. */
@@ -38,7 +38,7 @@ const FRESH_MS = 15_000;
 const LOAD_TIMEOUT_MS = 30_000;
 
 const main = document.querySelector("main");
-// Every <select> on every page, in a sheet or added by a page script, is the site's drop-down (picker.js).
+// Drop-downs, tabs and menus get their scripts wherever they are on the page (components.js).
 watch(document.body);
 let here = location.pathname + location.search;
 /** This history entry's place in the session, so a Back or Forward the page refuses can be undone. */

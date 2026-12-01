@@ -107,7 +107,7 @@ export function commentsSection(t, lang, repo, name, count, page) {
   <h2 class="section-title">${s.title}${count ? html` <span class="comment-count">${new Intl.NumberFormat(lang).format(count)}</span>` : ""}</h2>
   <form class="comment-form" hidden>
     <label class="visually-hidden" for="comment-body">${s.title}</label>
-    <textarea id="comment-body" name="body" rows="3" maxlength="2000" placeholder="${s.placeholder}" required></textarea>
+    <textarea class="soft" id="comment-body" name="body" rows="3" maxlength="2000" placeholder="${s.placeholder}" required></textarea>
     <div class="comment-send"><p class="comment-message" role="status"></p><button type="submit" class="btn sun small">${s.post}</button></div>
   </form>
   <div class="comment-signin"><p>${s.signInText}</p><a class="btn small" href="/login?next=${encodeURIComponent(`/${repo}#comments`)}">${s.signIn}</a></div>

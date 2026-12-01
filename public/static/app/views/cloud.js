@@ -4,7 +4,7 @@
 // Data: src/site.ts (the /account/cloud/:id route).
 import { html } from "../html.js";
 import { bytes, moment } from "../text.js";
-import { icon } from "../ui.js";
+import { empty, icon } from "../ui.js";
 
 export const wide = true;
 
@@ -60,7 +60,7 @@ export function render(d, { t: all, lang }) {
   const files = !shown
     ? html`<p class="acct-note warn">${t.notKept(d.revision)}</p>`
     : !shown.files.length
-      ? html`<div class="empty">${icon("folder")}<p>${t.noFiles}</p></div>`
+      ? empty("folder", t.noFiles)
       : groups(shown.files).map(
           ([key, list]) => html`<details class="cloud-group" open>
   <summary>${icon("caret-down")}${icon("folder")}<b>${groupLabel(t, key)}</b><small>${amount(all, lang, list.length, list.reduce((n, f) => n + f.size, 0))}</small></summary>

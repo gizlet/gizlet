@@ -170,8 +170,8 @@ HTTP 200
 header "content-language" == "en"
 header "vary" contains "Accept-Language"
 xpath "string(/html/@lang)" == "en"
-xpath "string(//header//details[@class='langs']//a[@aria-current])" == "English"
-xpath "count(//header//details[@class='langs']//a[@hreflang])" == 4
+xpath "string(//header//details[contains(@class,'langs')]//a[@aria-current])" == "English"
+xpath "count(//header//details[contains(@class,'langs')]//a[@hreflang])" == 4
 
 GET {{base}}/
 accept-language: fr-FR, zh-HK;q=0.8, en;q=0.5
@@ -265,11 +265,11 @@ xpath "count(//button[@class='want' and @data-device])" == 0
 xpath "string(//li[@class='is-released']//a[contains(@href,'.img.gz')]/@href)" == "https://gizlet.io/assets/releases/v0.2.10/boards/gameconsole/r36s/gizlet-os-r36s.img.gz"
 xpath "count(//div[@id='handheld-results']//table)" == 0
 xpath "count(//section[@class='catalog-credits']//li)" == 4
-xpath "string(//section[@id='handhelds']//nav[@class='tabs']/a[1])" == "Released"
-xpath "string(//section[@id='handhelds']//nav[@class='tabs']/a[1]/@aria-current)" == "page"
-xpath "string(//section[@id='handhelds']//nav[@class='tabs']/a[2])" == "Developing"
-xpath "string(//section[@id='handhelds']//nav[@class='tabs']/a[3])" == "Voting"
-xpath "string(//section[@id='handhelds']//nav[@class='tabs']/a[4])" == "Unpicked"
+xpath "string(//section[@id='handhelds']//nav[contains(@class,'chips')]/a[1])" == "Released"
+xpath "string(//section[@id='handhelds']//nav[contains(@class,'chips')]/a[1]/@aria-current)" == "page"
+xpath "string(//section[@id='handhelds']//nav[contains(@class,'chips')]/a[2])" == "Developing"
+xpath "string(//section[@id='handhelds']//nav[contains(@class,'chips')]/a[3])" == "Voting"
+xpath "string(//section[@id='handhelds']//nav[contains(@class,'chips')]/a[4])" == "Unpicked"
 xpath "string(//main/@data-view)" == "install"
 
 GET {{base}}/install?status=all&q=rg351&lang=en
@@ -348,7 +348,7 @@ HTTP 200
 phosphor_font: xpath "string(//link[@rel='preload' and starts-with(@href, '/static/fonts/phosphor-regular.')]/@href)"
 [Asserts]
 variable "phosphor_font" matches /^\/static\/fonts\/phosphor-regular\.[0-9a-f]{12}\.woff2$/
-xpath "count(//details[@class='langs']//a[@aria-current='true' and @hreflang='zh-TW']/span[@class='ph-icon ph-check-regular'])" == 1
+xpath "count(//details[contains(@class,'langs')]//a[@aria-current='true' and @hreflang='zh-TW']/span[@class='ph-icon ph-check-regular'])" == 1
 
 GET {{base}}/static/site.css
 HTTP 200

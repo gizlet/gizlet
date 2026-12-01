@@ -4,6 +4,7 @@
 import { fmt } from "../auth.js";
 import { router } from "../nav.js";
 import { busy, caller, el, say, strings } from "../staff.js";
+import { selectTab } from "../tabs.js";
 
 const STATE_PILL = { draft: "wait", published: "ok", changed: "warn" };
 
@@ -285,16 +286,11 @@ export async function mount(root, signal) {
   root.querySelector("#blog-close").addEventListener("click", close, { signal });
   newPost.addEventListener("click", () => open(null, newPost), { signal });
 
-  // Write and Preview: the preview is the server's rendering, exactly as readers will see it.
-  function showWrite() {
-    write.setAttribute("aria-selected", "true");
-    show.setAttribute("aria-selected", "false");
-    f.body.hidden = false;
-    preview.hidden = true;
-  }
-
-  write.addEventListener("click", showWrite, { signal });
-  show.addEventListener("click", () =>
+  // Write and Preview (tabs.js): the preview is the server's rendering, exactly as readers will see it,
+  // so its tab waits for it.
+  const showWrite = () => selectTab(write);
+  show.addEventListener("tabselect", (e) => {
+    e.preventDefault();
     exclusive(show, async () => {
       const body = f.body.value;
       const { html } = body.trim() ? await api("POST", "/api/v1/me/blog/preview", { body }) : { html: "" };
@@ -302,11 +298,9 @@ export async function mount(root, signal) {
       if (html) preview.innerHTML = html;
       else preview.replaceChildren(el("p", { class: "note" }, t.previewEmpty));
       preview.style.minHeight = `${f.body.offsetHeight}px`;
-      write.setAttribute("aria-selected", "false");
-      show.setAttribute("aria-selected", "true");
-      f.body.hidden = true;
-      preview.hidden = false;
-    }), { signal });
+      selectTab(show);
+    });
+  }, { signal });
 
   addEventListener("beforeunload", (e) => {
     if (dirty) e.preventDefault();

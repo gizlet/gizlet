@@ -34,7 +34,7 @@ export async function mount(root, signal) {
       onerror: (event) => event.currentTarget.replaceWith(placeholder),
     }) : null;
     const select = el("select", { name: "visibility", "aria-label": fmt(t.label, { name }) }, CHOICES.map((v) => el("option", { value: v, selected: (g.locked ? g.visibility : "auto") === v }, t.set[v])));
-    const reason = el("input", { type: "text", name: "reason", maxlength: "500", placeholder: t.reason, "aria-label": t.reason, value: g.locked ? (g.reason ?? "") : "" });
+    const reason = el("input", { type: "text", class: "small", name: "reason", maxlength: "500", placeholder: t.reason, "aria-label": t.reason, value: g.locked ? (g.reason ?? "") : "" });
     const apply = el("button", { type: "submit", class: "small" }, t.save);
     const notes = [g.locked ? t.manual : t.automatic, g.publish ? null : t.optedOut, g.private ? t.private : null].filter(Boolean).join(" · ");
     const li = el(

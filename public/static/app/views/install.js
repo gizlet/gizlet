@@ -2,7 +2,7 @@
 // development, voting and community nomination. Signed-in users vote for handhelds that are not
 // supported yet. Data: src/site.ts (installData, from src/devices.ts).
 import { html, raw } from "../html.js";
-import { icon } from "../ui.js";
+import { icon, navLink } from "../ui.js";
 
 export const wide = true;
 
@@ -70,7 +70,7 @@ export function results(d, { t: all, lang }) {
 export function render(d, ctx) {
   const t = ctx.t.devices;
   const { view, q, canVote } = d;
-  const tab = (selected, text) => html`<a href="${href(d, selected)}"${selected === view ? raw(' aria-current="page"') : ""}>${text}</a>`;
+  const tab = (selected, text) => navLink(href(d, selected), text, selected === view);
   return html`<section class="band">
   <div class="wrap">
     <h1 class="display">${t.title}</h1>
@@ -108,7 +108,7 @@ export function render(d, ctx) {
         <button type="submit">${t.search}</button>
       </div>
     </form>
-    <nav class="tabs" aria-label="${t.handheldsTitle}">${tab("released", t.filters.released)}${tab("developing", t.filters.developing)}${tab("voting", t.filters.voting)}${tab("unpicked", t.filters.unpicked)}</nav>
+    <nav class="navlist chips" aria-label="${t.handheldsTitle}">${tab("released", t.filters.released)}${tab("developing", t.filters.developing)}${tab("voting", t.filters.voting)}${tab("unpicked", t.filters.unpicked)}</nav>
   </div>
   ${results(d, ctx)}
   ${canVote ? html`<p class="table-note">${t.wantText}</p>` : ""}

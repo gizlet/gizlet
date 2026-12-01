@@ -22,11 +22,22 @@ On the site the mark is inline (`src/mark.ts`), so the cursor can blink: in the 
 
 ## Components
 
-Pages are built from shared parts, never restyled one page at a time. The parts are template helpers in `public/static/app/ui.js` and their styles in `site.css`:
+Pages are built from shared parts, never restyled one page at a time. The parts are template helpers in `public/static/app/ui.js`, their styles in `site.css`, and, for the parts that need one, a script in `public/static/app/`. `components.js` attaches those scripts to every matching element on the page, whether a view rendered it, it opened in a sheet or a page script added it later. Pages never call the scripts themselves, and every part works without its script. A page only sets a part's size or width. A new look is a variant of the part, named in `site.css` beside it.
 
-- **Drop-downs**: render them with `dropdown(name, options, { label, id, selected })`. The router gives every single-choice `<select>` the site's own menu (`picker.js`), including any rendered by a view, opened in a sheet or added by a page script. Pages don't call `picker` themselves. Use `data-native` to keep the system menu. Until the script runs, a `<select>` looks like the button that replaces it. A page only sets a drop-down's width.
-- **Fields**: `input` and `textarea` share one rule for border, radius and focus. A page only sets their size.
-- **Buttons**: `<button>` for actions, with `.secondary`, `.small` and `.link`. `.btn` (with `.sun`, `.cobalt`, `.ghost`, `.small`) is for links that look like buttons.
+| Part | Render with | Script | Variants |
+| --- | --- | --- | --- |
+| Drop-down | `dropdown(name, options, { label, id, selected })` | `picker.js`: every single-choice `<select>` (`data-native` keeps the system menu) | Flush inside an `.addr` bar |
+| Menu | `.menu` of `.menu-item`s in a `<details class="menu-host">` (the language menu) | `menu.js`: closes on Escape and outside it | The drop-downs' lists are menus too |
+| Tabs | `tablist(label, items, { variant, selected })` | `tabs.js`: arrow keys, Home and End; one tab in the tab order; shows the tab's panel. A page cancels `tabselect` to load first, then calls `selectTab` | `folder` (below a band), `segmented` (a field's views) |
+| Link group | `navLink(href, content, current)` in a `.navlist` | None | `.chips` |
+| Pill | `pill(kind, text, glyph)` | None | `ok`, `wait`, `warn` |
+| Count | `count(n, shown)` | None | Inside tabs and link groups |
+| Empty state | `empty(picture, text, { action })` | None | None |
+| Field | `input`, `textarea` | None | `input.small`, `textarea.soft`, `.addr` (a bar with an icon or prefix, and a button), `.addr.field` |
+| Copy button | `copyButton(text, label, done)` | `copy.js`: copies, says so, shows the button (hidden without scripts) | None |
+| Button | `<button>`, or `.btn` for a link | None | `.secondary`, `.small`, `.link`; `.btn.sun`, `.cobalt`, `.ghost`, `.small` |
+
+Before a `<select>`'s script runs, it already looks like the button that replaces it.
 
 ## What the site leaves out
 
