@@ -76,13 +76,22 @@ test("blog posts: an image alone in its paragraph is a figure, captioned by its 
     renderMarkdown('See ![x](https://x.test/x.png "Tip") here', { blog: true }),
     '<p>See <img src="https://x.test/x.png" alt="x" loading="lazy" decoding="async" title="Tip"> here</p>',
   );
+  // A caption may hold parentheses.
+  assert.equal(
+    renderMarkdown('![Home](/image.webp "Home (dark mode)")', { blog: true }),
+    '<figure><img src="/image.webp" alt="Home" loading="lazy" decoding="async"><figcaption>Home (dark mode)</figcaption></figure>',
+  );
+  assert.equal(
+    renderMarkdown('![a](/a.webp "A (1)") and ![b](/b.webp "B")', { blog: true }),
+    '<p><img src="/a.webp" alt="a" loading="lazy" decoding="async" title="A (1)"> and <img src="/b.webp" alt="b" loading="lazy" decoding="async" title="B"></p>',
+  );
 });
 
 test("blog posts: headings get anchors, unique and never the page's own ids", () => {
-  const { html, headings } = renderBlogPost("# 安装 Gizlet\n\n## Setup `x`\n\n## Setup x\n\n## main\n\n## ???");
+  const { html, headings } = renderBlogPost("# 安装 Gizlet\n\n## Setup `x`\n\n## Setup x\n\n## main\n\n## ???\n\n## Blog TOC title");
   assert.equal(
     html,
-    ['<h2 id="安装-gizlet">安装 Gizlet</h2>', '<h3 id="setup-x">Setup <code>x</code></h3>', '<h3 id="setup-x-2">Setup x</h3>', '<h3 id="main-2">main</h3>', '<h3 id="section">???</h3>'].join("\n"),
+    ['<h2 id="安装-gizlet">安装 Gizlet</h2>', '<h3 id="setup-x">Setup <code>x</code></h3>', '<h3 id="setup-x-2">Setup x</h3>', '<h3 id="main-2">main</h3>', '<h3 id="section">???</h3>', '<h3 id="blog-toc-title-2">Blog TOC title</h3>'].join("\n"),
   );
   assert.deepEqual(headings, [
     { id: "安装-gizlet", text: "安装 Gizlet", level: 2 },
@@ -90,6 +99,7 @@ test("blog posts: headings get anchors, unique and never the page's own ids", ()
     { id: "setup-x-2", text: "Setup x", level: 3 },
     { id: "main-2", text: "main", level: 3 },
     { id: "section", text: "???", level: 3 },
+    { id: "blog-toc-title-2", text: "Blog TOC title", level: 3 },
   ]);
   // Previews and the feed keep plain headings.
   assert.equal(renderMarkdown("## Setup", { blog: true }), "<h3>Setup</h3>");

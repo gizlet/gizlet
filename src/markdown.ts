@@ -20,7 +20,7 @@ export interface Heading {
 }
 
 /** `![alt](src "title")` once escaped: https: or this site's paths only, every part bounded. */
-const IMAGE = /!\[([^[\]\n]{0,200})\]\((https:\/\/[^)\s]{1,500}|\/[^/)\s][^)\s]{0,499})(?:\s+&#34;((?:(?!&#34;)[^\n)]){0,200})&#34;)?\)/g;
+const IMAGE = /!\[([^[\]\n]{0,200})\]\((https:\/\/[^)\s]{1,500}|\/[^/)\s][^)\s]{0,499})(?:\s+&#34;((?:(?!&#34;)[^\n]){0,200})&#34;)?\)/g;
 const ONLY_IMAGE = new RegExp(`^${IMAGE.source}$`);
 
 /** `src`, `alt` and `title` come escaped; `title` only when the image has one. */
@@ -53,8 +53,8 @@ function figure(para: string): string | null {
   return `<figure>${img(src!, alt!)}${title ? `<figcaption>${inline(title.replace(/&#(\d+);/g, (_, n: string) => String.fromCharCode(Number(n))))}</figcaption>` : ""}</figure>`;
 }
 
-/** Ids the page around a post already uses. */
-const RESERVED = new Set(["main", "message", "i18n", "community-i18n"]);
+/** Ids the page around a post already uses: the layout's, and its contents list's (views/post.js). */
+const RESERVED = new Set(["main", "message", "i18n", "community-i18n", "blog-toc-title"]);
 
 /** Text of rendered inline markup. */
 const plain = (s: string) => s.replace(/<[^>]*>/g, "").replace(/&#(\d+);/g, (_, n: string) => String.fromCharCode(Number(n)));
