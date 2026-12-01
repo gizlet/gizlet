@@ -5,8 +5,8 @@ import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
 import { PGlite } from "@electric-sql/pglite";
-import { PGLiteSocketServer } from "@electric-sql/pglite-socket";
 import pg from "pg";
+import { servePGlite } from "../../scripts/pg-server.ts";
 import type { Env } from "../../src/env.ts";
 import { commitRevision, createProfile, DELETE_BATCH, deleteProfile, emptyTrash, KEEP_REVISIONS, MAX_FILE_BYTES, MAX_FILES, MAX_MANIFEST_BYTES, MAX_PROFILES, manifestBytes, parseFiles, purgeProfile, putBlob, sweepCloud, usedBytes } from "../../src/cloud.ts";
 
@@ -50,7 +50,7 @@ function bucket() {
 }
 
 let db: PGlite;
-let server: PGLiteSocketServer;
+let server: Awaited<ReturnType<typeof servePGlite>>;
 let pool: pg.Pool;
 let r2: ReturnType<typeof bucket>;
 let env: Env;
@@ -59,10 +59,8 @@ let users = 0;
 before(async () => {
   db = await PGlite.create();
   for (const f of readdirSync(DIR).filter((f) => f.endsWith(".sql")).sort()) await db.exec(readFileSync(new URL(f, DIR), "utf8"));
-  const port = 40000 + Math.floor(Math.random() * 20000);
-  server = new PGLiteSocketServer({ db, port, host: "127.0.0.1", maxConnections: 4 });
-  await server.start();
-  pool = new pg.Pool({ connectionString: `postgresql://postgres:postgres@127.0.0.1:${port}/postgres?sslmode=disable`, max: 1 });
+  server = await servePGlite(db, 0);
+  pool = new pg.Pool({ connectionString: server.url, max: 1 });
   r2 = bucket();
   env = { CLOUD: r2, CLOUD_QUOTA_BYTES: "1000" } as unknown as Env;
 });
