@@ -10,6 +10,18 @@ const SNAIL = "/github.com/fixture-org/rocket-snail";
 
 test.beforeAll(async ({ baseURL }) => waitForSamples(baseURL!));
 
+test("Learning filters Explore to learning apps", async ({ page, request }) => {
+  const path = "/github.com/fixture-org/flashcards";
+  expect((await request.get(`/api/v1/gizlets${path}`)).ok()).toBe(true);
+  await page.goto("/explore");
+  await page.getByRole("link", { name: /^Learning\b/ }).click();
+  await expect(page).toHaveURL(/category=learning$/);
+  const cards = page.locator("main a.cart");
+  await expect(cards).toHaveCount(1);
+  await expect(cards).toHaveAttribute("href", path);
+  await expect(cards).toContainText("Learning");
+});
+
 test("a page opened directly arrives whole, without running a script", async ({ browser, baseURL }) => {
   const context = await browser.newContext({ javaScriptEnabled: false, baseURL });
   const page = await context.newPage();

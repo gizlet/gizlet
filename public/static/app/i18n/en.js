@@ -24,8 +24,8 @@ export default {
     emptyTitle: "Fresh carts",
     emptyText: "Nothing on the shelf yet. The first gizlets appear here once they pass their checks and an editor lists them.",
     emptyButton: "Publish the first one",
-    sections: { new: "New & updated", games: "Games", apps: "Apps & tools", services: "Services", popular: "Most downloaded" },
-    category: { game: "Game", app: "App", service: "Service" },
+    sections: { new: "New & updated", games: "Games", apps: "Apps & tools", learning: "Learning", services: "Services", popular: "Most downloaded" },
+    category: { game: "Game", app: "App", learning: "Learning", service: "Service" },
     facts: ["No review to install", "Open source, Apache-2.0", "Rust · Go · Zig · C · Flutter", "Installs from a GitHub link"],
     howTitle: "How it works",
     steps: [

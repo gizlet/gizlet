@@ -1,5 +1,5 @@
 // Explore: every gizlet published on the web as cartridges, with search, and a sidebar to choose a
-// kind (apps or services), a category of apps (games, apps and tools), a genre under either
+// kind (apps or services), a category of apps, a genre under either
 // (src/categories.ts, read from tags), the order, and whether to show only the Store's picks (listed
 // gizlets, the ones handhelds browse). Cartridges open in a sheet (behaviors/sheet.js).
 // Data: src/pages.ts (exploreData).
@@ -57,6 +57,7 @@ export function render(d, { t, lang }) {
         <li>${link({ kind: undefined, category: undefined, genre: undefined }, place(undefined, undefined), x.everything, counts.all)}</li>
         <li>${link({ kind: "app", category: "game", genre: undefined }, place("app", "game"), x.games, counts.games)}${genres("game")}</li>
         <li>${link({ kind: "app", category: "app", genre: undefined }, place("app", "app"), x.apps, counts.apps)}${genres("app")}</li>
+        <li>${link({ kind: "app", category: "learning", genre: undefined }, place("app", "learning"), t.home.category.learning, counts.learning)}</li>
         <li>${link({ kind: "service", category: undefined, genre: undefined }, place("service", undefined), x.services, counts.services)}${genres("service")}</li>
       </ul>
     </nav>

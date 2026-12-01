@@ -10,8 +10,8 @@ export type Tier = "lite" | "full";
 export type Kind = "app" | "service";
 export const KINDS: readonly Kind[] = ["app", "service"];
 /** How an app is presented in the store. Services have none. */
-export type Category = "game" | "app";
-export const CATEGORIES: readonly Category[] = ["game", "app"];
+export const CATEGORIES = ["game", "app", "learning"] as const;
+export type Category = (typeof CATEGORIES)[number];
 
 export interface PackageSpec {
   target: string;
@@ -245,7 +245,7 @@ export function parseSpec(o: Table): GizletToml {
   if (!KINDS.includes(kind as Kind)) throw new IndexError(`kind must be ${KINDS.join(" or ")}`);
   if (kind === "service" && o.category !== undefined) throw new IndexError("category is for apps; a service has none");
   const category = o.category ?? "app";
-  if (!CATEGORIES.includes(category as Category)) throw new IndexError("category must be game or app");
+  if (!CATEGORIES.includes(category as Category)) throw new IndexError(`category must be one of ${CATEGORIES.join(", ")}`);
   const color = optStr(o.color, "color", 7);
   if (color && !COLOR.test(color)) throw new IndexError("color must be #RRGGBB");
   const runtime = o.runtime ?? 1;

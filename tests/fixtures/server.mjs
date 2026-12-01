@@ -411,6 +411,7 @@ addRelease("fixture-org/suspended", "1.0.0", { targets: [["aarch64-unknown-linux
 addRelease("fixture-org/twin-a", "1.0.0", { targets: [["aarch64-unknown-linux-gnu", "lite"]] });
 // Published on the web for likes and comments (13-community), and one taken down there.
 addRelease("fixture-org/fan-favourite", "1.0.0", { subcategories: ["puzzle"], category: "game", targets: handheld });
+addRelease("fixture-org/flashcards", "1.0.0", { category: "learning", subcategories: [], targets: handheld });
 addRelease("fixture-org/wrong-subcategory", "1.0.0", { subcategories: ["emulator"], category: "game", targets: handheld });
 addRelease("fixture-org/taken-down", "1.0.0", { tags: ["action"], targets: handheld });
 // Blocked while its downloads are held (13-community).

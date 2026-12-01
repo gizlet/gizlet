@@ -60,7 +60,7 @@ entry = "bin/rocket-snail"
 | `name` | yes | At most 80 characters |
 | `version` | yes | The release tag must be `v<version>` |
 | `kind` | no | `app` or `service`; `app` if left out. See [Kinds](#kinds) |
-| `category` | no | For apps only: `game` or `app`, how the store presents it; `app` if left out. A service has none, and naming one is an error |
+| `category` | no | How the store groups a foreground app. Choose `game`, `app` (default), or `learning`. Services omit this field. |
 | `description` | no | One or two sentences, at most 500 characters. Without one the gizlet stays unlisted |
 | `subcategories` | no | List of supported IDs for the gizlet's kind and category. See [Subcategories](#subcategories) |
 | `tags` | no | Deprecated. When `subcategories` is absent, the registry maps recognised legacy tags to subcategory IDs and ignores the rest |
@@ -88,7 +88,7 @@ Repository paths are relative to the repository root, `/`-separated, with no emp
 
 | Kind | Is | On a device |
 | --- | --- | --- |
-| `app` | A program the player opens: a game (`category = "game"`) or any other foreground program (`category = "app"`) | Installed and shown on the launcher's shelf; it takes the screen while it runs |
+| `app` | A foreground program the player opens, including games and learning apps | Installed and shown on the launcher's shelf; it takes the screen while it runs |
 | `service` | A background program with no screen of its own | Never shown or started as an app. From Gizlet OS v0.4.0, `gizlet install` installs it, systemd runs it in the background, and it starts at boot unless that is turned off in Settings → Services or with `gizlet service`. Earlier releases refuse to install one. The folders and environment it gets, its update and uninstall behavior are in [Services](https://github.com/gizlet/os/blob/main/launcher/README.md#services) |
 
 Every gizlet published before kinds existed is an app. ROM packages and platform categories for ROMs are not part of this format.
@@ -101,6 +101,7 @@ Choose zero or more IDs from the row for your gizlet. Explore uses those choices
 | --- | --- |
 | `category = "game"` | `action`, `adventure`, `arcade`, `puzzle`, `platformer`, `rpg`, `racing`, `shooter`, `strategy`, `sports`, `simulation`, `casual` |
 | `category = "app"` (default) | `emulator`, `media`, `reading`, `productivity`, `education`, `utility`, `developer` |
+| `category = "learning"` | None |
 | `kind = "service"` | `network`, `sync`, `server` |
 
 The registry defines the IDs, their translated names and the legacy tag aliases in [src/categories.ts](../src/categories.ts). For example, the old game tag `logic` maps to `puzzle`. Write `subcategories = ["puzzle"]` for new releases.

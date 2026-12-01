@@ -24,8 +24,8 @@ export default {
     emptyTitle: "新着カートリッジ",
     emptyText: "棚はまだ空です。チェックに通り、編集部が掲載した gizlet が、ここに並びます。",
     emptyButton: "最初のひとつを公開する",
-    sections: { new: "新着・アップデート", games: "ゲーム", apps: "アプリとツール", services: "サービス", popular: "ダウンロード数上位" },
-    category: { game: "ゲーム", app: "アプリ", service: "サービス" },
+    sections: { new: "新着・アップデート", games: "ゲーム", apps: "アプリとツール", learning: "学習", services: "サービス", popular: "ダウンロード数上位" },
+    category: { game: "ゲーム", app: "アプリ", learning: "学習", service: "サービス" },
     facts: ["インストールに審査なし", "オープンソース（Apache-2.0）", "Rust · Go · Zig · C · Flutter", "GitHub のリンクからインストール"],
     howTitle: "しくみ",
     steps: [

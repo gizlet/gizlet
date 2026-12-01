@@ -74,7 +74,7 @@ test("gizlet.toml: mistakes are refused", () => {
   bad('pattern = "store/tile.svg"', /pattern must be a .png, .jpg or .webp file/);
   bad("runtime = 2", /runtime must be one of 1/);
   bad('color = "red"', /color must be #RRGGBB/);
-  bad('category = "tool"', /category must be game or app/);
+  bad('category = "tool"', /category must be one of game, app, learning/);
   bad('publish = "no"', /publish must be true or false/);
   assert.throws(() => parseGizletToml(minimal.replace('id = "dev.test.game"', 'id = "Game"')), /reverse-DNS/);
   assert.throws(() => parseGizletToml(minimal.replace('entry = "bin/game"', 'entry = "../game"')), /canonical path inside the package/);
@@ -91,6 +91,9 @@ test("gizlet.toml: kinds", () => {
   const game = parseGizletToml(`kind = "app"\ncategory = "game"\n${minimal}`);
   assert.equal(game.kind, "app");
   assert.equal(game.category, "game");
+  const learning = parseGizletToml(`category = "learning"\n${minimal}`);
+  assert.equal(learning.kind, "app");
+  assert.equal(learning.category, "learning");
 });
 
 test("gizlet.toml: subcategories use only canonical IDs under their own category", () => {

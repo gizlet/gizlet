@@ -48,7 +48,7 @@ export interface GizletRow {
   description: string | null;
   descriptions: string;
   kind: Kind;
-  /** game or app; meaningless for a service. */
+  /** Store category for foreground apps. */
   category: string;
   tags: string;
   color: string | null;
@@ -156,7 +156,7 @@ export function summary(env: Env, g: GizletRow) {
     description: g.description,
     descriptions: parse<Record<string, string>>(g.descriptions, {}),
     kind: g.kind,
-    /** How an app is presented: game or app. Services have none. */
+    /** How an app is presented in the store. */
     category: g.kind === "service" ? null : g.category,
     tags: subcategoryIds(g.kind === "service" ? g.kind : g.category, parse<string[]>(g.tags, [])),
     color: g.color,
@@ -286,7 +286,7 @@ export async function pickInstall(env: Env, repo: string, target: string, tier: 
 export interface ListQuery {
   q?: string;
   kind?: Kind;
-  /** game or app; only apps have one. */
+  /** Store category for foreground apps. */
   category?: string;
   target?: string;
   tier?: string;
@@ -452,7 +452,8 @@ export async function featured(env: Env, filter: DeviceFilter = {}) {
     ...curated.filter((c) => c.layout !== "hero"),
     section("new", "New & updated", { "zh-CN": "最新上架与更新" }, "row", recent.slice(0, 12)),
     section("games", "Games", { "zh-CN": "游戏" }, "grid", recent.filter((g) => g.kind === "app" && g.category === "game")),
-    section("apps", "Apps & tools", { "zh-CN": "应用与工具" }, "grid", recent.filter((g) => g.kind === "app" && g.category === "app")),
+    section("apps", "Apps & tools", { "zh-CN": "应用" }, "grid", recent.filter((g) => g.kind === "app" && g.category === "app")),
+    section("learning", "Learning", { "zh-CN": "学习" }, "grid", recent.filter((g) => g.kind === "app" && g.category === "learning")),
     section("services", "Services", { "zh-CN": "服务" }, "grid", recent.filter((g) => g.kind === "service")),
     section("popular", "Most downloaded", { "zh-CN": "下载最多" }, "row", popular),
   ].filter((s) => s.gizlets.length > 0);
