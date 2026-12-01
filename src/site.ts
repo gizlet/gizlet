@@ -35,7 +35,7 @@ type C = Context<App>;
 type ViewName = keyof typeof VIEWS;
 export const site = new Hono<App>();
 
-const csp = "default-src 'self'; img-src 'self' https:; script-src 'self'; style-src 'self' 'sha256-UB+6BwcvJA1QlPJM1T0bOr3BDMWCtOYZkG6vNR1IFtA='; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self' https://github.com";
+const csp = "default-src 'self'; img-src 'self' https:; script-src 'self'; style-src 'self' 'sha256-UB+6BwcvJA1QlPJM1T0bOr3BDMWCtOYZkG6vNR1IFtA=' 'sha256-jczsp727QLOVi6d1JklgY017UKa+852gQkhePYVmG2c=' 'sha256-PUUDMs74MdddfyVHQrcJX/ynaD1QTColrfgyCMElF7o='; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self' https://github.com";
 
 const LANG_COOKIE = "lang";
 const DATA_PREFIX = "/_data/";

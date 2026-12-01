@@ -1,4 +1,4 @@
-import { createPeetty, listFigures, PRESETS } from "../vendor/peetty-0.4.0/cdn/index.js";
+import { createPeetty, listFigures, PRESETS } from "../peetty/cdn/index.js";
 import { localized } from "./text.js";
 
 const PREFERENCE = "gizlet-peetty-character";
@@ -31,7 +31,7 @@ export async function start(signal) {
   let initial = preference === "random" ? currentFigure ?? randomFigure(figures, last) : preference;
   const root = document.documentElement;
   const language = () => root.lang.startsWith("zh") ? "zh" : "en";
-  const pet = createPeetty({ figure: initial, activity: "calm", language: language(), greet: false, chat: false, zIndex: 5 });
+  const pet = createPeetty({ figure: initial, activity: "calm", language: language(), greet: false, chat: { storageKey: "gizlet-peetty" }, zIndex: 5 });
   signal.addEventListener("abort", () => {
     root.classList.remove("peetty-ready");
     document.querySelector("#peetty-settings[open]")?.close();
@@ -50,7 +50,14 @@ export async function start(signal) {
   currentFigure = initial;
   save("sessionStorage", LAST, initial);
 
-  const menu = document.querySelector("peetty-companion")?.shadowRoot?.querySelector('[role="toolbar"]');
+  const host = document.querySelector("peetty-companion");
+  host.addEventListener("peetty-profile-figure", ({ detail }) => {
+    if (!figures.some(({ id }) => id === detail)) return;
+    currentFigure = preference = detail;
+    save("localStorage", PREFERENCE, detail);
+    save("sessionStorage", LAST, detail);
+  }, { signal });
+  const menu = host.shadowRoot?.querySelector('[role="toolbar"]');
   const shortcut = document.createElement("button");
   shortcut.type = "button";
   shortcut.setAttribute("aria-haspopup", "dialog");
@@ -90,6 +97,11 @@ export async function start(signal) {
     const dialog = document.querySelector("#peetty-settings[open]");
     if (!dialog) return;
     if (event.target === dialog) return dialog.close();
+    if (event.target.closest?.("#peetty-configure")) {
+      dialog.close();
+      await pet.configure();
+      return;
+    }
     const button = event.target.closest?.("button[data-figure]");
     if (!button || !dialog.contains(button)) return;
     const choice = button.dataset.figure;

@@ -45,7 +45,11 @@ export function footer(ctx) {
   <div class="modal-body"><h2 id="peetty-title">${pet.title}</h2><p>${pet.current} <output></output></p>
     <div class="peetty-choices" role="group" aria-labelledby="peetty-title"></div>
     <p role="alert" hidden>${pet.failed}</p>
-    <form method="dialog"><button class="link">${t.community.js.close}</button></form>
+    <form method="dialog" class="btns peetty-actions">
+      <button type="button" class="btn small" id="peetty-configure">${pet.connection}</button>
+      <a class="btn small" href="https://github.com/idy/peetty" target="_blank" rel="noopener noreferrer">${icon("star")}${t.community.developer.star}</a>
+      <button class="link">${t.community.js.close}</button>
+    </form>
   </div>
 </dialog></footer>`;
 }

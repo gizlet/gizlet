@@ -12,6 +12,11 @@ const REFRESH_CRON = "17 */6 * * *";
 
 /** A deploy's own scripts and stylesheet: /static/v-<version>/... (src/version.ts). */
 const VERSIONED = /^\/static\/v-([a-z0-9]+)(\/.+)$/;
+function staticAsset(path: string) {
+  if (path === "/peetty/cdn/chat/panel.js") return "/static/app/peetty-panel.js";
+  if (path.startsWith("/peetty/")) return `/static/vendor/peetty-0.4.0/${path.slice("/peetty/".length)}`;
+  return `/static${path}`;
+}
 
 export default {
   async fetch(request, env, ctx) {
@@ -39,13 +44,14 @@ export default {
       // deploy, or one that raced it) gets this deploy's file, which nobody may keep under that
       // name; the service worker keeps only its own deploy's (public/static/app/sw.js).
       const current = siteVersion(env);
-      url.pathname = `/static${versioned[2]}`;
+      url.pathname = staticAsset(versioned[2]!);
       const res = await env.ASSETS.fetch(new Request(url, request));
       const out = new Response(res.body, res);
       out.headers.set("cache-control", current === "dev" ? "no-cache" : versioned[1] === current ? "public, max-age=31536000, immutable" : "no-store");
       return out;
     }
     if (url.pathname.startsWith("/static/")) {
+      url.pathname = staticAsset(url.pathname.slice("/static".length));
       const res = await env.ASSETS.fetch(new Request(url, request));
       const out = new Response(res.body, res);
       // Fonts never change under one name. Anything else here by its plain path (pictures; and the
