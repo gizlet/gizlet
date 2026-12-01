@@ -31,6 +31,7 @@ HTTP 200
 service_sha: jsonpath "$.package.sha256"
 [Asserts]
 jsonpath "$.kind" == "service"
+jsonpath "$.category" == null
 jsonpath "$.package.file" == "dev.fixture.clockservice-1.0.0-aarch64-unknown-linux-gnu-lite.gzl"
 
 POST {{base}}/api/v1/admin/gizlets/github.com/fixture-org/clock-service/visibility

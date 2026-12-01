@@ -13,6 +13,10 @@ test.beforeAll(async ({ baseURL }) => waitForSamples(baseURL!));
 test("Learning filters Explore to learning apps", async ({ page, request }) => {
   const path = "/github.com/fixture-org/flashcards";
   expect((await request.get(`/api/v1/gizlets${path}`)).ok()).toBe(true);
+  await expect.poll(async () => {
+    const list = await request.get("/api/v1/gizlets?scope=web&category=learning");
+    return (await list.json()).gizlets.map((gizlet: { repo: string }) => gizlet.repo);
+  }, { timeout: 30_000 }).toContain("github.com/fixture-org/flashcards");
   await page.goto("/explore");
   await page.getByRole("link", { name: /^Learning\b/ }).click();
   await expect(page).toHaveURL(/category=learning$/);

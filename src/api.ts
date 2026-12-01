@@ -340,7 +340,7 @@ api.get(`${GIZLET}/install`, async (c) => {
     return apiError(c, 404, "no_compatible_package", `${r.gizlet.name} has no package for ${target} (${tier})`);
   }
   // The picked release's id and name: an older release can be the newest one for this target.
-  return c.json({ repo: r.gizlet.repo, repository_id: pkg.repository_id, id: pkg.app_id, name: r.gizlet.name, kind: pkg.kind, version: pkg.version, tag: pkg.tag, package: packageJson(c.env, pkg) }, 200, { "cache-control": "no-store" });
+  return c.json({ repo: r.gizlet.repo, repository_id: pkg.repository_id, id: pkg.app_id, name: r.gizlet.name, kind: pkg.kind, category: pkg.kind === "app" ? r.gizlet.category : null, version: pkg.version, tag: pkg.tag, package: packageJson(c.env, pkg) }, 200, { "cache-control": "no-store" });
 });
 
 const MAX_UPDATES = 200;
@@ -407,7 +407,7 @@ api.post("/api/v1/updates", async (c) => {
     // Checked again in the statement that picks the package, which a publish meanwhile cannot get between.
     const pkg = await pickInstall(c.env, g.repo, target, tier, one.repository_id);
     const s = summary(c.env, g);
-    const about = { name: s.name, names: s.names, color: s.color, visibility: s.visibility, device_icon_url: s.device_icon_url };
+    const about = { name: s.name, names: s.names, category: s.category, color: s.color, visibility: s.visibility, device_icon_url: s.device_icon_url };
     if (!pkg) gizlets.push({ ...base, ...about, status: "no_package" });
     else if (pkg.app_id !== one.id) gizlets.push({ ...base, ...about, status: "id_changed", version: pkg.version });
     else if (compareVersions(pkg.version, one.version) <= 0) gizlets.push({ ...base, ...about, status: "current", version: pkg.version });
