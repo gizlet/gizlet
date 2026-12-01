@@ -146,7 +146,7 @@ site.get("/os", (c) => respond(c, "os", {}));
 site.get("/blog", async (c) => {
   const n = c.req.query("page");
   const page = n === undefined ? 1 : /^[1-9]\d{0,5}$/.test(n) ? Number(n) : 0;
-  const data = page ? await blogIndexData(c.env, page) : null;
+  const data = page ? await blogIndexData(c.env, page, langOf(c), c.req.query("category"), c.req.query("tag")) : null;
   if (!data) return notFound(c);
   return respond(c, "blog", data);
 });
@@ -154,7 +154,7 @@ site.get("/blog", async (c) => {
 site.get("/blog/feed.xml", async (c) => c.body(await blogFeed(c.env), 200, { "content-type": "application/rss+xml; charset=utf-8", "cache-control": "public, max-age=300" }));
 
 site.get("/blog/:slug{[a-z0-9-]{1,80}}", async (c) => {
-  const data = await blogPostData(c.env, c.req.param("slug"));
+  const data = await blogPostData(c.env, c.req.param("slug"), langOf(c));
   if (!data) return notFound(c);
   return respond(c, "post", data);
 });

@@ -3,9 +3,9 @@
  * with its Markdown rendered (views/post.js); and the RSS feed at /blog/feed.xml. Posts are read
  * from D1 on every request, so publishing and withdrawing show at once (src/blog.ts).
  */
-import { postUrl, publishedPost, publishedPosts, type PublishedPost } from "./blog";
+import { postUrl, publishedFacets, publishedPost, publishedPosts, type PublishedPost } from "./blog";
 import type { Env } from "./env";
-import { DEFAULT_LOCALE, MESSAGES } from "./i18n";
+import { DEFAULT_LOCALE, MESSAGES, type Locale } from "./i18n";
 import { renderMarkdown } from "./markdown";
 
 export const BLOG_PAGE_SIZE = 10;
@@ -13,21 +13,29 @@ export const BLOG_PAGE_SIZE = 10;
 const iso = (ms: number) => new Date(ms).toISOString();
 
 /** /blog?page=<n>, counting from 1; null past the last page. */
-export async function blogIndexData(env: Env, page: number) {
-  const rows = await publishedPosts(env, BLOG_PAGE_SIZE + 1, (page - 1) * BLOG_PAGE_SIZE);
+export async function blogIndexData(env: Env, page: number, lang: Locale, category = "", tag = "") {
+  const [rows, facets] = await Promise.all([
+    publishedPosts(env, { limit: BLOG_PAGE_SIZE + 1, offset: (page - 1) * BLOG_PAGE_SIZE, locale: lang, category, tag }),
+    publishedFacets(env),
+  ]);
   if (page > 1 && !rows.length) return null;
   return {
     page,
+    category, tag, ...facets,
     more: rows.length > BLOG_PAGE_SIZE,
-    posts: rows.slice(0, BLOG_PAGE_SIZE).map((p) => ({ slug: p.slug, title: p.title, summary: p.summary, published_at: iso(p.published_at) })),
+    posts: rows.slice(0, BLOG_PAGE_SIZE).map(postSummary),
   };
 }
 
+function postSummary(post: PublishedPost) {
+  return { slug: post.slug, title: post.title, summary: post.summary, locale: post.locale, category: post.category, tags: JSON.parse(post.tags) as string[], published_at: iso(post.published_at) };
+}
+
 /** A published post at /blog/<slug>, its Markdown rendered as the editor's preview shows it; or null. */
-export async function blogPostData(env: Env, slug: string) {
-  const p = await publishedPost(env, slug);
+export async function blogPostData(env: Env, slug: string, lang: Locale) {
+  const p = await publishedPost(env, slug, lang);
   if (!p) return null;
-  return { slug: p.slug, title: p.title, summary: p.summary, published_at: iso(p.published_at), revised_at: iso(p.revised_at), html: renderMarkdown(p.body, { blog: true }) };
+  return { ...postSummary(p), revised_at: iso(p.revised_at), html: renderMarkdown(p.body, { blog: true }) };
 }
 
 const xml = (s: string) => s.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
@@ -35,7 +43,7 @@ const xml = (s: string) => s.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};
 /** /blog/feed.xml: the newest posts as RSS 2.0, in full, with links made absolute. */
 export async function blogFeed(env: Env): Promise<string> {
   const t = MESSAGES[DEFAULT_LOCALE].blog.index;
-  const posts = await publishedPosts(env, 20);
+  const posts = await publishedPosts(env, { limit: 20, withBody: true });
   const home = `${env.SITE_ORIGIN}/blog`;
   const item = (p: PublishedPost) => {
     const url = postUrl(env, p.slug);

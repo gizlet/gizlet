@@ -1187,7 +1187,10 @@ function postInput(c: C, b: Record<string, unknown> | null): PostInput | Respons
   if (!b) return apiError(c, 400, "bad_request", "send application/json");
   const input = parsePostInput(b);
   if (isPostProblem(input)) {
-    const message = input.code === "bad_slug" ? "slug must be lowercase letters, digits and single hyphens" : input.code === "no_title" ? "title is required" : `${input.field} is too long`;
+    const message = {
+      bad_slug: "slug must be lowercase letters, digits and single hyphens", no_title: "title is required",
+      bad_value: `invalid ${input.field}`, too_long: `${input.field} is too long`,
+    }[input.code];
     return apiError(c, 400, input.code, message, { field: input.field });
   }
   return input;

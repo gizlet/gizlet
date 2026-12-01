@@ -3,6 +3,7 @@
 // behaviors/account.js. Blog editors and admins also get the Blog editor tab, and admins the Users
 // tab, which behaviors/blog-admin.js fills in. Data: src/account.ts (accountData), as src/site.ts sends it.
 import { html, raw } from "../html.js";
+import { LOCALES, LOCALE_NAMES } from "../locales.js";
 import { bytes, day, localized, moment, rich } from "../text.js";
 import { gizletStyles, patternClasses } from "../theme.js";
 import { art, ghostCart, handheld, icon, shell } from "../ui.js";
@@ -206,6 +207,7 @@ ${tabs.map((id) => html`<section class="acct-panel" id="panel-${id}" role="tabpa
 function blogPanel(all, host) {
   const b = all.blog;
   const t = b.js;
+  const languages = LOCALES.map((locale) => html`<option value="${locale}" lang="${locale}">${LOCALE_NAMES[locale]}</option>`);
   return html`<div class="acct-head"><h2>${b.account.blog}</h2><p>${b.account.blogText}</p></div>
 <div class="blog-admin" id="blog-admin">
   <div class="blog-bar"><button type="button" id="blog-new">${icon("plus")}${t.newPost}</button><a href="/blog">${b.index.title} ${icon("arrow-right")}</a></div>
@@ -213,8 +215,17 @@ function blogPanel(all, host) {
   <p class="acct-note" id="blog-none" hidden>${t.none}</p>
   <form id="blog-editor" class="acct-card blog-editor" method="post" hidden novalidate>
     <div class="blog-editor-head"><span class="pill" id="blog-state"></span><a id="blog-view" target="_blank" hidden>${t.view} ${icon("arrow-square-out")}</a><button type="button" class="link" id="blog-close">${t.close}</button></div>
-    <label>${t.title} <input name="title" maxlength="200" autocomplete="off" required></label>
     <label>${t.slug} <span class="addr blog-slug"><span class="prefix">${host}/blog/</span><input name="slug" maxlength="80" autocomplete="off" autocapitalize="off" spellcheck="false" required></span><small class="note" id="blog-slug-hint"></small></label>
+    <div class="blog-fields">
+      <label>${b.topics.category}<input name="category" maxlength="80" placeholder="${b.topics.uncategorized}" list="blog-categories"></label>
+      <label>${t.tags}<input name="tags" placeholder="${t.tagsHint}"></label>
+      <datalist id="blog-categories"></datalist>
+    </div>
+    <div class="blog-fields">
+      <label>${t.sourceLanguage}<select name="source_locale">${languages}</select></label>
+      <label>${t.editLanguage}<select name="edition">${languages}</select></label>
+    </div>
+    <label>${t.title} <input name="title" maxlength="200" autocomplete="off"></label>
     <label>${t.summary} <textarea name="summary" rows="2" maxlength="500"></textarea><small class="note">${t.summaryHint}</small></label>
     <div class="blog-field">
       <div class="blog-modes" role="tablist" aria-label="${t.body}"><button type="button" role="tab" id="blog-write" aria-selected="true" aria-controls="blog-body">${t.write}</button><button type="button" role="tab" id="blog-show" aria-selected="false" aria-controls="blog-preview">${t.preview}</button></div>

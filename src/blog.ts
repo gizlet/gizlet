@@ -11,11 +11,16 @@
  * Editors and admins write and publish (src/roles.ts).
  */
 import type { Env } from "./env";
+import type { Locale } from "./i18n";
+import { LOCALES } from "../public/static/app/locales.js";
 
 // --- Posts ---------------------------------------------------------------------------------------
 
 export const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 export const POST_LIMITS = { slug: 80, title: 200, summary: 500, body: 200_000 } as const;
+const UNCATEGORIZED = "uncategorized";
+type Copy = { title: string; summary: string; body: string };
+type Translations = Partial<Record<Locale, Copy>>;
 
 export interface PostRow {
   id: number;
@@ -23,6 +28,15 @@ export interface PostRow {
   title: string;
   summary: string;
   body: string;
+  source_locale: Locale;
+  translations?: Translations;
+  translation_key: string;
+  category: string;
+  tags: string;
+  published_source_locale: Locale | null;
+  published_translation_key: string | null;
+  published_category: string | null;
+  published_tags: string | null;
   /** Counts the draft's saves. */
   revision: number;
   published_slug: string | null;
@@ -46,6 +60,9 @@ export interface PublishedPost {
   body: string;
   published_at: number;
   revised_at: number;
+  locale: Locale;
+  category: string;
+  tags: string;
 }
 
 /** Never published or withdrawn; published as drafted; or published with changes not yet published. */
@@ -54,33 +71,68 @@ export type PostState = "draft" | "published" | "changed";
 export function postState(p: PostRow): PostState {
   if (p.published_slug === null) return "draft";
   const same = p.slug === p.published_slug && p.title === p.published_title && p.summary === p.published_summary && p.body === p.published_body;
-  return same ? "published" : "changed";
+  return same && p.source_locale === p.published_source_locale && p.translation_key === p.published_translation_key &&
+    p.category === p.published_category && p.tags === p.published_tags ? "published" : "changed";
 }
 
-export interface PostInput {
+export interface PostInput extends Copy {
   slug: string;
-  title: string;
-  summary: string;
-  body: string;
+  source_locale?: Locale;
+  translations?: Translations;
+  category?: string;
+  tags?: string[];
 }
 
-export type PostProblem = { code: "bad_slug" | "no_title" | "too_long"; field: keyof PostInput };
+export type PostProblem = { code: "bad_slug" | "no_title" | "too_long" | "bad_value"; field: string };
+
+const text = (value: unknown) => typeof value === "string" ? value : "";
+const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
+const supported = (value: unknown): value is Locale => typeof value === "string" && LOCALES.includes(value);
+
+function parseCopy(fields: Record<string, unknown>, prefix = ""): Copy | PostProblem {
+  const copy = { title: text(fields.title).trim(), summary: text(fields.summary).trim(), body: text(fields.body).replace(/\r\n?/g, "\n") };
+  for (const field of ["title", "summary", "body"] as const) {
+    if (fields[field] !== undefined && typeof fields[field] !== "string") return { code: "bad_value", field: prefix + field };
+    if (copy[field].length > POST_LIMITS[field]) return { code: "too_long", field: prefix + field };
+  }
+  if (!copy.title) return { code: "no_title", field: prefix + "title" };
+  return copy;
+}
 
 /** A post's fields from a request body, or what is wrong with them. */
 export function parsePostInput(b: unknown): PostInput | PostProblem {
   const o = (b && typeof b === "object" ? b : {}) as Record<string, unknown>;
-  const text = (v: unknown) => (typeof v === "string" ? v : "");
-  const input: PostInput = {
-    slug: text(o.slug).trim().toLowerCase(),
-    title: text(o.title).trim(),
-    summary: text(o.summary).trim(),
-    body: text(o.body).replace(/\r\n?/g, "\n"),
-  };
-  for (const field of ["slug", "title", "summary", "body"] as const) {
-    if (input[field].length > POST_LIMITS[field]) return { code: "too_long", field };
+  const slug = text(o.slug).trim().toLowerCase();
+  if (slug.length > POST_LIMITS.slug) return { code: "too_long", field: "slug" };
+  if (!SLUG.test(slug)) return { code: "bad_slug", field: "slug" };
+  const original = parseCopy(o);
+  if ("code" in original) return original;
+  const input: PostInput = { slug, ...original };
+  if (o.source_locale !== undefined || o.translations !== undefined) {
+    if (!supported(o.source_locale)) return { code: "bad_value", field: "source_locale" };
+    const versions = o.translations === undefined ? {} : o.translations;
+    if (!record(versions) || Object.keys(versions).some((key) => !supported(key) || key === o.source_locale)) return { code: "bad_value", field: "translations" };
+    input.source_locale = o.source_locale;
+    input.translations = {};
+    for (const locale of LOCALES as Locale[]) {
+      const fields = versions[locale];
+      if (fields === undefined) continue;
+      if (!record(fields)) return { code: "bad_value", field: "translations" };
+      const copy = parseCopy(fields, `translations.${locale}.`);
+      if ("code" in copy) return copy;
+      input.translations[locale] = copy;
+    }
   }
-  if (!SLUG.test(input.slug)) return { code: "bad_slug", field: "slug" };
-  if (!input.title) return { code: "no_title", field: "title" };
+  if (o.category !== undefined) {
+    if (typeof o.category !== "string") return { code: "bad_value", field: "category" };
+    input.category = o.category.trim().normalize() || UNCATEGORIZED;
+    if (input.category.length > 80) return { code: "too_long", field: "category" };
+  }
+  if (o.tags !== undefined) {
+    if (!Array.isArray(o.tags) || o.tags.some((tag) => typeof tag !== "string" || /[,，\n\r]/u.test(tag))) return { code: "bad_value", field: "tags" };
+    input.tags = [...new Set<string>(o.tags.map((tag: string) => tag.trim().normalize()).filter(Boolean))];
+    if (input.tags.length > 32 || input.tags.some((tag) => tag.length > 80)) return { code: "too_long", field: "tags" };
+  }
   return input;
 }
 
@@ -94,52 +146,84 @@ const SLUG_FREE = "NOT EXISTS (SELECT 1 FROM blog_posts o WHERE o.id != ?7 AND (
 
 /** Why a conditional write to a post changed nothing. */
 async function whyNot(env: Env, id: number, revision: number): Promise<PostWrite> {
-  const p = await getPost(env, id);
+  const p = await env.DB.prepare("SELECT revision FROM blog_posts WHERE id = ?").bind(id).first<{ revision: number }>();
   return { problem: !p ? "not_found" : p.revision !== revision ? "stale" : "slug_taken" };
+}
+
+async function translationKey(versions?: Translations) {
+  if (!versions) return null;
+  if (!Object.keys(versions).length) return "";
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(versions)));
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function draftTranslations(env: Env, field: "id" | "slug", value: number | string) {
+  return env.DB.prepare(`SELECT t.locale, t.title, t.summary, t.body FROM blog_posts p
+    JOIN blog_translations t ON t.post_id = p.id AND t.translation_key = p.translation_key WHERE p.${field} = ?`).bind(value);
+}
+
+async function withTranslations(env: Env, statement: D1PreparedStatement, select: D1PreparedStatement, inserts: D1PreparedStatement[] = []) {
+  const results = await env.DB.batch([statement, ...inserts, select]);
+  const row = results[0]!.results[0] as unknown as PostRow | undefined;
+  if (!row) return null;
+  const copies = results.at(-1)!.results as (Copy & { locale: Locale })[];
+  row.translations = Object.fromEntries(copies.map(({ locale, ...copy }) => [locale, copy]));
+  return row;
+}
+
+function translationInserts(env: Env, input: PostInput, key: string | null) {
+  return Object.entries(input.translations ?? {}).map(([locale, copy]) =>
+    env.DB.prepare(`INSERT OR IGNORE INTO blog_translations (post_id, translation_key, locale, title, summary, body)
+      SELECT id, translation_key, ?, ?, ?, ? FROM blog_posts WHERE slug = ? AND translation_key = ?`)
+      .bind(locale, copy.title, copy.summary, copy.body, input.slug, key));
 }
 
 /** A new draft, unless another post has its slug. */
 export async function createPost(env: Env, input: PostInput, userId: string): Promise<PostWrite> {
   const now = Date.now();
-  const post = await env.DB.prepare(
-    `INSERT INTO blog_posts (slug, title, summary, body, created_by, updated_by, created_at, updated_at)
-       SELECT ?1, ?2, ?3, ?4, ?5, ?5, ?6, ?6 WHERE ${SLUG_FREE} RETURNING *`,
+  const key = await translationKey(input.translations);
+  const statement = env.DB.prepare(
+    `INSERT INTO blog_posts (slug, title, summary, body, created_by, updated_by, created_at, updated_at, source_locale, category, tags, translation_key)
+       SELECT ?1, ?2, ?3, ?4, ?5, ?5, ?6, ?6, ?8, ?9, ?10, ?11 WHERE ${SLUG_FREE} RETURNING *`,
   )
-    .bind(input.slug, input.title, input.summary, input.body, userId, now, 0)
-    .first<PostRow>();
+    .bind(input.slug, input.title, input.summary, input.body, userId, now, 0, input.source_locale ?? "en", input.category ?? UNCATEGORIZED, JSON.stringify(input.tags ?? []), key ?? "");
+  const post = await withTranslations(env, statement, draftTranslations(env, "slug", input.slug), translationInserts(env, input, key));
   return post ? { post } : { problem: "slug_taken" };
 }
 
 /** Save a post's draft, made from `revision`; readers keep seeing what was published. */
 export async function updatePost(env: Env, id: number, revision: number, input: PostInput, userId: string): Promise<PostWrite> {
-  const post = await env.DB.prepare(
-    `UPDATE blog_posts SET slug = ?1, title = ?2, summary = ?3, body = ?4, updated_by = ?5, updated_at = ?6, revision = revision + 1
+  const key = await translationKey(input.translations);
+  const statement = env.DB.prepare(
+    `UPDATE blog_posts SET slug = ?1, title = ?2, summary = ?3, body = ?4, updated_by = ?5, updated_at = ?6, revision = revision + 1,
+       source_locale = coalesce(?9, source_locale), category = coalesce(?10, category), tags = coalesce(?11, tags), translation_key = coalesce(?12, translation_key)
        WHERE id = ?7 AND revision = ?8 AND ${SLUG_FREE} RETURNING *`,
   )
-    .bind(input.slug, input.title, input.summary, input.body, userId, Date.now(), id, revision)
-    .first<PostRow>();
+    .bind(input.slug, input.title, input.summary, input.body, userId, Date.now(), id, revision, input.source_locale ?? null, input.category ?? null, input.tags ? JSON.stringify(input.tags) : null, key);
+  const post = await withTranslations(env, statement, draftTranslations(env, "id", id), translationInserts(env, input, key));
   return post ? { post } : whyNot(env, id, revision);
 }
 
 /** Publish a post's draft at `revision`, the one its editor saw: readers see it at once, at its slug. */
 export async function publishPost(env: Env, id: number, revision: number, userId: string): Promise<PostWrite> {
   const now = Date.now();
-  const post = await env.DB.prepare(
+  const statement = env.DB.prepare(
     `UPDATE blog_posts SET published_slug = slug, published_title = title, published_summary = summary, published_body = body,
+       published_source_locale = source_locale, published_category = category, published_tags = tags, published_translation_key = translation_key,
        published_at = coalesce(published_at, ?1), revised_at = ?1, published_by = ?2 WHERE id = ?3 AND revision = ?4 RETURNING *`,
   )
-    .bind(now, userId, id, revision)
-    .first<PostRow>();
+    .bind(now, userId, id, revision);
+  const post = await withTranslations(env, statement, draftTranslations(env, "id", id));
   return post ? { post } : whyNot(env, id, revision);
 }
 
 /** Take a post off the blog; its draft stays. */
 export async function withdrawPost(env: Env, id: number): Promise<PostRow | null> {
-  return env.DB.prepare(
-    `UPDATE blog_posts SET published_slug = NULL, published_title = NULL, published_summary = NULL, published_body = NULL, revised_at = NULL WHERE id = ? RETURNING *`,
-  )
-    .bind(id)
-    .first<PostRow>();
+  const statement = env.DB.prepare(
+    `UPDATE blog_posts SET published_slug = NULL, published_title = NULL, published_summary = NULL, published_body = NULL, revised_at = NULL,
+      published_source_locale = NULL, published_category = NULL, published_tags = NULL, published_translation_key = NULL WHERE id = ? RETURNING *`,
+  ).bind(id);
+  return withTranslations(env, statement, draftTranslations(env, "id", id));
 }
 
 export async function deletePost(env: Env, id: number): Promise<boolean> {
@@ -148,7 +232,7 @@ export async function deletePost(env: Env, id: number): Promise<boolean> {
 }
 
 export async function getPost(env: Env, id: number): Promise<PostRow | null> {
-  return env.DB.prepare("SELECT * FROM blog_posts WHERE id = ?").bind(id).first<PostRow>();
+  return withTranslations(env, env.DB.prepare("SELECT * FROM blog_posts WHERE id = ?").bind(id), draftTranslations(env, "id", id));
 }
 
 /** Every post, for its editors: the latest edited first. */
@@ -168,7 +252,10 @@ export function postJson(env: Env, p: PostRow, withBody = true) {
     slug: p.slug,
     title: p.title,
     summary: p.summary,
-    ...(withBody ? { body: p.body } : {}),
+    source_locale: p.source_locale,
+    category: p.category,
+    tags: JSON.parse(p.tags) as string[],
+    ...(withBody ? { body: p.body, translations: p.translations } : {}),
     revision: p.revision,
     state: postState(p),
     url: p.published_slug ? postUrl(env, p.published_slug) : null,
@@ -180,15 +267,38 @@ export function postJson(env: Env, p: PostRow, withBody = true) {
   };
 }
 
-const PUBLISHED = `SELECT published_slug AS slug, published_title AS title, published_summary AS summary, published_body AS body, published_at, revised_at
-  FROM blog_posts WHERE published_slug IS NOT NULL`;
+const published = (withBody: boolean) => `SELECT published_slug AS slug, coalesce(t.title, published_title) AS title,
+  coalesce(t.summary, published_summary) AS summary, ${withBody ? "coalesce(t.body, published_body)" : "''"} AS body,
+  coalesce(t.locale, published_source_locale) AS locale, published_category AS category, published_tags AS tags, published_at, revised_at
+  FROM blog_posts p LEFT JOIN blog_translations t ON t.post_id = p.id AND t.translation_key = p.published_translation_key AND t.locale = ?
+  WHERE published_slug IS NOT NULL`;
 
 /** Published posts, newest first. */
-export async function publishedPosts(env: Env, limit: number, offset = 0): Promise<PublishedPost[]> {
-  const { results } = await env.DB.prepare(`${PUBLISHED} ORDER BY published_at DESC, id DESC LIMIT ? OFFSET ?`).bind(limit, offset).all<PublishedPost>();
+export async function publishedPosts(env: Env, options: { limit: number; offset?: number; locale?: Locale; category?: string; tag?: string; withBody?: boolean }): Promise<PublishedPost[]> {
+  const { limit, offset = 0, locale = null, category, tag, withBody = false } = options;
+  const filters = [];
+  const values = [];
+  if (category) {
+    filters.push("AND published_category = ?");
+    values.push(category);
+  }
+  if (tag) {
+    filters.push("AND EXISTS (SELECT 1 FROM json_each(published_tags) WHERE value = ?)");
+    values.push(tag);
+  }
+  const { results } = await env.DB.prepare(`${published(withBody)} ${filters.join(" ")} ORDER BY published_at DESC, id DESC LIMIT ? OFFSET ?`)
+    .bind(locale, ...values, limit, offset).all<PublishedPost>();
   return results;
 }
 
-export async function publishedPost(env: Env, slug: string): Promise<PublishedPost | null> {
-  return env.DB.prepare(`${PUBLISHED} AND published_slug = ?`).bind(slug).first<PublishedPost>();
+export async function publishedPost(env: Env, slug: string, locale: Locale): Promise<PublishedPost | null> {
+  return env.DB.prepare(`${published(true)} AND published_slug = ?`).bind(locale, slug).first<PublishedPost>();
+}
+
+export async function publishedFacets(env: Env) {
+  const [categories, tags] = await env.DB.batch<{ name: string }>([
+    env.DB.prepare("SELECT DISTINCT published_category AS name FROM blog_posts WHERE published_slug IS NOT NULL ORDER BY name"),
+    env.DB.prepare("SELECT DISTINCT value AS name FROM blog_posts, json_each(published_tags) WHERE published_slug IS NOT NULL ORDER BY name"),
+  ]);
+  return { categories: categories!.results.map((row) => row.name), tags: tags!.results.map((row) => row.name) };
 }

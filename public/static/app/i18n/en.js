@@ -443,6 +443,10 @@ export default {
   /** For the page scripts (public/static/app/behaviors); `{name}` placeholders are filled in there. */
   /** The blog (views/blog.js, views/post.js) and the account page's Blog editor and Users tabs (behaviors/blog-admin.js). */
   blog: {
+    topics: {
+      category: "Category", tag: "Tag", uncategorized: "Uncategorized", allCategories: "All categories", allTags: "All tags",
+      apply: "Filter", clear: "Clear filters", noMatches: "No posts match these filters.",
+    },
     index: {
       title: "Blog",
       lede: "News from Gizlet: releases, handhelds, and how they are made.",
@@ -462,6 +466,7 @@ export default {
     },
     js: {
       newPost: "New post",
+      sourceLanguage: "Original language", editLanguage: "Language to edit", tags: "Tags", tagsHint: "Separate tags with commas",
       edit: "Edit",
       title: "Title",
       slug: "Address",
@@ -492,6 +497,7 @@ export default {
       requestFailed: "Something went wrong ({status}).",
       errors: {
         bad_slug: "Use lowercase letters, digits and single hyphens for the address.",
+        bad_value: "Check the value of the highlighted field.",
         no_title: "Give the post a title.",
         too_long: "That is too long.",
         slug_taken: "Another post has this address.",

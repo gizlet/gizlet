@@ -87,6 +87,124 @@ test("an editor writes, previews and publishes a post, which readers find in pla
   expect(problems).toEqual([]);
 });
 
+test("one address serves published translations and filters only published categories and tags", async ({ page, browser, problems }) => {
+  await blogTab(page);
+  const slug = `translations-${Date.now()}`;
+  const form = page.locator("#blog-editor");
+  const edition = form.locator('[name="edition"]');
+  const save = form.getByRole("button", { name: "Save draft" });
+  const write = async (locale: string, title: string, summary: string, body: string) => {
+    await edition.selectOption(locale);
+    await form.locator('[name="title"]').fill(title);
+    await form.locator('[name="summary"]').fill(summary);
+    await form.locator('[name="body"]').fill(body);
+  };
+  await page.click("#blog-new");
+  await form.locator('[name="source_locale"]').selectOption("zh-TW");
+  await write("zh-TW", "掌機日誌", "繁體摘要", "繁體內文");
+  await form.locator('[name="slug"]').fill(slug);
+  await form.locator('[name="category"]').fill("Hardware");
+  await form.locator('[name="tags"]').fill("portable，firmware, portable");
+  await write("en", "Handheld journal", "", "English body");
+  await write("zh-CN", "掌机日志", "简体摘要", "简体正文");
+  await save.click();
+  await expect(page.locator("#message")).toHaveText("Draft saved.");
+  const row = page.locator("#blog-posts li", { hasText: "掌機日誌" });
+  await page.click("#blog-close");
+  await row.getByRole("button").click();
+  await edition.selectOption("en");
+  await expect(form.locator('[name="body"]')).toHaveValue("English body");
+  const reader = await browser.newPage({ locale: "en-US", serviceWorkers: "block" });
+  const path = `/blog/${slug}`;
+  try {
+    expect((await reader.goto(path))?.status()).toBe(404);
+    await page.click("#blog-publish");
+    await expect(page.locator("#blog-state")).toHaveText("Published");
+    await reader.goto("/blog");
+    await ready(reader, "blog");
+    const headline = reader.locator(`h2 a[href="${path}"]`);
+    const language = async (locale: string) => {
+      await reader.locator(".langs summary").click();
+      await reader.locator(`.langs a[hreflang="${locale}"]`).click();
+      await expect(reader.locator("html")).toHaveAttribute("lang", locale);
+    };
+    await expect(headline).toHaveText("Handheld journal");
+    await expect(headline.locator("xpath=ancestor::article").locator(".blog-summary")).toHaveCount(0);
+    await language("zh-CN");
+    await expect(headline).toHaveText("掌机日志");
+    await language("ja");
+    await expect(headline).toHaveText("掌機日誌");
+    await headline.click();
+    await ready(reader, "post");
+    await expect(reader.locator(".blog-body")).toHaveText("繁體內文");
+    await expect(reader.locator(".blog-body")).toHaveAttribute("lang", "zh-TW");
+    await language("zh-CN");
+    await expect(reader.locator(".blog-body")).toHaveText("简体正文");
+    expect(new URL(reader.url()).pathname).toBe(path);
+    await write("ja", "携帯機日誌", "日本語の概要", "日本語の本文");
+    await form.locator('[name="category"]').fill("Field notes");
+    await form.locator('[name="tags"]').fill("travel, firmware");
+    await save.click();
+    await expect(page.locator("#blog-state")).toHaveText("Unpublished changes");
+    await language("ja");
+    await expect(reader.locator(".blog-body")).toHaveText("繁體內文");
+    await reader.goto("/blog?lang=en");
+    const filters = reader.locator(".blog-filters");
+    await expect(filters.locator("option", { hasText: "Field notes" })).toHaveCount(0);
+    await expect(filters.locator("option", { hasText: "travel" })).toHaveCount(0);
+    const apply = async (category: string, tag: string) => {
+      await filters.locator('[name="category"]').selectOption(category);
+      await filters.locator('[name="tag"]').selectOption(tag);
+      await filters.getByRole("button").click();
+      await expect(reader).toHaveURL((url) => url.searchParams.get("category") === category && url.searchParams.get("tag") === tag);
+    };
+    await apply("Hardware", "portable");
+    await expect(headline).toBeVisible();
+    await page.click("#blog-publish");
+    await expect(page.locator("#blog-state")).toHaveText("Published");
+    await reader.reload();
+    await expect(headline).toHaveCount(0);
+    await reader.getByRole("link", { name: "Clear filters" }).click();
+    await expect(filters.locator('[name="category"]')).toHaveValue("");
+    await apply("Field notes", "");
+    await expect(headline).toBeVisible();
+    await apply("", "travel");
+    await expect(headline).toBeVisible();
+    const other = await page.request.post("/api/v1/me/blog/posts", { data: {
+      slug: `${slug}-other`, title: "Other journal", category: "Software", tags: ["firmware"],
+    } });
+    expect(other.status()).toBe(201);
+    const otherPost = await other.json();
+    expect((await page.request.post(`/api/v1/me/blog/posts/${otherPost.id}/publish`, { data: { revision: otherPost.revision } })).ok()).toBe(true);
+    await apply("Field notes", "firmware");
+    await expect(headline).toBeVisible();
+    await expect(reader.locator(".blog-list li")).toHaveCount(1);
+    await apply("Software", "travel");
+    await expect(reader.locator(".blog-list li")).toHaveCount(0);
+    await apply("Field notes", "firmware");
+    await language("ja");
+    await expect(headline).toHaveText("携帯機日誌");
+    expect(new URL(reader.url()).searchParams.get("tag")).toBe("firmware");
+    await headline.click();
+    await expect(reader.locator(".blog-body")).toHaveText("日本語の本文");
+    await language("zh-TW");
+    await expect(reader.locator(".blog-body")).toHaveText("繁體內文");
+    expect(new URL(reader.url()).pathname).toBe(path);
+    await write("ja", "", "", "");
+    await save.click();
+    await expect(page.locator("#blog-state")).toHaveText("Unpublished changes");
+    await language("ja");
+    await expect(reader.locator(".blog-body")).toHaveText("日本語の本文");
+    await page.click("#blog-publish");
+    await expect(page.locator("#blog-state")).toHaveText("Published");
+    await reader.reload();
+    await expect(reader.locator(".blog-body")).toHaveText("繁體內文");
+  } finally {
+    await reader.close();
+  }
+  expect(problems).toEqual([]);
+});
+
 test("while a save is out, nothing can be typed or opened that its answer would overwrite", async ({ page }) => {
   await blogTab(page);
   const stamp = Date.now();
