@@ -158,6 +158,8 @@ The site's scripts and stylesheet are written to be read, and deployed minified:
 
 Run a mirror on your own domain with [Gizlet Mirror](https://github.com/gizlet/gizlet-mirror). Account emails use the mirror domain when it is listed in the `SITE_DOMAINS` repository variable and use `gizlet.io` otherwise.
 
+GitHub sign-in and account linking use same-domain callbacks on the mirrors listed in `GITHUB_OAUTH_MIRRORS` in `wrangler.jsonc`. Register each mirror's full callback URL in the GitHub OAuth app alongside the main site's callback. For `gizlet.cc`, register `https://gizlet.cc/api/v1/auth/callback/github`.
+
 Gizlet OS queries `sites.gizlet.io` for its DNS TXT table of country codes and mirror domains, such as `cn: gizlet.cc`. This hostname is reserved for TXT discovery. The Gizlet Worker serves the default Store API and OS releases at `gizlet.io`.
 
 `/status` redirects to [Gizlet Status](https://status.gizlet.io), which runs independently and shows regional checks of the latest OS release API on `gizlet.io` and `gizlet.cc`.

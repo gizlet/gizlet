@@ -79,8 +79,8 @@ function ref(c: C): RepoRef | null {
 }
 
 /** Run `fn` with a per-request Better Auth instance, closing its connection afterwards. */
-export async function withAuth<T>(c: { env: Env; executionCtx: { waitUntil(p: Promise<unknown>): void } }, fn: (a: ReturnType<typeof createAuth>) => Promise<T>): Promise<T> {
-  const a = createAuth(c.env);
+export async function withAuth<T>(c: Pick<C, "env" | "req" | "executionCtx">, fn: (a: ReturnType<typeof createAuth>) => Promise<T>): Promise<T> {
+  const a = createAuth(c.env, c.req.raw);
   try {
     return await fn(a);
   } finally {

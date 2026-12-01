@@ -56,6 +56,7 @@
     "GITHUB_WEB": "https://github.com",
     "GITHUB_RAW": "https://raw.githubusercontent.com",
     "GITHUB_API": "https://api.github.com",
+    "GITHUB_OAUTH_MIRRORS": "gizlet.cc",
     "GITHUB_APP_CLIENT_ID": "Iv23liesfsX4BHK81hC5",
     "GITHUB_APP_SLUG": "gizlet",
     "REFRESH_AFTER_SECONDS": "120",

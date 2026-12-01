@@ -110,7 +110,7 @@ const PROFILES = {
 };
 const ROLES = ["pull", "triage", "push", "maintain", "admin"];
 const permissions = (role) => Object.fromEntries(ROLES.map((r) => [r, ROLES.indexOf(r) <= ROLES.indexOf(role)]));
-/** One-time codes and access tokens of the OAuth app: code -> login, token -> login. */
+/** One-time codes and access tokens of the OAuth app. */
 const oauthCodes = new Map();
 const userTokens = new Map();
 
@@ -529,8 +529,8 @@ createServer(async (req, res) => {
       return send(200, `<!doctype html><meta charset="utf-8"><title>Fixture GitHub</title><h1>Authorize the Gizlet fixture app</h1><ul>${links}</ul>`, { "content-type": "text/html; charset=utf-8" });
     }
     const code = randomBytes(10).toString("hex");
-    oauthCodes.set(code, login);
     const back = new URL(url.searchParams.get("redirect_uri"));
+    oauthCodes.set(code, { login, redirectUri: back.href });
     back.searchParams.set("code", code);
     back.searchParams.set("state", url.searchParams.get("state") ?? "");
     return send(302, "", { location: back.href });
@@ -543,11 +543,12 @@ createServer(async (req, res) => {
     const basic = /^Basic (.+)$/.exec(req.headers.authorization ?? "")?.[1];
     const [id, secret] = basic ? Buffer.from(basic, "base64").toString().split(":") : [body.client_id, body.client_secret];
     if (id !== OAUTH_CLIENT_ID || secret !== OAUTH_CLIENT_SECRET) return json(200, { error: "incorrect_client_credentials" });
-    const login = oauthCodes.get(body.code);
-    if (!login) return json(200, { error: "bad_verification_code" });
+    const grant = oauthCodes.get(body.code);
+    if (!grant) return json(200, { error: "bad_verification_code" });
+    if (body.redirect_uri !== grant.redirectUri) return json(200, { error: "redirect_uri_mismatch" });
     oauthCodes.delete(body.code);
     const t = `gho_fixture${randomBytes(12).toString("hex")}`;
-    userTokens.set(t, login);
+    userTokens.set(t, grant.login);
     return json(200, { access_token: t, token_type: "bearer", scope: "read:org,read:user,user:email" });
   }
 
