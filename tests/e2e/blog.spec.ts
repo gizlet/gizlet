@@ -127,6 +127,11 @@ test("an editor adds an image, and readers see it with the post's contents besid
   await toc.locator('a[href="#next"]').click();
   await expect(page).toHaveURL(/#next$/);
   await expect(toc.locator('a[aria-current="true"]')).toHaveText("Next");
+  // A hash that is not a heading, nor even a valid escape, leaves the end of the page to the last.
+  await page.goto(`/blog/${slug}#100%`);
+  await ready(page, "post");
+  await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
+  await expect(toc.locator('a[aria-current="true"]')).toHaveText("Last words");
 
   // Opened in place, the browser renders the list as the server does.
   const sent = await toc.evaluate((nav) => nav.outerHTML);

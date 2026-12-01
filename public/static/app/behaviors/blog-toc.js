@@ -5,6 +5,15 @@
 /** How far below the top of the screen a heading counts as reached. */
 const REACHED = 120;
 
+/** The element the address's hash names, or null: a hash such as "#100%" is no heading at all. */
+function hashTarget() {
+  try {
+    return document.getElementById(decodeURIComponent(location.hash.slice(1)));
+  } catch {
+    return null;
+  }
+}
+
 export function mount(root, signal) {
   const nav = root.querySelector(".blog-toc");
   if (!nav) return;
@@ -18,7 +27,7 @@ export function mount(root, signal) {
     let i = 0;
     for (let n = 0; n < headings.length; n++) if (headings[n]?.getBoundingClientRect().top <= REACHED) i = n;
     if (innerHeight + scrollY >= document.documentElement.scrollHeight - 2) {
-      const asked = headings.indexOf(document.getElementById(decodeURIComponent(location.hash.slice(1))));
+      const asked = headings.indexOf(hashTarget());
       i = asked >= i ? asked : headings.length - 1;
     }
     const link = links[i];
