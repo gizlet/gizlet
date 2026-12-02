@@ -41,6 +41,8 @@ Pages are built from shared parts, never restyled one page at a time. The parts 
 
 Before a `<select>`'s script runs, it already looks like the button that replaces it.
 
+Buttons and links that pair an icon with a label use colour or background changes on hover. The keyboard focus outline remains visible.
+
 ## What the site leaves out
 
 Generated sites share a set of visual defaults, and several together make a page read as a template ([avoid-ai-design](https://github.com/funboy322/avoid-ai-design), [Tells of a Slop UI](https://news.ycombinator.com/item?id=49867038)). The cartridge direction sits close to the "tasteful" set (cream and orange, heavy shadows), so the cartridges are the one loud element and the rest stays plain:

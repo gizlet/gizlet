@@ -698,6 +698,26 @@ test("a page that does not load says so, and loads when tried again", async ({ p
   expect(await sameDocument(page)).toBe(true);
 });
 
+test("community links stay free of underlines on hover", async ({ page }) => {
+  await page.goto("/?lang=zh-CN");
+  await ready(page, "home");
+  const footer = page.locator("footer .wrap");
+  const discordLink = footer.getByRole("link", { name: "Discord", exact: true });
+  for (const link of [footer.getByRole("link", { name: "@idy0013" }), discordLink]) {
+    await link.hover();
+    await expect(link).toHaveCSS("text-decoration-line", "none");
+  }
+  await discordLink.click();
+  const dialog = page.getByRole("dialog", { name: "加入 Gizlet 的 Discord" });
+  const invite = dialog.getByRole("link", { name: "打开邀请链接" });
+  await invite.hover();
+  await expect(invite).toHaveCSS("text-decoration-line", "none");
+  await dialog.getByRole("button", { name: "关闭", exact: true }).focus();
+  await page.keyboard.press("Shift+Tab");
+  await expect(invite).toBeFocused();
+  await expect(invite).toHaveCSS("outline-style", "solid");
+});
+
 test.describe("offline", () => {
   test.use({ serviceWorkers: "allow" });
 
