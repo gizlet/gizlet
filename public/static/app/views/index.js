@@ -11,8 +11,7 @@ import * as home from "./home.js";
 import * as install from "./install.js";
 import * as login from "./login.js";
 import * as message from "./message.js";
-import * as os from "./os.js";
 import * as post from "./post.js";
 import * as shell from "./shell.js";
 
-export const VIEWS = { account, blog, cloud, developer, device, explore, gizlet, handheld, home, install, login, message, os, post, shell };
+export const VIEWS = { account, blog, cloud, developer, device, explore, gizlet, handheld, home, install, login, message, post, shell };

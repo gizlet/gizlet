@@ -139,8 +139,7 @@ site.get("/explore", async (c) => respond(c, "explore", await exploreData(c.env,
 site.get("/devices", (c) => go(c, `/install${new URL(c.req.url).search}`, 301));
 site.get("/devices/:id", (c) => go(c, `/install/${encodeURIComponent(c.req.param("id"))}`, 301));
 
-/** Gizlet OS: its layers and the launcher's guide (public/static/app/views/os.js). */
-site.get("/os", (c) => respond(c, "os", {}));
+site.get("/os", (c) => go(c, `/blog/gizlet-os${new URL(c.req.url).search}`, 301));
 
 /** The blog (src/blog-page.ts): published posts, read from D1 on every request, so publishing shows at once. */
 site.get("/blog", async (c) => {
