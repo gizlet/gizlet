@@ -32,6 +32,7 @@ server.listen(port, "127.0.0.1", () => {
 EOF
 )
 SITE="http://localhost:$PORT"
+API="http://127.0.0.1:$PORT"
 
 # --local-upstream keeps the browser's Host and Origin; by default wrangler rewrites them to gizlet.io.
 pnpm exec wrangler dev --port "$PORT" --inspector-port 0 --ip 127.0.0.1 --local-upstream "localhost:$PORT" --persist-to "$STATE/wrangler" --show-interactive-dev-session=false --log-level info \
@@ -52,11 +53,15 @@ pnpm exec wrangler dev --port "$PORT" --inspector-port 0 --ip 127.0.0.1 --local-
   >"$STATE/dev.log" 2>&1 &
 worker_job=$!
 LOCAL_JOBS+=("$worker_job")
-API=$(worker_address "$worker_job")
-if [[ "$API" != "http://127.0.0.1:$PORT" ]]; then
-  echo "Wrangler did not bind to port $PORT. Set PORT=0 or choose another port." >&2
-  exit 1
-fi
+deadline=$((SECONDS + 120))
+until curl -fsS --max-time 2 "$API/api/v1/healthz" >/dev/null 2>&1; do
+  if ! kill -0 "$worker_job" 2>/dev/null || (( SECONDS >= deadline )); then
+    cat "$STATE/dev.log" >&2
+    echo "Wrangler did not become ready at $API." >&2
+    exit 1
+  fi
+  sleep 0.25
+done
 
 tail -n +1 -f "$STATE/dev.log" &
 LOCAL_JOBS+=("$!")
