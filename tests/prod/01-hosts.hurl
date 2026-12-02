@@ -14,7 +14,7 @@ HTTP 200
 [Captures]
 static_root: xpath "string(//script[@type='module']/@src)" regex "^(/static/v-[a-z0-9]+)/"
 [Asserts]
-header "content-security-policy" exists
+header "content-security-policy" contains "script-src 'self' https://static.cloudflareinsights.com/beacon.min.js https://static.cloudflareinsights.com/beacon.min.js/;"
 # Deployed minified (scripts/minify.ts): the page's head is not one tag a line.
 body not contains "</title>\n"
 

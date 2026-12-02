@@ -35,7 +35,7 @@ import { exportJWK, jwtVerify, SignJWT } from "jose";
 import { parse as parseToml } from "smol-toml";
 
 const port = Number(process.argv[2] ?? 18788);
-const issuer = `http://127.0.0.1:${port}`;
+let issuer;
 const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const jwk = { ...(await exportJWK(publicKey)), kid: "fixture", alg: "RS256", use: "sig" };
 
@@ -432,7 +432,7 @@ async function token(repo, ref, visibility = "public") {
     .sign(privateKey);
 }
 
-createServer(async (req, res) => {
+const server = createServer(async (req, res) => {
   const url = new URL(req.url, issuer);
   const parts = url.pathname.split("/").filter(Boolean).map(decodeURIComponent);
   const send = (status, body, headers = {}) => {
@@ -744,4 +744,8 @@ createServer(async (req, res) => {
   const file = repo.tags[rest[0]]?.files.get(rest.slice(1).join("/"));
   if (file) return send(200, file, { "content-length": String(file.length), "content-type": "text/plain; charset=utf-8" });
   send(404, "Not Found");
-}).listen(port, "127.0.0.1", () => console.log(`fixture server on ${issuer}`));
+});
+server.listen(port, "127.0.0.1", () => {
+  issuer = `http://127.0.0.1:${server.address().port}`;
+  console.log(`fixture server on ${issuer}`);
+});
