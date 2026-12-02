@@ -2,6 +2,7 @@
 # (tests/fixtures/server.mjs). The field reference is docs/gizlet-toml.md. Art and about pages
 # are repository paths at the tag; screenshots are the handheld's own 640×480.
 id = "io.gizlet.rocket-snail"
+web_play = true
 name = "Rocket Snail"
 version = "0.1.0"
 category = "game"

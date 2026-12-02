@@ -54,6 +54,7 @@ export interface GizletToml {
   packages: PackageSpec[];
   /** `publish = false` in gizlet.toml keeps the gizlet out of store discovery; absent means true. */
   publish?: false;
+  web_play?: true;
 }
 
 export const BUTTONS = ["dpad", "a", "b", "x", "y", "l", "r", "start", "select"] as const;
@@ -206,7 +207,7 @@ export function isPackagePath(s: string): boolean {
   return s.length > 0 && s.length <= 200 && !/[\\:\0]/.test(s) && s.split("/").every((p) => p !== "" && p !== "." && p !== "..");
 }
 
-const FIELDS = ["id", "name", "names", "version", "description", "descriptions", "kind", "category", "subcategories", "tags", "color", "license", "runtime", "publish", "links", "icon", "cover", "pattern", "screenshots", "about", "controls", "packages"] as const;
+const FIELDS = ["id", "name", "names", "version", "description", "descriptions", "kind", "category", "subcategories", "tags", "color", "license", "runtime", "publish", "web_play", "links", "icon", "cover", "pattern", "screenshots", "about", "controls", "packages"] as const;
 
 function parseSubcategories(doc: Table, under: string): string[] {
   if (doc.subcategories === undefined) {
@@ -273,6 +274,8 @@ export function parseSpec(o: Table): GizletToml {
   const runtime = o.runtime ?? 1;
   if (typeof runtime !== "number" || !RUNTIMES.includes(runtime)) throw new IndexError(`runtime must be one of ${RUNTIMES.join(", ")}`);
   const publish = o.publish ?? true;
+  if (o.web_play !== undefined && typeof o.web_play !== "boolean") throw new IndexError("web_play must be true or false");
+  if (o.web_play && kind === "service") throw new IndexError("web_play is for apps");
   if (typeof publish !== "boolean") throw new IndexError("publish must be true or false");
   const about = langMap(o.about, "about", 200);
   for (const [k, p] of Object.entries(about)) {
@@ -325,6 +328,7 @@ export function parseSpec(o: Table): GizletToml {
     controls: controlList(o.controls),
     packages,
     ...(publish ? {} : { publish: false as const }),
+    ...(o.web_play ? { web_play: true as const } : {}),
   };
 }
 

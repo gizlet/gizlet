@@ -419,15 +419,20 @@ test("a page changed in place shows its gizlets' colours without asking for a st
 });
 
 test("a gizlet opens in a sheet over Explore, and Back closes it", async ({ page }) => {
+  await page.route("https://fixture-org.github.io/rocket-snail/", route => route.fulfill({ contentType: "text/html", body: "<button>Start race</button>" }));
   await page.goto("/explore?q=rocket");
   await ready(page, "explore");
   await markDocument(page);
   await page.click("main a.cart");
   await expect(page).toHaveURL(new RegExp(`${SNAIL}$`));
   await expect(page.locator("dialog.sheet[open] #sheet-title")).toHaveText("Rocket Snail");
+  const player = page.locator(".sheet-player iframe");
+  await expect(player).toHaveAttribute("sandbox", "allow-scripts");
+  await expect(player.contentFrame().getByRole("button", { name: "Start race" })).toBeVisible();
   await expect(page.locator("main")).toHaveAttribute("data-view", "explore");
   await page.goBack();
   await expect(page.locator("dialog.sheet[open]")).toHaveCount(0);
+  await expect(player).toHaveCount(0);
   await expect(page).toHaveURL(/\/explore\?q=rocket$/);
   // From the sheet to the whole page, which takes the sheet's place in history.
   await page.click("main a.cart");

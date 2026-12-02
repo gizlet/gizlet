@@ -71,6 +71,7 @@ export interface GizletRow {
   visibility_locked: number;
   /** 0 when the shown or the newest release's gizlet.toml says `publish = false`: out of every list. */
   publish: number;
+  web_play: number;
   /** 1 for a private repository, read through the GitHub App. */
   private: number;
   /** JSON array of marks: awesome, scanned (src/score.ts). */
@@ -172,6 +173,7 @@ export function summary(env: Env, g: GizletRow) {
     icon_url: g.icon && g.latest_tag ? dlUrl(env, g.repo, g.latest_tag, g.icon) : null,
     cover_url: g.cover && g.latest_tag ? dlUrl(env, g.repo, g.latest_tag, g.cover) : null,
     pattern_url: g.pattern && g.latest_tag ? dlUrl(env, g.repo, g.latest_tag, g.pattern) : null,
+    play_url: g.web_play && !g.private && g.latest_tag ? `https://${g.owner.toLowerCase()}.github.io/${encodeURIComponent(g.name_repo)}/` : null,
     /** The icon and cover as handhelds draw them: PNG, 128×128 and 640×360. */
     device_icon_url: g.icon && g.latest_tag ? deviceArtUrl(env, g.repo, g.latest_tag, "icon.png") : null,
     device_cover_url: g.cover && g.latest_tag ? deviceArtUrl(env, g.repo, g.latest_tag, "cover.png") : null,

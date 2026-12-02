@@ -708,6 +708,7 @@ export default {
       optedOut: "ストア非掲載",
       optedOutText: "開発者がストアの一覧に載せていません。リンクからインストールと更新ができます。",
       openPage: "ページを開く",
+      playWeb: "ブラウザで遊ぶ",
       close: "閉じる",
       install: "インストール",
     },
