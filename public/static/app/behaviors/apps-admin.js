@@ -21,6 +21,7 @@ export async function mount(root, signal) {
   const more = root.querySelector("#apps-more");
   let query = { q: "", visibility: "" };
   let offset = 0;
+  let admin = false;
 
   function row(g) {
     const name = localized(g.names, g.name, lang);
@@ -33,9 +34,10 @@ export async function mount(root, signal) {
       loading: "lazy",
       onerror: (event) => event.currentTarget.replaceWith(placeholder),
     }) : null;
-    const select = el("select", { name: "visibility", "aria-label": fmt(t.label, { name }) }, CHOICES.map((v) => el("option", { value: v, selected: (g.locked ? g.visibility : "auto") === v }, t.set[v])));
-    const reason = el("input", { type: "text", class: "small", name: "reason", maxlength: "500", placeholder: t.reason, "aria-label": t.reason, value: g.locked ? (g.reason ?? "") : "" });
+    const choices = admin ? [...CHOICES, "blocked"] : CHOICES;
+    const select = el("select", { name: "visibility", "aria-label": fmt(t.label, { name }) }, choices.map((v) => el("option", { value: v, selected: (g.locked ? g.visibility : "auto") === v }, t.set[v] ?? t.states[v])));
     const apply = el("button", { type: "submit", class: "small" }, t.save);
+    const remove = admin ? el("button", { type: "button", class: "small secondary danger", onclick: () => erase(g, name, remove) }, t.remove) : null;
     const notes = [g.locked ? t.manual : t.automatic, g.publish ? null : t.optedOut, g.private ? t.private : null].filter(Boolean).join(" · ");
     const li = el(
       "li",
@@ -49,25 +51,42 @@ export async function mount(root, signal) {
         el("p", { class: "apps-state" }, el("span", { class: `pill ${PILL[g.visibility]}` }, t.states[g.visibility]), el("span", {}, notes)),
         g.reason ? el("p", { class: "apps-reason" }, g.reason) : null,
       ),
-      g.visibility === "blocked"
+      g.visibility === "blocked" && !admin
         ? null
-        : el("form", { class: "apps-set", method: "post", onsubmit: (e) => (e.preventDefault(), set(g, name, li, select.value, reason.value, apply)) }, select, reason, apply),
+        : el("form", { class: "apps-set", method: "post", onsubmit: (e) => (e.preventDefault(), set(g, name, li, select.value, apply)) }, select, apply, remove),
     );
     return li;
   }
 
-  function set(g, name, li, visibility, reason, button) {
+  function set(g, name, li, visibility, button) {
     if (visibility === "unpublished" && g.visibility !== "unpublished" && !confirm(fmt(t.confirmTakeDown, { name }))) return;
+    if (visibility === "blocked" && g.visibility !== "blocked" && !confirm(fmt(t.confirmBlock, { name, repo: g.repo }))) return;
     busy(button, async () => {
-      const { gizlet } = await api("POST", `/api/v1/me/apps/${g.repo}/visibility`, { visibility, reason });
+      const { gizlet } = await api("POST", `/api/v1/me/apps/${g.repo}/visibility`, { visibility });
       li.replaceWith(row(gizlet));
       say(fmt(t.saved, { name, state: t.states[gizlet.visibility] }));
     });
   }
 
+  function erase(g, name, button) {
+    if (!confirm(fmt(t.confirmDelete, { name, repo: g.repo }))) return;
+    busy(button, async () => {
+      await api("DELETE", `/api/v1/me/apps/${g.repo}`);
+      const entry = [...list.children].find((item) => item.dataset.repo === g.repo);
+      if (entry) {
+        entry.remove();
+        offset--;
+        list.hidden = !list.children.length;
+        none.hidden = list.children.length > 0;
+      }
+      say(fmt(t.deleted, { name }));
+    });
+  }
+
   async function load(append) {
     const params = new URLSearchParams({ ...query, offset: String(offset) });
-    const { gizlets, more: hasMore } = await api("GET", `/api/v1/me/apps?${params}`);
+    const { gizlets, more: hasMore, admin: isAdmin } = await api("GET", `/api/v1/me/apps?${params}`);
+    admin = isAdmin;
     if (!append) list.replaceChildren();
     list.append(...gizlets.map(row));
     offset += gizlets.length;

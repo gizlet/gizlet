@@ -70,10 +70,11 @@ test("a link belongs to a gizlet by GitHub repository id where both know it, els
 // --- Claims against SQLite, as D1 runs them ---------------------------------------------------------
 
 /** D1 on an in-memory SQLite: each call awaits first, so concurrent callers interleave; a batch is one transaction. */
-function d1() {
+function d1(...gizlets: { repo: string; repository_id: number }[]) {
   const db = new DatabaseSync(":memory:");
   db.exec(readFileSync(new URL("../../migrations/d1/0006_links.sql", import.meta.url), "utf8"));
   db.exec("CREATE TABLE gizlets (repo TEXT PRIMARY KEY, repository_id INTEGER, visibility TEXT NOT NULL DEFAULT 'listed', updated_at INTEGER NOT NULL DEFAULT 0)");
+  for (const gizlet of gizlets) db.prepare("INSERT INTO gizlets (repo, repository_id) VALUES (?, ?)").run(gizlet.repo, gizlet.repository_id);
   db.exec("CREATE TABLE releases (repo TEXT NOT NULL, tag TEXT NOT NULL, repository_id INTEGER, PRIMARY KEY (repo, tag))");
   const tick = () => new Promise((r) => setImmediate(r));
   type Arg = string | number | null;
@@ -107,7 +108,7 @@ const a = { repo: "github.com/o/a", repository_id: 1 };
 const b = { repo: "github.com/o/b", repository_id: 2 };
 
 test("two gizlets claiming one id at once: one wins, the other is told it is taken", async () => {
-  const { db, env } = d1();
+  const { db, env } = d1(a, b);
   const results = await Promise.all([claimLink(env, a, "shared", "u1"), claimLink(env, b, "shared", "u2")]);
   assert.deepEqual(results.map((r) => r.ok).sort(), [false, true]);
   const winner = results[0]!.ok ? a : b;
@@ -115,7 +116,7 @@ test("two gizlets claiming one id at once: one wins, the other is told it is tak
 });
 
 test("one gizlet claiming two ids at once keeps one current id; the other is held for it", async () => {
-  const { db, env } = d1();
+  const { db, env } = d1(a, b);
   const results = await Promise.all([claimLink(env, a, "first", "u1"), claimLink(env, a, "second", "u1")]);
   assert.ok(results.every((r) => r.ok));
   const rows = db.prepare("SELECT id, expires_at FROM links ORDER BY id").all() as { id: string; expires_at: number | null }[];
@@ -129,7 +130,7 @@ test("one gizlet claiming two ids at once keeps one current id; the other is hel
 });
 
 test("a lapsed id is free again, and an admin moves a live one", async () => {
-  const { db, env } = d1();
+  const { db, env } = d1(a, b);
   await claimLink(env, a, "old-one", "u1");
   await releaseLink(env, a);
   assert.deepEqual(await claimLink(env, b, "old-one", "u2"), { ok: false, code: "taken" });
@@ -138,6 +139,14 @@ test("a lapsed id is free again, and an admin moves a live one", async () => {
   assert.deepEqual(await claimLink(env, a, "old-one", null, true), { ok: true, id: "old-one" });
   assert.equal(await currentLink(env, a), "old-one");
   assert.equal(await currentLink(env, b), null);
+});
+
+test("a late claim cannot reserve an id for a deleted gizlet", async () => {
+  const { db, env } = d1(a, b);
+  const stale = claimLink(env, a, "available", "user");
+  db.prepare("DELETE FROM gizlets WHERE repo = ?").run(a.repo);
+  assert.deepEqual(await stale, { ok: false, code: "not_found" });
+  assert.deepEqual(await claimLink(env, b, "available", "user"), { ok: true, id: "available" });
 });
 
 test("a link follows its repository's id, never another repository created at its path", async () => {
@@ -188,11 +197,11 @@ test("a gizlet indexed without GitHub's id takes the one GitHub confirms, and so
 });
 
 test("adopting an id that already has a current link keeps one current link, holding the path's", async () => {
-  const { db, env } = d1();
+  const { db, env } = d1({ repo: "github.com/o/old", repository_id: 7 });
   // Linked under its old name, then indexed from the web under its new one and linked there too.
   await claimLink(env, { repo: "github.com/o/old", repository_id: 7 }, "by-id", "u1");
   const renamed = { repo: "github.com/o/new", repository_id: null };
-  db.exec("INSERT INTO gizlets (repo, repository_id) VALUES ('github.com/o/new', NULL)");
+  db.exec("INSERT INTO gizlets (repo, repository_id, updated_at) VALUES ('github.com/o/new', NULL, 1)");
   await claimLink(env, renamed, "by-path", "u1");
   const bound = await adoptRepositoryId(env, renamed, 7);
   const rows = db.prepare("SELECT id, gizlet, expires_at FROM links ORDER BY id").all() as { id: string; gizlet: string; expires_at: number | null }[];

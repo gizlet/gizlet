@@ -93,9 +93,15 @@ export async function indexRelease(env: Env, ref: RepoRef, tag: string, opts: In
       ),
     );
   }
-  await env.DB.batch(stmts);
+  try {
+    await env.DB.batch(stmts);
+  } catch (error) {
+    if (await isDeletedGizlet(env, ref.key)) throw new NotFound(`${ref.key} was deleted`);
+    throw error;
+  }
   await refreshLatest(env, ref.key);
-  const rel = (await env.DB.prepare("SELECT * FROM releases WHERE repo = ? AND tag = ?").bind(ref.key, tag).first<ReleaseRow>())!;
+  const rel = await env.DB.prepare("SELECT * FROM releases WHERE repo = ? AND tag = ?").bind(ref.key, tag).first<ReleaseRow>();
+  if (!rel) throw new NotFound(`${ref.key} ${tag} is no longer indexed`);
   // A new revision needs a job; a lost one is queued again by the cron (requeueStuck).
   if (!unchanged) await queueMirror(env, ref.key, tag, rel.revision);
   return rel;
@@ -233,6 +239,30 @@ export async function setVisibility(env: Env, repo: string, visibility: Visibili
   return true;
 }
 
+export const isDeletedGizlet = (env: Env, repo: string) =>
+  env.DB.prepare("SELECT 1 FROM deleted_gizlets WHERE repo = ?").bind(repo).first<number>("1");
+
+async function purgeDeletedFiles(env: Env, repo: string) {
+  await deletePrefix(env, `${repo}/`);
+  await env.DB.prepare("UPDATE deleted_gizlets SET purged_at = ? WHERE repo = ?").bind(Date.now(), repo).run();
+}
+
+export async function deleteGizlet(env: Env, repo: string): Promise<boolean> {
+  await env.DB.prepare("INSERT OR IGNORE INTO deleted_gizlets (repo) SELECT repo FROM gizlets WHERE repo = ?").bind(repo).run();
+  const deleted = await env.DB.prepare("SELECT purged_at FROM deleted_gizlets WHERE repo = ?").bind(repo).first<{ purged_at: number }>();
+  if (!deleted) return false;
+  if (!deleted.purged_at) await purgeDeletedFiles(env, repo);
+  return true;
+}
+
+export async function retryDeletedFiles(env: Env) {
+  const { results } = await env.DB.prepare("SELECT repo FROM deleted_gizlets WHERE purged_at < ? ORDER BY purged_at LIMIT 20")
+    .bind(Date.now() - 86_400_000).all<{ repo: string }>();
+  for (const { repo } of results) {
+    await purgeDeletedFiles(env, repo).catch((error: unknown) => console.error("deleted gizlet cleanup failed", repo, error));
+  }
+}
+
 /**
  * The gizlet for a repository, indexing its latest release on first sight (installing by link
  * works for any repository with a release that Gizlet can read: public ones, and private ones
@@ -251,6 +281,7 @@ export async function ensureGizlet(env: Env, ref: RepoRef, ctx?: Waiter): Promis
     return g;
   }
   if (g && isRemoved(g.visibility)) return g;
+  if (!g && await isDeletedGizlet(env, ref.key)) return null;
   // Known repository whose releases all failed: don't refetch on every visit.
   if (g && Date.now() - g.checked_at < MISS_TTL_MS) return null;
   const miss = await env.DB.prepare("SELECT checked_at FROM misses WHERE repo = ?").bind(ref.key).first<{ checked_at: number }>();

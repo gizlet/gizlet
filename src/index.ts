@@ -3,7 +3,7 @@ import { sweepCloud, withCloudPool } from "./cloud";
 import { dl } from "./dl";
 import type { Env, MirrorJob } from "./env";
 import { mirrorRelease, requeueStuck } from "./mirror";
-import { refreshStale } from "./registry";
+import { refreshStale, retryDeletedFiles } from "./registry";
 import { site } from "./site";
 import { siteVersion } from "./version";
 
@@ -78,6 +78,7 @@ export default {
     // Every 10 minutes: recover releases whose mirror job was lost, and finish deleting cloud
     // profiles and unused uploads (src/cloud.ts). Every 6 hours: new releases.
     ctx.waitUntil(requeueStuck(env));
+    ctx.waitUntil(retryDeletedFiles(env));
     ctx.waitUntil(withCloudPool(env, (pool) => sweepCloud(env, pool)));
     if (event.cron === REFRESH_CRON) ctx.waitUntil(refreshStale(env));
   },

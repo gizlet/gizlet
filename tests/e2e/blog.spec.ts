@@ -374,7 +374,7 @@ test("leaving the page in place with unsaved edits asks first, by a link or by B
   await expect(page).toHaveURL(/\/blog#top$/);
 });
 
-test("a curator finds a gizlet on the Apps tab and sets where it shows", async ({ page, problems }) => {
+test("staff set visibility on the Apps tab without entering a reason", async ({ page, problems }) => {
   const repo = "github.com/fixture-org/voting-demo";
   const iconUrl = `**/assets/${repo}/*/~web/icon.webp`;
   await page.route(iconUrl, (route) => route.fulfill({ status: 404 }));
@@ -394,10 +394,10 @@ test("a curator finds a gizlet on the Apps tab and sets where it shows", async (
   await expect(row.locator("select")).toBeHidden();
   await pick(row, "Listed");
   await expect(row.locator("select")).toHaveValue("listed");
-  await row.locator('input[name="reason"]').fill("Picked in e2e");
+  await expect(row.locator('input[name="reason"]')).toHaveCount(0);
   await row.locator('button[type="submit"]').click();
   await expect(row.locator(".pill")).toHaveText("Listed");
-  await expect(row.locator(".apps-reason")).toHaveText("Picked in e2e");
+  await expect(row.locator(".apps-reason")).toHaveCount(0);
   await expect.poll(() => art.locator("img").evaluate((image) => (image as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
   expect(((await (await page.request.get(`/api/v1/gizlets/${repo}`)).json()) as { visibility: string }).visibility).toBe("listed");
 
@@ -434,6 +434,40 @@ test("a curator finds a gizlet on the Apps tab and sets where it shows", async (
   await expect(row.locator(".apps-state")).toContainText("Set by the checks");
   await expect(row.locator(".pill")).toHaveText("Published");
   expect(problems).toEqual([]);
+});
+
+test("an admin blocks, unblocks and permanently deletes a single gizlet", async ({ page }) => {
+  const repo = "github.com/fixture-org/curated";
+  expect((await page.request.get(`/api/v1/gizlets/${repo}`)).status()).toBe(200);
+  await blogTab(page);
+  await page.click("#tab-apps");
+  await page.fill("#apps-q", repo);
+  await page.press("#apps-q", "Enter");
+  const row = page.locator(`#apps-list > li[data-repo="${repo}"]`);
+  await expect(page.locator("#apps-list > li")).toHaveCount(1);
+  const apply = row.getByRole("button", { name: "Apply" });
+  await pick(row, "Blocked");
+  page.once("dialog", (dialog) => dialog.dismiss());
+  await apply.click();
+  await expect(row.locator(".pill")).toHaveText("Published");
+  page.once("dialog", (dialog) => dialog.accept());
+  await apply.click();
+  await expect(row.locator(".pill")).toHaveText("Blocked");
+  expect((await page.request.get(`/api/v1/gizlets/${repo}`)).status()).toBe(403);
+  await pick(row, "Published");
+  await apply.click();
+  await expect(row.locator(".pill")).toHaveText("Published");
+  expect((await page.request.get(`/api/v1/gizlets/${repo}`)).status()).toBe(200);
+  const remove = row.getByRole("button", { name: "Delete" });
+  page.once("dialog", (dialog) => dialog.dismiss());
+  await remove.click();
+  await expect(row).toBeVisible();
+  page.once("dialog", (dialog) => dialog.accept());
+  await remove.click();
+  await expect(row).toHaveCount(0);
+  await expect(page.locator("#apps-none")).toBeVisible();
+  expect((await page.request.get(`/api/v1/gizlets/${repo}`)).status()).toBe(404);
+  expect((await page.request.get("/api/v1/gizlets/github.com/fixture-org/rocket-snail")).status()).toBe(200);
 });
 
 /** Choose `label` in the drop-down within `scope`. */
