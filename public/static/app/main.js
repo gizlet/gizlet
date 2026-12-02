@@ -51,9 +51,11 @@ document.addEventListener("click", event => {
   const link = event.target.closest?.("a[data-player-window]");
   if (!link || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
   if (!matchMedia("(pointer: fine)").matches) return;
-  const scale = Math.min(1, screen.availWidth / 1024, screen.availHeight / 576);
-  const width = Math.round(1024 * scale);
-  const height = Math.round(576 * scale);
+  const caseWidth = 560;
+  const caseHeight = 700;
+  const scale = Math.min(1, screen.availWidth / caseWidth, screen.availHeight / caseHeight);
+  const width = Math.round(caseWidth * scale);
+  const height = Math.round(caseHeight * scale);
   const player = window.open("about:blank", "_blank", `popup,width=${width},height=${height},resizable=yes,scrollbars=no`);
   if (!player) return;
   player.opener = null;

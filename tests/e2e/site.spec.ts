@@ -547,6 +547,7 @@ test("a gizlet opens in a sheet over Explore, and Back closes it", async ({ page
   const player = await opened;
   await expect(player.getByRole("button", { name: "Start race" })).toBeVisible();
   expect(await player.evaluate(() => window.opener)).toBeNull();
+  expect(await player.evaluate(() => [innerWidth, innerHeight])).toEqual([560, 700]);
   await player.close();
   await expect(page.locator("dialog.sheet[open] #sheet-title")).toHaveText("Rocket Snail");
   await expect(page.locator("main")).toHaveAttribute("data-view", "explore");
