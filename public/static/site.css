@@ -122,7 +122,7 @@ footer .footer-discord { display: inline-flex; align-items: center; gap: 6px; fo
 footer .footer-discord:hover { color: var(--discord-deep); }
 footer .footer-discord .ph-discord-logo { font-size: 17px; }
 footer .footer-qq { padding: 0; font: inherit; color: inherit; text-decoration: none; background: none; border: 0; cursor: pointer; }
-footer .footer-qq:hover { color: var(--ink); text-decoration: underline; }
+footer .footer-qq:hover { color: var(--ink); }
 footer .footer-author { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; }
 footer .footer-author a { display: inline-flex; align-items: center; gap: 5px; }
 /* The language switcher: a disclosure, so it opens without scripts (menu.js closes it on Escape and
@@ -142,8 +142,8 @@ footer .wrap { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24
 footer .brand.small { font-size: 16px; color: var(--ink); }
 footer .brand.small { gap: 6px; }
 footer .brand.small .mark { width: 22px; height: 22px; }
-footer a { text-decoration: none; }
-footer a:hover { color: var(--ink); text-decoration: underline; }
+footer > :where(.wrap) a { text-decoration: none; }
+footer > :where(.wrap) a:hover { color: var(--ink); }
 html:not(.peetty-ready) #peetty-open { display: none; }
 .peetty-choices { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 20px; }
 .peetty-actions { align-items: center; }
@@ -468,7 +468,7 @@ html:has(.modal[open]) { overflow: hidden; }
 .device-hero { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, .9fr); gap: 40px; align-items: center; }
 .band .device-hero { padding-top: 36px; padding-bottom: 64px; }
 .back { display: inline-block; margin-bottom: 30px; font-weight: 650; font-size: 15px; color: #ffffffd1; text-decoration: none; }
-.back:hover { color: #fff; text-decoration: underline; }
+.back:hover { color: #fff; }
 .device-band .kicker { color: var(--sun); }
 .device-band h1 { font-size: clamp(72px, 10vw, 150px); }
 .install-band .btns, .device-band .btns { margin-top: 30px; }
@@ -546,7 +546,7 @@ html:has(.modal[open]) { overflow: hidden; }
 .gz-social { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 18px; margin-top: 22px; }
 .gz-comments { display: inline-flex; align-items: center; gap: 7px; font-weight: 650; font-size: 15px; text-decoration: none; }
 .gz-band .gz-comments { color: #ffffffd9; }
-.gz-band .gz-comments:hover { color: #fff; text-decoration: underline; }
+.gz-band .gz-comments:hover { color: #fff; }
 .gz-main { min-width: 0; }
 .gz-more { margin-top: 72px; }
 .gz-shots { display: flex; gap: 20px; margin: 0 -32px; padding: 4px 32px 18px; overflow-x: auto; scroll-snap-type: x mandatory; }
@@ -740,7 +740,7 @@ button:disabled { opacity: .6; cursor: progress; }
 .cloud-new { grid-template-columns: minmax(0, 1fr) auto; align-items: end; }
 .cloud-new button { justify-self: stretch; }
 .cloud-back { color: inherit; text-decoration: none; }
-.cloud-back:hover { text-decoration: underline; }
+.cloud-back:hover { color: var(--cobalt-deep); }
 .cloud { display: grid; grid-template-columns: minmax(0, 1fr) minmax(280px, 360px); gap: 32px; align-items: start; padding-top: 40px; padding-bottom: 88px; }
 .cloud-main > .acct-note.warn p { flex: 1; min-width: 220px; }
 .cloud-side { display: grid; gap: 20px; }
