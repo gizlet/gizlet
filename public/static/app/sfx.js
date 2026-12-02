@@ -241,6 +241,8 @@ export function startSounds() {
 
   document.addEventListener("click", (e) => {
     if (!e.isTrusted) return;
+    // A tap or a pen may only start the audio once lifted, which is after `pointerdown`.
+    wake();
     const el = e.target.closest?.(PRESSABLE);
     if (!el) return;
     if (el.id === "sfx-toggle") {

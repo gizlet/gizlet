@@ -183,6 +183,28 @@ test("drop-downs sound as the keyboard opens, moves through, closes and chooses 
   expect(problems).toEqual([]);
 });
 
+test.describe("on a touchscreen", () => {
+  test.use({ hasTouch: true });
+
+  test("the first tap wakes the sounds", async ({ page, problems }) => {
+    // Browsers grant a tap its user activation when the finger lifts (`pointerup`), not as it comes
+    // down; Playwright's taps carry it from the start, so it is taken back until then.
+    await page.addInitScript(() => {
+      const isActive = Object.getOwnPropertyDescriptor(UserActivation.prototype, "isActive")!.get!;
+      let down = false;
+      document.addEventListener("pointerdown", (e) => (down = e.pointerType !== "mouse"), true);
+      document.addEventListener("pointerup", () => (down = false), true);
+      Object.defineProperty(UserActivation.prototype, "isActive", { get() { return !down && isActive.call(this); } });
+    });
+    const notes = await countNotes(page);
+    await page.goto("/explore");
+    await ready(page, "explore");
+    await page.locator("header nav a[href='/os']").tap();
+    await expect.poll(notes).toBeGreaterThan(0);
+    expect(problems).toEqual([]);
+  });
+});
+
 test("Peetty links to its project and chats with the visitor's chosen model", async ({ page, problems }) => {
   const provider = "https://models.example.test/v1";
   const calls: string[] = [];
