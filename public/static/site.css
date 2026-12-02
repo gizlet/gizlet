@@ -121,7 +121,7 @@ header nav a { padding: 8px 14px; font-weight: 600; font-size: 15px; border-radi
 .menu-host summary:hover, .menu-host[open] summary { background: #1011140d; }
 .langs .ph-globe { font-size: 18px; }
 .menu-host .menu { left: auto; right: 0; transform-origin: top right; }
-.langs:not([open]) .menu { display: none; }
+header:has(+ main[data-view="home"]) .langs:not([open]) .menu { display: none; }
 .langs[open] .menu { animation: menu-in .16s cubic-bezier(.2, .8, .2, 1); }
 @media (prefers-reduced-motion: reduce) { .langs[open] .menu { animation: none; } }
 footer { margin-top: 72px; border-top: 1px solid var(--line); }
