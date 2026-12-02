@@ -784,20 +784,28 @@ test("a slow page keeps the current one on screen, under a progress bar", async 
 });
 
 test("Forward before a slow Back arrives keeps the page Forward went to", async ({ page }) => {
+  await page.route("**/_data/*/explore", (route) => route.abort());
   await page.goto("/explore");
   await ready(page, "explore");
   await markDocument(page);
   await page.click('header nav a[href="/blog"]');
   await ready(page, "blog");
-  await page.route("**/_data/**", async (route) => {
-    await new Promise((r) => setTimeout(r, 1500));
-    await route.continue().catch(() => {});
+  await page.evaluate(() => {
+    const match = Cache.prototype.match;
+    Cache.prototype.match = function (request, options) {
+      if (typeof request === "string" && request.endsWith("/explore")) {
+        return new Promise((resolve) => Reflect.set(window, "releaseExploreLookup", () => resolve(undefined)));
+      }
+      return match.call(this, request, options);
+    };
   });
   await page.goBack();
   await expect(page).toHaveURL(/\/explore$/);
+  await page.waitForFunction(() => typeof Reflect.get(window, "releaseExploreLookup") === "function");
   await page.goForward();
   await expect(page).toHaveURL(/\/blog$/);
-  await page.waitForTimeout(2500);
+  await page.evaluate(() => Reflect.get(window, "releaseExploreLookup")());
+  await page.waitForTimeout(300);
   await expect(page.locator("main")).toHaveAttribute("data-view", "blog");
   await expect(page).toHaveURL(/\/blog$/);
   await expect(page.locator(".nav-progress.on")).toHaveCount(0);
