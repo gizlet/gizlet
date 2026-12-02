@@ -120,6 +120,48 @@ test("Peetty shuffles once per reload and respects reduced motion", async ({ pag
   expect(problems).toEqual([]);
 });
 
+test("controls sound once something is pressed, until the footer turns the sounds off", async ({ page, problems }) => {
+  await page.addInitScript(() => {
+    const w = window as unknown as { notes: number };
+    w.notes = 0;
+    const start = OscillatorNode.prototype.start;
+    OscillatorNode.prototype.start = function (this: OscillatorNode, ...args: Parameters<OscillatorNode["start"]>) {
+      w.notes++;
+      return start.apply(this, args);
+    };
+  });
+  const notes = () => page.evaluate(() => (window as unknown as { notes: number }).notes);
+  await page.route("https://fixture-org.github.io/**", (route) => route.fulfill({ contentType: "text/html", body: "<p>Game</p>" }));
+  await page.goto("/explore");
+  await ready(page, "explore");
+  const toggle = page.locator("footer #sfx-toggle");
+  await expect(toggle).toHaveAccessibleName("Sound effects: on");
+  // Browsers allow sound only once something on the page was pressed.
+  await page.locator("header nav a[href='/os']").hover();
+  expect(await notes()).toBe(0);
+  await page.mouse.click(5, 300);
+  const cart = page.locator("main a.cart").first();
+  await cart.hover();
+  await expect.poll(notes).toBeGreaterThan(0);
+  const pointed = await notes();
+  await cart.click();
+  await expect(page.locator("dialog.sheet")).toBeVisible();
+  await expect.poll(notes).toBeGreaterThan(pointed);
+  await page.keyboard.press("Escape");
+  await expect(page.locator("dialog.sheet")).toBeHidden();
+
+  await toggle.click();
+  await expect(toggle).toHaveAccessibleName("Sound effects: off");
+  const off = await notes();
+  await page.locator("header nav a[href='/blog']").click();
+  await ready(page, "blog");
+  await page.locator("header nav a[href='/explore']").hover();
+  expect(await notes()).toBe(off);
+  await page.reload();
+  await expect(toggle).toHaveAccessibleName("Sound effects: off");
+  expect(problems).toEqual([]);
+});
+
 test("Peetty links to its project and chats with the visitor's chosen model", async ({ page, problems }) => {
   const provider = "https://models.example.test/v1";
   const calls: string[] = [];

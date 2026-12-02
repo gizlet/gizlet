@@ -3,6 +3,7 @@
 // which comes back to this page. Comments are built with textContent, never parsed as HTML; they
 // match ../community.js, which renders the page's own.
 import { router } from "../nav.js";
+import { play } from "../sfx.js";
 import { day } from "../text.js";
 
 /** The strings, from the JSON block the page carries (../layout.js); read again when the language changes. */
@@ -77,6 +78,7 @@ async function like(button) {
     if (saved.liked) s.likes.add(repo);
     else s.likes.delete(repo);
     for (const b of document.querySelectorAll(`button.like[data-like="${CSS.escape(repo)}"]`)) paintLike(b, saved.liked, saved.likes);
+    play(saved.liked ? "like" : "unlike");
     if (saved.liked) {
       button.classList.remove("pop");
       void button.offsetWidth;

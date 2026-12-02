@@ -13,6 +13,7 @@ import { readMessages, t } from "./auth.js";
 import { matchLocale } from "./locales.js";
 import { router } from "./nav.js";
 import { watch } from "./components.js";
+import { startSounds } from "./sfx.js";
 
 const APP = new URL("./", import.meta.url).href;
 /** This deploy (src/version.ts): the data of another deploy's pages is rendered by a fresh load instead. */
@@ -41,6 +42,8 @@ const LOAD_TIMEOUT_MS = 30_000;
 const main = document.querySelector("main");
 // Drop-downs, tabs and menus get their scripts wherever they are on the page (components.js).
 watch(document.body);
+// Pointing at and pressing things sounds like a handheld's menus (sfx.js).
+startSounds();
 let here = location.pathname + location.search;
 /** This history entry's place in the session, so a Back or Forward the page refuses can be undone. */
 let at = history.state?.at ?? 0;
