@@ -8,7 +8,7 @@ import { patternClasses, themeClass } from "./theme.js";
 export const STORE_HOST = "store.gizlet.io";
 
 /** The invite to the Gizlet community's Discord server, linked from the header, the footer and the home page. */
-export const DISCORD_URL = "https://discord.gg/byWGFf3S9";
+export const DISCORD_URL = "https://discord.gg/G4yxaAPPfa";
 
 /** A Phosphor icon from the site's icon fonts (public/static/fonts). */
 export const icon = (name) => html`<span class="ph-icon ph-${name}" aria-hidden="true"></span>`;
