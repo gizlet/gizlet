@@ -120,7 +120,8 @@ test("Peetty shuffles once per reload and respects reduced motion", async ({ pag
   expect(problems).toEqual([]);
 });
 
-test("controls sound once something is pressed, until the footer turns the sounds off", async ({ page, problems }) => {
+/** Count the notes the site's sound effects start (public/static/app/sfx.js); returns how many so far. */
+async function countNotes(page: Page) {
   await page.addInitScript(() => {
     const w = window as unknown as { notes: number };
     w.notes = 0;
@@ -130,7 +131,11 @@ test("controls sound once something is pressed, until the footer turns the sound
       return start.apply(this, args);
     };
   });
-  const notes = () => page.evaluate(() => (window as unknown as { notes: number }).notes);
+  return () => page.evaluate(() => (window as unknown as { notes: number }).notes);
+}
+
+test("controls sound once something is pressed, until the footer turns the sounds off", async ({ page, problems }) => {
+  const notes = await countNotes(page);
   await page.route("https://fixture-org.github.io/**", (route) => route.fulfill({ contentType: "text/html", body: "<p>Game</p>" }));
   await page.goto("/explore");
   await ready(page, "explore");
@@ -159,6 +164,22 @@ test("controls sound once something is pressed, until the footer turns the sound
   expect(await notes()).toBe(off);
   await page.reload();
   await expect(toggle).toHaveAccessibleName("Sound effects: off");
+  expect(problems).toEqual([]);
+});
+
+test("drop-downs sound as the keyboard opens, moves through, closes and chooses in them", async ({ page, problems }) => {
+  const notes = await countNotes(page);
+  await page.goto("/blog");
+  await ready(page, "blog");
+  await page.mouse.click(5, 400);
+  const button = page.locator(".pick-button").first();
+  await button.focus();
+  for (const key of ["ArrowDown", "ArrowDown", "Escape", "Enter", "Enter"]) {
+    const before = await notes();
+    await page.keyboard.press(key);
+    await expect.poll(notes, { message: `${key} sounds` }).toBeGreaterThan(before);
+  }
+  await expect(button).toHaveAttribute("aria-expanded", "false");
   expect(problems).toEqual([]);
 });
 

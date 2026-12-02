@@ -10,6 +10,10 @@
 // then. One press makes one sound, so a menu that opens from a press adds none of its own. On phones
 // the sounds mix with whatever else is playing (`navigator.audioSession`).
 //
+// Widgets the keyboard works without clicks (the drop-downs, picker.js) sound from the state they show
+// to assistive technology: `aria-expanded` opening and closing them, `aria-activedescendant` moving
+// through their options, and the `change` of the <select> they set when one is chosen.
+//
 // The footer's switch (#sfx-toggle) turns them off, or on again, for this browser (localStorage, in
 // every tab at once). <html data-sfx> says which, for the switch's label (site.css, "Sound effects"),
 // since the footer is drawn again when the language changes.
@@ -18,12 +22,12 @@ const KEY = "gizlet-sfx";
 const VOLUME = 0.4;
 /** What can be pointed at and pressed. */
 const PRESSABLE = 'a[href], button, summary, [role="tab"], [role="option"], [role="button"], input[type="checkbox"], input[type="radio"], input[type="submit"], input[type="button"]';
-/** A sound that follows a press (a menu opening because of it) is left out this soon after the press's own. */
+/** A tick this soon after the sound of the same press is left out: focus a dialog gives as it opens, say. */
 const SAME_PRESS_MS = 200;
 /** Menus and dialogs that open or close longer than this after any input did so by themselves, quietly. */
 const INPUT_MS = 1000;
 /** Keys that move the focus, which ticks like the pointer does; focus given back by a closing dialog does not. */
-const MOVE_KEYS = new Set(["Tab", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End"]);
+const MOVE_KEYS = new Set(["Tab", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown"]);
 /** Ticks closer together than this, from a sweep across a row of links, are one. */
 const TICK_GAP_MS = 45;
 
@@ -39,7 +43,11 @@ let hiss = null;
 let soundedAt = -Infinity;
 let tickedAt = -Infinity;
 let inputAt = -Infinity;
-let movedFocusAt = -Infinity;
+/** Presses and keys so far, and the one that last made a sound: each makes one. */
+let inputs = 0;
+let answered = -1;
+/** The last key that moves the focus (MOVE_KEYS), by its place in `inputs`. */
+let moving = -1;
 let pointed = null;
 let x;
 let y;
@@ -161,28 +169,31 @@ function sound(name) {
   SOUNDS[name]();
 }
 
-/** Play a sound (SOUNDS) now; one `after` a press only if the press made no sound of its own. */
+/** Play a sound (SOUNDS) now; one `after` a press (a menu it opened) only if the press made none yet. */
 export function play(name, { after = false } = {}) {
-  const now = performance.now();
-  if (after && now - soundedAt < SAME_PRESS_MS) return;
-  soundedAt = now;
+  if (after && answered === inputs) return;
+  answered = inputs;
+  soundedAt = performance.now();
   sound(name);
 }
 
 function tick(el) {
   const now = performance.now();
-  if (now - tickedAt < TICK_GAP_MS || now - soundedAt < SAME_PRESS_MS || el.matches(":disabled, [aria-disabled='true']")) return;
+  if (now - tickedAt < TICK_GAP_MS || (answered === inputs && now - soundedAt < SAME_PRESS_MS) || el.matches(":disabled, [aria-disabled='true']")) return;
   tickedAt = now;
   sound(el.matches(".cart") ? "cart" : "tick");
 }
 
+/** Whether the focus, or a list's active option, is moving because of the key just pressed. */
+const keyMoved = () => moving === inputs && performance.now() - inputAt < SAME_PRESS_MS;
+
 /**
  * The sound of pressing `el`: none for what sounds by itself (likes, summaries, whose menus sound as
- * they open and close) or closes a dialog (whose closing sounds).
+ * they open and close, and buttons whose `aria-expanded` sounds as it changes) or closes a dialog
+ * (whose closing sounds).
  */
 function pressSound(el) {
-  if (el.matches(":disabled, [aria-disabled='true'], button.like, summary, .sheet-close, form[method='dialog'] :is(button:not([type='button']), input[type='submit'])")) return null;
-  if (el.hasAttribute("aria-expanded")) return el.getAttribute("aria-expanded") === "true" ? "close" : "open";
+  if (el.matches(":disabled, [aria-disabled='true'], [aria-expanded], button.like, summary, .sheet-close, form[method='dialog'] :is(button:not([type='button']), input[type='submit'])")) return null;
   if (el.matches(".cart")) return "insert";
   if (el.matches("[aria-haspopup='dialog']")) return "open";
   if (el.matches('[role="tab"], [role="option"], [aria-pressed], [data-filter-list] a, input[type="checkbox"], input[type="radio"]')) return "click";
@@ -200,13 +211,14 @@ export function startSounds() {
   });
 
   const input = () => {
+    inputs++;
     inputAt = performance.now();
     wake();
   };
   document.addEventListener("pointerdown", input, true);
   document.addEventListener("keydown", (e) => {
     input();
-    if (MOVE_KEYS.has(e.key)) movedFocusAt = inputAt;
+    if (MOVE_KEYS.has(e.key)) moving = inputs;
   }, true);
 
   document.addEventListener("pointermove", (e) => {
@@ -224,7 +236,7 @@ export function startSounds() {
   }, { capture: true, passive: true });
   document.addEventListener("focusin", (e) => {
     const el = e.target;
-    if (performance.now() - movedFocusAt < SAME_PRESS_MS && el.matches?.(PRESSABLE) && el.matches(":focus-visible")) tick(el);
+    if (keyMoved() && el.matches?.(PRESSABLE) && el.matches(":focus-visible")) tick(el);
   }, true);
 
   document.addEventListener("click", (e) => {
@@ -248,4 +260,17 @@ export function startSounds() {
   document.addEventListener("close", (e) => {
     if (e.target.localName === "dialog" && performance.now() - inputAt < INPUT_MS) play("close", { after: true });
   }, true);
+  document.addEventListener("change", (e) => {
+    if (e.target.localName === "select" && performance.now() - inputAt < INPUT_MS) play("click", { after: true });
+  }, true);
+  new MutationObserver((records) => {
+    if (performance.now() - inputAt > INPUT_MS) return;
+    for (const { target, attributeName, oldValue } of records) {
+      const value = target.getAttribute(attributeName);
+      if (value === oldValue) continue;
+      // Set for the first time, as a widget is made, it is not one opening or closing.
+      if (attributeName === "aria-expanded" && oldValue !== null) play(value === "true" ? "open" : "close", { after: true });
+      else if (attributeName === "aria-activedescendant" && value && keyMoved()) tick(target);
+    }
+  }).observe(document.body, { subtree: true, attributeFilter: ["aria-expanded", "aria-activedescendant"], attributeOldValue: true });
 }
