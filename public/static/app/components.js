@@ -9,6 +9,7 @@ import { opener } from "./dialog.js";
 import { menu } from "./menu.js";
 import { picker, wantsPicker } from "./picker.js";
 import { tabs } from "./tabs.js";
+import { contributors } from "./contributors.js";
 
 // Live lists the browser keeps current: a page has a handful of each, so checking them all when the
 // page changes costs less than searching what was added.
@@ -18,6 +19,7 @@ const PARTS = [
   [document.getElementsByClassName("menu-host"), menu],
   [document.getElementsByClassName("copy-btn"), copy],
   [document.getElementsByClassName("dialog-opener"), opener],
+  [document.getElementsByClassName("contributor-list"), contributors],
 ];
 const done = new WeakSet();
 

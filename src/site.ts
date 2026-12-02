@@ -139,8 +139,7 @@ site.get("/explore", async (c) => respond(c, "explore", await exploreData(c.env,
 site.get("/devices", (c) => go(c, `/install${new URL(c.req.url).search}`, 301));
 site.get("/devices/:id", (c) => go(c, `/install/${encodeURIComponent(c.req.param("id"))}`, 301));
 
-/** Gizlet OS: its layers and the launcher's guide (public/static/app/views/os.js). */
-site.get("/os", (c) => respond(c, "os", {}));
+site.get("/os", (c) => go(c, `/blog/gizlet-os${new URL(c.req.url).search}`, 301));
 
 /** The blog (src/blog-page.ts): published posts, read from D1 on every request, so publishing shows at once. */
 site.get("/blog", async (c) => {
@@ -190,7 +189,7 @@ site.get("/flash/:name", async (c) => {
   return c.redirect(`${c.env.DL_ORIGIN}/releases/${tag}/${script}`, 302);
 });
 
-site.get("/login", (c) => respond(c, "login", { github: Boolean(c.env.GITHUB_CLIENT_ID) }));
+site.get("/login", (c) => respond(c, "login", { github: Boolean(c.env.GITHUB_CLIENT_ID), x: Boolean(c.env.X_CLIENT_ID && c.env.X_CLIENT_SECRET), discord: Boolean(c.env.DISCORD_CLIENT_ID && c.env.DISCORD_CLIENT_SECRET) }));
 
 site.get("/device", (c) => respond(c, "device", { userCode: c.req.query("user_code") ?? "" }));
 

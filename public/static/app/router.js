@@ -459,6 +459,7 @@ document.addEventListener("click", (e) => {
   const list = url.pathname === location.pathname && !url.hash && a.closest("[data-filter-list]");
   const scroll = list ? Math.min(scrollY, scrollY + list.getBoundingClientRect().top) : undefined;
   a.closest("details[open]")?.removeAttribute("open");
+  a.closest("dialog.social-modal[open]")?.close();
   go(url.href, { history: same ? "replace" : "push", motion: elsewhere(url), scroll });
 });
 
@@ -604,7 +605,7 @@ function loaded() {
   // as a page seen before does, and is then brought up to date.
   const idle = globalThis.requestIdleCallback ?? ((f) => setTimeout(f, 1500));
   idle(() => {
-    for (const path of ["layout.js", "views/home.js", "views/explore.js", "views/gizlet.js", "views/install.js", "views/os.js"]) load(path).catch(() => {});
+    for (const path of ["layout.js", "views/home.js", "views/explore.js", "views/gizlet.js", "views/install.js", "views/blog.js"]) load(path).catch(() => {});
     messages(document.documentElement.lang).catch(() => {});
     for (const a of document.querySelectorAll("header nav a[href]")) prefetch(a, true);
   });

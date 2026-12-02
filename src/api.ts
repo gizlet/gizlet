@@ -46,6 +46,7 @@ import {
 import { addComment, deleteComment, listComments, myComments, myLikes, setLike, type CommentProblem } from "./community";
 import { featured, getGizlet, gizletDetail, isRemoved, LIST_SORTS, shownReason, shownVisibility, listGizlets, listReleases, packageJson, pickInstall, releaseJson, rowClassification, summary, VISIBILITIES, type GizletRow, type ListSort, type PackageRow, type ReleaseRow, type Visibility } from "./db";
 import { developerFor, developerJson } from "./developers";
+import { myContributions, socialContributors } from "./contributors";
 import { deviceView, findCatalogHandheld, findHandheld, handheldImage, handheldJson, listHandhelds, portProgress, wantCounts } from "./devices";
 import type { Env } from "./env";
 import { appCanManage, canManage, githubUser, NotFound, repositoryIdAt, reader, UpstreamError, UserTokenRejected } from "./github";
@@ -184,12 +185,22 @@ api.get("/api/v1", (c) =>
       "GET|POST /api/v1/me/comments/github.com/{owner}/{repo}",
       "DELETE /api/v1/me/comments/{id}",
       "GET /api/v1/developers/github.com/{owner}",
+      "GET /api/v1/social/contributors/{github|x|discord}",
     ],
   }),
 );
 api.get("/api/v1/healthz", async (c) => {
   await c.env.DB.prepare("SELECT 1").first();
   return c.json({ ok: true }, 200, { "cache-control": "no-store" });
+});
+
+api.get("/api/v1/social/contributors/:platform", async (c) => {
+  const platform = c.req.param("platform");
+  if (platform !== "github" && platform !== "x" && platform !== "discord") return apiError(c, 400, "bad_request", "platform must be github, x or discord");
+  const listing = platform === "github"
+    ? await socialContributors(c.env, platform)
+    : await withAuth(c, ({ pool }) => socialContributors(c.env, platform, pool));
+  return c.json({ platform, ...listing }, 200, { "cache-control": "no-store" });
 });
 
 api.get("/api/v1/os/releases/latest", async (c) => {
@@ -550,7 +561,7 @@ api.get("/api/v1/me", (c) =>
     const session = await auth.api.getSession({ headers: c.req.raw.headers });
     if (!session) return apiError(c, 401, "unauthorized", "sign in first");
     const u = session.user as MeUser;
-    const [accounts, roles] = await Promise.all([signInMethods(pool, u.id), rolesOf(pool, u.id)]);
+    const [accounts, roles, contribution] = await Promise.all([signInMethods(pool, u.id), rolesOf(pool, u.id), myContributions(c.env, u.githubLogin)]);
     return c.json(
       {
         user: {
@@ -560,12 +571,15 @@ api.get("/api/v1/me", (c) =>
           email_verified: u.emailVerified,
           image: u.image ?? null,
           github_login: u.githubLogin ?? null,
+          x_login: u.xLogin ?? null,
+          discord_username: u.discordUsername ?? null,
           link_min_length: minLengthOf(u.linkMinLength),
           created_at: new Date(u.createdAt).toISOString(),
           roles,
         },
         sign_in_methods: accounts.map((a) => a.provider),
         accounts,
+        contribution,
         session: { expires_at: new Date(session.session.expiresAt).toISOString() },
       },
       200,

@@ -5,7 +5,7 @@ import { signInDialog } from "../community.js";
 import { html, raw } from "../html.js";
 import { localized, rich } from "../text.js";
 import { gizletStyles, patternClasses } from "../theme.js";
-import { art, AUTHOR, bootScreen, cart, DISCORD_URL, empty, ghostCart, handheld, icon, nameOf, QQ_GROUP, shell, STORE_HOST } from "../ui.js";
+import { art, bootScreen, cart, DISCORD_URL, empty, ghostCart, handheld, icon, nameOf, shell, STORE_HOST } from "../ui.js";
 
 export const wide = true;
 
@@ -24,10 +24,6 @@ const ticker = (t) => {
   return html`<div class="ticker" aria-hidden="true"><div class="run">${cycle}${cycle}</div></div>`;
 };
 
-/**
- * The invite to the community's Discord server, beside a drawing of its #general channel, with the QQ
- * group and the author's X and GitHub. The Discord and QQ buttons open their dialogs (layout.js).
- */
 const community = (t) => {
   const c = t.home.community;
   return html`<section id="community" class="community">
@@ -37,8 +33,6 @@ const community = (t) => {
       <h2 class="display">${c.title}</h2>
       <p>${c.text}</p>
       <div class="btns"><a class="btn discord dialog-opener" href="${DISCORD_URL}" data-dialog="discord-dialog" aria-haspopup="dialog">${icon("discord-logo")}${c.button}${icon("arrow-right")}</a><span class="invite">${DISCORD_URL.replace("https://", "")}</span></div>
-      <div class="community-more"><span>${c.elsewhere}</span><button type="button" class="community-chip dialog-opener" data-dialog="qq-dialog" aria-haspopup="dialog"><span class="qq-badge" aria-hidden="true">QQ</span>${t.social.qq.label} ${QQ_GROUP}</button><a class="community-chip" href="${AUTHOR.x}">${icon("x-logo")}${AUTHOR.xHandle}</a><a class="community-chip" href="${AUTHOR.github}">${icon("github-logo")}github.com/${AUTHOR.login}</a></div>
-      <p class="community-note">${c.authorNote}</p>
     </div>
     <div class="channel" aria-hidden="true">
       <div class="channel-head"><b>#</b>${c.channel}<span class="online"><i></i>${c.online}</span></div>

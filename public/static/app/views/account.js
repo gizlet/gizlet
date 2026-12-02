@@ -40,6 +40,8 @@ export function render(d, { t: all, lang }) {
   const t = all.account;
   const { user, mine, host } = d;
   const github = d.methods.find((m) => m.provider === "github");
+  const x = d.methods.find((m) => m.provider === "twitter");
+  const discord = d.methods.find((m) => m.provider === "discord");
   const hasPassword = d.methods.some((m) => m.provider === "email");
   const linkButton = (label, cls = "btn cobalt") =>
     d.githubEnabled ? html`<button type="button" class="${cls} link-github">${label}</button>` : html`<p class="note">${t.githubOff}</p>`;
@@ -172,8 +174,14 @@ ${!mine.github_login
       ${hasPassword ? html`<li><span class="method-icon mail">${icon("envelope-simple")}</span><div><b>${t.methodEmail}</b><small>${user.email}</small></div></li>` : ""}
       <li><span class="method-icon gh">${icon("github-logo")}</span><div><b>GitHub</b><small>${mine.github_login ? `@${mine.github_login}` : "—"}</small></div>
         ${github ? html`<button type="button" class="secondary small" id="unlink-github" data-account="${github.id}">${t.unlinkGithub}</button>` : d.githubEnabled ? html`<button type="button" class="small link-github">${t.linkGithub}</button>` : ""}</li>
+      <li><span class="method-icon gh">${icon("x-logo")}</span><div><b>X</b><small>${user.x_login ? `@${user.x_login}` : "—"}</small></div>
+        ${x ? html`<button type="button" class="secondary small" id="unlink-x" data-account="${x.id}">${t.unlinkX}</button>` : d.xEnabled ? html`<button type="button" class="small link-x">${t.linkX}</button>` : html`<small>${t.xOff}</small>`}</li>
+      <li><span class="method-icon gh">${icon("discord-logo")}</span><div><b>Discord</b><small>${user.discord_username ? `@${user.discord_username}` : "—"}</small></div>
+        ${discord ? html`<button type="button" class="secondary small" id="unlink-discord" data-account="${discord.id}">${t.unlinkDiscord}</button>` : d.discordEnabled ? html`<button type="button" class="small link-discord">${t.linkDiscord}</button>` : html`<small>${t.discordOff}</small>`}</li>
     </ul>
     ${github ? html`<p class="note">${t.unlinkText}</p>` : ""}
+    <p class="note">${t.socialLinkText}</p>
+    <p class="note account-contribution">${t.contribution(d.contribution?.gizlets ?? 0, new Intl.NumberFormat(lang).format(d.contribution?.fame ?? 0))}</p>
   </section>
   <section class="acct-card">
     <h2>${t.signOut}</h2>

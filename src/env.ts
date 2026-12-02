@@ -46,6 +46,13 @@ export interface Env {
   GITHUB_CLIENT_ID?: string;
   GITHUB_CLIENT_SECRET?: string;
   GITHUB_OAUTH_MIRRORS?: string;
+  X_CLIENT_ID?: string;
+  X_CLIENT_SECRET?: string;
+  X_OAUTH_MIRRORS?: string;
+  GIZLET_X_URL?: string;
+  DISCORD_CLIENT_ID?: string;
+  DISCORD_CLIENT_SECRET?: string;
+  DISCORD_OAUTH_MIRRORS?: string;
   /** Account emails (Cloudflare Email Sending), from MAIL_FROM. Local runs log them instead. */
   MAIL?: SendEmail;
   MAIL_FROM: string;

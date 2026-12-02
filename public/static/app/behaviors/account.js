@@ -154,6 +154,24 @@ export function mount(root, signal) {
     }),
   );
 
+  for (const [network, provider] of [["x", "twitter"], ["discord", "discord"]]) {
+    for (const button of document.querySelectorAll(`.link-${network}`)) {
+      button.addEventListener("click", () =>
+        busy(button, async () => {
+          const { url } = await call("/link-social", { provider, callbackURL: "/account#security", errorCallbackURL: "/account#security" });
+          location.assign(url);
+        }),
+      );
+    }
+    const unlinkSocial = document.querySelector(`#unlink-${network}`);
+    unlinkSocial?.addEventListener("click", () =>
+      busy(unlinkSocial, async () => {
+        await call("/unlink-account", { accountId: unlinkSocial.dataset.account, providerId: provider });
+        router.reload();
+      }),
+    );
+  }
+
   // --- Short links -----------------------------------------------------------------------------------
 
   /** What is wrong with an id before asking the server, or null. */

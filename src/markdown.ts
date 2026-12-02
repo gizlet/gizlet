@@ -1,8 +1,8 @@
 /**
  * A small, safe Markdown renderer for a gizlet's about pages: headings, paragraphs, lists,
  * block quotes, code, **strong**, *emphasis*, `code` and [links](https://...). Everything is
- * escaped first and no HTML passes through; links must be http(s). Headings start at h3, under
- * the page's own h2. Blog posts (`{ blog: true }`) also have images, from https: or this site's
+ * escaped first and no HTML passes through; gizlet links must be http(s). Headings start at h3, under
+ * the page's own h2. Blog posts (`{ blog: true }`) also have same-origin links and images, from https: or this site's
  * paths, with an optional "title" that captions an image on its own line, and horizontal rules.
  * `renderBlogPost` also gives each heading an id and returns them as the post's contents.
  */
@@ -38,7 +38,8 @@ function inline(text: string, { blog = false }: MarkdownOptions = {}): string {
   s = s
     // Bounded, and link text cannot hold "[": every attempt stops within a few hundred characters,
     // so text full of unmatched brackets renders in linear time.
-    .replace(/\[([^[\]\n]{1,200})\]\((https?:\/\/[^)\s]{1,500})\)/g, (_, label: string, href: string) => `${hold(`<a href="${href}" rel="nofollow noopener">`)}${label}${hold("</a>")}`)
+    .replace(/\[([^[\]\n]{1,200})\]\((https?:\/\/[^)\s]{1,500}|\/(?![\/\\])[^)\s\\]{0,499})\)/g, (match: string, label: string, href: string) =>
+      href.startsWith("/") && !blog ? match : `${hold(`<a href="${href}" rel="nofollow noopener">`)}${label}${hold("</a>")}`)
     .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
     .replace(/(^|[^*\w])\*([^*\s][^*]*?)\*(?!\w)/g, "$1<em>$2</em>")
     .replace(/(^|[^\w])_([^_\s][^_]*?)_(?!\w)/g, "$1<em>$2</em>");
@@ -95,14 +96,16 @@ function render(src: string, options: MarkdownOptions, headings?: Heading[]): st
     if (h) {
       flush();
       const level = Math.min(6, h[1]!.length + 1);
-      const content = span(h[2]!);
+      const label = h[2]!;
+      const anchor = options.blog ? / \{#([a-z][a-z0-9-]{0,63})\}$/.exec(label) : null;
+      const content = span(anchor ? label.slice(0, anchor.index) : label);
       if (!headings) {
         out.push(`<h${level}>${content}</h${level}>`);
         continue;
       }
       // Letters and digits of any script, so headings in Chinese or Japanese keep readable anchors.
       const text = plain(content).trim();
-      const base = text.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-+|-+$/g, "").slice(0, 64).replace(/-+$/, "") || "section";
+      const base = anchor?.[1] || text.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-+|-+$/g, "").slice(0, 64).replace(/-+$/, "") || "section";
       let id = base;
       if (used.has(id)) {
         let n = next.get(base) ?? 2;

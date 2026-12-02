@@ -2,6 +2,18 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { renderBlogPost, renderMarkdown } from "../../src/markdown.ts";
 
+test("blog links can stay on this site without accepting external URL shortcuts", () => {
+  const links = "[Explore](/explore) [Account](/account#security) [Home](/)";
+  const rendered = renderBlogPost(links).html;
+  assert.match(rendered, /href="\/explore"/);
+  assert.match(rendered, /href="\/account#security"/);
+  assert.match(rendered, /href="\/"/);
+  assert.doesNotMatch(renderMarkdown(links), /<a /);
+  for (const target of ["//evil.test/path", "/\\evil.test/path", "javascript:alert(1)", "data:text/html,hello"]) {
+    assert.doesNotMatch(renderBlogPost(`[Unsafe](${target})`).html, /<a /, target);
+  }
+});
+
 test("about pages: blocks and inline markup", () => {
   const out = renderMarkdown("# Title\n\nSome **bold**, *em* and `x < y`.\n\n- one\n- two\n  wrapped\n\n1. first\n\n> quoted\n\n```\na <b>\n```");
   assert.equal(
@@ -103,6 +115,9 @@ test("blog posts: headings get anchors, unique and never the page's own ids", ()
   ]);
   // Previews and the feed keep plain headings.
   assert.equal(renderMarkdown("## Setup", { blog: true }), "<h3>Setup</h3>");
+  const translated = "## 日期与时间 {#time}";
+  assert.equal(renderBlogPost(translated).html, '<h3 id="time">日期与时间</h3>');
+  assert.equal(renderMarkdown(translated, { blog: true }), "<h3>日期与时间</h3>");
 });
 
 test("blog posts: many repeated headings render in linear time", () => {

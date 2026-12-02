@@ -1,0 +1,270 @@
+import { expect, markDocument, ready, sameDocument, test } from "./helpers";
+import type { Page } from "@playwright/test";
+
+async function githubSignIn(page: Page, login: string) {
+  await page.goto("/login?next=%2Faccount%23security");
+  await ready(page, "login");
+  await page.locator("#github").click();
+  await page.getByRole("link", { name: `Sign in as ${login}`, exact: true }).click();
+  await ready(page, "account");
+}
+
+async function bindX(page: Page) {
+  await page.locator("#tab-security").click();
+  await page.locator(".link-x").click();
+  await page.getByRole("link", { name: "Authorize X as fixturedev", exact: true }).click();
+  await ready(page, "account");
+  await expect(page.locator("#unlink-x")).toBeVisible();
+}
+
+test("verified X accounts inherit only their GitHub owner's public Fame and lose it on unlink", async ({ page, browser, baseURL, problems }) => {
+  test.setTimeout(120_000);
+  await page.context().setExtraHTTPHeaders({ "cf-connecting-ip": "192.0.2.10" });
+  await githubSignIn(page, "fixture-dev");
+  const me = () => page.request.get("/api/v1/me").then((response) => response.json());
+  const board = (platform: string) => page.request.get(`/api/v1/social/contributors/${platform}`).then((response) => response.json());
+  const visibility = async (repo: string, value: string) => {
+    const response = await page.request.post(`/api/v1/admin/gizlets/github.com/fixture-dev/${repo}/visibility`, {
+      headers: { authorization: "Bearer dev-admin" }, data: { visibility: value },
+    });
+    expect(response.ok()).toBe(true);
+  };
+
+  for (const repo of ["contribution-a", "contribution-b", "contribution-opt-out", "contribution-private"]) {
+    expect((await page.request.get(`/api/v1/gizlets/github.com/fixture-dev/${repo}`)).ok()).toBe(true);
+    await expect.poll(async () => (await (await page.request.get(`/api/v1/gizlets/github.com/fixture-dev/${repo}/releases/v1.0.0`)).json()).status).toBe("ready");
+    await visibility(repo, repo === "contribution-private" ? "listed" : "published");
+  }
+  for (const repo of ["contribution-a", "contribution-b"]) {
+    await page.request.delete(`/api/v1/me/likes/github.com/fixture-dev/${repo}`);
+    const comments = await (await page.request.get(`/api/v1/me/comments/github.com/fixture-dev/${repo}`)).json();
+    for (const commentId of comments.comments) await page.request.delete(`/api/v1/me/comments/${commentId}`);
+  }
+  const original = (await board("github")).contributors.find((entry: { login: string }) => entry.login === "fixture-dev");
+  expect(original.gizlets).toBe(2);
+  const like = await page.request.put("/api/v1/me/likes/github.com/fixture-dev/contribution-a");
+  expect(like.ok()).toBe(true);
+  const comment = await page.request.post("/api/v1/me/comments/github.com/fixture-dev/contribution-b", { data: { body: "A contribution test comment." } });
+  expect(comment.ok()).toBe(true);
+  const total = original.fame + 15;
+  await expect.poll(async () => (await board("github")).contributors.find((entry: { login: string }) => entry.login === "fixture-dev")?.fame).toBe(total);
+
+  await page.reload();
+  await ready(page, "account");
+  if (await page.locator("#unlink-x").count()) {
+    await page.locator("#unlink-x").click();
+    await expect(page.locator(".link-x")).toBeVisible();
+  }
+  await bindX(page);
+  expect((await me()).user.x_login).toBe("fixturedev");
+  expect((await me()).contribution).toEqual({ gizlets: 2, fame: total });
+  const xEntry = (await board("x")).contributors.find((entry: { login: string }) => entry.login === "fixturedev");
+  expect(xEntry).toMatchObject({ url: "https://x.com/fixturedev", gizlets: 2, fame: total });
+  expect(xEntry.fame).toBe((await board("github")).contributors.find((entry: { login: string }) => entry.login === "fixture-dev").fame);
+  await page.request.post("/api/v1/auth/update-user", { headers: { origin: baseURL! }, data: { xLogin: "someone_else", githubLogin: "fixture-org" } });
+  expect((await me()).user).toMatchObject({ x_login: "fixturedev", github_login: "fixture-dev" });
+
+  await page.locator("header .x-link").click();
+  const dialog = page.getByRole("dialog", { name: "X", exact: true });
+  await expect(dialog.locator('.social-links a[href="https://x.com/fixturedev"] .contributor-fame b')).toHaveText(String(total));
+  await expect(dialog.locator("h3")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+
+  await visibility("contribution-a", "unpublished");
+  expect((await board("x")).contributors.find((entry: { login: string }) => entry.login === "fixturedev")).toMatchObject({ gizlets: 1, fame: original.fame + 5 });
+  await visibility("contribution-b", "blocked");
+  expect((await board("x")).contributors.some((entry: { login: string }) => entry.login === "fixturedev")).toBe(false);
+  await visibility("contribution-a", "published");
+  await visibility("contribution-b", "published");
+
+  const other = await browser.newContext({ baseURL, extraHTTPHeaders: { "cf-connecting-ip": "192.0.2.11" } });
+  try {
+    const otherPage = await other.newPage();
+    await githubSignIn(otherPage, "fixture-loner");
+    await otherPage.locator(".link-x").click();
+    await otherPage.getByRole("link", { name: "Authorize X as fixturedev", exact: true }).click();
+    await ready(otherPage, "account");
+    const otherMe = await (await otherPage.request.get("/api/v1/me")).json();
+    expect(otherMe.user.x_login).toBeNull();
+    expect(otherMe.sign_in_methods).not.toContain("twitter");
+    expect((await me()).user.x_login).toBe("fixturedev");
+  } finally {
+    await other.close();
+  }
+
+  await page.locator("#unlink-x").click();
+  await expect(page.locator(".link-x")).toBeVisible();
+  expect((await board("x")).contributors.some((entry: { login: string }) => entry.login === "fixturedev")).toBe(false);
+  await bindX(page);
+  await page.locator("#unlink-github").click();
+  await expect(page.locator("#unlink-github")).toHaveCount(0);
+  expect((await me()).contribution).toEqual({ gizlets: 0, fame: 0 });
+  expect((await board("x")).contributors.some((entry: { login: string }) => entry.login === "fixturedev")).toBe(false);
+
+  expect((await page.request.post("/api/v1/auth/sign-out", { headers: { origin: baseURL! }, data: {} })).ok()).toBe(true);
+  await page.goto("/login?next=%2Faccount%23security");
+  await ready(page, "login");
+  await page.locator("#x-login").click();
+  await page.getByRole("link", { name: "Authorize X as fixturedev", exact: true }).click();
+  await ready(page, "account");
+  expect((await me()).user.x_login).toBe("fixturedev");
+  await page.locator(".link-github").last().click();
+  await page.getByRole("link", { name: "Sign in as fixture-dev", exact: true }).click();
+  await ready(page, "account");
+  expect((await board("x")).contributors.find((entry: { login: string }) => entry.login === "fixturedev")?.fame).toBe(total);
+});
+
+test("contributor dialogs recover from failed requests and refresh on reopening", async ({ page, problems }) => {
+  let requests = 0;
+  await page.route("**/api/v1/social/contributors/x", async (route) => {
+    requests++;
+    if (requests === 1) return route.fulfill({ status: 503, json: { error: "unavailable" } });
+    await route.fulfill({ json: { platform: "x", contributors: requests === 2 ? [] : [{ rank: 1, name: "Creator", login: "creator", url: "https://x.com/creator", gizlets: 3, fame: 42 }] } });
+  });
+  await page.goto("/");
+  await ready(page, "home");
+  expect(requests).toBe(0);
+  await page.locator("header .x-link").click();
+  const dialog = page.getByRole("dialog", { name: "X", exact: true });
+  await expect(dialog.getByText("The contributor list could not load.")).toBeVisible();
+  await dialog.getByRole("button", { name: "Try again" }).click();
+  await expect(dialog.getByText("No contributors to show yet.")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.locator("header .x-link").click();
+  await expect(dialog.locator(".contributor-fame b")).toHaveText("42");
+  await expect(dialog.locator(".contributor-identity")).toContainText("3 gizlets");
+  expect(requests).toBe(3);
+});
+
+test("official entries are pinned before higher-scoring contributors and survive request failures", async ({ page, problems }) => {
+  await page.route("**/api/v1/social/contributors/github", async (route) => route.fulfill({ json: {
+    platform: "github",
+    official: { official: true, name: "Gizlet", login: "gizlet", url: "https://github.com/gizlet", gizlets: 1, fame: 1 },
+    contributors: [{ rank: 1, name: "Creator", login: "creator", url: "https://github.com/creator", gizlets: 3, fame: 200 }],
+  } }));
+  await page.route("**/api/v1/social/contributors/discord", async (route) => route.fulfill({ status: 503, json: {} }));
+  await page.goto("/");
+  await ready(page, "home");
+  await page.locator("header .github-link").click();
+  const github = page.locator("#github-dialog");
+  await expect(github.locator(".contributor-list")).toHaveAttribute("aria-busy", "false");
+  await expect(github.locator(".social-links a").first()).toHaveAttribute("href", "https://github.com/gizlet");
+  await expect(github.locator(".official-contributor")).toContainText("Official");
+  await expect(github.locator(".official-contributor .contributor-rank")).toHaveText("0");
+  await expect(github.locator(".official-contributor .contributor-fame b")).toHaveCount(0);
+  await expect(github.locator(".official-contributor .contributor-identity small")).toHaveText("Official");
+  await expect(github.locator(".social-links a").nth(1)).toContainText("200");
+  await page.keyboard.press("Escape");
+  await page.locator("header .discord-link").click();
+  const discord = page.locator("#discord-dialog");
+  await expect(discord.getByText("The contributor list could not load.")).toBeVisible();
+  await expect(discord.locator(".social-links a").first()).toHaveAttribute("href", "https://discord.gg/G4yxaAPPfa");
+  await discord.locator(".social-help summary").click();
+  await expect(discord.locator(".social-steps")).toBeVisible();
+});
+
+test("Discord binding adds ranked personal profile links after the official server", async ({ page, browser, baseURL, problems }) => {
+  test.setTimeout(120_000);
+  await page.context().setExtraHTTPHeaders({ "cf-connecting-ip": "192.0.2.20" });
+  await githubSignIn(page, "fixture-dev");
+  const me = () => page.request.get("/api/v1/me").then((response) => response.json());
+  const board = () => page.request.get("/api/v1/social/contributors/discord").then((response) => response.json());
+  const bindDiscord = async () => {
+    await page.locator(".link-discord").click();
+    await page.getByRole("link", { name: "Authorize Discord as fixturedev", exact: true }).click();
+    await ready(page, "account");
+    await expect(page.locator("#unlink-discord")).toBeVisible();
+  };
+  for (const repo of ["contribution-a", "contribution-b"]) {
+    await page.request.get(`/api/v1/gizlets/github.com/fixture-dev/${repo}`);
+    await expect.poll(async () => (await (await page.request.get(`/api/v1/gizlets/github.com/fixture-dev/${repo}/releases/v1.0.0`)).json()).status).toBe("ready");
+  }
+  if (await page.locator("#unlink-discord").count()) {
+    await page.locator("#unlink-discord").click();
+    await expect(page.locator(".link-discord")).toBeVisible();
+  }
+  const before = await me();
+  await bindDiscord();
+  const linkedUser = await me();
+  expect(linkedUser.user.email).toBe(before.user.email);
+  expect(linkedUser.user.discord_username).toBe("fixture.discord");
+  const listing = await board();
+  expect(listing.official.url).toBe("https://discord.gg/G4yxaAPPfa");
+  expect(listing.contributors.find((entry: { login: string }) => entry.login === "fixture.discord")).toMatchObject({
+    url: "https://discord.com/users/123456789012345678", ...linkedUser.contribution,
+  });
+  await page.request.post("/api/v1/auth/update-user", { headers: { origin: baseURL! }, data: { discordUsername: "impostor" } });
+  expect((await me()).user.discord_username).toBe("fixture.discord");
+  await page.locator("header .discord-link").click();
+  const dialog = page.locator("#discord-dialog");
+  await expect(dialog.locator(".contributor-list")).toHaveAttribute("aria-busy", "false");
+  await expect(dialog.locator(".social-links a").first()).toHaveAttribute("href", "https://discord.gg/G4yxaAPPfa");
+  await expect(dialog.locator('a[href="https://discord.com/users/123456789012345678"]')).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  const other = await browser.newContext({ baseURL, extraHTTPHeaders: { "cf-connecting-ip": "192.0.2.21" } });
+  try {
+    const otherPage = await other.newPage();
+    await githubSignIn(otherPage, "fixture-loner");
+    await otherPage.locator(".link-discord").click();
+    await otherPage.getByRole("link", { name: "Authorize Discord as fixturedev", exact: true }).click();
+    await ready(otherPage, "account");
+    const otherMe = await (await otherPage.request.get("/api/v1/me")).json();
+    expect(otherMe.user.discord_username).toBeNull();
+    expect(otherMe.sign_in_methods).not.toContain("discord");
+  } finally {
+    await other.close();
+  }
+  await page.locator("#unlink-discord").click();
+  await expect(page.locator(".link-discord")).toBeVisible();
+  expect((await board()).contributors.some((entry: { login: string }) => entry.login === "fixture.discord")).toBe(false);
+  expect((await board()).official.url).toBe("https://discord.gg/G4yxaAPPfa");
+  await bindDiscord();
+  const hadX = await page.locator("#unlink-x").count();
+  if (hadX) {
+    await page.locator("#unlink-x").click();
+    await expect(page.locator(".link-x")).toBeVisible();
+  }
+  await page.locator("#unlink-github").click();
+  await expect(page.locator("#unlink-github")).toHaveCount(0);
+  expect((await board()).contributors.some((entry: { login: string }) => entry.login === "fixture.discord")).toBe(false);
+  expect((await page.request.post("/api/v1/auth/sign-out", { headers: { origin: baseURL! }, data: {} })).ok()).toBe(true);
+  await page.goto("/login?next=%2Faccount%23security");
+  await ready(page, "login");
+  await page.locator("#discord-login").click();
+  await page.getByRole("link", { name: "Authorize Discord as fixturedev", exact: true }).click();
+  await ready(page, "account");
+  expect((await me()).user.discord_username).toBe("fixture.discord");
+  await page.locator(".link-github").last().click();
+  await page.getByRole("link", { name: "Sign in as fixture-dev", exact: true }).click();
+  await ready(page, "account");
+  if (hadX) await bindX(page);
+  expect((await board()).contributors.find((entry: { login: string }) => entry.login === "fixture.discord")?.fame).toBe(linkedUser.contribution.fame);
+});
+
+test("the Fame guide opens in place from each ranked dialog and keeps the chosen language", async ({ page, problems }) => {
+  const titles = [
+    ["en", "Earn Fame and join the contributor leaderboard"],
+    ["zh-CN", "获得声望上榜：让你的 gizlet 被更多人看见"],
+    ["zh-TW", "獲得聲望上榜：讓你的 gizlet 被更多人看見"],
+    ["ja", "Fame を獲得して貢献ランキングに参加する"],
+  ];
+  for (const [locale, title] of titles) {
+    for (const platform of ["github", "x", "discord"]) {
+      await page.goto(`/?lang=${locale}`);
+      await ready(page, "home");
+      await markDocument(page);
+      await page.locator(`header .${platform}-link`).click();
+      const dialog = page.locator(`#${platform}-dialog`);
+      const guide = dialog.locator('a[href="/blog/earn-fame"]');
+      await expect(guide).toBeVisible();
+      await guide.click();
+      await ready(page, "post");
+      expect(await sameDocument(page)).toBe(true);
+      await expect(dialog).toBeHidden();
+      await expect(page.locator("main h1")).toHaveText(title!);
+      await expect(page.locator(".blog-body")).toContainText("195");
+      await expect(page.locator('.blog-body a[href="/account#security"]')).toBeVisible();
+    }
+  }
+});

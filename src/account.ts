@@ -7,6 +7,7 @@
 import type { Pool } from "pg";
 import { cloudSummary } from "./cloud";
 import { rolesOf, type Role } from "./roles";
+import { myContributions } from "./contributors";
 import { isRemoved, shownReason, summary, type GizletRow } from "./db";
 import { findCatalogHandheld, handheldJson, portProgress } from "./devices";
 import type { Env } from "./env";
@@ -22,6 +23,8 @@ export interface AccountUser {
   emailVerified: boolean;
   image?: string | null;
   githubLogin?: string | null;
+  xLogin?: string | null;
+  discordUsername?: string | null;
   linkMinLength?: number | null;
   createdAt: Date | string;
 }
@@ -156,25 +159,28 @@ export interface AccountData {
   cloud: Awaited<ReturnType<typeof cloudSummary>>;
   mine: Awaited<ReturnType<typeof myGizlets>>;
   roles: Role[];
+  contribution: Awaited<ReturnType<typeof myContributions>>;
 }
 
 export async function accountData(env: Env, pool: Pool, user: AccountUser): Promise<AccountData> {
-  const [methods, wants, devices, cloud, mine, role] = await Promise.all([
+  const [methods, wants, devices, cloud, mine, role, contribution] = await Promise.all([
     signInMethods(pool, user.id),
     myWants(env, user.id),
     myDevices(pool, user.id),
     cloudSummary(env, pool, user.id),
     myGizlets(env, pool, user),
     rolesOf(pool, user.id),
+    myContributions(env, user.githubLogin),
   ]);
-  return { user, methods, wants, devices, cloud, mine, roles: role };
+  return { user, methods, wants, devices, cloud, mine, roles: role, contribution };
 }
 
 /** The account page's data (public/static/app/views/account.js), as JSON: art sized for the web, dates as strings. */
 export function accountPageData(env: Env, d: AccountData, githubEnabled: boolean) {
   const { user, mine } = d;
   return {
-    user: { name: user.name, email: user.email, emailVerified: user.emailVerified, image: user.image ?? null, createdAt: new Date(user.createdAt).toISOString() },
+    user: { name: user.name, email: user.email, emailVerified: user.emailVerified, image: user.image ?? null, x_login: user.xLogin ?? null, discord_username: user.discordUsername ?? null, createdAt: new Date(user.createdAt).toISOString() },
+    contribution: d.contribution,
     methods: d.methods,
     wants: d.wants,
     devices: d.devices,
@@ -196,6 +202,8 @@ export function accountPageData(env: Env, d: AccountData, githubEnabled: boolean
     },
     host: new URL(env.SITE_ORIGIN).host,
     githubEnabled,
+    xEnabled: Boolean(env.X_CLIENT_ID && env.X_CLIENT_SECRET),
+    discordEnabled: Boolean(env.DISCORD_CLIENT_ID && env.DISCORD_CLIENT_SECRET),
     /** The user's staff roles (src/roles.ts), which add tabs, and their id, which the Users tab marks. */
     staff: { roles: d.roles, me: user.id },
   };
