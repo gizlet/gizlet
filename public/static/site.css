@@ -66,6 +66,7 @@
   --bg: #eceef1; --surface: #fff; --ink: #101114; --dim: #585d68; --line: #1011141f; --field-line: #10111433;
   --cobalt: #2b45ff; --cobalt-deep: #1a2fd6; --sun: #ffd23a;
   --mint: #2fd39a; --coral: #ff6b57; --sky: #5cc6ff; --pink: #ff8bc6;
+  --discord: #5865f2; --discord-deep: #4752c4; --qq: #0b7fc0;
   --sans: "Schibsted Grotesk", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
 }
@@ -113,6 +114,17 @@ header nav a:focus-visible { outline-offset: -3px; }
 header nav a { padding: 8px 14px; font-weight: 600; font-size: 15px; border-radius: 10px; }
 .login { padding: 9px 16px; font-weight: 700; font-size: 15px; text-decoration: none; white-space: nowrap; color: #fff; background: var(--cobalt); border-radius: 10px; }
 .login:hover { background: var(--cobalt-deep); }
+/* Discord beside Account, in Discord's own blurple; it draws close to Account rather than the header's wide gap. */
+.discord-link { display: inline-flex; align-items: center; gap: 7px; margin-inline-end: -12px; padding: 9px 14px; font-weight: 700; font-size: 15px; text-decoration: none; white-space: nowrap; color: #fff; background: var(--discord); border-radius: 10px; transition: background .12s; }
+.discord-link .ph-discord-logo { font-size: 19px; }
+.discord-link:hover { background: var(--discord-deep); }
+footer .footer-discord { display: inline-flex; align-items: center; gap: 6px; font-weight: 650; color: var(--discord); }
+footer .footer-discord:hover { color: var(--discord-deep); }
+footer .footer-discord .ph-discord-logo { font-size: 17px; }
+footer .footer-qq { padding: 0; font: inherit; color: inherit; text-decoration: none; background: none; border: 0; cursor: pointer; }
+footer .footer-qq:hover { color: var(--ink); text-decoration: underline; }
+footer .footer-author { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; }
+footer .footer-author a { display: inline-flex; align-items: center; gap: 5px; }
 /* The language switcher: a disclosure, so it opens without scripts (menu.js closes it on Escape and
    outside it); its list is a .menu (below, "Menus"), dropping below it, flush right. */
 .menu-host { position: relative; }
@@ -298,6 +310,43 @@ a.rig-cart:hover { top: -10px; transform: rotate(var(--cart-tilt)); }
 .pillars h3 { margin: 0 0 10px; padding-top: 18px; font-weight: 820; font-size: 24px; border-top: 3px solid var(--ink); }
 .pillars p { max-width: 34em; color: var(--dim); }
 
+/* Home: the invite to Discord, beside a drawing of its #general channel */
+.community { margin-top: 80px; color: #fff; background: var(--discord); }
+.community-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, .95fr); gap: 56px; align-items: center; padding-top: 88px; padding-bottom: 88px; }
+.community .kicker { display: flex; align-items: center; gap: 8px; color: var(--sun); }
+.community .kicker .ph-discord-logo { font-size: 20px; }
+.community h2 { font-size: clamp(38px, 4.8vw, 66px); }
+.community .copy > p:not(.kicker) { margin-top: 22px; max-width: 30em; font-size: 18px; color: #ffffffd9; }
+.community .btns { margin-top: 34px; align-items: center; gap: 14px 22px; }
+.btn.discord { gap: 10px; padding: 17px 26px; font-size: 18px; background: var(--sun); }
+.btn.discord .ph-discord-logo { font-size: 24px; }
+.btn.discord .ph-arrow-right { transition: transform .15s; }
+.btn.discord:hover .ph-arrow-right { transform: translateX(4px); }
+.community .invite { font: 14px var(--mono); color: #ffffffb3; }
+.community-more { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 28px; }
+.community-more > span { flex-basis: 100%; font-weight: 600; font-size: 14px; color: #ffffffb3; }
+.community-chip { display: inline-flex; align-items: center; gap: 8px; padding: 8px 14px; font: 650 14px var(--sans); color: #fff; text-decoration: none; background: #ffffff1f; border: 0; border-radius: 8px; cursor: pointer; transition: background .12s; }
+.community-chip:hover { background: #ffffff38; }
+.community-chip .ph-icon { font-size: 17px; }
+.community .copy > p.community-note { margin-top: 12px; font-size: 13.5px; color: #ffffffa6; }
+.channel { overflow: hidden; color: #dbdee1; background: #313338; border-radius: 18px; box-shadow: 0 32px 60px -30px #0b1170e6; }
+.channel-head { display: flex; align-items: center; gap: 8px; padding: 16px 20px; font-weight: 700; color: #fff; border-bottom: 1px solid #ffffff12; }
+.channel-head b { font-weight: 600; font-size: 22px; line-height: 1; color: #80848e; }
+.channel .online { display: inline-flex; align-items: center; gap: 7px; margin-inline-start: auto; font-weight: 600; font-size: 13px; color: #b5bac1; }
+.channel .online i { width: 9px; height: 9px; background: var(--mint); border-radius: 50%; box-shadow: 0 0 0 3px #2fd39a33; }
+.channel ul { display: grid; gap: 18px; margin: 0; padding: 20px 20px 6px; list-style: none; }
+.channel li { display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 14px; align-items: start; animation: msg-in .5s cubic-bezier(.2, .8, .2, 1) both; }
+.channel li:nth-child(2) { animation-delay: .35s; }
+.channel li:nth-child(3) { animation-delay: .7s; }
+@keyframes msg-in { from { opacity: 0; transform: translateY(10px); } }
+.channel .avatar { display: grid; place-items: center; width: 40px; height: 40px; font-weight: 800; font-size: 17px; color: var(--ink); border-radius: 50%; }
+.channel .a1 { background: var(--sun); } .channel .a2 { background: var(--coral); } .channel .a3 { color: #fff; background: var(--cobalt); }
+.channel li b { font-weight: 700; font-size: 15px; }
+.channel li:nth-child(1) b { color: var(--sun); } .channel li:nth-child(2) b { color: #ff9a8c; } .channel li:nth-child(3) b { color: #8fa0ff; }
+.channel li p { margin-top: 2px; font-size: 15px; line-height: 1.45; }
+.channel-input { margin: 16px; padding: 12px 16px; font-size: 14px; color: #80848e; background: #383a40; border-radius: 8px; }
+@media (prefers-reduced-motion: reduce) { .channel li { animation: none; } .btn.discord:hover .ph-arrow-right { transform: none; } }
+
 /* Page bands: Explore and Devices */
 .band { color: #fff; background: var(--cobalt); }
 .band .wrap { padding-top: 64px; padding-bottom: 60px; }
@@ -391,6 +440,30 @@ a.rig-cart:hover { top: -10px; transform: rotate(var(--cart-tilt)); }
 .modal h2 { margin: 0 0 10px; font-weight: 820; font-size: 24px; line-height: 1.25; }
 .modal p { margin: 0 0 22px; color: var(--dim); }
 html:has(.modal[open]) { overflow: hidden; }
+/* The community dialogs (layout.js): a band in the network's colour, what it is, how to join. */
+.social-modal { width: min(500px, calc(100vw - 36px)); overflow-y: auto; overscroll-behavior: contain; }
+.social-head { display: flex; align-items: center; gap: 14px; padding: 22px 28px; color: #fff; background: var(--discord); }
+.social-head h2 { margin: 0; color: #fff; font-size: 22px; }
+.social-head .ph-discord-logo { font-size: 34px; }
+.qq-head { background: var(--qq); }
+.qq-badge { display: inline-grid; place-items: center; flex: none; padding: 2px 5px; font: 900 11px/1.2 var(--sans); letter-spacing: .02em; color: var(--qq); background: #fff; border-radius: 5px; }
+.qq-head .qq-badge { padding: 6px 9px; font-size: 17px; border-radius: 8px; }
+.social-modal .modal-body { padding-top: 22px; }
+.social-modal h3 { margin: 0 0 10px; font-weight: 800; font-size: 16px; }
+.social-steps { margin: 0 0 22px; padding-inline-start: 22px; color: var(--dim); }
+.social-steps li + li { margin-top: 6px; }
+.social-steps li::marker { font-weight: 800; color: var(--ink); }
+.social-steps em { font-style: normal; font-weight: 700; color: var(--ink); }
+.social-code { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-bottom: 22px; padding: 10px 12px 10px 14px; background: var(--bg); border-radius: 8px; }
+.social-code > span { font-weight: 600; font-size: 13px; color: var(--dim); }
+.social-code code, .social-code b { flex: 1; min-width: 0; padding: 0; background: none; }
+.social-code code { font-size: 14px; }
+.qq-number b { font: 800 24px var(--mono); letter-spacing: .04em; }
+.social-actions { align-items: center; gap: 12px 20px; margin: 0; }
+.social-actions .btn.discord { padding: 12px 20px; font-size: 16px; color: #fff; background: var(--discord); border-color: var(--discord); }
+.social-actions .btn.discord:hover { background: var(--discord-deep); border-color: var(--discord-deep); }
+.social-actions .btn.discord .ph-arrow-square-out { font-size: 17px; }
+.social-modal p.social-switch { margin: 22px 0 0; padding-top: 16px; font-size: 14.5px; border-top: 1px solid var(--line); }
 
 /* One device: hero, specs, flashing */
 .device-hero { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, .9fr); gap: 40px; align-items: center; }
@@ -936,14 +1009,24 @@ button:disabled { opacity: .6; cursor: progress; }
 }
 @media (max-width: 1000px) {
   .stage-grid, .device-hero, .gz-hero, .gz-body { grid-template-columns: minmax(0, 1fr); }
+  .community-grid { grid-template-columns: minmax(0, 1fr); gap: 40px; padding-top: 64px; padding-bottom: 64px; }
+  .channel { max-width: 560px; }
   .gz-band.has-pattern { background-image: linear-gradient(color-mix(in srgb, var(--scrim) 82%, transparent), color-mix(in srgb, var(--scrim) 82%, transparent)), var(--pattern); background-size: auto, 256px 256px; }
   .gz-side { margin-top: 8px; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); }
   .rig { margin-top: 8px; }
   .scenes { grid-template-columns: minmax(0, 1fr); max-width: 560px; }
+  /* Discord's logo alone; its name stays for screen readers. */
+  .discord-link { padding: 8px 10px; }
+  .discord-link .discord-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .discord-link .ph-discord-logo { font-size: 21px; }
 }
 @media (max-width: 900px) {
   /* The globe alone; the language's name stays for screen readers. */
   .langs .lang-now { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
+/* Until the header wraps into two rows, the nav has no room to spare for Discord: the footer and the home page keep it. */
+@media (min-width: 561px) and (max-width: 860px) {
+  .discord-link { display: none; }
 }
 @media (max-width: 860px) {
   .hh-info, .hh-actions { gap: 6px; font-size: 12px; }
@@ -954,6 +1037,7 @@ button:disabled { opacity: .6; cursor: progress; }
 @media (max-width: 720px) {
   .wrap { padding-left: 18px; padding-right: 18px; }
   header.wrap { gap: 10px; }
+  .discord-link { margin-inline-end: 0; }
   header nav a { padding: 7px 9px; font-size: 14px; }
   .login { padding: 8px 12px; font-size: 14px; }
   .langs summary { padding: 7px 8px; }

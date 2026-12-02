@@ -695,6 +695,22 @@ test.describe("offline", () => {
     await expect(page.locator("main h1")).toHaveText("Rocket Snail");
     // Its scripts and stylesheet came from the service worker: the page is working, not just shown.
     await expect(page.locator(".nav-progress")).toHaveCount(1);
+    await page.locator("footer .footer-discord").click();
+    await expect(page.getByRole("dialog", { name: "Join Gizlet on Discord" })).toBeVisible();
+  });
+
+  test("community dialogs scroll on a short screen", async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 400 });
+    await page.goto("/");
+    await ready(page, "home");
+    await page.locator("header .discord-link").click();
+    const discord = page.getByRole("dialog", { name: "Join Gizlet on Discord" });
+    await expect(discord).toHaveCSS("overflow-y", "auto");
+    await discord.getByRole("button", { name: "Join our QQ group" }).click();
+    const qq = page.getByRole("dialog", { name: "Join the Gizlet QQ group" });
+    await expect(qq.getByText("1101220160", { exact: true })).toBeVisible();
+    await qq.getByRole("button", { name: "Close" }).click();
+    await expect(qq).toBeHidden();
   });
 
   test("signing up and in opens the account page in place, which is never kept", async ({ page, context }) => {

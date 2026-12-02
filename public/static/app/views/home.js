@@ -1,10 +1,11 @@
 // The home page: a cartridge going into a handheld, the address box, the listed gizlets as
-// cartridges, how a gizlet gets made, and the template for developers. Data: src/site.ts (homeData).
+// cartridges, the invite to Discord, how a gizlet gets made, and the template for developers.
+// Data: src/site.ts (homeData).
 import { signInDialog } from "../community.js";
 import { html, raw } from "../html.js";
 import { localized, rich } from "../text.js";
 import { gizletStyles, patternClasses } from "../theme.js";
-import { art, bootScreen, cart, empty, ghostCart, handheld, icon, nameOf, shell, STORE_HOST } from "../ui.js";
+import { art, AUTHOR, bootScreen, cart, DISCORD_URL, empty, ghostCart, handheld, icon, nameOf, QQ_GROUP, shell, STORE_HOST } from "../ui.js";
 
 export const wide = true;
 
@@ -21,6 +22,31 @@ const heroTitle = (t) => html`${t.home.title.map((line, i) => html`${i ? raw("<b
 const ticker = (t) => {
   const cycle = html`<div class="cycle">${t.home.facts.map((fact) => html`<span>${fact}</span><i></i>`)}</div>`;
   return html`<div class="ticker" aria-hidden="true"><div class="run">${cycle}${cycle}</div></div>`;
+};
+
+/**
+ * The invite to the community's Discord server, beside a drawing of its #general channel, with the QQ
+ * group and the author's X and GitHub. The Discord and QQ buttons open their dialogs (layout.js).
+ */
+const community = (t) => {
+  const c = t.home.community;
+  return html`<section id="community" class="community">
+  <div class="wrap community-grid">
+    <div class="copy">
+      <p class="kicker">${icon("discord-logo")}${c.stamp}</p>
+      <h2 class="display">${c.title}</h2>
+      <p>${c.text}</p>
+      <div class="btns"><a class="btn discord dialog-opener" href="${DISCORD_URL}" data-dialog="discord-dialog" aria-haspopup="dialog">${icon("discord-logo")}${c.button}${icon("arrow-right")}</a><span class="invite">${DISCORD_URL.replace("https://", "")}</span></div>
+      <div class="community-more"><span>${c.elsewhere}</span><button type="button" class="community-chip dialog-opener" data-dialog="qq-dialog" aria-haspopup="dialog"><span class="qq-badge" aria-hidden="true">QQ</span>${t.social.qq.label} ${QQ_GROUP}</button><a class="community-chip" href="${AUTHOR.x}">${icon("x-logo")}${AUTHOR.xHandle}</a><a class="community-chip" href="${AUTHOR.github}">${icon("github-logo")}github.com/${AUTHOR.login}</a></div>
+      <p class="community-note">${c.authorNote}</p>
+    </div>
+    <div class="channel" aria-hidden="true">
+      <div class="channel-head"><b>#</b>${c.channel}<span class="online"><i></i>${c.online}</span></div>
+      <ul>${c.chat.map((m, i) => html`<li><span class="avatar a${i + 1}">${m.who[0].toUpperCase()}</span><div><b>${m.who}</b><p>${m.text}</p></div></li>`)}</ul>
+      <div class="channel-input">${c.message}</div>
+    </div>
+  </div>
+</section>`;
 };
 
 export function render(d, { t, lang }) {
@@ -66,6 +92,8 @@ ${ticker(t)}
     : html`<div class="row-head"><h2>${t.home.emptyTitle}</h2></div>
   ${empty(ghostCart, t.home.emptyText, { action: html`<a class="btn" href="#make">${t.home.emptyButton}</a>` })}`}
 </section>
+
+${community(t)}
 
 <section id="how" class="wrap how">
   <div class="row-head"><h2>${t.home.howTitle}</h2></div>

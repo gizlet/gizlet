@@ -35,7 +35,9 @@ Pages are built from shared parts, never restyled one page at a time. The parts 
 | Empty state | `empty(picture, text, { action })` | None | None |
 | Field | `input`, `textarea` | None | `input.small`, `textarea.soft`, `.addr` (a bar with an icon or prefix, and a button), `.addr.field` |
 | Copy button | `copyButton(text, label, done)` | `copy.js`: copies, says so, shows the button (hidden without scripts) | None |
-| Button | `<button>`, or `.btn` for a link | None | `.secondary`, `.small`, `.link`; `.btn.sun`, `.cobalt`, `.ghost`, `.small` |
+| Button | `<button>`, or `.btn` for a link | None | `.secondary`, `.small`, `.link`; `.btn.sun`, `.cobalt`, `.ghost`, `.small`, `.discord` |
+| Dialog opener | `.dialog-opener` with `data-dialog` (a `<dialog>`'s id); a link opener keeps its address for when the script is missing | `dialog.js`: opens the dialog, closing the one it is in | None |
+| Community links | `DISCORD_URL`, `QQ_GROUP` and `AUTHOR` from `ui.js`; the Discord and QQ dialogs are in the footer (`layout.js`) | Dialog opener | Discord's blurple (`--discord`) and QQ's blue (`--qq`): the header's `.discord-link` (its logo alone below 1000 px, hidden from 561 to 860 px where the nav has no room), the footer's Discord, QQ group and author links, the home page's `.community` band with `.btn.discord` and `.community-chip`s |
 
 Before a `<select>`'s script runs, it already looks like the button that replaces it.
 
