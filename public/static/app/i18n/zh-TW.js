@@ -708,6 +708,7 @@ export default {
       optedOut: "未發布",
       optedOutText: "開發者沒有把它放進商店列表。可以透過連結安裝和更新。",
       openPage: "開啟完整頁面",
+      playWeb: "網頁即玩",
       close: "關閉",
       install: "安裝",
     },

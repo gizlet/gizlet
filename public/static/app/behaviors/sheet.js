@@ -115,6 +115,7 @@ export function mount(root, signal) {
       if (!res.ok || page?.view !== "sheet") return void content.replaceChildren(note(res.status === 403 ? t.gone : (t.failed ?? "").replace("{status}", res.status)));
       content.innerHTML = view.sheet(page.data, { t: strings, lang }).toString();
       setUp(content);
+      content.querySelector(".sheet-player iframe")?.focus({ preventScroll: true });
     } catch {
       if (n !== request) return;
       // Offline, or the connection dropped: say so in the sheet, with a way to try again.
@@ -149,6 +150,7 @@ export function mount(root, signal) {
   });
   sheet.addEventListener("close", () => {
     request++;
+    content.replaceChildren();
     if (leaving) return;
     if (history.state?.sheet) history.back();
     opener?.focus({ preventScroll: true });

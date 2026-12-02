@@ -1202,6 +1202,9 @@ html:has(.sheet[open]) { overflow: hidden; }
 .sheet-id h2 { margin: 0; font-size: clamp(30px, 5vw, 46px); overflow-wrap: anywhere; }
 .sheet-id .gz-by { margin-top: 12px; }
 .sheet-main { display: grid; gap: 20px; padding: 22px 28px 28px; }
+.sheet-player { display: grid; gap: 8px; }
+.sheet-player iframe { display: block; width: 100%; aspect-ratio: 4 / 3; border: 0; border-radius: 8px; background: var(--ink); }
+.sheet-player a, .cart-play { font-size: .85rem; font-weight: 700; }
 .sheet-social { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 18px; }
 .sheet-open { margin-left: auto; }
 .sheet-text { font-size: 17px; }

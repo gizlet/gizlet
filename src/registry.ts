@@ -152,7 +152,7 @@ async function copyLatest(env: Env, repo: string): Promise<{ written: boolean; n
     const tiers = [...new Set(idx.packages.map((p) => p.tier))].sort();
     written = await env.DB.prepare(
       `UPDATE gizlets SET app_id = ?, name = ?, names = ?, description = ?, descriptions = ?, kind = ?, category = ?, tags = ?, color = ?, license = ?, links = ?,
-         icon = ?, cover = ?, pattern = ?, screenshots = ?, about = ?, controls = ?, targets = ?, tiers = ?, version = ?, publish = ?,
+         icon = ?, cover = ?, pattern = ?, screenshots = ?, about = ?, controls = ?, targets = ?, tiers = ?, version = ?, publish = ?, web_play = ?,
          updated_at = CASE WHEN latest_tag IS ? THEN updated_at ELSE ? END, latest_tag = ?
        WHERE repo = ? AND ${unchanged}`,
     )
@@ -178,6 +178,7 @@ async function copyLatest(env: Env, repo: string): Promise<{ written: boolean; n
         JSON.stringify(tiers),
         idx.version,
         publish ? 1 : 0,
+        latest.status === "ready" && idx.web_play ? 1 : 0,
         latest.tag,
         latest.published_at,
         latest.tag,

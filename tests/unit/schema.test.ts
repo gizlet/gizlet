@@ -39,6 +39,13 @@ test("prefixes, build metadata and hyphens in prereleases", () => {
 const FIXTURE = new URL("../fixtures/repos/rocket-snail/gizlet.toml", import.meta.url);
 const minimal = ['id = "dev.test.game"', 'name = "Game"', 'version = "1.0.0"', "", "[[packages]]", 'target = "aarch64-unknown-linux-gnu"', 'tier = "lite"', 'entry = "bin/game"'].join("\n");
 
+test("project Pages is an opt-in for apps", () => {
+  assert.equal(parseGizletToml(`web_play = true\n${minimal}`).web_play, true);
+  assert.equal(parseGizletToml(`web_play = false\n${minimal}`).web_play, undefined);
+  assert.throws(() => parseGizletToml(`web_play = "https://example.com"\n${minimal}`), /web_play/);
+  assert.throws(() => parseGizletToml(`kind = "service"\nweb_play = true\n${minimal}`), /web_play/);
+});
+
 test("gizlet.toml: the Rocket Snail fixture", () => {
   const g = parseGizletToml(readFileSync(FIXTURE, "utf8"));
   assert.equal(g.id, "io.gizlet.rocket-snail");

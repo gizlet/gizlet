@@ -35,6 +35,7 @@ export function card(env: Env, g: Summary) {
     icon_url: art(g.icon_url, "icon.webp"),
     cover_url: art(g.cover_url, "cover.webp"),
     pattern_url: g.pattern_url,
+    play_url: g.play_url,
     fame: g.fame,
   };
 }

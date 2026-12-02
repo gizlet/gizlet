@@ -77,6 +77,7 @@ entry = "bin/rocket-snail"
 | `[about]` | no | Per language tag, the repository path of a Markdown file: the long description on the store page |
 | `[[controls]]` | no | Up to 12: `button` (`dpad`, `a`, `b`, `x`, `y`, `l`, `r`, `start`, `select`), `action` (at most 60 characters) and `actions` per language |
 | `[[packages]]` | yes | 1 to 32 packages, below |
+| `web_play` | no | A public app can set `true` to play its GitHub Pages project site (`https://OWNER.github.io/REPO/`) in the Store cartridge. Use relative asset paths and support a sandboxed iframe with scripts. |
 
 Unknown keys are refused, so a misspelt field is an error rather than silently ignored.
 
