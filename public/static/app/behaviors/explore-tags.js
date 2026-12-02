@@ -162,7 +162,7 @@ export function mount(root, signal) {
   }, { signal });
   list.addEventListener("focusin", (event) => {
     const index = links.indexOf(event.target);
-    if (index >= 0 && list.hasAttribute("data-wheel")) spinTo(centre(index));
+    if (index >= 0 && event.target.matches(":focus-visible") && list.hasAttribute("data-wheel")) spinTo(centre(index));
   }, { signal });
   motion.addEventListener("change", measure, { signal });
   signal.addEventListener("abort", () => {

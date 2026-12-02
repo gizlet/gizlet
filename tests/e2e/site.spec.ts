@@ -487,6 +487,10 @@ test("Explore's tags turn on a wheel in every category, never shown flat first, 
     return Math.abs(link.top + link.height / 2 - (box.top + box.height / 2));
   });
   await expect.poll(offset).toBeLessThan(1);
+  await expect.poll(() => page.evaluate(() => {
+    const recent = (window as unknown as { turns: number[] }).turns.slice(-6);
+    return recent.length === 6 && recent.every((top) => top === recent[0]);
+  })).toBe(true);
 
   // Pressing another tag turns the wheel to it through the turns between, rather than jumping there.
   const turned = await list.evaluate((node) => node.scrollTop);
@@ -494,7 +498,11 @@ test("Explore's tags turn on a wheel in every category, never shown flat first, 
   const arcade = tags.getByRole("link", { name: "Arcade & retro", exact: true });
   // At the tag where it is drawn: a locator's click would scroll the list to it first.
   const arcadeBox = (await arcade.boundingBox())!;
-  await page.mouse.click(arcadeBox.x + 20, arcadeBox.y + arcadeBox.height / 2);
+  await page.mouse.move(arcadeBox.x + 20, arcadeBox.y + arcadeBox.height / 2);
+  await page.mouse.down();
+  await page.waitForTimeout(150);
+  expect(await list.evaluate((node) => node.scrollTop)).toBe(turned);
+  await page.mouse.up();
   await expect(page).toHaveURL(/genre=arcade$/);
   await expect(arcade).toHaveAttribute("aria-current", "page");
   await expect.poll(offset).toBeLessThan(1);
