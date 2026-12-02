@@ -7,8 +7,10 @@
 // Every sound is synthesised with the Web Audio API as it plays: there are no files to load and
 // nothing for the CSP to allow. router.js starts it. Browsers let a page make sound only once someone
 // has pressed something on it, so the audio wakes on the first press and the ticks are silent until
-// then. One press makes one sound, so a menu that opens from a press adds none of its own. On phones
-// the sounds mix with whatever else is playing (`navigator.audioSession`).
+// then. One press makes one sound, and it is the sound of what was pressed: a menu that opens from a
+// press adds none of its own, and one that closes because the pointer went down elsewhere sounds only
+// if what was pressed there makes no sound. On phones the sounds mix with whatever else is playing
+// (`navigator.audioSession`).
 //
 // Widgets the keyboard works without clicks (the drop-downs, picker.js) sound from the state they show
 // to assistive technology: `aria-expanded` opening and closing them, `aria-activedescendant` moving
@@ -48,6 +50,11 @@ let inputs = 0;
 let answered = -1;
 /** The last key that moves the focus (MOVE_KEYS), by its place in `inputs`. */
 let moving = -1;
+/** A pointer is down, and the sound that followed its going down, which waits for what it presses. */
+let pressing = false;
+let held = null;
+/** Disclosures a press on their summary has sounded for, with whether it opens them: their `toggle` is that press's. */
+const foretold = new WeakMap();
 let pointed = null;
 let x;
 let y;
@@ -169,12 +176,27 @@ function sound(name) {
   SOUNDS[name]();
 }
 
-/** Play a sound (SOUNDS) now; one `after` a press (a menu it opened) only if the press made none yet. */
+/**
+ * Play a sound (SOUNDS) now. One `after` a press (a menu it opened or closed) plays only if the press
+ * made none yet, and while a pointer is down it waits to see whether what it presses makes one.
+ */
 export function play(name, { after = false } = {}) {
   if (after && answered === inputs) return;
+  if (after && pressing) {
+    held = name;
+    return;
+  }
   answered = inputs;
   soundedAt = performance.now();
   sound(name);
+}
+
+/** The pointer's press is over: what followed it sounds, unless the press made its own sound. */
+function release() {
+  pressing = false;
+  const name = held;
+  held = null;
+  if (name) play(name, { after: true });
 }
 
 function tick(el) {
@@ -188,12 +210,14 @@ function tick(el) {
 const keyMoved = () => moving === inputs && performance.now() - inputAt < SAME_PRESS_MS;
 
 /**
- * The sound of pressing `el`: none for what sounds by itself (likes, summaries, whose menus sound as
- * they open and close, and buttons whose `aria-expanded` sounds as it changes) or closes a dialog
- * (whose closing sounds).
+ * The sound of pressing `el`: opening or closing for summaries and `aria-expanded` buttons (as their
+ * state is before the press), none for likes (which sound once saved) and what closes a dialog (whose
+ * closing sounds).
  */
 function pressSound(el) {
-  if (el.matches(":disabled, [aria-disabled='true'], [aria-expanded], button.like, summary, .sheet-close, form[method='dialog'] :is(button:not([type='button']), input[type='submit'])")) return null;
+  if (el.matches(":disabled, [aria-disabled='true'], button.like, .sheet-close, form[method='dialog'] :is(button:not([type='button']), input[type='submit'])")) return null;
+  if (el.localName === "summary") return el.parentElement?.open ? "close" : "open";
+  if (el.hasAttribute("aria-expanded")) return el.getAttribute("aria-expanded") === "true" ? "close" : "open";
   if (el.matches(".cart")) return "insert";
   if (el.matches("[aria-haspopup='dialog']")) return "open";
   if (el.matches('[role="tab"], [role="option"], [aria-pressed], [data-filter-list] a, input[type="checkbox"], input[type="radio"]')) return "click";
@@ -215,7 +239,13 @@ export function startSounds() {
     inputAt = performance.now();
     wake();
   };
-  document.addEventListener("pointerdown", input, true);
+  document.addEventListener("pointerdown", () => {
+    input();
+    pressing = true;
+    held = null;
+  }, true);
+  // After the click that follows, if one does.
+  for (const type of ["pointerup", "pointercancel"]) document.addEventListener(type, () => setTimeout(release), true);
   document.addEventListener("keydown", (e) => {
     input();
     if (MOVE_KEYS.has(e.key)) moving = inputs;
@@ -244,17 +274,28 @@ export function startSounds() {
     // A tap or a pen may only start the audio once lifted, which is after `pointerdown`.
     wake();
     const el = e.target.closest?.(PRESSABLE);
-    if (!el) return;
-    if (el.id === "sfx-toggle") {
+    if (el?.id === "sfx-toggle") {
+      held = null;
+      pressing = false;
       turn(!on, true);
       wake();
       return play("confirm");
     }
-    const name = pressSound(el);
-    if (name) play(name);
+    const name = el && pressSound(el);
+    if (!name) return release();
+    if (el.localName === "summary" && el.parentElement?.localName === "details") foretold.set(el.parentElement, name === "open");
+    held = null;
+    pressing = false;
+    play(name);
   }, true);
   document.addEventListener("toggle", (e) => {
     const el = e.target;
+    // Browsers may hold it back behind the input that follows, which must not take it for its own.
+    if (el.localName === "details" && foretold.has(el)) {
+      const open = foretold.get(el);
+      foretold.delete(el);
+      if (open === el.open) return;
+    }
     if (performance.now() - inputAt > INPUT_MS) return;
     if (el.localName === "details") play(el.open ? "open" : "close", { after: true });
     else if (el.localName === "dialog" && el.open) play("open", { after: true });

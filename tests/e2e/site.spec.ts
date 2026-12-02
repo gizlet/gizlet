@@ -183,6 +183,31 @@ test("drop-downs sound as the keyboard opens, moves through, closes and chooses 
   expect(problems).toEqual([]);
 });
 
+test("a press that also closes an open drop-down sounds as it does alone", async ({ page, problems }) => {
+  const notes = await countNotes(page);
+  await page.goto("/blog");
+  await ready(page, "blog");
+  await page.mouse.click(5, 400);
+  const [first, second] = [0, 1].map((i) => page.locator(".pick-button").nth(i));
+  /** The notes pressing the second drop-down's button plays, once the pointer is on it. */
+  const pressSecond = async () => {
+    await second.hover();
+    const before = await notes();
+    await second.click();
+    await expect(second).toHaveAttribute("aria-expanded", "true");
+    await page.evaluate(() => new Promise((done) => setTimeout(done, 50)));
+    return (await notes()) - before;
+  };
+  const alone = await pressSecond();
+  expect(alone).toBeGreaterThan(0);
+  await page.keyboard.press("Escape");
+  await first.click();
+  await expect(first).toHaveAttribute("aria-expanded", "true");
+  expect(await pressSecond()).toBe(alone);
+  await expect(first).toHaveAttribute("aria-expanded", "false");
+  expect(problems).toEqual([]);
+});
+
 test.describe("on a touchscreen", () => {
   test.use({ hasTouch: true });
 
