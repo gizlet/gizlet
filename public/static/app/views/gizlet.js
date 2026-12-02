@@ -12,6 +12,8 @@ import { art, cart, copyButton, handheld, icon, pill, shell } from "../ui.js";
 
 export const wide = true;
 
+const playButton = (d, t) => d.play_url ? html`<a class="btn sun gz-play" href="${d.play_url}" data-player-window target="_blank" rel="noopener noreferrer">${icon("play")}${t.community.gizlet.playWeb}</a>` : "";
+
 export const title = (d, t, lang) => `${localized(d.names, d.name, lang)} · Gizlet`;
 
 /** The gizlets the page shows, whose colours and patterns it needs. */
@@ -70,7 +72,7 @@ export function render(d, { t, lang }) {
       <h1 class="display">${name}</h1>
       <p class="gz-by">${developerChip(dev)}</p>
       ${description ? html`<p class="lede">${description}</p>` : ""}
-      ${d.play_url ? html`<a class="btn sun" href="${d.play_url}">${icon("play")}${t.community.gizlet.playWeb}</a>` : ""}
+      ${playButton(d, t)}
       ${installBox(d, t)}
       ${installable ? "" : html`<p class="gz-wait">${s.checking}</p>`}
       <div class="gz-social">${likeButton(t, lang, d.repo, name, d.likes, true)}${commentsLink(t, lang, d, "#comments")}</div>
@@ -165,8 +167,7 @@ export function sheet(d, { t, lang }) {
     </div>
   </header>
   <div class="sheet-main">
-    ${d.play_url ? html`<div class="sheet-player"><iframe src="${d.play_url}" title="${name}" sandbox="allow-scripts" referrerpolicy="no-referrer" allow="fullscreen" allowfullscreen></iframe><a href="${d.play_url}" target="_blank" rel="noopener noreferrer">${c.gizlet.playWeb} ${icon("arrow-right")}</a></div>` : ""}
-    <div class="sheet-social">${likeButton(t, lang, d.repo, name, d.likes, true)}${commentsLink(t, lang, d, `${page}?view=page#comments`)}<a class="btn small sheet-open" href="${page}">${c.gizlet.openPage}${icon("arrow-right")}</a></div>
+    <div class="sheet-social">${playButton(d, t)}${likeButton(t, lang, d.repo, name, d.likes, true)}${commentsLink(t, lang, d, `${page}?view=page#comments`)}<a class="btn small sheet-open" href="${page}">${c.gizlet.openPage}${icon("arrow-right")}</a></div>
     ${description ? html`<p class="sheet-text">${description}</p>` : ""}
     ${d.screenshots.length ? html`<div class="sheet-shots">${d.screenshots.slice(0, 3).map((u) => html`<img src="${u.src}" alt="" width="640" height="480" loading="lazy" decoding="async">`)}</div>` : ""}
     ${installBox(d, t)}

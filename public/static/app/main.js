@@ -47,5 +47,17 @@ function hold(e) {
   later(method === "get" ? () => (submitter ? form.requestSubmit(submitter) : form.requestSubmit()) : undefined);
 }
 document.addEventListener("click", hold);
+document.addEventListener("click", event => {
+  const link = event.target.closest?.("a[data-player-window]");
+  if (!link || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  if (!matchMedia("(pointer: fine)").matches) return;
+  const width = Math.min(760, screen.availWidth);
+  const height = Math.min(900, screen.availHeight);
+  const player = window.open("about:blank", "_blank", `popup,width=${width},height=${height},resizable=yes,scrollbars=yes`);
+  if (!player) return;
+  player.opener = null;
+  player.location.replace(link.href);
+  event.preventDefault();
+});
 document.addEventListener("submit", hold);
 requestAnimationFrame(() => setTimeout(start, 0));
