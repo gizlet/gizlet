@@ -38,7 +38,7 @@ test("verified X accounts inherit only their GitHub owner's public Fame and lose
   for (const repo of ["contribution-a", "contribution-b"]) {
     await page.request.delete(`/api/v1/me/likes/github.com/fixture-dev/${repo}`);
     const comments = await (await page.request.get(`/api/v1/me/comments/github.com/fixture-dev/${repo}`)).json();
-    for (const comment of comments.comments) await page.request.delete(`/api/v1/me/comments/${comment.id}`);
+    for (const commentId of comments.comments) await page.request.delete(`/api/v1/me/comments/${commentId}`);
   }
   const original = (await board("github")).contributors.find((entry: { login: string }) => entry.login === "fixture-dev");
   expect(original.gizlets).toBe(2);

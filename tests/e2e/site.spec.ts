@@ -833,11 +833,12 @@ test("community links stay free of underlines on hover", async ({ page }) => {
   }
   await discordLink.click();
   const dialog = page.getByRole("dialog", { name: "加入 Gizlet 的 Discord" });
-  const invite = dialog.getByRole("link", { name: "打开邀请链接" });
+  await expect(dialog.locator(".contributor-list")).toHaveAttribute("aria-busy", "false");
+  const invite = dialog.locator(".official-contributor a");
   await invite.hover();
   await expect(invite).toHaveCSS("text-decoration-line", "none");
-  await dialog.getByRole("button", { name: "关闭", exact: true }).focus();
-  await page.keyboard.press("Shift+Tab");
+  await dialog.getByRole("link", { name: "获得声望上榜" }).focus();
+  await page.keyboard.press("Tab");
   await expect(invite).toBeFocused();
   await expect(invite).toHaveCSS("outline-style", "solid");
 });
