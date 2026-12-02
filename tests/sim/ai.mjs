@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { setTimeout as delay } from "node:timers/promises";
 import OpenAI, { toFile } from "openai";
 import pg from "pg";
 
@@ -59,7 +60,14 @@ export async function verifyAi({ base, site, web, device, call }) {
   };
   const firstProviderAccount = await accountSeenByProvider(client);
   const email = `ai-second-${Date.now()}@example.com`;
-  const signup = await call("POST", "/api/v1/auth/sign-up/email", { origin: site, body: { email, password: "another test password", name: "Second player" } });
+  const register = () => call("POST", "/api/v1/auth/sign-up/email", { origin: site, body: { email, password: "another test password", name: "Second player" } });
+  let signup = await register();
+  if (signup.status === 429) {
+    const seconds = Number(signup.headers.get("retry-after") ?? signup.headers.get("x-retry-after") ?? 60);
+    assert.ok(Number.isFinite(seconds) && seconds >= 0 && seconds <= 120);
+    await delay((seconds + 1) * 1000);
+    signup = await register();
+  }
   assert.equal(signup.status, 200);
   const mail = await (await call("GET", `/api/v1/dev/mail?to=${encodeURIComponent(email)}`)).json();
   const verification = new URL(mail.link);
