@@ -60,7 +60,7 @@ jobs:
         needs.start.outputs.run == 'true'
         || (needs.start.result == 'skipped' && github.event_name != 'issue_comment'))
     runs-on: ${{ fromJSON(vars.RUNNERS || '{}')['linux-arm64'] || 'ubuntu-24.04-arm' }}
-    timeout-minutes: 20
+    timeout-minutes: 40
     # The job runs pull-request code: read-only token and no secrets.
     permissions:
       contents: read
@@ -76,7 +76,7 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
-          cache: pnpm
+          package-manager-cache: false
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
       - run: pnpm test:unit
@@ -129,7 +129,7 @@ jobs:
       && (github.event_name == 'push'
           || (github.event_name == 'workflow_dispatch' && inputs.pull_request_number == ''))
     runs-on: ${{ fromJSON(vars.RUNNERS || '{}')['linux-arm64'] || 'ubuntu-24.04-arm' }}
-    timeout-minutes: 20
+    timeout-minutes: 40
     environment:
       name: production
       url: https://gizlet.io
@@ -144,7 +144,7 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
-          cache: pnpm
+          package-manager-cache: false
       - run: pnpm install --frozen-lockfile
       - name: Validate featured content
         id: featured
