@@ -86,3 +86,77 @@ test("the verification link moves to the request's domain, token and all", async
   assert.doesNotMatch(sent[0]!.text, /gizlet\.io/);
   assert.match(sent[1]!.text, /https:\/\/gizlet\.io\/api\/v1\/auth\/verify-email\?token=t/);
 });
+
+test("X linking uses explicit OAuth and protects the saved handle", async () => {
+  const { authOptions } = await import("../../src/auth.ts");
+  const env = { SITE_ORIGIN: "https://gizlet.io", GITHUB_API: "https://api.github.com", BETTER_AUTH_SECRET: "x", MAIL_FROM: "x" };
+  assert.equal(authOptions(env, {} as never).socialProviders?.twitter, undefined);
+  const queries: { sql: string; values: unknown[] }[] = [];
+  const pool = { query: async (sql: string, values: unknown[]) => { queries.push({ sql, values }); } };
+  const options = authOptions({ ...env, X_CLIENT_ID: "fixture", X_CLIENT_SECRET: "secret" }, pool as never);
+  assert.equal(options.user?.additionalFields?.xLogin?.input, false);
+  assert.equal(options.account?.accountLinking?.disableImplicitLinking, true);
+  const provider = options.socialProviders?.twitter;
+  assert.ok(provider && typeof provider === "object");
+  assert.equal(provider.disableSignUp, true);
+  assert.deepEqual(provider.scope, ["users.read", "tweet.read"]);
+  assert.equal(provider.redirectURI, "https://gizlet.io/api/v1/auth/callback/twitter");
+  await provider.mapProfileToUser!({ data: { id: "123", username: "creator_x", name: "Creator" } });
+  const created = options.databaseHooks!.account!.create!.after!;
+  await created({ providerId: "twitter", accountId: "different", userId: "user" } as never, null);
+  assert.equal(queries.length, 0);
+  await created({ providerId: "twitter", accountId: "123", userId: "user" } as never, null);
+  assert.deepEqual(queries[0]!.values, ["creator_x", "user"]);
+  assert.match(queries[0]!.sql, /SET "xLogin"/);
+  await options.databaseHooks!.account!.delete!.after!({ providerId: "twitter", userId: "user" } as never, null);
+  assert.match(queries[1]!.sql, /"xLogin" = NULL/);
+});
+
+test("X fixture redirects are limited to local development", async () => {
+  const { devGithubUrl } = await import("../../src/auth.ts");
+  const env = { GITHUB_WEB: "http://localhost:1234", GITHUB_API: "http://localhost:1234", DEV_HOST_OVERRIDE: "1" };
+  assert.equal(devGithubUrl(env, "https://x.com/i/oauth2/authorize?state=x"), "http://localhost:1234/x/i/oauth2/authorize?state=x");
+  assert.equal(devGithubUrl(env, "https://api.x.com/2/users/me"), "http://localhost:1234/x/2/users/me");
+  for (const url of ["https://x.com/i/oauth2/authorize", "https://api.x.com/2/users/me"]) {
+    assert.equal(devGithubUrl({ ...env, DEV_HOST_OVERRIDE: "0" }, url), url);
+  }
+  const attacker = "https://x.com.evil.test/i/oauth2/authorize";
+  assert.equal(devGithubUrl(env, attacker), attacker);
+});
+
+test("Discord links verified ids without collecting email or allowing handle changes", async () => {
+  const { authOptions } = await import("../../src/auth.ts");
+  const env = { SITE_ORIGIN: "https://gizlet.io", GITHUB_API: "https://api.github.com", BETTER_AUTH_SECRET: "x", MAIL_FROM: "x" };
+  assert.equal(authOptions(env, {} as never).socialProviders?.discord, undefined);
+  const queries: { sql: string; values: unknown[] }[] = [];
+  const options = authOptions({ ...env, DISCORD_CLIENT_ID: "fixture", DISCORD_CLIENT_SECRET: "secret" }, {
+    query: async (sql: string, values: unknown[]) => { queries.push({ sql, values }); },
+  } as never);
+  const provider = options.socialProviders?.discord;
+  assert.ok(provider && typeof provider === "object");
+  assert.deepEqual(provider.scope, ["identify"]);
+  assert.equal(provider.disableDefaultScope, true);
+  assert.equal(provider.disableSignUp, true);
+  assert.equal(options.user?.additionalFields?.discordUsername?.input, false);
+  assert.equal(provider.redirectURI, "https://gizlet.io/api/v1/auth/callback/discord");
+  const profile = { id: "123456789012345678", username: "creator.discord" };
+  const mapped = await provider.mapProfileToUser!(profile as never);
+  assert.deepEqual(mapped, { email: "123456789012345678@discord.placeholder.invalid", emailVerified: false });
+  const created = options.databaseHooks!.account!.create!.after!;
+  await created({ providerId: "discord", accountId: "223456789012345678", userId: "user" } as never, null);
+  assert.equal(queries.length, 0);
+  await created({ providerId: "discord", accountId: profile.id, userId: "user" } as never, null);
+  assert.deepEqual(queries[0]!.values, ["creator.discord", "user"]);
+  await options.databaseHooks!.account!.delete!.after!({ providerId: "discord", userId: "user" } as never, null);
+  assert.match(queries[1]!.sql, /"discordUsername" = NULL/);
+});
+
+test("Discord fixture redirects are limited to local development", async () => {
+  const { devGithubUrl } = await import("../../src/auth.ts");
+  const env = { GITHUB_WEB: "http://localhost:1234", GITHUB_API: "http://localhost:1234", DEV_HOST_OVERRIDE: "1" };
+  const url = "https://discord.com/api/oauth2/authorize?state=fixture";
+  assert.equal(devGithubUrl(env, url), "http://localhost:1234/discord/api/oauth2/authorize?state=fixture");
+  assert.equal(devGithubUrl({ ...env, DEV_HOST_OVERRIDE: "0" }, url), url);
+  const other = "https://discord.com.evil.test/api/oauth2/authorize";
+  assert.equal(devGithubUrl(env, other), other);
+});

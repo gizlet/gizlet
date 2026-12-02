@@ -234,8 +234,8 @@ GET {{base}}/os?lang=en
 HTTP 200
 [Asserts]
 xpath "string(//h1)" == "Linux for the handheld in your pocket"
-xpath "string(//header/nav/a[@aria-current='page'])" == "OS"
-xpath "string(//header/nav/a[@aria-current='page']/@href)" == "/os"
+xpath "string(//header//nav/a[@aria-current='page'])" == "OS"
+xpath "string(//header//nav/a[@aria-current='page']/@href)" == "/os"
 xpath "count(//ol[@class='os-stack']/li)" == 3
 xpath "count(//nav[@class='os-toc']//a)" == 13
 xpath "count(//nav[@class='os-toc']//a[not(substring(@href, 2) = //*[self::h2 or self::h3]/@id)])" == 0

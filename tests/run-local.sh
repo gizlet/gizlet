@@ -77,6 +77,10 @@ pnpm exec wrangler dev --port "$DEV_PORT" --ip 127.0.0.1 --persist-to "$STATE/wr
   --var "GITHUB_APP_PRIVATE_KEY:$APP_KEY" \
   --var "GITHUB_CLIENT_ID:Ov-fixture" \
   --var "GITHUB_CLIENT_SECRET:fixture-oauth-secret" \
+  --var "X_CLIENT_ID:fixture-x" \
+  --var "X_CLIENT_SECRET:fixture-x-secret" \
+  --var "DISCORD_CLIENT_ID:fixture-discord" \
+  --var "DISCORD_CLIENT_SECRET:fixture-discord-secret" \
   --var "GITHUB_OAUTH_MIRRORS:mirror.test" \
   --var "REFRESH_AFTER_SECONDS:3" \
   --var "CLOUD_QUOTA_BYTES:32768" \

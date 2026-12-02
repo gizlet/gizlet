@@ -4,7 +4,7 @@
 import { html, raw } from "./html.js";
 import { LOCALE_NAMES, LOCALES } from "./locales.js";
 import { rich } from "./text.js";
-import { AUTHOR, copyButton, DISCORD_URL, icon, mark, navLink, QQ_GROUP } from "./ui.js";
+import { AUTHOR, copyButton, DISCORD_URL, GITHUB_URL, icon, mark, navLink, QQ_GROUP } from "./ui.js";
 
 /**
  * What a page is rendered for. `path` and `search` are the page's URL (`search` without "?"); `version`
@@ -30,13 +30,65 @@ function langMenu(ctx) {
   return html`<details class="langs menu-host"><summary title="${t.nav.language}">${icon("globe")}<span class="visually-hidden">${t.nav.language}: </span><span class="lang-now">${LOCALE_NAMES[lang]}</span>${icon("caret-down")}</summary><ul class="menu">${LOCALES.map((l) => html`<li><a class="menu-item" href="${langHref(ctx, l)}" hreflang="${l}" lang="${l}"${l === lang ? raw(' aria-current="true"') : ""}>${LOCALE_NAMES[l]}${icon("check-regular")}</a></li>`)}</ul></details>`;
 }
 
+const qqIcon = html`<svg class="qq-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+  <path d="M12 2.4
+    C16.4 2.4 19.2 5.4 19.2 9.7v1.4
+    C20.9 13 22 15.1 22 16.8c0 .9-.6 1.2-1.4.8l-1.8-1.1
+    c-.3.7-.7 1.4-1.2 2 1.5.4 2.4 1 2.4 1.7 0 1-1.5 1.4-3.6 1.4-1.5 0-2.7-.2-3.4-.7h-2
+    c-.7.5-1.9.7-3.4.7-2.1 0-3.6-.4-3.6-1.4 0-.7.9-1.3 2.4-1.7-.5-.6-.9-1.3-1.2-2
+    l-1.8 1.1c-.8.4-1.4.1-1.4-.8 0-1.7 1.1-3.8 2.8-5.7V9.7
+    C4.8 5.4 7.6 2.4 12 2.4Z"/>
+</svg>`;
+
+const socialNetworks = [
+  { id: "x", name: "X", ranked: true },
+  { id: "github", name: "GitHub", ranked: true, official: GITHUB_URL },
+  { id: "youtube", name: "YouTube", ranked: false },
+  { id: "tiktok", name: "TikTok", ranked: false },
+];
+
 export function header(ctx) {
   const { t } = ctx;
-  return html`<header class="wrap"><a class="brand" href="/" aria-label="${t.nav.brand}">${mark}Gizlet</a><nav class="navlist">${nav(ctx, "/", t.nav.home)}${nav(ctx, "/explore", t.nav.explore)}${nav(ctx, "/os", t.nav.os)}${nav(ctx, "/install", t.nav.devices)}${nav(ctx, "/blog", t.nav.blog)}</nav>${langMenu(ctx)}<a class="discord-link dialog-opener" href="${DISCORD_URL}" data-dialog="discord-dialog" aria-haspopup="dialog" title="${t.nav.discordTitle}">${icon("discord-logo")}<span class="discord-name">${t.nav.discord}</span></a><a class="login" href="/account">${t.nav.account}</a></header>`;
+  return html`<header class="wrap">
+  <a class="brand" href="/" aria-label="${t.nav.brand}">${mark}<span class="brand-name">Gizlet</span></a>
+  <div class="header-nav">
+    <nav class="navlist">${nav(ctx, "/", t.nav.home)}${nav(ctx, "/explore", t.nav.explore)}${nav(ctx, "/os", t.nav.os)}${nav(ctx, "/install", t.nav.devices)}${nav(ctx, "/blog", t.nav.blog)}</nav>
+    ${langMenu(ctx)}
+  </div>
+  <div class="header-social">
+    <a class="social-link discord-link dialog-opener" href="${DISCORD_URL}" data-dialog="discord-dialog" aria-haspopup="dialog" aria-label="${t.nav.discordTitle}" title="${t.nav.discord}">${icon("discord-logo")}</a>
+    <button type="button" class="social-link qq-link dialog-opener" data-dialog="qq-dialog" aria-haspopup="dialog" aria-label="${t.social.qq.title}" title="${t.social.qq.label}">${qqIcon}</button>
+    ${socialNetworks.map((network) => html`<button type="button" class="social-link ${network.id}-link dialog-opener" data-dialog="${network.id}-dialog" aria-haspopup="dialog" aria-label="${network.name}" title="${network.name}">${icon(`${network.id}-logo`)}</button>`)}
+  </div>
+  <a class="login" href="/account">${t.nav.account}</a>
+</header>`;
 }
 
 /** Numbered steps, with *emphasis* on what to press. */
 const steps = (list) => html`<ol class="social-steps">${list.map((step) => html`<li>${rich(step)}</li>`)}</ol>`;
+
+function contributorList(s, platform, officialUrl = "") {
+  return html`<p class="social-ranking-note"><a href="/blog/earn-fame">${s.earnFame}</a></p>
+  <div class="contributor-list" data-platform="${platform}" data-official-url="${officialUrl}" data-official="${s.official}" data-loading="${s.loading}" data-empty="${s.empty}" data-error="${s.failed}" data-one="${s.gizletOne}" data-many="${s.gizletMany}" data-fame="${s.fameHelp}">
+    <ol class="social-links contributor-links" aria-label="${s.ranking}"${officialUrl ? "" : raw(" hidden")}>
+      ${officialUrl ? html`<li class="official-contributor"><a href="${officialUrl}" target="_blank" rel="noopener noreferrer"><span class="contributor-rank">0</span><span class="contributor-identity"><b>Gizlet</b><small>${s.official}</small></span><span class="contributor-fame">${icon("arrow-square-out")}</span></a></li>` : ""}
+    </ol>
+    <p role="status">${s.loading}</p>
+    <button type="button" class="link contributor-retry" hidden>${s.retry}</button>
+  </div>`;
+}
+
+function networkDialog(t, network) {
+  const s = t.social;
+  return html`<dialog id="${network.id}-dialog" class="modal social-modal" aria-labelledby="${network.id}-title" closedby="any">
+  <div class="social-head ${network.id}-head">${icon(`${network.id}-logo`)}<h2 id="${network.id}-title">${network.name}</h2></div>
+  <div class="modal-body">
+    <p>${s[network.id].what}</p>
+    ${network.ranked ? contributorList(s, network.id, network.official) : html`<p>${s.comingSoon}</p>`}
+    <form method="dialog" class="btns social-actions"><button class="link">${s.close}</button></form>
+  </div>
+</dialog>`;
+}
 
 /**
  * What Discord and QQ are and how to join each, opened by `.dialog-opener`s (dialog.js) in the header,
@@ -49,21 +101,24 @@ function socialDialogs(t) {
   <div class="social-head discord-head">${icon("discord-logo")}<h2 id="discord-title">${s.discord.title}</h2></div>
   <div class="modal-body">
     <p>${s.discord.what}</p>
-    <h3>${s.how}</h3>${steps(s.discord.steps)}
-    <div class="social-code"><span>${s.discord.invite}</span><code>${DISCORD_URL.replace("https://", "")}</code>${copyButton(DISCORD_URL, s.copy, s.copied)}</div>
-    <form method="dialog" class="btns social-actions"><a class="btn discord" href="${DISCORD_URL}" target="_blank" rel="noopener noreferrer">${icon("discord-logo")}${s.discord.open}${icon("arrow-square-out")}</a><button class="link">${s.close}</button></form>
+    ${contributorList(s, "discord", DISCORD_URL)}
+    <details class="social-help"><summary>${s.how}</summary>${steps(s.discord.steps)}
+      <div class="social-code"><span>${s.discord.invite}</span><code>${DISCORD_URL.replace("https://", "")}</code>${copyButton(DISCORD_URL, s.copy, s.copied)}</div>
+    </details>
+    <form method="dialog" class="btns social-actions"><button class="link">${s.close}</button></form>
     <p class="social-switch">${s.discord.qqLead} <button type="button" class="link dialog-opener" data-dialog="qq-dialog" aria-haspopup="dialog">${s.discord.qq}</button></p>
   </div>
 </dialog>
 <dialog id="qq-dialog" class="modal social-modal" aria-labelledby="qq-title" closedby="any">
-  <div class="social-head qq-head"><span class="qq-badge" aria-hidden="true">QQ</span><h2 id="qq-title">${s.qq.title}</h2></div>
+  <div class="social-head qq-head">${qqIcon}<h2 id="qq-title">${s.qq.title}</h2></div>
   <div class="modal-body">
     <p>${s.qq.what}</p>
     <div class="social-code qq-number"><span>${s.qq.number}</span><b>${QQ_GROUP}</b>${copyButton(QQ_GROUP, s.copy, s.copied)}</div>
     <h3>${s.how}</h3>${steps(s.qq.steps)}
     <form method="dialog" class="btns social-actions"><button class="link">${s.close}</button></form>
   </div>
-</dialog>`;
+</dialog>
+${socialNetworks.map((network) => networkDialog(t, network))}`;
 }
 
 export function footer(ctx) {
@@ -71,7 +126,7 @@ export function footer(ctx) {
   const pet = t.footer.peetty;
   return html`<footer><div class="wrap">
   <span class="brand small">${mark}Gizlet</span><a href="https://github.com/gizlet/gizlet">${t.footer.source}</a><a href="https://github.com/gizlet/os">${t.footer.os}</a><a class="footer-discord dialog-opener" href="${DISCORD_URL}" data-dialog="discord-dialog" aria-haspopup="dialog">${icon("discord-logo")}Discord</a><button type="button" class="footer-qq dialog-opener" data-dialog="qq-dialog" aria-haspopup="dialog">${t.social.qq.label} ${QQ_GROUP}</button><a href="/status?lang=${lang}">${t.footer.status}</a><a href="https://github.com/gizlet/gizlet/blob/main/LICENSE">Apache-2.0</a>
-  <span class="footer-author">${t.social.author.by}<a href="${AUTHOR.x}" title="${t.social.author.x}">${icon("x-logo")}${AUTHOR.xHandle}</a><a href="${AUTHOR.github}" title="${t.social.author.github}">${icon("github-logo")}${AUTHOR.login}</a></span>
+  <span class="footer-author">${t.social.author.by}<a class="dialog-opener" href="${AUTHOR.x}" data-dialog="x-dialog" aria-haspopup="dialog" title="${t.social.author.x}">${icon("x-logo")}${AUTHOR.xHandle}</a><a class="dialog-opener" href="${AUTHOR.github}" data-dialog="github-dialog" aria-haspopup="dialog" title="${t.social.author.github}">${icon("github-logo")}${AUTHOR.login}</a></span>
   <button type="button" id="peetty-open" class="link" aria-haspopup="dialog" aria-controls="peetty-settings">${pet.title}</button>
   <button type="button" id="sfx-toggle" class="link"><span class="sfx-on">${t.footer.sound.on}</span><span class="sfx-off">${t.footer.sound.off}</span></button>
 </div>

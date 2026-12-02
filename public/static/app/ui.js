@@ -10,6 +10,8 @@ export const STORE_HOST = "store.gizlet.io";
 /** The invite to the Gizlet community's Discord server (never expires), linked from the header, the footer and the home page. */
 export const DISCORD_URL = "https://discord.gg/G4yxaAPPfa";
 
+export const GITHUB_URL = "https://github.com/gizlet";
+
 /** The Gizlet QQ group, for people in mainland China. */
 export const QQ_GROUP = "1101220160";
 

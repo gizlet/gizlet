@@ -20,6 +20,47 @@ function before(name: string): DatabaseSync {
 
 const apply = (db: DatabaseSync, name: string) => db.exec(readFileSync(new URL(name, DIR), "utf8"));
 
+test("the Fame guide is published in every site language and can be seeded again safely", async () => {
+  const migration = "0026_fame_guide.sql";
+  const db = before(migration);
+  try {
+    apply(db, migration);
+    apply(db, migration);
+    assert.equal(db.prepare("SELECT count(*) AS total FROM blog_posts WHERE slug = 'earn-fame'").get()!.total, 1);
+    assert.equal(db.prepare("SELECT count(*) AS total FROM blog_translations WHERE post_id = (SELECT id FROM blog_posts WHERE slug = 'earn-fame')").get()!.total, 3);
+    const env = { DB: { prepare: (sql: string) => ({ bind: (...values: string[]) => ({ first: async () => db.prepare(sql).get(...values) ?? null }) }) } };
+    for (const locale of ["en", "zh-CN", "zh-TW", "ja"] as const) {
+      const article = await publishedPost(env as never, "earn-fame", locale);
+      assert.ok(article);
+      assert.equal(article.locale, locale);
+      assert.match(article.body, /195/);
+      assert.match(article.body, /\/account#security/);
+      assert.match(article.body, /\*\*0/);
+      assert.equal(article.published_at, article.revised_at);
+    }
+  } finally {
+    db.close();
+  }
+});
+
+test("the Fame guide migration leaves an existing draft or publication untouched", () => {
+  for (const published of [false, true]) {
+    const migration = "0026_fame_guide.sql";
+    const db = before(migration);
+    try {
+      db.prepare("INSERT INTO blog_posts (slug, title, body, published_slug, created_by, updated_by, created_at, updated_at) VALUES (?, 'Existing title', 'Existing body', ?, 'editor', 'editor', 1, 1)")
+        .run(published ? "new-draft-slug" : "earn-fame", published ? "earn-fame" : null);
+      apply(db, migration);
+      const posts = db.prepare("SELECT title, body, published_slug, created_by FROM blog_posts WHERE slug = 'earn-fame' OR published_slug = 'earn-fame'").all();
+      assert.equal(posts.length, 1);
+      assert.deepEqual({ ...posts[0] }, { title: "Existing title", body: "Existing body", published_slug: published ? "earn-fame" : null, created_by: "editor" });
+      assert.equal(db.prepare("SELECT count(*) AS total FROM blog_translations WHERE post_id IN (SELECT id FROM blog_posts WHERE slug = 'earn-fame' OR published_slug = 'earn-fame')").get()!.total, 0);
+    } finally {
+      db.close();
+    }
+  }
+});
+
 test("a deletion removes only the selected Store entry and prevents a late index from restoring it", () => {
   const migration = "0021_deleted_gizlets.sql";
   const db = before(migration);

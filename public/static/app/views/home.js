@@ -37,7 +37,7 @@ const community = (t) => {
       <h2 class="display">${c.title}</h2>
       <p>${c.text}</p>
       <div class="btns"><a class="btn discord dialog-opener" href="${DISCORD_URL}" data-dialog="discord-dialog" aria-haspopup="dialog">${icon("discord-logo")}${c.button}${icon("arrow-right")}</a><span class="invite">${DISCORD_URL.replace("https://", "")}</span></div>
-      <div class="community-more"><span>${c.elsewhere}</span><button type="button" class="community-chip dialog-opener" data-dialog="qq-dialog" aria-haspopup="dialog"><span class="qq-badge" aria-hidden="true">QQ</span>${t.social.qq.label} ${QQ_GROUP}</button><a class="community-chip" href="${AUTHOR.x}">${icon("x-logo")}${AUTHOR.xHandle}</a><a class="community-chip" href="${AUTHOR.github}">${icon("github-logo")}github.com/${AUTHOR.login}</a></div>
+      <div class="community-more"><span>${c.elsewhere}</span><button type="button" class="community-chip dialog-opener" data-dialog="qq-dialog" aria-haspopup="dialog"><span class="qq-badge" aria-hidden="true">QQ</span>${t.social.qq.label} ${QQ_GROUP}</button><a class="community-chip dialog-opener" href="${AUTHOR.x}" data-dialog="x-dialog" aria-haspopup="dialog">${icon("x-logo")}${AUTHOR.xHandle}</a><a class="community-chip dialog-opener" href="${AUTHOR.github}" data-dialog="github-dialog" aria-haspopup="dialog">${icon("github-logo")}github.com/${AUTHOR.login}</a></div>
       <p class="community-note">${c.authorNote}</p>
     </div>
     <div class="channel" aria-hidden="true">
