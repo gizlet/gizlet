@@ -2,8 +2,6 @@
 // (scripts/dev.sh) on its own port. `pnpm test:e2e`.
 import { defineConfig, devices } from "@playwright/test";
 
-const PORT = 8791;
-
 export default defineConfig({
   testDir: "tests/e2e",
   timeout: 60_000,
@@ -13,7 +11,6 @@ export default defineConfig({
   reporter: process.env.CI ? "list" : "line",
   use: {
     ...devices["Desktop Chrome"],
-    baseURL: `http://localhost:${PORT}`,
     locale: "en-US",
     // Far from the Worker's UTC, so a page the browser renders with the visitor's day shows up.
     timezoneId: "Pacific/Kiritimati",
@@ -22,9 +19,9 @@ export default defineConfig({
   },
   webServer: {
     command: "bash scripts/dev.sh",
-    env: { PORT: String(PORT) },
-    url: `http://localhost:${PORT}/api/v1/healthz`,
+    env: { PORT: "0" },
+    wait: { stdout: /Sample gizlets published: (?<playwright_test_base_url>http:\/\/localhost:\d+)\// },
     timeout: 180_000,
-    reuseExistingServer: false,
+    gracefulShutdown: { signal: "SIGTERM", timeout: 10_000 },
   },
 });

@@ -2,7 +2,8 @@
 GET {{base}}/
 HTTP 200
 [Asserts]
-header "content-security-policy" contains "script-src 'self'"
+header "content-security-policy" contains "script-src 'self' https://static.cloudflareinsights.com/beacon.min.js https://static.cloudflareinsights.com/beacon.min.js/;"
+header "content-security-policy" contains "connect-src 'self';"
 xpath "string(//h1)" contains "One link."
 xpath "count(//footer/div[@class='wrap']/a)" == 0
 body contains "href=\"/github.com/fixture-org/hello-gizlet\""

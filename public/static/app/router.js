@@ -357,10 +357,10 @@ async function go(href, how = { history: "push" }) {
   const chosen = matchLocale(url.searchParams.get("lang"));
   if (chosen) document.cookie = `lang=${chosen}; Path=/; Max-Age=31536000; SameSite=Lax${location.protocol === "https:" ? "; Secure" : ""}`;
   const kept = how.fresh ? null : await cached(key);
+  if (n !== seq) return;
   const keptPage = kept && JSON.parse(kept.text);
   // A kept redirect may be stale (one to sign in, say): ask again.
   if (keptPage && !keptPage.redirect) {
-    if (n !== seq) return;
     try {
       await open(url, keptPage, how, n);
     } catch (e) {
