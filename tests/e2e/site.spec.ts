@@ -537,6 +537,9 @@ test("a gizlet opens in a sheet over Explore, and Back closes it", async ({ page
   await page.goto("/explore?q=rocket");
   await ready(page, "explore");
   await markDocument(page);
+  const badge = page.locator("main a.cart .label").getByRole("img", { name: "Play online" });
+  await expect(badge).toBeVisible();
+  await expect(badge).toHaveText("");
   await page.click("main a.cart");
   await expect(page).toHaveURL(new RegExp(`${SNAIL}$`));
   await expect(page.locator("dialog.sheet[open] #sheet-title")).toHaveText("Rocket Snail");
