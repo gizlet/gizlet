@@ -165,6 +165,22 @@ Gizlet OS queries `sites.gizlet.io` for its DNS TXT table of country codes and m
 
 `/status` redirects to [Gizlet Status](https://status.gizlet.io), which runs independently and shows regional checks of the latest OS release API on `gizlet.io` and `gizlet.cc`.
 
+## AI for apps
+
+In **Account → Profile → OpenRouter**, connect your OpenRouter account and approve Gizlet. Requests use your OpenRouter credits. **Unlink** deletes the stored key and blocks new AI calls from all of your Gizlet sessions. You can also revoke the issued key in OpenRouter.
+
+Use the OpenAI SDK with the current official site's `/api/v1` as its base URL and a Gizlet device access token as its API key. In Swagger UI at `/api/v1/ai/docs`, select **Authorize** and enter that token to try requests against the same site. The machine-readable OpenAPI document is at `/api/v1/ai/openapi.json`.
+
+| Method and path under `/api/v1` | Result |
+| --- | --- |
+| `GET /models` | Chat and audio catalog IDs |
+| `POST /chat/completions` | A completion, or SSE with `stream: true` |
+| `GET /audio/voices?model=author/slug` | Voice IDs advertised by that speech model |
+| `POST /audio/speech` | Audio bytes for the given `model`, `voice` and `input` |
+| `POST /audio/transcriptions` | A transcript from a multipart `file` and `model` |
+
+The Worker binds each ten-minute PKCE attempt to the initiating account, session and official mirror. Key exchange runs on the Worker. Postgres stores the resulting key encrypted with AES-256-GCM, with the user ID authenticated and an HKDF key derived from `BETTER_AUTH_SECRET`. A change to that secret requires migrating the encrypted keys or asking users to reconnect. Apply `migrations/pg/0007_openrouter.sql` with the normal Postgres migrations before deploying this Worker.
+
 ## Site companion
 
 [Peetty v0.4.0](https://github.com/idy/peetty/releases/tag/v0.4.0) shares one companion across the site's pages, including Back, Forward and language changes. Open **Peetty character** in the companion's menu or the footer to choose a character for this browser or star the project on GitHub. **Random on refresh** is the default and picks a different character from the last one shown in the tab. The companion starts silent and respects reduced motion.

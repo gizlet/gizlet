@@ -65,6 +65,12 @@ export function render(d, { t: all, lang }) {
     </form>
     <p class="note">${t.emailText}</p>
   </section>
+  <section class="acct-card" id="openrouter">
+    <h2>OpenRouter</h2>
+    <p>${d.openrouter ? t.openrouterConnected : t.openrouterOff}</p>
+    <button type="button" id="openrouter-action" data-connected="${d.openrouter ? "true" : "false"}">${d.openrouter ? t.unlinkGithub : t.openrouterConnect}</button>
+    <a href="/api/v1/ai/docs" data-native>Swagger UI</a>
+  </section>
 </div>`;
 
   const handhelds = html`<div class="acct-head"><h2>${t.wants}</h2><p>${t.wantsText}</p></div>

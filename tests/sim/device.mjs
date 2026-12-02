@@ -12,6 +12,7 @@
 //   BASE=http://127.0.0.1:18787 FIXTURE=http://127.0.0.1:18788 SITE=http://gizlet.test node tests/sim/device.mjs
 import { createHash } from "node:crypto";
 import { inflateRawSync } from "node:zlib";
+import { verifyAi } from "./ai.mjs";
 
 const BASE = process.env.BASE ?? "http://127.0.0.1:18787";
 const FIXTURE = process.env.FIXTURE ?? "http://127.0.0.1:18788";
@@ -101,6 +102,7 @@ for (let i = 0; i < 6 && !device; i++) {
   else if (data.error !== "authorization_pending" && data.error !== "slow_down") fail(`token request: ${JSON.stringify(data)}`);
 }
 if (!device) fail("the console never got a token");
+await verifyAi({ base: BASE, site: SITE, web, device, call });
 const me = await json(await call("GET", "/api/v1/me", { token: device }), 200);
 if (me.user.email !== email) fail(`console is signed in as ${me.user.email}`);
 log("console", `signed in as ${me.user.name} <${me.user.email}>`);

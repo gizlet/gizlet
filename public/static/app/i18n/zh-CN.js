@@ -302,6 +302,9 @@ export default {
     methods: "登录方式",
     methodEmail: "邮箱和密码",
     linkGithub: "关联 GitHub",
+    openrouterConnect: "连接 OpenRouter",
+    openrouterConnected: "已连接。AI 请求使用你的 OpenRouter 余额。",
+    openrouterOff: "连接账号后，即可用自己的 OpenRouter 余额调用 Gizlet AI API。",
     unlinkGithub: "解除关联",
     linkX: "关联 X",
     unlinkX: "解除关联",
@@ -511,6 +514,7 @@ export default {
     linkRemoved: "已删除。{url} 会继续跳转 30 天。",
     errors: {
       INVALID_EMAIL_OR_PASSWORD: "邮箱或密码错误。",
+      openrouter_link_failed: "OpenRouter 未能完成授权，请重新连接。",
       INVALID_EMAIL: "邮箱地址无效。",
       USER_ALREADY_EXISTS: "该邮箱已注册。",
       USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL: "该邮箱已注册。",

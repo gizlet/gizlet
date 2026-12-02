@@ -33,6 +33,7 @@ import { fileURLToPath } from "node:url";
 import { crc32, deflateRawSync } from "node:zlib";
 import { exportJWK, jwtVerify, SignJWT } from "jose";
 import { parse as parseToml } from "smol-toml";
+import { fixtureOpenRouter } from "./openrouter.mjs";
 
 const port = Number(process.argv[2] ?? 18788);
 let issuer;
@@ -466,6 +467,7 @@ const server = createServer(async (req, res) => {
   }
   if (url.pathname === "/healthz") return send(200, "ok");
   const json = (status, body) => send(status, JSON.stringify(body), { "content-type": "application/json" });
+  if (url.pathname.startsWith("/openrouter/")) return fixtureOpenRouter(req, url, send, json);
 
   // Test controls.
   if (url.pathname === "/_fixture/app-key") return send(200, APP_KEY, { "content-type": "text/plain" });

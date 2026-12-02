@@ -1,4 +1,5 @@
 allowBuilds:
+  "@scarf/scarf": false
   esbuild: true
   workerd: true
 # pnpm holds back releases younger than a day. The project tracks the newest

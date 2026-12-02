@@ -302,6 +302,9 @@ export default {
     methods: "ログイン方法",
     methodEmail: "メールアドレスとパスワード",
     linkGithub: "GitHub を連携",
+    openrouterConnect: "OpenRouter を連携",
+    openrouterConnected: "連携済み。AI の利用料は自分の OpenRouter 残高から支払われます。",
+    openrouterOff: "アカウントを連携すると、自分の OpenRouter 残高で Gizlet AI API を利用できます。",
     unlinkGithub: "連携を解除",
     linkX: "X を連携",
     unlinkX: "連携を解除",
@@ -511,6 +514,7 @@ export default {
     linkRemoved: "削除しました。{url} は 30 日間そのまま使えます。",
     errors: {
       INVALID_EMAIL_OR_PASSWORD: "メールアドレスまたはパスワードが違います。",
+      openrouter_link_failed: "OpenRouter の認証を完了できませんでした。もう一度連携してください。",
       INVALID_EMAIL: "メールアドレスが正しくありません。",
       USER_ALREADY_EXISTS: "このメールアドレスはすでに登録されています。",
       USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL: "このメールアドレスはすでに登録されています。",
