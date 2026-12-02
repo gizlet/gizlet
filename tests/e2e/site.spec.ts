@@ -352,6 +352,8 @@ test("Explore tags refine the current category and preserve the other filters", 
 });
 
 test("Explore keeps categories and their tag filters together while a long list scrolls", async ({ page }) => {
+  // With reduced motion the tags are a flat column (the wheel has its own test).
+  await page.emulateMedia({ reducedMotion: "reduce" });
   for (const width of [1200, 390]) {
     await page.setViewportSize({ width, height: 600 });
     await page.goto("/explore");
@@ -400,6 +402,7 @@ test("Explore keeps categories and their tag filters together while a long list 
 });
 
 test("scrolling tags keeps the reset in place until a tag is chosen", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
   await page.setViewportSize({ width: 320, height: 380 });
   await page.goto("/explore?q=rocket#catalog");
   await ready(page, "explore");
@@ -422,6 +425,61 @@ test("scrolling tags keeps the reset in place until a tag is chosen", async ({ p
   await page.setViewportSize({ width: 1200, height: 690 });
   await expect(list).not.toHaveAttribute("data-overflow", "");
   await expect(list).toHaveCSS("mask-image", "none");
+});
+
+test("Explore's tags turn on a wheel in every category, never shown flat first, clicking as it turns", async ({ page, problems }) => {
+  const notes = await countNotes(page);
+  // Every frame: whether the tag list showed before it was a wheel.
+  await page.addInitScript(() => {
+    const w = window as unknown as { flat: number };
+    w.flat = 0;
+    const watch = () => {
+      const list = document.querySelector(".tag-scroll");
+      if (list && !list.hasAttribute("data-wheel") && Number(getComputedStyle(list).opacity) > 0) w.flat++;
+      requestAnimationFrame(watch);
+    };
+    requestAnimationFrame(watch);
+  });
+  await page.goto("/explore");
+  await ready(page, "explore");
+  const categories = page.getByRole("navigation", { name: "Categories" });
+  const tags = page.getByRole("navigation", { name: "Tags" });
+  const list = tags.locator(".tag-scroll");
+  const layer = list.locator(".tag-wheel");
+  const racing = tags.getByRole("link", { name: "Racing", exact: true });
+  for (const category of [/^Games/, /^All categories\b/]) {
+    await expect(list).toHaveAttribute("data-wheel", "");
+    await categories.getByRole("link", { name: category }).click();
+    await ready(page, "explore");
+  }
+  await expect(list).toHaveAttribute("data-wheel", "");
+  expect(await page.evaluate(() => (window as unknown as { flat: number }).flat)).toBe(0);
+
+  // Sound needs a press first; then the wheel turns under a pointer held still, which ticks nothing itself.
+  await page.mouse.click(5, 300);
+  await list.hover();
+  await page.waitForTimeout(300);
+  const layerBox = (await layer.boundingBox())!;
+  const racingY = (await racing.boundingBox())!.y;
+  const still = await notes();
+  await page.mouse.wheel(0, 30);
+  await expect.poll(() => list.evaluate((node) => node.scrollTop)).toBeGreaterThan(30);
+  await expect.poll(notes).toBeGreaterThan(still);
+  expect((await layer.boundingBox())!.y).toBe(layerBox.y);
+  expect((await racing.boundingBox())!.y).toBeLessThan(racingY);
+
+  // A chosen tag turns to the middle of the wheel.
+  await racing.click();
+  await expect(page).toHaveURL(/genre=racing$/);
+  await expect(racing).toHaveAttribute("aria-current", "page");
+  const offset = () => page.evaluate(() => {
+    const box = document.querySelector(".tag-scroll")!.getBoundingClientRect();
+    const link = document.querySelector(".tag-wheel [aria-current]")!.getBoundingClientRect();
+    return Math.abs(link.top + link.height / 2 - (box.top + box.height / 2));
+  });
+  await expect.poll(offset).toBeLessThan(1);
+  expect(await page.evaluate(() => (window as unknown as { flat: number }).flat)).toBe(0);
+  expect(problems).toEqual([]);
 });
 
 test("a page opened directly arrives whole, without running a script", async ({ browser, baseURL }) => {

@@ -57,7 +57,9 @@ export function render(d, { t, lang }) {
   const tags = genres.length ? html`<nav class="explore-tags navlist tag-list" aria-label="${x.tags}">
     ${tagLink(undefined, x.allTags)}
     <div class="tag-scroll">
-      ${genres.map((genre) => tagLink(genre.id, genre.name))}
+      <div class="tag-wheel">
+        ${genres.map((genre) => tagLink(genre.id, genre.name))}
+      </div>
     </div>
   </nav>` : "";
   const optionMenu = (field, label, options) => html`<nav aria-label="${label}">

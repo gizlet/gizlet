@@ -3,6 +3,8 @@
 // blip when it is pressed, a chime for a form's main button, a click for tabs, filters and choices, a
 // cartridge going in when one opens its gizlet, and a rise and a fall as menus, drop-downs, sheets and
 // dialogs open and close. Liking a gizlet sparkles (behaviors/community.js calls `play`).
+// Explore's tag wheel clicks like a mouse wheel's notches as each tag turns past its middle (`notch`,
+// behaviors/explore-tags.js).
 //
 // Every sound is synthesised with the Web Audio API as it plays: there are no files to load and
 // nothing for the CSP to allow. router.js starts it. Browsers let a page make sound only once someone
@@ -32,6 +34,8 @@ const INPUT_MS = 1000;
 const MOVE_KEYS = new Set(["Tab", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown"]);
 /** Ticks closer together than this, from a sweep across a row of links, are one. */
 const TICK_GAP_MS = 45;
+/** A wheel turned faster than this clicks no faster: its notches run together. */
+const NOTCH_GAP_MS = 32;
 
 // The C major pentatonic, so sounds that overlap agree.
 const C5 = 523.25, E5 = 659.25, G5 = 783.99, A5 = 880, C6 = 1046.5, D6 = 1174.66, E6 = 1318.51, G6 = 1567.98, C7 = 2093;
@@ -44,6 +48,7 @@ let out = null;
 let hiss = null;
 let soundedAt = -Infinity;
 let tickedAt = -Infinity;
+let notchedAt = -Infinity;
 let inputAt = -Infinity;
 /** Presses and keys so far, and the one that last made a sound: each makes one. */
 let inputs = 0;
@@ -130,6 +135,12 @@ const SOUNDS = {
   },
   like: () => arpeggio([C6, E6, G6, C7], { step: 0.045, len: 0.08, last: 0.3, gain: 0.34, wave: "triangle" }),
   unlike: () => tone(G5, { to: C5, len: 0.12, gain: 0.34, wave: "triangle" }),
+  /** A wheel turning past a notch: a dry click, a little off pitch each time. */
+  notch: () => {
+    const pitch = 0.96 + Math.random() * 0.08;
+    clack(2600 * pitch, { len: 0.014, gain: 0.32 });
+    tone(G6 * pitch, { len: 0.012, gain: 0.045, wave: "triangle" });
+  },
 };
 
 function read() {
@@ -197,6 +208,17 @@ function release() {
   const name = held;
   held = null;
   if (name) play(name, { after: true });
+}
+
+/**
+ * A notch of a wheel turning past: a sound of its own, apart from presses and the sounds they make,
+ * as a wheel turns many notches for one scroll or drag. Silent until a press has woken the audio.
+ */
+export function notch() {
+  const now = performance.now();
+  if (now - notchedAt < NOTCH_GAP_MS) return;
+  notchedAt = now;
+  sound("notch");
 }
 
 function tick(el) {
