@@ -10,6 +10,37 @@ const SNAIL = "/github.com/fixture-org/rocket-snail";
 
 test.beforeAll(async ({ baseURL }) => waitForSamples(baseURL!));
 
+for (const width of [1440, 390]) {
+  test(`Peetty lands on the visible cartridge grip at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.addInitScript(() => localStorage.setItem("gizlet-peetty-character", "elsie"));
+    let release!: () => void;
+    const mountedAtRig = new Promise<void>((resolve) => { release = resolve; });
+    await page.route("**/app/peetty.js", async (route) => { await mountedAtRig; await route.continue(); });
+    await page.goto("/?lang=zh-CN", { waitUntil: "domcontentloaded" });
+    const cart = page.locator(".stage .rig-cart");
+    await cart.evaluate((node) => node.scrollIntoView({ block: "center" }));
+    release();
+
+    const grip = cart.locator(".grip");
+    const onGrip = () => grip.evaluate((rim) => {
+      const svg = document.querySelector("peetty-companion")?.shadowRoot?.querySelector<SVGSVGElement>(".pet svg");
+      if (!svg) return false;
+      const feet = getComputedStyle(svg).transformOrigin.split(" ").map(parseFloat);
+      const figure = svg.getBoundingClientRect();
+      const footX = figure.left + feet[0]!;
+      const footY = figure.top + feet[1]!;
+      const top = rim.getBoundingClientRect().top;
+      return Math.abs(footY - top) < 1 && document.elementsFromPoint(footX, top + 1).includes(rim);
+    });
+    await expect.poll(onGrip).toBe(true);
+    const before = (await grip.boundingBox())!.y;
+    await cart.hover({ position: { x: 70, y: 38 } });
+    await expect.poll(async () => (await grip.boundingBox())!.y).toBeLessThan(before - 9);
+    await expect.poll(onGrip).toBe(true);
+  });
+}
+
 test("the same Peetty follows navigation and changes character and language in place", async ({ page, problems }) => {
   await page.goto("/explore");
   const pet = page.locator("peetty-companion");
