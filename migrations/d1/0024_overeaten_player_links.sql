@@ -1,3 +1,11 @@
+UPDATE blog_posts SET published_slug = slug, published_title = title, published_summary = summary,
+  published_body = body, published_source_locale = source_locale, published_category = category,
+  published_tags = tags, published_translation_key = translation_key, published_by = 'gizlet-release',
+  published_at = unixepoch() * 1000, revised_at = unixepoch() * 1000
+WHERE slug = 'publish-a-playable-gizlet' AND published_slug IS NULL AND revision = 1
+  AND created_at = 1796196742220 AND updated_at = created_at
+  AND title = '把同一款 Gizlet 游戏发布到网页、电脑和掌机';
+
 WITH sample(markdown) AS (VALUES ('
 
 ## 试玩《自助大胃王》
