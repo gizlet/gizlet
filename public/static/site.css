@@ -1228,7 +1228,7 @@ a.menu-item:hover, .menu-item.active { background: #1011140d; }
 .tag-wheel { display: grid; gap: 2px; }
 .tag-scroll[data-overflow] { overscroll-behavior-y: contain; }
 .tag-scroll[data-overflow]:not([data-wheel]) { mask-image: linear-gradient(to bottom, transparent, #000 var(--fade-top), #000 calc(100% - var(--fade-bottom)), transparent); }
-.tag-scroll:has(:focus-visible) { mask-image: none; }
+.tag-scroll[data-overflow]:has(:focus-visible) { mask-image: none; }
 .navlist.tag-list a { position: relative; padding: 5px var(--filter-inset, 12px); font-size: 14px; font-weight: 550; line-height: 1.45; color: var(--dim); white-space: normal; overflow-wrap: anywhere; }
 @media (scripting: enabled) and (prefers-reduced-motion: no-preference) {
   .tag-scroll { transition: opacity .25s ease-out; }

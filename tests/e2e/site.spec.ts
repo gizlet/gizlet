@@ -419,6 +419,11 @@ test("scrolling tags keeps the reset in place until a tag is chosen", async ({ p
   expect((await reset.boundingBox())!.y).toBe(resetTop);
   await expect(reset).toHaveAttribute("aria-current", "page");
   await expect(page).toHaveURL(/q=rocket#catalog$/);
+  // The edges fade, except while the keyboard's focus is in the list.
+  await expect(list).not.toHaveCSS("mask-image", "none");
+  await reset.focus();
+  await page.keyboard.press("Tab");
+  await expect(list).toHaveCSS("mask-image", "none");
   const racing = tags.getByRole("link", { name: "Racing", exact: true });
   await racing.press("Enter");
   await expect(racing).toHaveAttribute("aria-current", "page");
@@ -458,13 +463,15 @@ test("Explore's tags turn on a wheel in every category, never shown flat first, 
   expect(await page.evaluate(() => (window as unknown as { flat: number }).flat)).toBe(0);
 
   // Sound needs a press first; then the wheel turns under a pointer held still, which ticks nothing itself.
+  // From the first tag in the middle, so the turn passes the next tag whatever the tags are.
   await page.mouse.click(5, 300);
   await list.hover();
+  await list.evaluate((node) => { node.scrollTop = 0; });
   await page.waitForTimeout(300);
   const layerBox = (await layer.boundingBox())!;
   const racingY = (await racing.boundingBox())!.y;
   const still = await notes();
-  await page.mouse.wheel(0, 30);
+  await page.mouse.wheel(0, 40);
   await expect.poll(() => list.evaluate((node) => node.scrollTop)).toBeGreaterThan(30);
   await expect.poll(notes).toBeGreaterThan(still);
   expect((await layer.boundingBox())!.y).toBe(layerBox.y);
