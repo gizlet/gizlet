@@ -640,7 +640,7 @@ test("signing in while the account page's data is on its way asks for it again, 
 test("the Flash tab opens the published R36S guide", async ({ page }) => {
   await page.goto("/install?lang=zh-CN");
   await ready(page, "install");
-  await expect(page.locator("header nav a")).toHaveText(["首页", "Gizlets", "OS", "刷机", "Blog"]);
+  await expect(page.locator("header nav a")).toHaveText(["首页", "Gizlets", "刷机", "Blog"]);
   const guide = page.locator(".install-band a");
   await expect(guide).toHaveText("R36S 刷机教程（macOS / Windows）");
   await guide.click();
