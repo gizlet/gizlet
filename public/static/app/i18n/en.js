@@ -711,7 +711,7 @@ export default {
       optedOut: "Unpublished",
       optedOutText: "Its developer keeps it out of the Store's lists. It installs and updates from its link.",
       openPage: "Open full page",
-      playWeb: "Play in browser",
+      playWeb: "Play online",
       close: "Close",
       install: "Install it",
     },
