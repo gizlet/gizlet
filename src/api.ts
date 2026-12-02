@@ -54,7 +54,7 @@ import { reportInfected } from "./mirror";
 import { availableR36sRelease } from "./os-release";
 import { AuthError, verifyActionsToken } from "./oidc";
 import { latestOsRelease } from "./os-release";
-import { ensureGizlet, indexRelease, pickInstallRecovering, setVisibility } from "./registry";
+import { deleteGizlet, ensureGizlet, indexRelease, isDeletedGizlet, pickInstallRecovering, setVisibility } from "./registry";
 import { renderMarkdown } from "./markdown";
 import { card } from "./pages";
 import { can, findStaffUser, GRANTABLE, isRole, rolesOf, setRole, staffMembers, type Ability, type Role } from "./roles";
@@ -487,6 +487,7 @@ api.post("/api/v1/publish", async (c) => {
   if (!r) return apiError(c, 400, "bad_request", `unsupported repository ${claims.repository}`);
   const g = await getGizlet(c.env, r.key);
   if (g?.visibility === "blocked") return apiError(c, 403, "blocked", `${r.key} is blocked: ${g.visibility_reason ?? "removed by Gizlet"}`);
+  if (!g && await isDeletedGizlet(c.env, r.key)) return apiError(c, 404, "not_found", "gizlet was deleted");
   // A private repository is read through the GitHub App, which must be installed on it.
   const src = await reader(c.env, r);
   const isPrivate = !!claims.repository_visibility && claims.repository_visibility !== "public";
@@ -1365,7 +1366,7 @@ function appJson(env: Env, g: GizletRow) {
 
 /** Gizlets for curators, latest updated first: `q` matches the repository, name or id; `visibility` filters; `offset` pages. */
 api.get("/api/v1/me/apps", (c) =>
-  staff(c, "apps", async () => {
+  staff(c, "apps", async (_, __, roles) => {
     const q = (c.req.query("q") ?? "").trim().toLowerCase().slice(0, 100);
     const visibility = c.req.query("visibility") ?? "";
     if (visibility && !VISIBILITIES.includes(visibility as Visibility)) return apiError(c, 400, "bad_request", `visibility must be ${VISIBILITIES.join(", ")}`);
@@ -1377,7 +1378,16 @@ api.get("/api/v1/me/apps", (c) =>
     )
       .bind(q, like, visibility, APPS_PAGE + 1, offset)
       .all<GizletRow>();
-    return c.json({ gizlets: results.slice(0, APPS_PAGE).map((g) => appJson(c.env, g)), more: results.length > APPS_PAGE }, 200, noStore);
+    return c.json({ gizlets: results.slice(0, APPS_PAGE).map((g) => appJson(c.env, g)), more: results.length > APPS_PAGE, admin: roles.includes("admin") }, 200, noStore);
+  }),
+);
+
+api.delete("/api/v1/me/apps/github.com/:owner/:repo", (c) =>
+  staff(c, "apps", async (_, __, roles) => {
+    if (!roles.includes("admin")) return apiError(c, 403, "not_admin", "only admins can delete a gizlet");
+    const repo = ref(c);
+    if (!repo || !(await deleteGizlet(c.env, repo.key))) return apiError(c, 404, "not_found", "gizlet is not indexed");
+    return c.body(null, 204);
   }),
 );
 
@@ -1398,8 +1408,11 @@ api.post("/api/v1/me/apps/github.com/:owner/:repo/visibility", (c) =>
     if (v === "blocked" && !admin) return denied();
     const reason = typeof b?.reason === "string" && b.reason.trim() ? b.reason.trim().slice(0, 500) : null;
     // A curator's change leaves a blocked gizlet blocked, in the same write: an admin may block it meanwhile.
-    if (!(await setVisibility(c.env, r.key, v as Visibility | "auto", reason, { keepBlocked: !admin }))) return denied();
-    return c.json({ gizlet: appJson(c.env, (await getGizlet(c.env, r.key))!) }, 200, noStore);
+    const changed = await setVisibility(c.env, r.key, v as Visibility | "auto", reason, { keepBlocked: !admin });
+    const gizlet = await getGizlet(c.env, r.key);
+    if (!gizlet) return apiError(c, 404, "not_found", "gizlet is not indexed");
+    if (!changed) return denied();
+    return c.json({ gizlet: appJson(c.env, gizlet) }, 200, noStore);
   }),
 );
 

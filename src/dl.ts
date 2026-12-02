@@ -236,7 +236,11 @@ async function resizedArt(c: Context<App>, web: boolean) {
   if (source && (await storeDeviceArt(c.env, key, art, source))) {
     // Taken down while the art was being made: none of it is served, and a blocked gizlet's is not kept.
     const current = await c.env.DB.prepare("SELECT visibility FROM gizlets WHERE repo = ?").bind(r.key).first<{ visibility: string }>();
-    if (current && isRemoved(current.visibility)) {
+    if (!current) {
+      await c.env.BUCKET.delete(key);
+      return c.text("Not found", 404);
+    }
+    if (isRemoved(current.visibility)) {
       if (current.visibility === "blocked") await c.env.BUCKET.delete(key);
       return c.text(`${r.key} is ${current.visibility}`, 403);
     }

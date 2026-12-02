@@ -20,6 +20,26 @@ function before(name: string): DatabaseSync {
 
 const apply = (db: DatabaseSync, name: string) => db.exec(readFileSync(new URL(name, DIR), "utf8"));
 
+test("a deletion removes only the selected Store entry and prevents a late index from restoring it", () => {
+  const migration = "0021_deleted_gizlets.sql";
+  const db = before(migration);
+  const add = db.prepare("INSERT INTO gizlets (repo, repository_id, owner, name_repo, app_id, name, created_at, updated_at, checked_at) VALUES (?, ?, 'owner', 'app', 'app', 'App', 0, 0, 0)");
+  for (const [repo, id] of [["first", 123], ["second", 456]] as const) {
+    add.run(repo, id);
+    db.prepare("INSERT INTO likes VALUES (?, 'user', 0)").run(repo);
+    db.prepare("INSERT INTO links VALUES (?, ?, ?, ?, 'user', NULL, 0)").run(repo, `id:${id}`, repo, id);
+  }
+  db.exec("INSERT INTO infected VALUES ('hash', 'first', 'v1', 'infected', 0)");
+  apply(db, migration);
+  db.exec("INSERT INTO deleted_gizlets (repo) VALUES ('first')");
+  for (const table of ["gizlets", "likes", "links"]) {
+    assert.deepEqual(db.prepare(`SELECT repo FROM ${table}`).all().map((row) => row.repo), ["second"]);
+  }
+  assert.equal(db.prepare("SELECT sha256 FROM infected").get()?.sha256, "hash");
+  assert.throws(() => add.run("first", 123), /deleted gizlet/);
+  db.close();
+});
+
 test("unmodified upstream releases stay discoverable and do not need re-indexing across both backfills", () => {
   const db = before("0019_learning_tag.sql");
   const add = db.prepare(`INSERT INTO gizlets (repo, owner, name_repo, app_id, name, kind, version, category, tags, created_at, updated_at, checked_at)

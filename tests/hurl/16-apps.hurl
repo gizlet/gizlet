@@ -125,6 +125,14 @@ jsonpath "$.gizlets[0].repo" == "github.com/fixture-org/curated"
 jsonpath "$.gizlets[0].visibility" == "published"
 jsonpath "$.gizlets[0].locked" == false
 jsonpath "$.gizlets[0].publish" == true
+jsonpath "$.admin" == false
+
+DELETE {{base}}/api/v1/me/apps/github.com/fixture-org/curated
+HTTP 401
+
+DELETE {{base}}/api/v1/me/apps/github.com/fixture-org/curated
+Authorization: Bearer {{curator}}
+HTTP 403
 
 GET {{base}}/api/v1/me/apps?q=%25
 Authorization: Bearer {{curator}}
@@ -249,6 +257,39 @@ Authorization: Bearer {{chief}}
 HTTP 200
 [Asserts]
 jsonpath "$.gizlet.visibility" == "published"
+
+# Deletion is durable even if the page is revisited or the publisher retries.
+DELETE {{base}}/api/v1/me/apps/github.com/fixture-org/never-indexed
+Authorization: Bearer {{chief}}
+HTTP 404
+
+DELETE {{base}}/api/v1/me/apps/github.com/fixture-org/curated
+Authorization: Bearer {{chief}}
+HTTP 204
+
+GET {{base}}/api/v1/me/apps?q=fixture-org/curated
+Authorization: Bearer {{chief}}
+HTTP 200
+[Asserts]
+jsonpath "$.admin" == true
+jsonpath "$.gizlets" count == 0
+
+GET {{base}}/api/v1/gizlets/github.com/fixture-org/curated
+HTTP 404
+
+GET {{fixture}}/token?repo=fixture-org/curated&ref=refs/tags/v1.0.0
+HTTP 200
+[Captures]
+deleted_publisher: jsonpath "$.value"
+
+POST {{base}}/api/v1/publish
+Authorization: Bearer {{deleted_publisher}}
+{}
+HTTP 404
+
+DELETE {{base}}/api/v1/me/apps/github.com/fixture-org/curated
+Authorization: Bearer {{chief}}
+HTTP 204
 
 # The admin makes the curator a blog editor too, and takes the curator role away.
 PUT {{base}}/api/v1/me/staff/members/{{curator_id}}/roles/editor

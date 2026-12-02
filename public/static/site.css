@@ -830,14 +830,13 @@ button:disabled { opacity: .6; cursor: progress; }
 .apps-state { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-top: 4px; font-size: 13.5px; color: var(--dim); }
 .apps-reason { margin-top: 2px; font-size: 13.5px; color: var(--dim); overflow-wrap: anywhere; }
 .apps-set { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
-.apps-set input { width: 12em; }
+.apps-set .danger { color: #b42b18; }
 .apps-set .pick-button { min-width: 9.5em; }
 .apps-more { margin-bottom: 24px; }
 @media (max-width: 720px) {
   .blog-row, .blog-member { grid-template-columns: minmax(0, 1fr) auto; }
   .apps-row { grid-template-columns: 44px minmax(0, 1fr); padding: 14px 0; }
   .apps-set { grid-column: 1 / -1; justify-content: flex-start; }
-  .apps-set input { flex: 1; min-width: 8em; }
   .apps-rows { padding: 0 18px; }
   .staff-roles { grid-column: 1 / -1; justify-content: flex-start; }
   .blog-row .pill, .blog-member .pill { grid-row: 2; justify-self: start; }

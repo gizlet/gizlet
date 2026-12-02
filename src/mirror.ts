@@ -52,8 +52,8 @@ class Superseded extends Error {}
 /** The gizlet was blocked while its release was mirrored. */
 class Blocked extends Error {}
 
-const isBlocked = async (env: Env, repo: string) =>
-  (await env.DB.prepare("SELECT visibility FROM gizlets WHERE repo = ?").bind(repo).first<{ visibility: string }>())?.visibility === "blocked";
+const isBlockedOrGone = async (env: Env, repo: string) =>
+  !(await env.DB.prepare("SELECT 1 FROM gizlets WHERE repo = ? AND visibility != 'blocked'").bind(repo).first());
 
 /** GitHub did not say which repository the path holds; the release waits until it does. */
 class Unverified extends UpstreamError {}
@@ -244,7 +244,7 @@ export async function mirrorRelease(env: Env, job: MirrorJob, attempt: number): 
     if (rel.repository_id == null && !reused && typeof first === "number" && first === last) await learnRepository(env, job, first);
     // Blocking deletes the gizlet's files once its visibility says so: files written before then go
     // with them, and a job that sees the block after its last write deletes its own.
-    if (await isBlocked(env, job.repo)) throw new Blocked();
+    if (await isBlockedOrGone(env, job.repo)) throw new Blocked();
 
     if (!(await setStatus(env, job, "checking", null))) throw new Superseded();
     const errors: string[] = [];
@@ -265,7 +265,7 @@ export async function mirrorRelease(env: Env, job: MirrorJob, attempt: number): 
     }
     if (errors.length) throw new Rejected(errors.slice(0, 10).join("; "));
   } catch (e) {
-    if (e instanceof Blocked || (!(e instanceof Superseded) && (await isBlocked(env, job.repo)))) {
+    if (e instanceof Blocked || (await isBlockedOrGone(env, job.repo))) {
       // Nothing of a blocked gizlet stays in R2. Pending, and without the packages it recorded, it is
       // mirrored again from the start if it is unblocked.
       await deletePrefix(env, `${job.repo}/`);
