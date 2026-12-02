@@ -431,11 +431,13 @@ test("Explore's tags turn on a wheel in every category, never shown flat first, 
   const notes = await countNotes(page);
   // Every frame: whether the tag list showed before it was a wheel.
   await page.addInitScript(() => {
-    const w = window as unknown as { flat: number };
+    const w = window as unknown as { flat: number; turns: number[] };
     w.flat = 0;
+    w.turns = [];
     const watch = () => {
       const list = document.querySelector(".tag-scroll");
       if (list && !list.hasAttribute("data-wheel") && Number(getComputedStyle(list).opacity) > 0) w.flat++;
+      if (list?.hasAttribute("data-wheel")) w.turns.push(list.scrollTop);
       requestAnimationFrame(watch);
     };
     requestAnimationFrame(watch);
@@ -478,6 +480,21 @@ test("Explore's tags turn on a wheel in every category, never shown flat first, 
     return Math.abs(link.top + link.height / 2 - (box.top + box.height / 2));
   });
   await expect.poll(offset).toBeLessThan(1);
+
+  // Pressing another tag turns the wheel to it through the turns between, rather than jumping there.
+  const turned = await list.evaluate((node) => node.scrollTop);
+  await page.evaluate(() => { (window as unknown as { turns: number[] }).turns = []; });
+  const arcade = tags.getByRole("link", { name: "Arcade & retro", exact: true });
+  // At the tag where it is drawn: a locator's click would scroll the list to it first.
+  const arcadeBox = (await arcade.boundingBox())!;
+  await page.mouse.click(arcadeBox.x + 20, arcadeBox.y + arcadeBox.height / 2);
+  await expect(page).toHaveURL(/genre=arcade$/);
+  await expect(arcade).toHaveAttribute("aria-current", "page");
+  await expect.poll(offset).toBeLessThan(1);
+  const settled = await list.evaluate((node) => node.scrollTop);
+  expect(Math.abs(settled - turned)).toBeGreaterThan(10);
+  const turns = await page.evaluate(() => (window as unknown as { turns: number[] }).turns);
+  expect(turns.some((top) => top > Math.min(turned, settled) + 2 && top < Math.max(turned, settled) - 2)).toBe(true);
   expect(await page.evaluate(() => (window as unknown as { flat: number }).flat)).toBe(0);
   expect(problems).toEqual([]);
 });

@@ -1232,6 +1232,7 @@ a.menu-item:hover, .menu-item.active { background: #1011140d; }
 .navlist.tag-list a { position: relative; padding: 5px var(--filter-inset, 12px); font-size: 14px; font-weight: 550; line-height: 1.45; color: var(--dim); white-space: normal; overflow-wrap: anywhere; }
 @media (scripting: enabled) and (prefers-reduced-motion: no-preference) {
   .tag-scroll { transition: opacity .25s ease-out; }
+  .tag-scroll[data-instant] { transition: none; }
   .tag-scroll:not([data-ready]) { height: 17rem; margin-top: 12px; opacity: 0; animation: tags-late 0s 2s forwards; }
 }
 @keyframes tags-late { to { opacity: 1; } }
