@@ -183,16 +183,21 @@ test("Learning is an app tag, including on old Explore and API links", async ({ 
   await page.goto("/explore?category=app");
   const categories = page.getByRole("navigation", { name: "Categories" });
   await expect(categories.getByRole("link")).toHaveCount(4);
-  await page.getByRole("navigation", { name: "Tags" }).getByRole("link", { name: /^Learning\b/ }).click();
-  await expect(page).toHaveURL(/genre=learning$/);
+  await page.getByRole("navigation", { name: "Tags" }).getByRole("link", { name: "Learning", exact: true }).click();
+  await expect(page).toHaveURL(/kind=app&category=app&genre=learning$/);
+  await expect(categories.locator("[aria-current]")).toContainText("Apps & tools");
   const cards = page.locator("main a.cart");
-  for (const query of ["genre=learning", "genre=education", "category=learning"]) {
+  for (const [query, selected] of [
+    ["genre=learning", "All categories"],
+    ["genre=education", "All categories"],
+    ["category=learning", "Apps & tools"],
+  ] as const) {
     await page.goto(`/explore?${query}`);
     await expect(cards).toHaveCount(1);
     await expect(cards).toHaveAttribute("href", path);
     await expect(cards).toContainText("App");
-    await expect(categories.locator("[aria-current]")).toContainText("Apps");
-    await expect(page.getByRole("navigation", { name: "Tags" }).locator("[aria-current]")).toHaveText("Learning1");
+    await expect(categories.locator("[aria-current]")).toContainText(selected);
+    await expect(page.getByRole("navigation", { name: "Tags" }).locator("[aria-current]")).toHaveText("Learning");
   }
 });
 
@@ -201,46 +206,112 @@ test("Explore tags refine the current category and preserve the other filters", 
   await ready(page, "explore");
   const categories = page.getByRole("navigation", { name: "Categories" });
   const tags = page.getByRole("navigation", { name: "Tags" });
-  await page.locator(".explore-tags summary").click();
   await tags.getByRole("link", { name: /^Racing/ }).click();
   await expect(page).toHaveURL(/q=rocket&genre=racing&sort=downloads&picks=1$/);
-  await expect(categories.locator("[aria-current]")).toContainText("Games");
+  await expect(categories.locator("[aria-current]")).toContainText("All categories");
   await expect(tags.locator("[aria-current]")).toContainText("Racing");
-  await tags.getByRole("link", { name: "All", exact: true }).click();
-  await expect(page).toHaveURL(/q=rocket&kind=app&category=game&sort=downloads&picks=1$/);
+  await tags.getByRole("link", { name: "All tags", exact: true }).click();
+  await expect(page).toHaveURL(/q=rocket&sort=downloads&picks=1$/);
+  await expect(tags.getByRole("link").first()).toHaveAttribute("aria-current", "page");
+  await categories.getByRole("link", { name: /^Games/ }).click();
+  await tags.getByRole("link", { name: "Racing", exact: true }).click();
+  const scoped = /q=rocket&kind=app&category=game&genre=racing&sort=downloads&picks=1$/;
+  await expect(page).toHaveURL(scoped);
+  const search = page.getByRole("searchbox");
+  await search.fill("snail");
+  await search.press("Enter");
+  await expect(page).toHaveURL(/q=snail&kind=app&category=game&genre=racing&sort=downloads&picks=1$/);
+  await page.goBack();
+  await expect(page).toHaveURL(scoped);
   const sort = page.getByRole("navigation", { name: "Sort by" });
   await sort.locator("summary").click();
   await sort.getByRole("link", { name: "Newest" }).click();
-  await expect(page).toHaveURL(/category=game&sort=updated&picks=1$/);
+  await expect(page).toHaveURL(/category=game&genre=racing&sort=updated&picks=1$/);
+  await page.goBack();
+  await expect(page).toHaveURL(scoped);
+  await expect(categories.locator("[aria-current]")).toContainText("Games");
+  await expect(tags.locator("[aria-current]")).toHaveText("Racing");
+  await tags.getByRole("link", { name: "All tags", exact: true }).click();
+  await expect(page).toHaveURL(/q=rocket&kind=app&category=game&sort=downloads&picks=1$/);
   await categories.getByRole("link", { name: /^Services/ }).click();
-  await expect(page).toHaveURL(/kind=service&sort=updated&picks=1$/);
+  await expect(page).toHaveURL(/kind=service&sort=downloads&picks=1$/);
   await expect(page.locator(".explore-tags")).toHaveCount(0);
+  await categories.getByRole("link", { name: /^All categories\b/ }).click();
+  await expect(page).toHaveURL(/q=rocket&sort=downloads&picks=1$/);
+  await expect(categories.getByRole("link").first()).toHaveAttribute("aria-current", "page");
 });
 
-test("Explore keeps the categories visible while a long list scrolls", async ({ page }) => {
+test("Explore keeps categories and their tag filters together while a long list scrolls", async ({ page }) => {
   for (const width of [1200, 390]) {
     await page.setViewportSize({ width, height: 600 });
     await page.goto("/explore");
     await ready(page, "explore");
-    const categories = page.getByRole("navigation", { name: "Categories" });
+    const sidebar = page.locator(".explore-side");
+    const categories = sidebar.getByRole("navigation", { name: "Categories" });
+    const tags = sidebar.getByRole("navigation", { name: "Tags" });
+    const racing = tags.getByRole("link", { name: /^Racing\b/ });
+    const rows = await tags.getByRole("link").evaluateAll((links) => links.map((link) => {
+      const { left, top, bottom } = link.getBoundingClientRect();
+      return { left, top, bottom };
+    }));
+    expect(rows.length).toBeGreaterThan(1);
+    for (const [index, row] of rows.slice(1).entries()) {
+      expect(row.left).toBe(rows[0]!.left);
+      expect(row.top).toBeGreaterThanOrEqual(rows[index]!.bottom);
+    }
     const list = page.locator(".explore .carts");
     await list.evaluate((grid) => {
       const card = grid.querySelector("a")!;
       for (let index = 0; index < 30; index++) grid.append(card.cloneNode(true));
     });
     await page.evaluate(() => window.scrollTo(0, 700));
-    const first = await categories.boundingBox();
-    expect(first!.y).toBeGreaterThanOrEqual(0);
-    expect(first!.y + first!.height).toBeLessThan(600);
+    await expect(categories).toBeInViewport({ ratio: 1 });
+    const categoryBox = (await categories.boundingBox())!;
+    await racing.scrollIntoViewIfNeeded();
+    await expect(racing.getByText("Racing", { exact: true })).toBeInViewport({ ratio: 1 });
+    expect((await categories.boundingBox())!.y).toBe(categoryBox.y);
+    const tagBox = (await racing.boundingBox())!;
+    expect(tagBox.y).toBeGreaterThanOrEqual(categoryBox.y + categoryBox.height);
+    if (width === 390) expect((await sidebar.boundingBox())!.height).toBeLessThanOrEqual(270);
     const listTop = (await list.boundingBox())!.y;
     await page.evaluate(() => window.scrollBy(0, 300));
-    expect((await categories.boundingBox())!.y).toBe(first!.y);
+    expect((await categories.boundingBox())!.y).toBe(categoryBox.y);
+    expect((await racing.boundingBox())!.y).toBe(tagBox.y);
     expect((await list.boundingBox())!.y).toBeLessThan(listTop);
-    await categories.getByRole("link", { name: /^Games/ }).click();
-    await expect(page).toHaveURL(/category=game$/);
+    await racing.click();
+    await expect(page).toHaveURL(/genre=racing$/);
+    await expect(racing).toHaveAttribute("aria-current", "page");
+    await expect(categories.locator("[aria-current]")).toContainText("All categories");
+    await expect(page.locator(".explore-count")).toHaveText("1 gizlet");
     await expect(page.locator(".explore-count")).toBeInViewport();
+    await expect(list.getByRole("link")).toHaveAttribute("href", SNAIL);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   }
+});
+
+test("scrolling tags keeps the reset in place until a tag is chosen", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 380 });
+  await page.goto("/explore?q=rocket#catalog");
+  await ready(page, "explore");
+  const tags = page.getByRole("navigation", { name: "Tags" });
+  const reset = tags.getByRole("link", { name: "All tags", exact: true });
+  const list = tags.locator(".tag-scroll");
+  await expect(page.locator(".explore-side").getByRole("heading")).toHaveCount(0);
+  await expect(list).toHaveAttribute("data-overflow", "");
+  await expect(list).toHaveCSS("scrollbar-width", "none");
+  await list.hover();
+  const resetTop = (await reset.boundingBox())!.y;
+  await page.mouse.wheel(0, 250);
+  await expect.poll(() => list.evaluate((node) => node.scrollTop)).toBeGreaterThan(5);
+  expect((await reset.boundingBox())!.y).toBe(resetTop);
+  await expect(reset).toHaveAttribute("aria-current", "page");
+  await expect(page).toHaveURL(/q=rocket#catalog$/);
+  const racing = tags.getByRole("link", { name: "Racing", exact: true });
+  await racing.press("Enter");
+  await expect(racing).toHaveAttribute("aria-current", "page");
+  await page.setViewportSize({ width: 1200, height: 690 });
+  await expect(list).not.toHaveAttribute("data-overflow", "");
+  await expect(list).toHaveCSS("mask-image", "none");
 });
 
 test("a page opened directly arrives whole, without running a script", async ({ browser, baseURL }) => {

@@ -53,7 +53,6 @@ export default {
     label: "Search gizlets",
     placeholder: "Name, tag or repository",
     search: "Search",
-    all: "All",
     kinds: "Kind",
     categories: "Categories",
     games: "Games",
@@ -630,7 +629,8 @@ export default {
     explore: {
       lede: "Everything published on Gizlet. Like what you enjoy: the most liked gizlets get picked for the handheld Store.",
       tags: "Tags",
-      everything: "Everything",
+      allCategories: "All categories",
+      allTags: "All tags",
       games: "Games",
       apps: "Apps & tools",
       services: "Services",

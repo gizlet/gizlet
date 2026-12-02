@@ -53,7 +53,6 @@ export default {
     label: "gizlet を検索",
     placeholder: "名前、タグ、リポジトリ",
     search: "検索",
-    all: "すべて",
     kinds: "種類",
     categories: "カテゴリ",
     games: "ゲーム",
@@ -627,7 +626,8 @@ export default {
     explore: {
       lede: "Gizlet で公開されているすべての作品。気に入ったら「いいね」を。いいねが多い gizlet は携帯機のストアに選ばれます。",
       tags: "タグ",
-      everything: "すべて",
+      allCategories: "すべてのカテゴリ",
+      allTags: "すべてのタグ",
       games: "ゲーム",
       apps: "アプリとツール",
       services: "サービス",

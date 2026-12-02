@@ -26,7 +26,7 @@ const NOT_PAGES = /^\/(?:assets|api|static|_[a-z]|status(?:$|[/?])|flash\/|blog\
 const APP_FILES = [
   "main.js", "router.js", "auth.js", "nav.js", "locales.js", "html.js", "text.js", "theme.js", "ui.js", "components.js", "picker.js", "tabs.js", "menu.js", "copy.js", "layout.js", "community.js",
   ...["home", "explore", "gizlet", "developer", "install", "handheld", "os", "account", "login", "device", "message", "shell"].map((v) => `views/${v}.js`),
-  ...["ticker", "sheet", "community", "devices", "login", "device", "account"].map((b) => `behaviors/${b}.js`),
+  ...["ticker", "explore-tags", "sheet", "community", "devices", "login", "device", "account"].map((b) => `behaviors/${b}.js`),
 ];
 
 /** Keep the empty page, and this deploy's files: the scripts, and what the empty page links (stylesheet, fonts, its language's strings). */

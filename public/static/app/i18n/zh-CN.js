@@ -53,7 +53,6 @@ export default {
     label: "搜索 gizlet",
     placeholder: "名称、标签或仓库",
     search: "搜索",
-    all: "全部",
     kinds: "类型",
     categories: "分类",
     games: "游戏",
@@ -627,7 +626,8 @@ export default {
     explore: {
       lede: "Gizlet 上发布的所有作品。喜欢就点个赞：赞最多的 gizlet 会被选进掌机商店。",
       tags: "标签",
-      everything: "全部",
+      allCategories: "全部分类",
+      allTags: "全部标签",
       games: "游戏",
       apps: "应用",
       services: "服务",

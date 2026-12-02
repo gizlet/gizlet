@@ -95,7 +95,7 @@ Every gizlet published before kinds existed is an app. ROM packages and platform
 
 ### Subcategories
 
-Choose zero or more IDs from the row for your gizlet. Explore shows them as tags above the results. Publishing refuses unknown IDs and IDs under a different category. Omitting the field, or setting `subcategories = []`, leaves the gizlet in its main category unless legacy `tags` supply a subcategory when the field is absent.
+Choose zero or more IDs from the row for your gizlet. Explore shows them as tag filters below the category list. Publishing refuses unknown IDs and IDs under a different category. Omitting the field, or setting `subcategories = []`, leaves the gizlet in its main category unless legacy `tags` supply a subcategory when the field is absent.
 
 | Main category | Subcategory IDs |
 | --- | --- |
