@@ -29,7 +29,7 @@ Pages are built from shared parts, never restyled one page at a time. The parts 
 | Drop-down | `dropdown(name, options, { label, id, selected })` | `picker.js`: every single-choice `<select>` (`data-native` keeps the system menu) | Flush inside an `.addr` bar |
 | Menu | `.menu` of `.menu-item`s in a `<details class="menu-host">` (the language menu) | `menu.js`: closes on Escape and outside it | The drop-downs' lists are menus too |
 | Tabs | `tablist(label, items, { variant, selected })` | `tabs.js`: arrow keys, Home and End; one tab in the tab order; shows the tab's panel. A page cancels `tabselect` to load first, then calls `selectTab` | `folder` (below a band), `segmented` (a field's views) |
-| Link group | `navLink(href, content, current)` in a `.navlist` | None | `.chips`, `.chips.compact` for secondary tag filters |
+| Link group | `navLink(href, content, current)` in a `.navlist` | `behaviors/explore-tags.js` fades and scales the edges of long tag lists | `.chips` for rounded filters, `.tag-list` for a column of text links |
 | Pill | `pill(kind, text, glyph)` | None | `ok`, `wait`, `warn` |
 | Count | `count(n, shown)` | None | Inside tabs and link groups |
 | Empty state | `empty(picture, text, { action })` | None | None |

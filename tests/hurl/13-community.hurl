@@ -112,9 +112,11 @@ HTTP 200
 [Asserts]
 body contains "href=\"/github.com/fixture-org/fan-favourite\""
 xpath "string(//p[@class='explore-count'])" == "1 gizlet"
-# The category rail and tag chips count matches within the search.
-xpath "string(//nav[@aria-labelledby='explore-categories']//a[@href='/explore?q=fan-favourite&kind=app&category=game']/span[@class='n'])" == "1"
-xpath "string(//nav[@aria-label='Tags']//a[@href='/explore?q=fan-favourite&genre=puzzle']/span[@class='n'])" == "1"
+# Categories show counts and the tag list shows the names that match the search.
+xpath "string(//nav[@aria-label='Categories']//a[@href='/explore?q=fan-favourite&kind=app&category=game']/span[@class='n'])" == "1"
+xpath "string(//nav[@aria-label='Tags']/a[1])" == "All tags"
+xpath "string(//nav[@aria-label='Tags']//a[@href='/explore?q=fan-favourite&genre=puzzle'])" == "Puzzle"
+xpath "count(//nav[@aria-label='Tags']//span[@class='n'])" == 0
 xpath "count(//nav[@aria-label='Tags']//a[@href='/explore?q=fan-favourite&genre=action'])" == 0
 # Cartridges open in a sheet over the page (public/static/app/behaviors/sheet.js, on Explore).
 xpath "string(//main/@data-view)" == "explore"
@@ -123,11 +125,19 @@ xpath "count(//script[@id='community-i18n'])" == 1
 GET {{base}}/explore?genre=puzzle&lang=en
 HTTP 200
 [Asserts]
-xpath "string(//nav[@aria-labelledby='explore-categories']//a[@aria-current='page']/span[1])" == "Games"
+xpath "string(//nav[@aria-label='Categories']//a[@aria-current='page']/span[1])" == "All categories"
 xpath "string(//nav[@aria-label='Tags']//a[@aria-current='page']/span[1])" == "Puzzle"
 body contains "href=\"/github.com/fixture-org/fan-favourite\""
 body not contains "href=\"/github.com/fixture-org/rocket-snail\""
 xpath "string(//form[@role='search']//input[@name='genre']/@value)" == "puzzle"
+
+GET {{base}}/explore?kind=service&genre=puzzle&lang=en
+HTTP 200
+[Asserts]
+xpath "string(//nav[@aria-label='Categories']//a[@aria-current='page']/span[1])" == "Services"
+xpath "string(//nav[@aria-label='Tags']//a[@aria-current='page']/span[1])" == "Puzzle"
+xpath "string(//p[@class='explore-count'])" == "0 gizlets"
+xpath "count(//a[contains(@class, 'cart')])" == 0
 
 # Store picks only: what handhelds browse.
 GET {{base}}/explore?q=fan-favourite&picks=1&lang=en
@@ -139,7 +149,7 @@ xpath "string(//nav[@aria-label='Show']//a[@aria-current='page'])" == "Store pic
 GET {{base}}/explore?genre=nonsense&sort=sideways&lang=en
 HTTP 200
 [Asserts]
-xpath "string(//nav[@aria-labelledby='explore-categories']//a[@aria-current='page']/span[1])" == "Everything"
+xpath "string(//nav[@aria-label='Categories']//a[@aria-current='page']/span[1])" == "All categories"
 xpath "string(//nav[@aria-label='Sort by']//a[@aria-current='page'])" == "Most liked"
 
 # The sheet: the gizlet in short, without the page around it; and its data, which the browser renders the same.

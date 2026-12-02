@@ -22,11 +22,9 @@ export const SORTS = ["likes", "updated", "downloads", "comments"];
 function href(f, cursor = 0) {
   const s = new URLSearchParams();
   if (f.q) s.set("q", f.q);
+  if (f.kind) s.set("kind", f.kind);
+  if (f.category) s.set("category", f.category);
   if (f.genre) s.set("genre", f.genre);
-  else {
-    if (f.kind) s.set("kind", f.kind);
-    if (f.category) s.set("category", f.category);
-  }
   if (f.sort !== SORTS[0]) s.set("sort", f.sort);
   if (f.picks) s.set("picks", "1");
   if (cursor) s.set("cursor", String(cursor));
@@ -39,28 +37,29 @@ export function render(d, { t, lang }) {
   const x = t.community.explore;
   const { f, counts, gizlets } = d;
   const numbers = new Intl.NumberFormat(lang);
-  const link = (to, current, text, n) =>
-    navLink(href({ ...f, ...to }), html`<span>${text}</span>${count(n, n == null ? n : numbers.format(n))}`, current);
-  const categoryLink = (kind, category, label, total) =>
-    link({ kind, category, genre: undefined }, f.kind === kind && f.category === category, label, total);
-  const sidebar = html`<nav class="explore-side navlist" aria-labelledby="explore-categories">
-    <h2 id="explore-categories">${e.categories}</h2>
+  const categoryLink = (kind, category, label, total) => navLink(
+    href({ ...f, kind, category, genre: undefined }),
+    html`<span>${label}</span>${count(total, numbers.format(total))}`,
+    f.kind === kind && f.category === category,
+  );
+  const categories = html`<nav class="explore-categories navlist" aria-label="${e.categories}">
     <ul>
-      <li>${categoryLink(undefined, undefined, x.everything, counts.all)}</li>
+      <li>${categoryLink(undefined, undefined, x.allCategories, counts.all)}</li>
       <li>${categoryLink("app", "game", x.games, counts.games)}</li>
       <li>${categoryLink("app", "app", x.apps, counts.apps)}</li>
       <li>${categoryLink("service", undefined, x.services, counts.services)}</li>
     </ul>
   </nav>`;
   const genres = Object.values(d.genres).flat().filter((genre) =>
-    (!f.kind || genre.kind === f.kind) && (!f.category || genre.category === f.category));
-  const tags = genres.length ? html`<details class="explore-tags"${f.kind ? " open" : ""}>
-    <summary>${x.tags}${icon("caret-down")}</summary>
-    <nav class="navlist chips compact" aria-label="${x.tags}">
-      ${link({ genre: undefined }, !f.genre, e.all)}
-      ${genres.map((genre) => link({ genre: genre.id }, f.genre === genre.id, genre.name, genre.n))}
-    </nav>
-  </details>` : "";
+    genre.id === f.genre || ((!f.kind || genre.kind === f.kind) && (!f.category || genre.category === f.category)));
+  const tagLink = (genre, label) =>
+    navLink(href({ ...f, genre }), html`<span>${label}</span>`, f.genre === genre);
+  const tags = genres.length ? html`<nav class="explore-tags navlist tag-list" aria-label="${x.tags}">
+    ${tagLink(undefined, x.allTags)}
+    <div class="tag-scroll">
+      ${genres.map((genre) => tagLink(genre.id, genre.name))}
+    </div>
+  </nav>` : "";
   const optionMenu = (field, label, options) => html`<nav aria-label="${label}">
     <details class="menu-host explore-menu">
       <summary><span class="visually-hidden">${label}: </span>${options.find(([value]) => value === f[field])[1]}${icon("caret-down")}</summary>
@@ -78,14 +77,17 @@ export function render(d, { t, lang }) {
       <div class="addr">
         ${icon("magnifying-glass")}
         <input id="q" name="q" type="search" value="${f.q ?? ""}" placeholder="${e.placeholder}" autocomplete="off">
-        ${hidden("genre", f.genre)}${f.genre ? "" : html`${hidden("kind", f.kind)}${hidden("category", f.category)}`}${f.sort !== SORTS[0] ? hidden("sort", f.sort) : ""}${f.picks ? hidden("picks", "1") : ""}
+        ${hidden("kind", f.kind)}${hidden("category", f.category)}${hidden("genre", f.genre)}${f.sort !== SORTS[0] ? hidden("sort", f.sort) : ""}${f.picks ? hidden("picks", "1") : ""}
         <button type="submit">${e.search}</button>
       </div>
     </form>
   </div>
 </section>
 <div class="wrap explore" id="catalog" data-filter-list>
-  ${sidebar}
+  <div class="explore-side">
+    ${categories}
+    ${tags}
+  </div>
   <div class="explore-main">
     <div class="explore-head">
       <p class="explore-count">${plural(lang, x.count, counts.shown)}</p>
@@ -95,7 +97,6 @@ export function render(d, { t, lang }) {
         ${optionMenu("sort", x.sort, SORTS.map((sort) => [sort, x.sorts[sort]]))}
       </div>
     </div>
-    ${tags}
     ${gizlets.length
       ? html`<div class="carts">${gizlets.map((g) => cart(g, t, lang))}</div>`
       : empty(ghostCart, f.q || filtered ? e.none : x.none)}

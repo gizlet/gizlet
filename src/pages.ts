@@ -3,7 +3,7 @@
  * a page (src/site.ts), or sends it as JSON to the browser, which renders the same views. Art comes
  * sized for the web (src/device-art.ts, `~web`).
  */
-import { findGenre, genrePlace, GENRES, inGenre, LEARNING, type Genre } from "./categories";
+import { canonicalCategory, findGenre, genrePlace, GENRES, LEARNING, type Genre } from "./categories";
 import { listComments } from "./community";
 import { exploreFacets, featured, gizletDetail, listGizlets, parse, summary, type GizletRow, type ListSort } from "./db";
 import { webArtUrl } from "./device-art";
@@ -61,12 +61,12 @@ type Sort = Extract<ListSort, "likes" | "updated" | "downloads" | "comments">;
 /** Explore's filters from its query; anything it does not know is left out. */
 function exploreFilters(query: Record<string, string | undefined>) {
   const q = query.q?.trim().slice(0, 100) || undefined;
-  const genre = findGenre(query.genre) ?? (query.category === "learning" && query.kind !== "service" ? LEARNING : undefined);
-  const place = genre ? genrePlace(genre) : undefined;
-  const asKind = place?.kind ?? (KINDS.includes(query.kind as Kind) ? (query.kind as Kind) : undefined);
+  const asKind = KINDS.includes(query.kind as Kind) ? (query.kind as Kind) : undefined;
+  const requestedCategory = query.category && canonicalCategory(query.category);
   // A category is an app's; asking for one (as links from before kinds did) asks for apps.
-  const category = place ? place.category : asKind !== "service" && CATEGORIES.includes(query.category as Category) ? (query.category as Category) : undefined;
+  const category = asKind !== "service" && CATEGORIES.includes(requestedCategory as Category) ? (requestedCategory as Category) : undefined;
   const kind = asKind ?? (category ? "app" : undefined);
+  const genre = findGenre(query.genre) ?? (query.category === "learning" && kind === "app" ? LEARNING : undefined);
   const sorts = SORTS as readonly Sort[];
   const sort: Sort = sorts.includes(query.sort as Sort) ? (query.sort as Sort) : sorts[0]!;
   return { q, kind, category, genre, sort, picks: query.picks === "1" };
@@ -82,7 +82,7 @@ export async function exploreData(env: Env, lang: Locale, query: Record<string, 
     exploreFacets(env, { q: f.q, picks: f.picks }),
   ]);
   const count = (where: { kind?: Kind; category?: Category; genre?: Genre }) =>
-    facets.filter((g) => (!where.kind || g.kind === where.kind) && (!where.category || (g.kind === "app" && g.category === where.category)) && (!where.genre || inGenre(where.genre, g.tags))).length;
+    facets.filter((g) => (!where.kind || g.kind === where.kind) && (!where.category || (g.kind === "app" && g.category === where.category)) && (!where.genre || g.tags.includes(where.genre.id))).length;
   const genres = (under: Genre["under"]) =>
     GENRES.filter((g) => g.under === under)
       .map((g) => ({ g, n: count({ genre: g, ...genrePlace(g) }) }))
@@ -94,7 +94,7 @@ export async function exploreData(env: Env, lang: Locale, query: Record<string, 
     pageSize,
     more: rows.length > pageSize,
     counts: {
-      shown: f.genre ? count({ genre: f.genre, ...genrePlace(f.genre) }) : count({ kind: f.kind, category: f.category }),
+      shown: count(f),
       all: count({}),
       games: count({ kind: "app", category: "game" }),
       apps: count({ kind: "app", category: "app" }),
