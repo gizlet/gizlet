@@ -4,7 +4,7 @@
 import { html, raw } from "./html.js";
 import { LOCALE_NAMES, LOCALES } from "./locales.js";
 import { rich } from "./text.js";
-import { AUTHOR, copyButton, DISCORD_URL, GITHUB_URL, icon, mark, navLink, QQ_GROUP } from "./ui.js";
+import { copyButton, DISCORD_URL, GITHUB_URL, icon, mark, navLink, QQ_GROUP } from "./ui.js";
 
 /**
  * What a page is rendered for. `path` and `search` are the page's URL (`search` without "?"); `version`
@@ -90,11 +90,6 @@ function networkDialog(t, network) {
 </dialog>`;
 }
 
-/**
- * What Discord and QQ are and how to join each, opened by `.dialog-opener`s (dialog.js) in the header,
- * the footer and the home page. Without scripts the Discord links go to the invite, and the QQ group's
- * number is written on its button.
- */
 function socialDialogs(t) {
   const s = t.social;
   return html`<dialog id="discord-dialog" class="modal social-modal" aria-labelledby="discord-title" closedby="any">
@@ -122,11 +117,10 @@ ${socialNetworks.map((network) => networkDialog(t, network))}`;
 }
 
 export function footer(ctx) {
-  const { lang, t } = ctx;
+  const { t } = ctx;
   const pet = t.footer.peetty;
   return html`<footer><div class="wrap">
-  <span class="brand small">${mark}Gizlet</span><a href="https://github.com/gizlet/gizlet">${t.footer.source}</a><a href="https://github.com/gizlet/os">${t.footer.os}</a><a class="footer-discord dialog-opener" href="${DISCORD_URL}" data-dialog="discord-dialog" aria-haspopup="dialog">${icon("discord-logo")}Discord</a><button type="button" class="footer-qq dialog-opener" data-dialog="qq-dialog" aria-haspopup="dialog">${t.social.qq.label} ${QQ_GROUP}</button><a href="/status?lang=${lang}">${t.footer.status}</a><a href="https://github.com/gizlet/gizlet/blob/main/LICENSE">Apache-2.0</a>
-  <span class="footer-author">${t.social.author.by}<a class="dialog-opener" href="${AUTHOR.x}" data-dialog="x-dialog" aria-haspopup="dialog" title="${t.social.author.x}">${icon("x-logo")}${AUTHOR.xHandle}</a><a class="dialog-opener" href="${AUTHOR.github}" data-dialog="github-dialog" aria-haspopup="dialog" title="${t.social.author.github}">${icon("github-logo")}${AUTHOR.login}</a></span>
+  <span class="brand small">${mark}Gizlet</span>
   <button type="button" id="peetty-open" class="link" aria-haspopup="dialog" aria-controls="peetty-settings">${pet.title}</button>
   <button type="button" id="sfx-toggle" class="link"><span class="sfx-on">${t.footer.sound.on}</span><span class="sfx-off">${t.footer.sound.off}</span></button>
 </div>

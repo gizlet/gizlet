@@ -825,9 +825,9 @@ test("a page that does not load says so, and loads when tried again", async ({ p
 test("community links stay free of underlines on hover", async ({ page }) => {
   await page.goto("/?lang=zh-CN");
   await ready(page, "home");
-  const footer = page.locator("footer .wrap");
-  const discordLink = footer.getByRole("link", { name: "Discord", exact: true });
-  for (const link of [footer.getByRole("link", { name: "@idy0013" }), discordLink]) {
+  const header = page.locator("header");
+  const discordLink = header.locator('[data-dialog="discord-dialog"]');
+  for (const link of [header.getByRole("button", { name: "X", exact: true }), discordLink]) {
     await link.hover();
     await expect(link).toHaveCSS("text-decoration-line", "none");
   }
@@ -911,7 +911,7 @@ test.describe("offline", () => {
     await expect(page.locator("main h1")).toHaveText("Rocket Snail");
     // Its scripts and stylesheet came from the service worker: the page is working, not just shown.
     await expect(page.locator(".nav-progress")).toHaveCount(1);
-    await page.locator("footer .footer-discord").click();
+    await page.locator('header [data-dialog="discord-dialog"]').click();
     await expect(page.getByRole("dialog", { name: "Join Gizlet on Discord" })).toBeVisible();
   });
 
@@ -929,6 +929,8 @@ test.describe("offline", () => {
       await ready(page, "home");
       const header = page.locator("header.wrap");
       await expect(header.locator(".social-link")).toHaveCount(6);
+      await expect(page.locator("footer > .wrap a, footer > .wrap .dialog-opener")).toHaveCount(0);
+      await expect(page.locator('a[href="https://x.com/idy0013"], a[href="https://github.com/idy"]')).toHaveCount(0);
       const platforms = [
         { name: "X", introduction: "Twitter", urls: ["https://x.com/idy0013"] },
         { name: "GitHub", introduction: "sharing code", urls: ["https://github.com/gizlet", "https://github.com/idy"] },
@@ -970,13 +972,7 @@ test.describe("offline", () => {
         await page.keyboard.press("Escape");
         await expect(dialog).toBeHidden();
       }
-      for (const selector of ['.community-more [data-dialog="x-dialog"]', '.footer-author [data-dialog="github-dialog"]']) {
-        const opener = page.locator(selector);
-        const target = await opener.getAttribute("data-dialog");
-        await opener.click();
-        await expect(page.locator(`#${target}`)).toBeVisible();
-        await page.keyboard.press("Escape");
-      }
+      await expect(page.locator("footer > .wrap a, footer > .wrap .dialog-opener")).toHaveCount(0);
     });
   }
 
