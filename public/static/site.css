@@ -66,7 +66,7 @@
   --bg: #eceef1; --surface: #fff; --ink: #101114; --dim: #585d68; --line: #1011141f; --field-line: #10111433;
   --cobalt: #2b45ff; --cobalt-deep: #1a2fd6; --sun: #ffd23a;
   --mint: #2fd39a; --coral: #ff6b57; --sky: #5cc6ff; --pink: #ff8bc6;
-  --discord: #5865f2; --discord-deep: #4752c4;
+  --discord: #5865f2; --discord-deep: #4752c4; --qq: #0b7fc0;
   --sans: "Schibsted Grotesk", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
 }
@@ -121,6 +121,10 @@ header nav a { padding: 8px 14px; font-weight: 600; font-size: 15px; border-radi
 footer .footer-discord { display: inline-flex; align-items: center; gap: 6px; font-weight: 650; color: var(--discord); }
 footer .footer-discord:hover { color: var(--discord-deep); }
 footer .footer-discord .ph-discord-logo { font-size: 17px; }
+footer .footer-qq { padding: 0; font: inherit; color: inherit; text-decoration: none; background: none; border: 0; cursor: pointer; }
+footer .footer-qq:hover { color: var(--ink); text-decoration: underline; }
+footer .footer-author { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; }
+footer .footer-author a { display: inline-flex; align-items: center; gap: 5px; }
 /* The language switcher: a disclosure, so it opens without scripts (menu.js closes it on Escape and
    outside it); its list is a .menu (below, "Menus"), dropping below it, flush right. */
 .menu-host { position: relative; }
@@ -319,6 +323,12 @@ a.rig-cart:hover { top: -10px; transform: rotate(var(--cart-tilt)); }
 .btn.discord .ph-arrow-right { transition: transform .15s; }
 .btn.discord:hover .ph-arrow-right { transform: translateX(4px); }
 .community .invite { font: 14px var(--mono); color: #ffffffb3; }
+.community-more { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 28px; }
+.community-more > span { flex-basis: 100%; font-weight: 600; font-size: 14px; color: #ffffffb3; }
+.community-chip { display: inline-flex; align-items: center; gap: 8px; padding: 8px 14px; font: 650 14px var(--sans); color: #fff; text-decoration: none; background: #ffffff1f; border: 0; border-radius: 8px; cursor: pointer; transition: background .12s; }
+.community-chip:hover { background: #ffffff38; }
+.community-chip .ph-icon { font-size: 17px; }
+.community .copy > p.community-note { margin-top: 12px; font-size: 13.5px; color: #ffffffa6; }
 .channel { overflow: hidden; color: #dbdee1; background: #313338; border-radius: 18px; box-shadow: 0 32px 60px -30px #0b1170e6; }
 .channel-head { display: flex; align-items: center; gap: 8px; padding: 16px 20px; font-weight: 700; color: #fff; border-bottom: 1px solid #ffffff12; }
 .channel-head b { font-weight: 600; font-size: 22px; line-height: 1; color: #80848e; }
@@ -430,6 +440,30 @@ a.rig-cart:hover { top: -10px; transform: rotate(var(--cart-tilt)); }
 .modal h2 { margin: 0 0 10px; font-weight: 820; font-size: 24px; line-height: 1.25; }
 .modal p { margin: 0 0 22px; color: var(--dim); }
 html:has(.modal[open]) { overflow: hidden; }
+/* The community dialogs (layout.js): a band in the network's colour, what it is, how to join. */
+.social-modal { width: min(500px, calc(100vw - 36px)); overflow: hidden; }
+.social-head { display: flex; align-items: center; gap: 14px; padding: 22px 28px; color: #fff; background: var(--discord); }
+.social-head h2 { margin: 0; color: #fff; font-size: 22px; }
+.social-head .ph-discord-logo { font-size: 34px; }
+.qq-head { background: var(--qq); }
+.qq-badge { display: inline-grid; place-items: center; flex: none; padding: 2px 5px; font: 900 11px/1.2 var(--sans); letter-spacing: .02em; color: var(--qq); background: #fff; border-radius: 5px; }
+.qq-head .qq-badge { padding: 6px 9px; font-size: 17px; border-radius: 8px; }
+.social-modal .modal-body { padding-top: 22px; }
+.social-modal h3 { margin: 0 0 10px; font-weight: 800; font-size: 16px; }
+.social-steps { margin: 0 0 22px; padding-inline-start: 22px; color: var(--dim); }
+.social-steps li + li { margin-top: 6px; }
+.social-steps li::marker { font-weight: 800; color: var(--ink); }
+.social-steps em { font-style: normal; font-weight: 700; color: var(--ink); }
+.social-code { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-bottom: 22px; padding: 10px 12px 10px 14px; background: var(--bg); border-radius: 8px; }
+.social-code > span { font-weight: 600; font-size: 13px; color: var(--dim); }
+.social-code code, .social-code b { flex: 1; min-width: 0; padding: 0; background: none; }
+.social-code code { font-size: 14px; }
+.qq-number b { font: 800 24px var(--mono); letter-spacing: .04em; }
+.social-actions { align-items: center; gap: 12px 20px; margin: 0; }
+.social-actions .btn.discord { padding: 12px 20px; font-size: 16px; color: #fff; background: var(--discord); border-color: var(--discord); }
+.social-actions .btn.discord:hover { background: var(--discord-deep); border-color: var(--discord-deep); }
+.social-actions .btn.discord .ph-arrow-square-out { font-size: 17px; }
+.social-modal p.social-switch { margin: 22px 0 0; padding-top: 16px; font-size: 14.5px; border-top: 1px solid var(--line); }
 
 /* One device: hero, specs, flashing */
 .device-hero { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, .9fr); gap: 40px; align-items: center; }

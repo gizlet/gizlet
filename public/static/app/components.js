@@ -1,10 +1,11 @@
 // The parts of the site that need a script to work as the site's own: drop-downs (picker.js), tabs
-// (tabs.js), menus that open from a button (menu.js) and copy buttons (copy.js). Pages never wire them up: the router calls
+// (tabs.js), menus that open from a button (menu.js), copy buttons (copy.js) and dialog openers (dialog.js). Pages never wire them up: the router calls
 // `watch` once, and every part on the page gets its script, whether a view rendered it, a sheet holds
 // it or a page script added it later. Each part works, plainly, without its script.
 //
 // design/README.md ("Components") says which part to use for what.
 import { copy } from "./copy.js";
+import { opener } from "./dialog.js";
 import { menu } from "./menu.js";
 import { picker, wantsPicker } from "./picker.js";
 import { tabs } from "./tabs.js";
@@ -16,6 +17,7 @@ const PARTS = [
   [document.getElementsByClassName("tablist"), tabs],
   [document.getElementsByClassName("menu-host"), menu],
   [document.getElementsByClassName("copy-btn"), copy],
+  [document.getElementsByClassName("dialog-opener"), opener],
 ];
 const done = new WeakSet();
 

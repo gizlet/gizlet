@@ -10,6 +10,41 @@ export default {
   },
   nav: { home: "首页", explore: "Gizlets", os: "OS", devices: "刷机", blog: "Blog", account: "账号", brand: "Gizlet 首页", language: "语言", discord: "Discord", discordTitle: "加入 Gizlet 的 Discord" },
   footer: { source: "源代码", os: "Gizlet OS", status: "服务状态", peetty: { title: "Peetty 角色", random: "每次刷新随机换一个", current: "当前角色：", connection: "聊天与 API 设置", failed: "这个角色暂时加载不了，请重试或选择其他角色。" } },
+  social: {
+    close: "关闭",
+    copy: "复制",
+    copied: "已复制",
+    how: "怎么加入",
+    discord: {
+      title: "加入 Gizlet 的 Discord",
+      what: "Discord 是一款免费的社区聊天软件，有文字频道、语音聊天和屏幕共享，浏览器、Windows、macOS、Linux、iOS 和 Android 上都能用。Gizlet 的服务器是玩家和开发者交流的地方，做 Gizlet 的人也会在里面回答问题。",
+      steps: [
+        "点 *打开邀请链接*，会在 Discord 应用或浏览器里打开。",
+        "登录 Discord；还没有账号的话，用邮箱免费注册一个。",
+        "点 *接受邀请*（Accept Invite），就会进入 #gizlet-os 频道，来打个招呼吧！",
+      ],
+      invite: "邀请链接",
+      open: "打开邀请链接",
+      qqLead: "在中国大陆？",
+      qq: "加我们的 QQ 群",
+    },
+    qq: {
+      label: "QQ 群",
+      title: "加入 Gizlet QQ 群",
+      what: "QQ 是在中国大陆年轻群体中非常盛行的社交媒体，因此我们也有一个 QQ 群。",
+      number: "群号",
+      steps: [
+        "打开手机或电脑上的 QQ。",
+        "点 *+*，选 *加好友/群*，在 *找群* 里搜索群号。",
+        "点 *申请加群*，等管理员通过就好。",
+      ],
+    },
+    author: {
+      by: "作者 idy",
+      x: "idy 的 X",
+      github: "idy 的 GitHub",
+    },
+  },
   home: {
     stamp: "开放 · 免审核",
     title: ["一个链接。", "一键安装。", "*随身*带走。"],
@@ -43,6 +78,8 @@ export default {
       channel: "general",
       online: "在线",
       message: "发消息到 #general",
+      elsewhere: "也可以在这里找到我们",
+      authorNote: "X 和 GitHub 是 Gizlet 作者 idy 的账号。",
       chat: [
         { who: "mika", text: "我的贪吃蛇发了 v1.0.0，链接在 #showcase！" },
         { who: "pocketpat", text: "在掌机上直接用链接装上了，跑得很顺。" },

@@ -10,6 +10,41 @@ export default {
   },
   nav: { home: "Home", explore: "Gizlets", os: "OS", devices: "Flash", blog: "Blog", account: "Account", brand: "Gizlet home", language: "Language", discord: "Discord", discordTitle: "Join the Gizlet Discord" },
   footer: { source: "Source", os: "Gizlet OS", status: "Status", peetty: { title: "Peetty character", random: "Random on refresh", current: "Current character:", connection: "Chat & API settings", failed: "This character could not load. Try again or choose another." } },
+  social: {
+    close: "Close",
+    copy: "Copy",
+    copied: "Copied",
+    how: "How to join",
+    discord: {
+      title: "Join Gizlet on Discord",
+      what: "Discord is a free chat app for communities, with text channels, voice chat and screen sharing. It works in a browser and on Windows, macOS, Linux, iOS and Android. Gizlet's server is where players and developers meet, and where the people building Gizlet answer questions.",
+      steps: [
+        "Press *Open the invite*. It opens in the Discord app, or in your browser.",
+        "Sign in to Discord, or create a free account with your email address.",
+        "Press *Accept Invite*. You land in #gizlet-os: say hi!",
+      ],
+      invite: "Invite link",
+      open: "Open the invite",
+      qqLead: "In mainland China?",
+      qq: "Join our QQ group",
+    },
+    qq: {
+      label: "QQ group",
+      title: "Join the Gizlet QQ group",
+      what: "QQ is a social network that is hugely popular with young people in mainland China, so Gizlet has a QQ group too.",
+      number: "Group number",
+      steps: [
+        "Open QQ on your phone or computer.",
+        "Press *+*, choose *Add Contacts/Groups*, and search for the group number in *Groups*.",
+        "Press *Join Group* and wait for an admin to let you in.",
+      ],
+    },
+    author: {
+      by: "Made by idy",
+      x: "idy on X",
+      github: "idy on GitHub",
+    },
+  },
   home: {
     stamp: "Open · No review",
     title: ["One link.", "One press.", "*Pocket* it."],
@@ -43,6 +78,8 @@ export default {
       channel: "general",
       online: "Online now",
       message: "Message #general",
+      elsewhere: "Also on",
+      authorNote: "X and GitHub are the accounts of Gizlet's author, idy.",
       chat: [
         { who: "mika", text: "Pushed v1.0.0 of my snake game. Link's in #showcase!" },
         { who: "pocketpat", text: "Installed it from the link on my handheld. Runs great." },
