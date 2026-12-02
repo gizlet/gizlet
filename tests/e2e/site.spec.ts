@@ -120,6 +120,116 @@ test("Peetty shuffles once per reload and respects reduced motion", async ({ pag
   expect(problems).toEqual([]);
 });
 
+/** Count the notes the site's sound effects start (public/static/app/sfx.js); returns how many so far. */
+async function countNotes(page: Page) {
+  await page.addInitScript(() => {
+    const w = window as unknown as { notes: number };
+    w.notes = 0;
+    const start = OscillatorNode.prototype.start;
+    OscillatorNode.prototype.start = function (this: OscillatorNode, ...args: Parameters<OscillatorNode["start"]>) {
+      w.notes++;
+      return start.apply(this, args);
+    };
+  });
+  return () => page.evaluate(() => (window as unknown as { notes: number }).notes);
+}
+
+test("controls sound once something is pressed, until the footer turns the sounds off", async ({ page, problems }) => {
+  const notes = await countNotes(page);
+  await page.route("https://fixture-org.github.io/**", (route) => route.fulfill({ contentType: "text/html", body: "<p>Game</p>" }));
+  await page.goto("/explore");
+  await ready(page, "explore");
+  const toggle = page.locator("footer #sfx-toggle");
+  await expect(toggle).toHaveAccessibleName("Sound effects: on");
+  // Browsers allow sound only once something on the page was pressed.
+  await page.locator("header nav a[href='/os']").hover();
+  expect(await notes()).toBe(0);
+  await page.mouse.click(5, 300);
+  const cart = page.locator("main a.cart").first();
+  await cart.hover();
+  await expect.poll(notes).toBeGreaterThan(0);
+  const pointed = await notes();
+  await cart.click();
+  await expect(page.locator("dialog.sheet")).toBeVisible();
+  await expect.poll(notes).toBeGreaterThan(pointed);
+  await page.keyboard.press("Escape");
+  await expect(page.locator("dialog.sheet")).toBeHidden();
+
+  await toggle.click();
+  await expect(toggle).toHaveAccessibleName("Sound effects: off");
+  const off = await notes();
+  await page.locator("header nav a[href='/blog']").click();
+  await ready(page, "blog");
+  await page.locator("header nav a[href='/explore']").hover();
+  expect(await notes()).toBe(off);
+  await page.reload();
+  await expect(toggle).toHaveAccessibleName("Sound effects: off");
+  expect(problems).toEqual([]);
+});
+
+test("drop-downs sound as the keyboard opens, moves through, closes and chooses in them", async ({ page, problems }) => {
+  const notes = await countNotes(page);
+  await page.goto("/blog");
+  await ready(page, "blog");
+  await page.mouse.click(5, 400);
+  const button = page.locator(".pick-button").first();
+  await button.focus();
+  for (const key of ["ArrowDown", "ArrowDown", "Escape", "Enter", "Enter"]) {
+    const before = await notes();
+    await page.keyboard.press(key);
+    await expect.poll(notes, { message: `${key} sounds` }).toBeGreaterThan(before);
+  }
+  await expect(button).toHaveAttribute("aria-expanded", "false");
+  expect(problems).toEqual([]);
+});
+
+test("a press that also closes an open drop-down sounds as it does alone", async ({ page, problems }) => {
+  const notes = await countNotes(page);
+  await page.goto("/blog");
+  await ready(page, "blog");
+  await page.mouse.click(5, 400);
+  const [first, second] = [0, 1].map((i) => page.locator(".pick-button").nth(i));
+  /** The notes pressing the second drop-down's button plays, once the pointer is on it. */
+  const pressSecond = async () => {
+    await second.hover();
+    const before = await notes();
+    await second.click();
+    await expect(second).toHaveAttribute("aria-expanded", "true");
+    await page.evaluate(() => new Promise((done) => setTimeout(done, 50)));
+    return (await notes()) - before;
+  };
+  const alone = await pressSecond();
+  expect(alone).toBeGreaterThan(0);
+  await page.keyboard.press("Escape");
+  await first.click();
+  await expect(first).toHaveAttribute("aria-expanded", "true");
+  expect(await pressSecond()).toBe(alone);
+  await expect(first).toHaveAttribute("aria-expanded", "false");
+  expect(problems).toEqual([]);
+});
+
+test.describe("on a touchscreen", () => {
+  test.use({ hasTouch: true });
+
+  test("the first tap wakes the sounds", async ({ page, problems }) => {
+    // Browsers grant a tap its user activation when the finger lifts (`pointerup`), not as it comes
+    // down; Playwright's taps carry it from the start, so it is taken back until then.
+    await page.addInitScript(() => {
+      const isActive = Object.getOwnPropertyDescriptor(UserActivation.prototype, "isActive")!.get!;
+      let down = false;
+      document.addEventListener("pointerdown", (e) => (down = e.pointerType !== "mouse"), true);
+      document.addEventListener("pointerup", () => (down = false), true);
+      Object.defineProperty(UserActivation.prototype, "isActive", { get() { return !down && isActive.call(this); } });
+    });
+    const notes = await countNotes(page);
+    await page.goto("/explore");
+    await ready(page, "explore");
+    await page.locator("header nav a[href='/os']").tap();
+    await expect.poll(notes).toBeGreaterThan(0);
+    expect(problems).toEqual([]);
+  });
+});
+
 test("Peetty links to its project and chats with the visitor's chosen model", async ({ page, problems }) => {
   const provider = "https://models.example.test/v1";
   const calls: string[] = [];

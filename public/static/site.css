@@ -145,6 +145,8 @@ footer .brand.small .mark { width: 22px; height: 22px; }
 footer > :where(.wrap) a { text-decoration: none; }
 footer > :where(.wrap) a:hover { color: var(--ink); }
 html:not(.peetty-ready) #peetty-open { display: none; }
+/* Sound effects (app/sfx.js): the switch shows once the script has said whether they are on. */
+html:not([data-sfx]) #sfx-toggle, html[data-sfx="on"] .sfx-off, html[data-sfx="off"] .sfx-on { display: none; }
 .peetty-choices { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 20px; }
 .peetty-actions { align-items: center; }
 .peetty-choices .btn[aria-pressed="true"] { color: #fff; background: var(--cobalt); border-color: var(--cobalt); }

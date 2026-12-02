@@ -73,6 +73,7 @@ export function footer(ctx) {
   <span class="brand small">${mark}Gizlet</span><a href="https://github.com/gizlet/gizlet">${t.footer.source}</a><a href="https://github.com/gizlet/os">${t.footer.os}</a><a class="footer-discord dialog-opener" href="${DISCORD_URL}" data-dialog="discord-dialog" aria-haspopup="dialog">${icon("discord-logo")}Discord</a><button type="button" class="footer-qq dialog-opener" data-dialog="qq-dialog" aria-haspopup="dialog">${t.social.qq.label} ${QQ_GROUP}</button><a href="/status?lang=${lang}">${t.footer.status}</a><a href="https://github.com/gizlet/gizlet/blob/main/LICENSE">Apache-2.0</a>
   <span class="footer-author">${t.social.author.by}<a href="${AUTHOR.x}" title="${t.social.author.x}">${icon("x-logo")}${AUTHOR.xHandle}</a><a href="${AUTHOR.github}" title="${t.social.author.github}">${icon("github-logo")}${AUTHOR.login}</a></span>
   <button type="button" id="peetty-open" class="link" aria-haspopup="dialog" aria-controls="peetty-settings">${pet.title}</button>
+  <button type="button" id="sfx-toggle" class="link"><span class="sfx-on">${t.footer.sound.on}</span><span class="sfx-off">${t.footer.sound.off}</span></button>
 </div>
 <dialog id="peetty-settings" class="modal" aria-labelledby="peetty-title" data-random="${pet.random}">
   <div class="modal-body"><h2 id="peetty-title">${pet.title}</h2><p>${pet.current} <output></output></p>

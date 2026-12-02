@@ -9,7 +9,7 @@ export default {
     description: "Gizlet は携帯ゲーム機を Pocket AI に。Linux の携帯機、macOS、Windows で動くネイティブなプログラムやゲームを GitHub でリリースし、リンクからインストールできます。",
   },
   nav: { home: "ホーム", explore: "Gizlets", os: "OS", devices: "書き込み", blog: "ブログ", account: "アカウント", brand: "Gizlet ホーム", language: "言語", discord: "Discord", discordTitle: "Gizlet の Discord に参加" },
-  footer: { source: "ソースコード", os: "Gizlet OS", status: "サービス稼働状況", peetty: { title: "Peetty のキャラクター", random: "再読み込みするたびにランダム", current: "現在のキャラクター：", connection: "チャットと API の設定", failed: "このキャラクターを読み込めませんでした。もう一度試すか、別のキャラクターを選んでください。" } },
+  footer: { source: "ソースコード", os: "Gizlet OS", status: "サービス稼働状況", sound: { on: "効果音：オン", off: "効果音：オフ" }, peetty: { title: "Peetty のキャラクター", random: "再読み込みするたびにランダム", current: "現在のキャラクター：", connection: "チャットと API の設定", failed: "このキャラクターを読み込めませんでした。もう一度試すか、別のキャラクターを選んでください。" } },
   social: {
     close: "閉じる",
     copy: "コピー",

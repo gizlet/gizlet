@@ -9,7 +9,7 @@ export default {
     description: "Gizlet turns your handheld into a Pocket AI device. Find native programs and games for Linux handhelds, macOS and Windows, released on GitHub and installed from their link.",
   },
   nav: { home: "Home", explore: "Gizlets", os: "OS", devices: "Flash", blog: "Blog", account: "Account", brand: "Gizlet home", language: "Language", discord: "Discord", discordTitle: "Join the Gizlet Discord" },
-  footer: { source: "Source", os: "Gizlet OS", status: "Status", peetty: { title: "Peetty character", random: "Random on refresh", current: "Current character:", connection: "Chat & API settings", failed: "This character could not load. Try again or choose another." } },
+  footer: { source: "Source", os: "Gizlet OS", status: "Status", sound: { on: "Sound effects: on", off: "Sound effects: off" }, peetty: { title: "Peetty character", random: "Random on refresh", current: "Current character:", connection: "Chat & API settings", failed: "This character could not load. Try again or choose another." } },
   social: {
     close: "Close",
     copy: "Copy",
