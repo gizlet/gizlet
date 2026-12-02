@@ -37,6 +37,14 @@ test("a deletion removes only the selected Store entry and prevents a late index
   }
   assert.equal(db.prepare("SELECT sha256 FROM infected").get()?.sha256, "hash");
   assert.throws(() => add.run("first", 123), /deleted gizlet/);
+  for (const sql of [
+    "INSERT INTO likes VALUES ('first', 'user', 1)",
+    "INSERT INTO ratings VALUES ('first', 'user', 5, 1, 1)",
+    "INSERT INTO marks VALUES ('first', 'awesome', NULL, 1)",
+    "INSERT INTO comments (repo, user_id, author_name, body, created_at) VALUES ('first', 'user', 'User', 'Hello', 1)",
+  ]) assert.throws(() => db.exec(sql), /gizlet_deleted/);
+  db.exec("INSERT OR REPLACE INTO misses VALUES ('first', 1)");
+  assert.equal(db.prepare("SELECT repo FROM misses WHERE repo = 'first'").get(), undefined);
   db.close();
 });
 

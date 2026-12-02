@@ -135,6 +135,7 @@ api.use("*", async (c, next) => {
 
 api.onError((e, c) => {
   if (e instanceof UpstreamError) return apiError(c, 502, "upstream_error", e.message);
+  if (e.message.includes("D1_ERROR: gizlet_deleted")) return apiError(c, 404, "not_found", "gizlet was deleted");
   console.error(e);
   return c.json({ error: { code: "internal", message: "internal error" } }, 500);
 });

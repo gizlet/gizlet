@@ -23,3 +23,28 @@ CREATE TRIGGER prevent_gizlet_reindex BEFORE INSERT ON gizlets
 WHEN EXISTS (SELECT 1 FROM deleted_gizlets WHERE repo = NEW.repo) BEGIN
   SELECT RAISE(ABORT, 'deleted gizlet');
 END;
+
+CREATE TRIGGER prevent_deleted_like BEFORE INSERT ON likes
+WHEN EXISTS (SELECT 1 FROM deleted_gizlets WHERE repo = NEW.repo) BEGIN
+  SELECT RAISE(ABORT, 'gizlet_deleted');
+END;
+
+CREATE TRIGGER prevent_deleted_comment BEFORE INSERT ON comments
+WHEN EXISTS (SELECT 1 FROM deleted_gizlets WHERE repo = NEW.repo) BEGIN
+  SELECT RAISE(ABORT, 'gizlet_deleted');
+END;
+
+CREATE TRIGGER prevent_deleted_rating BEFORE INSERT ON ratings
+WHEN EXISTS (SELECT 1 FROM deleted_gizlets WHERE repo = NEW.repo) BEGIN
+  SELECT RAISE(ABORT, 'gizlet_deleted');
+END;
+
+CREATE TRIGGER prevent_deleted_mark BEFORE INSERT ON marks
+WHEN EXISTS (SELECT 1 FROM deleted_gizlets WHERE repo = NEW.repo) BEGIN
+  SELECT RAISE(ABORT, 'gizlet_deleted');
+END;
+
+CREATE TRIGGER prevent_deleted_miss BEFORE INSERT ON misses
+WHEN EXISTS (SELECT 1 FROM deleted_gizlets WHERE repo = NEW.repo) BEGIN
+  SELECT RAISE(IGNORE);
+END;
