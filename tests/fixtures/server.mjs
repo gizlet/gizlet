@@ -496,7 +496,7 @@ createServer(async (req, res) => {
   }
   if (url.pathname === "/_fixture/revoke" && req.method === "POST") {
     const login = url.searchParams.get("login");
-    for (const [t, l] of userTokens) if (l === login) userTokens.delete(t);
+    for (const [token, grant] of userTokens) if (grant.login === login) userTokens.delete(token);
     return json(200, { revoked: login });
   }
   if (url.pathname === "/_fixture/replace" && req.method === "POST") {
@@ -531,7 +531,11 @@ createServer(async (req, res) => {
     }
     const code = randomBytes(10).toString("hex");
     const back = new URL(url.searchParams.get("redirect_uri"));
-    oauthCodes.set(code, { login, redirectUri: back.href });
+    oauthCodes.set(code, {
+      login,
+      redirectUri: back.href,
+      failExtraProfileLookup: url.searchParams.has("fixture_fail_extra_profile_lookup"),
+    });
     back.searchParams.set("code", code);
     back.searchParams.set("state", url.searchParams.get("state") ?? "");
     return send(302, "", { location: back.href });
@@ -549,12 +553,13 @@ createServer(async (req, res) => {
     if (body.redirect_uri !== grant.redirectUri) return json(200, { error: "redirect_uri_mismatch" });
     oauthCodes.delete(body.code);
     const t = `gho_fixture${randomBytes(12).toString("hex")}`;
-    userTokens.set(t, grant.login);
+    userTokens.set(t, { login: grant.login, failExtraProfileLookup: grant.failExtraProfileLookup, profileLookups: 0 });
     return json(200, { access_token: t, token_type: "bearer", scope: "read:org,read:user,user:email" });
   }
 
   // api.github.com as a user who signed in with the OAuth app sees it.
-  const asUser = userTokens.get(/^Bearer (.+)$/i.exec(req.headers.authorization ?? "")?.[1] ?? "");
+  const grant = userTokens.get(/^Bearer (.+)$/i.exec(req.headers.authorization ?? "")?.[1] ?? "");
+  const asUser = grant?.login;
   const userParts = parts[0] === "user" || (parts[0] === "repos" && /^Bearer gho_/i.test(req.headers.authorization ?? ""));
   if (userParts) {
     const u = USERS[asUser];
@@ -565,7 +570,12 @@ createServer(async (req, res) => {
       return { id: repoId(key), name, full_name: key, owner: { login: owner }, private: PRIVATE.has(key), permissions: permissions(u.perm(key)) };
     };
     const path = parts.join("/");
-    if (path === "user") return json(200, { id: u.id, login: asUser, name: u.name, email: u.email, avatar_url: `https://avatars.githubusercontent.com/u/${u.id}?v=4` });
+    if (path === "user") {
+      if (grant.failExtraProfileLookup && !req.headers["x-github-api-version"] && ++grant.profileLookups === 2) {
+        return json(503, { message: "Temporary outage" });
+      }
+      return json(200, { id: u.id, login: asUser, name: u.name, email: u.email, avatar_url: `https://avatars.githubusercontent.com/u/${u.id}?v=4` });
+    }
     if (path === "user/emails") return json(200, [{ email: u.email, primary: true, verified: true, visibility: "private" }]);
     if (path === "user/orgs") return json(200, u.orgs.map((login) => ({ login })));
     if (path === "user/repos") return json(200, (url.searchParams.get("page") ?? "1") === "1" ? visible.map(repoJson) : []);

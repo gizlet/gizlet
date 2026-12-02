@@ -82,7 +82,7 @@ state_cookie: cookie "better-auth.state"
 jsonpath "$.url" startsWith "{{fixture}}/login/oauth/authorize?"
 jsonpath "$.url" contains "read%3Aorg"
 
-GET {{authorize}}&fixture_login=fixture-dev
+GET {{authorize}}&fixture_login=fixture-dev&fixture_fail_extra_profile_lookup=1
 HTTP 302
 [Captures]
 code: header "Location" regex "code=([^&]+)"
@@ -498,6 +498,34 @@ Authorization: Bearer {{dev}}
 HTTP 403
 [Asserts]
 jsonpath "$.error.code" == "github_relink"
+
+POST {{base}}/api/v1/auth/link-social
+Origin: {{site}}
+Authorization: Bearer {{dev}}
+{"provider": "github", "callbackURL": "/account#gizlets"}
+HTTP 200
+[Captures]
+relink_authorize: jsonpath "$.url"
+relink_cookie: cookie "better-auth.state"
+
+GET {{relink_authorize}}&fixture_login=fixture-dev&fixture_fail_extra_profile_lookup=1
+HTTP 302
+[Captures]
+relink_code: header "Location" regex "code=([^&]+)"
+relink_state: header "Location" regex "state=([^&]+)"
+
+GET {{base}}/api/v1/auth/callback/github?code={{relink_code}}&state={{relink_state}}
+Cookie: better-auth.state={{relink_cookie}}
+HTTP 302
+[Asserts]
+header "Location" == "/account#gizlets"
+
+GET {{base}}/api/v1/me/gizlets
+Authorization: Bearer {{dev}}
+HTTP 200
+[Asserts]
+jsonpath "$.github" == "ok"
+jsonpath "$.github_login" == "fixture-dev"
 
 # Unlinking GitHub unties the account from its repositories; the links stay.
 POST {{base}}/api/v1/auth/unlink-account

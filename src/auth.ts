@@ -113,13 +113,13 @@ const mailLink = (env: AuthEnv, url: string, request: Request | undefined) =>
  * Keep the user's GitHub login and picture current. The login ties the account to the gizlets in
  * their repositories; the picture is the account's.
  */
-async function syncGithubLogin(env: AuthEnv, pool: Pool, account: { providerId: string; userId: string; accessToken?: string | null }): Promise<void> {
-  if (account.providerId !== "github" || !account.accessToken) return;
-  const res = await fetch(`${env.GITHUB_API}/user`, {
-    headers: { authorization: `Bearer ${account.accessToken}`, accept: "application/vnd.github+json", "user-agent": "gizlet (+https://gizlet.io)" },
-  });
-  if (!res.ok) return;
-  const { login, avatar_url } = (await res.json()) as { login?: string; avatar_url?: string };
+async function syncGithubLogin(
+  pool: Pool,
+  account: { providerId: string; accountId: string; userId: string },
+  profile: { id: string; login: string; avatar_url: string } | undefined,
+): Promise<void> {
+  if (account.providerId !== "github" || !profile || String(profile.id) !== account.accountId) return;
+  const { login, avatar_url } = profile;
   if (typeof login !== "string") return;
   const image = typeof avatar_url === "string" && /^https:\/\//.test(avatar_url) ? avatar_url : null;
   await pool.query(`UPDATE "user" SET "githubLogin" = $1, image = coalesce($2, image) WHERE id = $3`, [login, image, account.userId]);
@@ -158,14 +158,19 @@ function useDevGithub(env: AuthEnv) {
 
 export function authOptions(env: AuthEnv, pool: Pool, request?: Request): BetterAuthOptions {
   const site = new URL(env.SITE_ORIGIN);
-  const github = env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET
+  let githubProfile: { id: string; login: string; avatar_url: string } | undefined;
+  const github: NonNullable<BetterAuthOptions["socialProviders"]>["github"] = env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET
     ? {
         clientId: env.GITHUB_CLIENT_ID,
         clientSecret: env.GITHUB_CLIENT_SECRET,
         redirectURI: `${linkOrigin({ SITE_ORIGIN: env.SITE_ORIGIN, SITE_DOMAINS: env.GITHUB_OAUTH_MIRRORS }, request)}/api/v1/auth/callback/github`,
         scope: ["read:org"],
+        mapProfileToUser(profile) {
+          githubProfile = profile;
+          return {};
+        },
       }
-    : null;
+    : undefined;
   return {
     appName: "Gizlet",
     baseURL: env.SITE_ORIGIN,
@@ -238,8 +243,8 @@ export function authOptions(env: AuthEnv, pool: Pool, request?: Request): Better
     },
     databaseHooks: {
       account: {
-        create: { after: async (a) => syncGithubLogin(env, pool, a) },
-        update: { after: async (a) => syncGithubLogin(env, pool, a) },
+        create: { after: async (a) => syncGithubLogin(pool, a, githubProfile) },
+        update: { after: async (a) => syncGithubLogin(pool, a, githubProfile) },
         delete: { after: async (a) => forgetGithub(pool, a) },
       },
       session: {
