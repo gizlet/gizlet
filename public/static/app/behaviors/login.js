@@ -48,12 +48,14 @@ export function mount(root, signal) {
     }
   }, { signal });
 
-  root.querySelector("#github")?.addEventListener("click", async () => {
-    try {
-      const { url } = await call("/sign-in/social", { provider: "github", callbackURL: next, errorCallbackURL: "/login" });
-      location.assign(url);
-    } catch (err) {
-      message(err.message);
-    }
-  }, { signal });
+  for (const [selector, provider] of [["#github", "github"], ["#x-login", "twitter"], ["#discord-login", "discord"]]) {
+    root.querySelector(selector)?.addEventListener("click", async () => {
+      try {
+        const { url } = await call("/sign-in/social", { provider, callbackURL: next, errorCallbackURL: "/login" });
+        location.assign(url);
+      } catch (err) {
+        message(err.message);
+      }
+    }, { signal });
+  }
 }

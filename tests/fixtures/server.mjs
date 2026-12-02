@@ -113,6 +113,18 @@ const permissions = (role) => Object.fromEntries(ROLES.map((r) => [r, ROLES.inde
 /** One-time codes and access tokens of the OAuth app. */
 const oauthCodes = new Map();
 const userTokens = new Map();
+const xCodes = new Map();
+const xTokens = new Map();
+const X_USERS = {
+  fixturedev: { id: "87001", username: "fixturedev", name: "Fixture Dev on X" },
+  fixtureother: { id: "87002", username: "fixtureother", name: "Other Creator on X" },
+};
+const discordCodes = new Map();
+const discordTokens = new Map();
+const DISCORD_USERS = {
+  fixturedev: { id: "123456789012345678", username: "fixture.discord", global_name: "Fixture Discord", discriminator: "0", avatar: null },
+  fixtureother: { id: "223456789012345678", username: "other.discord", global_name: "Other Creator", discriminator: "0", avatar: null },
+};
 
 // 1×1 PNG.
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==", "base64");
@@ -340,6 +352,12 @@ for (const name of readdirSync(REPOS)) addRepoDir(name);
 
 addRelease("fixture-org/hello-gizlet", "0.1.0");
 addRelease("fixture-org/hello-gizlet", "0.2.0", { extra: ["unsafe.gzl"] });
+addRelease("fixture-dev/contribution-a", "1.0.0");
+addRelease("fixture-dev/contribution-b", "1.0.0");
+addRelease("fixture-dev/contribution-opt-out", "1.0.0", { publish: false });
+addRelease("fixture-dev/contribution-private", "1.0.0");
+INSTALLED.add("fixture-dev/contribution-private");
+PRIVATE.add("fixture-dev/contribution-private");
 // Fine to install, but no icon or description: stays unlisted.
 addRelease("fixture-org/on-demand", "1.0.0", { category: "app", page: false, icon: false, description: false, targets: [["x86_64-unknown-linux-gnu", "full"]] });
 addRelease("fixture-org/voting-demo", "1.0.0", { targets: [["aarch64-unknown-linux-gnu", "lite"]] });
@@ -555,6 +573,74 @@ createServer(async (req, res) => {
     const t = `gho_fixture${randomBytes(12).toString("hex")}`;
     userTokens.set(t, { login: grant.login, failExtraProfileLookup: grant.failExtraProfileLookup, profileLookups: 0 });
     return json(200, { access_token: t, token_type: "bearer", scope: "read:org,read:user,user:email" });
+  }
+
+  if (url.pathname === "/x/i/oauth2/authorize") {
+    if (url.searchParams.get("client_id") !== "fixture-x" || url.searchParams.get("code_challenge_method") !== "S256" || !url.searchParams.get("code_challenge")) return json(400, { error: "invalid_request" });
+    const login = url.searchParams.get("fixture_login");
+    if (!X_USERS[login]) {
+      const links = Object.keys(X_USERS).map((name) => `<li><a href="${url.pathname}${url.search}&amp;fixture_login=${name}">Authorize X as ${name}</a></li>`).join("");
+      return send(200, `<!doctype html><meta charset="utf-8"><title>Fixture X</title><h1>Authorize X</h1><ul>${links}</ul>`, { "content-type": "text/html; charset=utf-8" });
+    }
+    const code = randomBytes(10).toString("hex");
+    const back = new URL(url.searchParams.get("redirect_uri"));
+    xCodes.set(code, { login, redirectUri: back.href, challenge: url.searchParams.get("code_challenge") });
+    back.searchParams.set("code", code);
+    back.searchParams.set("state", url.searchParams.get("state") ?? "");
+    return send(302, "", { location: back.href });
+  }
+  if (url.pathname === "/x/2/oauth2/token" && req.method === "POST") {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const body = Object.fromEntries(new URLSearchParams(Buffer.concat(chunks).toString()));
+    const basic = /^Basic (.+)$/.exec(req.headers.authorization ?? "")?.[1];
+    const credentials = basic ? Buffer.from(basic, "base64").toString() : "";
+    if (credentials !== "fixture-x:fixture-x-secret") return json(401, { error: "invalid_client" });
+    const grant = xCodes.get(body.code);
+    if (!grant || body.redirect_uri !== grant.redirectUri || createHash("sha256").update(body.code_verifier ?? "").digest("base64url") !== grant.challenge) return json(400, { error: "invalid_grant" });
+    xCodes.delete(body.code);
+    const token = `x_fixture_${randomBytes(12).toString("hex")}`;
+    xTokens.set(token, grant.login);
+    return json(200, { access_token: token, token_type: "bearer", expires_in: 7200, scope: "users.read tweet.read" });
+  }
+  if (url.pathname === "/x/2/users/me") {
+    const login = xTokens.get(/^Bearer (.+)$/i.exec(req.headers.authorization ?? "")?.[1] ?? "");
+    if (!login) return json(401, { error: "unauthorized" });
+    if (url.searchParams.get("user.fields") === "confirmed_email") return json(403, { error: "insufficient_scope" });
+    return json(200, { data: X_USERS[login] });
+  }
+
+  if (url.pathname === "/discord/api/oauth2/authorize") {
+    if (url.searchParams.get("client_id") !== "fixture-discord" || !url.searchParams.get("state") || url.searchParams.get("scope") !== "identify") return json(400, { error: "invalid_request" });
+    const login = url.searchParams.get("fixture_login");
+    if (!DISCORD_USERS[login]) {
+      const links = Object.keys(DISCORD_USERS).map((name) => `<li><a href="${url.pathname}${url.search}&amp;fixture_login=${name}">Authorize Discord as ${name}</a></li>`).join("");
+      return send(200, `<!doctype html><meta charset="utf-8"><title>Fixture Discord</title><h1>Authorize Discord</h1><ul>${links}</ul>`, { "content-type": "text/html; charset=utf-8" });
+    }
+    const code = randomBytes(10).toString("hex");
+    const back = new URL(url.searchParams.get("redirect_uri"));
+    discordCodes.set(code, { login, redirectUri: back.href });
+    back.searchParams.set("code", code);
+    back.searchParams.set("state", url.searchParams.get("state"));
+    return send(302, "", { location: back.href });
+  }
+  if (url.pathname === "/discord/api/oauth2/token" && req.method === "POST") {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const body = Object.fromEntries(new URLSearchParams(Buffer.concat(chunks).toString()));
+    const basic = /^Basic (.+)$/.exec(req.headers.authorization ?? "")?.[1];
+    const [client, secret] = basic ? Buffer.from(basic, "base64").toString().split(":") : [body.client_id, body.client_secret];
+    if (client !== "fixture-discord" || secret !== "fixture-discord-secret") return json(401, { error: "invalid_client" });
+    const grant = discordCodes.get(body.code);
+    if (!grant || body.redirect_uri !== grant.redirectUri) return json(400, { error: "invalid_grant" });
+    discordCodes.delete(body.code);
+    const token = `discord_fixture_${randomBytes(12).toString("hex")}`;
+    discordTokens.set(token, grant.login);
+    return json(200, { access_token: token, token_type: "Bearer", expires_in: 7200, scope: "identify" });
+  }
+  if (url.pathname === "/discord/api/users/@me" || url.pathname === "/discord/api/users/%40me") {
+    const login = discordTokens.get(/^Bearer (.+)$/i.exec(req.headers.authorization ?? "")?.[1] ?? "");
+    return login ? json(200, DISCORD_USERS[login]) : json(401, { error: "unauthorized" });
   }
 
   // api.github.com as a user who signed in with the OAuth app sees it.

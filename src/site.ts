@@ -190,7 +190,7 @@ site.get("/flash/:name", async (c) => {
   return c.redirect(`${c.env.DL_ORIGIN}/releases/${tag}/${script}`, 302);
 });
 
-site.get("/login", (c) => respond(c, "login", { github: Boolean(c.env.GITHUB_CLIENT_ID) }));
+site.get("/login", (c) => respond(c, "login", { github: Boolean(c.env.GITHUB_CLIENT_ID), x: Boolean(c.env.X_CLIENT_ID && c.env.X_CLIENT_SECRET), discord: Boolean(c.env.DISCORD_CLIENT_ID && c.env.DISCORD_CLIENT_SECRET) }));
 
 site.get("/device", (c) => respond(c, "device", { userCode: c.req.query("user_code") ?? "" }));
 

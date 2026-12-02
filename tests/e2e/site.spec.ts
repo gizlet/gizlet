@@ -825,19 +825,20 @@ test("a page that does not load says so, and loads when tried again", async ({ p
 test("community links stay free of underlines on hover", async ({ page }) => {
   await page.goto("/?lang=zh-CN");
   await ready(page, "home");
-  const footer = page.locator("footer .wrap");
-  const discordLink = footer.getByRole("link", { name: "Discord", exact: true });
-  for (const link of [footer.getByRole("link", { name: "@idy0013" }), discordLink]) {
+  const header = page.locator("header");
+  const discordLink = header.locator('[data-dialog="discord-dialog"]');
+  for (const link of [header.getByRole("button", { name: "X", exact: true }), discordLink]) {
     await link.hover();
     await expect(link).toHaveCSS("text-decoration-line", "none");
   }
   await discordLink.click();
   const dialog = page.getByRole("dialog", { name: "加入 Gizlet 的 Discord" });
-  const invite = dialog.getByRole("link", { name: "打开邀请链接" });
+  await expect(dialog.locator(".contributor-list")).toHaveAttribute("aria-busy", "false");
+  const invite = dialog.locator(".official-contributor a");
   await invite.hover();
   await expect(invite).toHaveCSS("text-decoration-line", "none");
-  await dialog.getByRole("button", { name: "关闭", exact: true }).focus();
-  await page.keyboard.press("Shift+Tab");
+  await dialog.getByRole("link", { name: "获得声望上榜" }).focus();
+  await page.keyboard.press("Tab");
   await expect(invite).toBeFocused();
   await expect(invite).toHaveCSS("outline-style", "solid");
 });
@@ -910,22 +911,89 @@ test.describe("offline", () => {
     await expect(page.locator("main h1")).toHaveText("Rocket Snail");
     // Its scripts and stylesheet came from the service worker: the page is working, not just shown.
     await expect(page.locator(".nav-progress")).toHaveCount(1);
-    await page.locator("footer .footer-discord").click();
+    await page.locator('header [data-dialog="discord-dialog"]').click();
     await expect(page.getByRole("dialog", { name: "Join Gizlet on Discord" })).toBeVisible();
   });
 
+  for (const width of [1280, 375]) {
+    test(`social platforms introduce themselves before opening links at ${width}px`, async ({ page, problems }) => {
+      await page.setViewportSize({ width, height: 720 });
+      await page.route("**/api/v1/social/contributors/*", async (route) => {
+        const platform = new URL(route.request().url()).pathname.split("/").pop();
+        const contributors = platform === "x"
+          ? [{ rank: 1, login: "idy0013", name: "idy", url: "https://x.com/idy0013", gizlets: 2, fame: 50 }]
+          : [{ rank: 1, login: "gizlet", name: "Gizlet", url: "https://github.com/gizlet", gizlets: 4, fame: 100 }, { rank: 2, login: "idy", name: "idy", url: "https://github.com/idy", gizlets: 2, fame: 50 }];
+        await route.fulfill({ json: { platform, contributors } });
+      });
+      await page.goto("/");
+      await ready(page, "home");
+      const header = page.locator("header.wrap");
+      await expect(header.locator(".social-link")).toHaveCount(6);
+      await expect(page.locator("footer > .wrap a, footer > .wrap .dialog-opener")).toHaveCount(0);
+      await expect(page.locator('a[href="https://x.com/idy0013"], a[href="https://github.com/idy"]')).toHaveCount(0);
+      const platforms = [
+        { name: "X", introduction: "Twitter", urls: ["https://x.com/idy0013"] },
+        { name: "GitHub", introduction: "sharing code", urls: ["https://github.com/gizlet", "https://github.com/idy"] },
+        { name: "YouTube", introduction: "video platform", urls: [] },
+        { name: "TikTok", introduction: "short videos", urls: [] },
+      ];
+      for (const network of platforms) {
+        const opener = header.getByRole("button", { name: network.name, exact: true });
+        const before = page.url();
+        await opener.click();
+        const dialog = page.getByRole("dialog", { name: network.name, exact: true });
+        await expect(dialog).toBeVisible();
+        expect(page.url()).toBe(before);
+        await expect(dialog.locator(".modal-body > p").first()).toContainText(network.introduction);
+        const links = dialog.locator(".social-links a");
+        await expect(links).toHaveCount(network.urls.length);
+        for (const [index, url] of network.urls.entries()) {
+          await expect(links.nth(index)).toHaveAttribute("href", url);
+          await expect(links.nth(index)).toHaveAttribute("target", "_blank");
+          await expect(links.nth(index)).toHaveAttribute("rel", "noopener noreferrer");
+        }
+        if (!network.urls.length) await expect(dialog.getByText("Coming soon", { exact: true })).toBeVisible();
+        await dialog.getByRole("button", { name: "Close", exact: true }).click();
+        await expect(dialog).toBeHidden();
+        await expect(opener).toBeFocused();
+      }
+      await markDocument(page);
+      await header.locator(".langs summary").click();
+      await header.locator('.langs a[lang="zh-CN"]').click();
+      await expect(page.locator("html")).toHaveAttribute("lang", "zh-CN");
+      await ready(page, "home");
+      expect(await sameDocument(page)).toBe(true);
+      for (const network of platforms) {
+        await header.getByRole("button", { name: network.name, exact: true }).click();
+        const dialog = page.getByRole("dialog", { name: network.name, exact: true });
+        await expect(dialog.locator(".modal-body > p").first()).toContainText("平台");
+        if (network.urls.length) await expect(dialog.locator(".social-links a")).toHaveCount(network.urls.length);
+        else await expect(dialog.getByText("即将上线", { exact: true })).toBeVisible();
+        await page.keyboard.press("Escape");
+        await expect(dialog).toBeHidden();
+      }
+      await expect(page.locator("footer > .wrap a, footer > .wrap .dialog-opener")).toHaveCount(0);
+    });
+  }
+
   test("community dialogs scroll on a short screen", async ({ page }) => {
-    await page.setViewportSize({ width: 375, height: 400 });
+    await page.setViewportSize({ width: 320, height: 400 });
     await page.goto("/");
     await ready(page, "home");
-    await page.locator("header .discord-link").click();
+    const header = page.locator("header");
+    const qqLink = header.getByRole("button", { name: "Join the Gizlet QQ group" });
+    await expect(qqLink).toBeVisible();
+    await header.getByRole("link", { name: "Join the Gizlet Discord" }).click();
     const discord = page.getByRole("dialog", { name: "Join Gizlet on Discord" });
     await expect(discord).toHaveCSS("overflow-y", "auto");
     await discord.getByRole("button", { name: "Join our QQ group" }).click();
     const qq = page.getByRole("dialog", { name: "Join the Gizlet QQ group" });
     await expect(qq.getByText("1101220160", { exact: true })).toBeVisible();
+    expect(await qq.evaluate((dialog) => dialog.scrollWidth <= dialog.clientWidth + 1)).toBe(true);
     await qq.getByRole("button", { name: "Close" }).click();
     await expect(qq).toBeHidden();
+    await qqLink.click();
+    await expect(qq.getByText("1101220160", { exact: true })).toBeVisible();
   });
 
   test("signing up and in opens the account page in place, which is never kept", async ({ page, context }) => {

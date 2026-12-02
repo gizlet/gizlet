@@ -70,6 +70,10 @@ pnpm exec wrangler dev --port "$PORT" --ip 127.0.0.1 --local-upstream "localhost
   --var "GITHUB_APP_PRIVATE_KEY:$APP_KEY" \
   --var "GITHUB_CLIENT_ID:Ov-fixture" \
   --var "GITHUB_CLIENT_SECRET:fixture-oauth-secret" \
+  --var "X_CLIENT_ID:fixture-x" \
+  --var "X_CLIENT_SECRET:fixture-x-secret" \
+  --var "DISCORD_CLIENT_ID:fixture-discord" \
+  --var "DISCORD_CLIENT_SECRET:fixture-discord-secret" \
   --var "OIDC_ISSUER:$FIXTURE" \
   --var "OIDC_JWKS_URL:$FIXTURE/.well-known/jwks" \
   --var "ADMIN_TOKEN:dev-admin" \

@@ -30,6 +30,12 @@ export interface AuthEnv {
   BETTER_AUTH_SECRET: string;
   GITHUB_CLIENT_ID?: string;
   GITHUB_CLIENT_SECRET?: string;
+  X_CLIENT_ID?: string;
+  X_CLIENT_SECRET?: string;
+  X_OAUTH_MIRRORS?: string;
+  DISCORD_CLIENT_ID?: string;
+  DISCORD_CLIENT_SECRET?: string;
+  DISCORD_OAUTH_MIRRORS?: string;
   /** Trusted mirror domains whose callback URLs are registered in the GitHub OAuth app. */
   GITHUB_OAUTH_MIRRORS?: string;
   /** Cloudflare Email Sending, from MAIL_FROM. */
@@ -126,8 +132,31 @@ async function syncGithubLogin(
 }
 
 /** Unlinking GitHub unties the account from its repositories and drops the GitHub picture. */
-async function forgetGithub(pool: Pool, account: { providerId: string; userId: string }): Promise<void> {
+async function forgetSocialLogin(pool: Pool, account: { providerId: string; userId: string }): Promise<void> {
   if (account.providerId === "github") await pool.query(`UPDATE "user" SET "githubLogin" = NULL, image = NULL WHERE id = $1`, [account.userId]);
+  if (account.providerId === "twitter") await pool.query(`UPDATE "user" SET "xLogin" = NULL WHERE id = $1`, [account.userId]);
+  if (account.providerId === "discord") await pool.query(`UPDATE "user" SET "discordUsername" = NULL WHERE id = $1`, [account.userId]);
+}
+
+async function syncXLogin(
+  pool: Pool,
+  account: { providerId: string; accountId: string; userId: string },
+  profile: { data: { id: string; username: string } } | undefined,
+): Promise<void> {
+  if (account.providerId !== "twitter" || !profile || String(profile.data.id) !== account.accountId) return;
+  const login = profile.data.username;
+  if (typeof login !== "string" || !/^[A-Za-z0-9_]{1,15}$/.test(login)) return;
+  await pool.query(`UPDATE "user" SET "xLogin" = $1 WHERE id = $2`, [login, account.userId]);
+}
+
+async function syncDiscordLogin(
+  pool: Pool,
+  account: { providerId: string; accountId: string; userId: string },
+  profile: { id: string; username: string } | undefined,
+): Promise<void> {
+  if (account.providerId !== "discord" || !profile || profile.id !== account.accountId || !/^\d{17,20}$/.test(profile.id)) return;
+  if (typeof profile.username !== "string" || !profile.username.trim() || profile.username.length > 100) return;
+  await pool.query(`UPDATE "user" SET "discordUsername" = $1 WHERE id = $2`, [profile.username, account.userId]);
 }
 
 /**
@@ -135,7 +164,10 @@ async function forgetGithub(pool: Pool, account: { providerId: string; userId: s
  * requests to the fixture server (GITHUB_WEB, GITHUB_API) instead. The browser's trip to GitHub's
  * authorize page is rewritten the same way (devGithubResponse in src/api.ts).
  */
-export function devGithubUrl(env: Pick<AuthEnv, "GITHUB_WEB" | "GITHUB_API">, url: string): string {
+export function devGithubUrl(env: Pick<AuthEnv, "GITHUB_WEB" | "GITHUB_API" | "DEV_HOST_OVERRIDE">, url: string): string {
+  if (env.DEV_HOST_OVERRIDE === "1" && env.GITHUB_WEB && url.startsWith("https://x.com/i/oauth2/")) return `${env.GITHUB_WEB}/x${url.slice("https://x.com".length)}`;
+  if (env.DEV_HOST_OVERRIDE === "1" && env.GITHUB_API !== "https://api.github.com" && url.startsWith("https://api.x.com/2/")) return `${env.GITHUB_API}/x${url.slice("https://api.x.com".length)}`;
+  if (env.DEV_HOST_OVERRIDE === "1" && env.GITHUB_API !== "https://api.github.com" && url.startsWith("https://discord.com/api/")) return `${env.GITHUB_API}/discord${url.slice("https://discord.com".length)}`;
   if (env.GITHUB_WEB && url.startsWith("https://github.com/")) return `${env.GITHUB_WEB}/${url.slice("https://github.com/".length)}`;
   if (url.startsWith("https://api.github.com/") && env.GITHUB_API !== "https://api.github.com") return `${env.GITHUB_API}/${url.slice("https://api.github.com/".length)}`;
   return url;
@@ -159,6 +191,8 @@ function useDevGithub(env: AuthEnv) {
 export function authOptions(env: AuthEnv, pool: Pool, request?: Request): BetterAuthOptions {
   const site = new URL(env.SITE_ORIGIN);
   let githubProfile: { id: string; login: string; avatar_url: string } | undefined;
+  let xProfile: { data: { id: string; username: string } } | undefined;
+  let discordProfile: { id: string; username: string } | undefined;
   const github: NonNullable<BetterAuthOptions["socialProviders"]>["github"] = env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET
     ? {
         clientId: env.GITHUB_CLIENT_ID,
@@ -168,6 +202,36 @@ export function authOptions(env: AuthEnv, pool: Pool, request?: Request): Better
         mapProfileToUser(profile) {
           githubProfile = profile;
           return {};
+        },
+      }
+    : undefined;
+  const twitter: NonNullable<BetterAuthOptions["socialProviders"]>["twitter"] = env.X_CLIENT_ID && env.X_CLIENT_SECRET
+    ? {
+        clientId: env.X_CLIENT_ID,
+        clientSecret: env.X_CLIENT_SECRET,
+        redirectURI: `${linkOrigin({ SITE_ORIGIN: env.SITE_ORIGIN, SITE_DOMAINS: env.X_OAUTH_MIRRORS }, request)}/api/v1/auth/callback/twitter`,
+        disableSignUp: true,
+        disableDefaultScope: true,
+        scope: ["users.read", "tweet.read"],
+        mapProfileToUser(profile) {
+          xProfile = profile;
+          return {};
+        },
+      }
+    : undefined;
+  const discord: NonNullable<BetterAuthOptions["socialProviders"]>["discord"] = env.DISCORD_CLIENT_ID && env.DISCORD_CLIENT_SECRET
+    ? {
+        clientId: env.DISCORD_CLIENT_ID,
+        clientSecret: env.DISCORD_CLIENT_SECRET,
+        redirectURI: `${linkOrigin({ SITE_ORIGIN: env.SITE_ORIGIN, SITE_DOMAINS: env.DISCORD_OAUTH_MIRRORS }, request)}/api/v1/auth/callback/discord`,
+        disableSignUp: true,
+        disableDefaultScope: true,
+        scope: ["identify"],
+        prompt: "consent",
+        mapProfileToUser(profile) {
+          if (!/^\d{17,20}$/.test(profile.id)) throw new Error("Invalid Discord user id");
+          discordProfile = profile;
+          return { email: `${profile.id}@discord.placeholder.invalid`, emailVerified: false };
         },
       }
     : undefined;
@@ -220,17 +284,19 @@ export function authOptions(env: AuthEnv, pool: Pool, request?: Request): Better
         : undefined,
     },
     // read:org, besides the provider's read:user and user:email, lists the organizations whose gizlets the account may manage.
-    socialProviders: github ? { github } : {},
+    socialProviders: { ...(github ? { github } : {}), ...(twitter ? { twitter } : {}), ...(discord ? { discord } : {}) },
     account: {
       // Signing in with GitHub never joins an existing account by email: an unverified
       // password account could otherwise capture it. Users link GitHub while signed in.
       // Linking needs a session, so the GitHub account's email may differ from the account's.
-      accountLinking: { enabled: true, disableImplicitLinking: true, trustedProviders: ["github"], allowDifferentEmails: true },
+      accountLinking: { enabled: true, disableImplicitLinking: true, trustedProviders: ["github", "twitter", "discord"], allowDifferentEmails: true },
     },
     user: {
       changeEmail: { enabled: true },
       additionalFields: {
         githubLogin: { type: "string", required: false, input: false },
+        xLogin: { type: "string", required: false, input: false },
+        discordUsername: { type: "string", required: false, input: false },
         // The shortest short link (src/links.ts) the account may claim; admins change it.
         linkMinLength: { type: "number", required: false, input: false, defaultValue: DEFAULT_LINK_MIN_LENGTH },
       },
@@ -243,9 +309,9 @@ export function authOptions(env: AuthEnv, pool: Pool, request?: Request): Better
     },
     databaseHooks: {
       account: {
-        create: { after: async (a) => syncGithubLogin(pool, a, githubProfile) },
-        update: { after: async (a) => syncGithubLogin(pool, a, githubProfile) },
-        delete: { after: async (a) => forgetGithub(pool, a) },
+        create: { after: async (a) => { await syncGithubLogin(pool, a, githubProfile); await syncXLogin(pool, a, xProfile); await syncDiscordLogin(pool, a, discordProfile); } },
+        update: { after: async (a) => { await syncGithubLogin(pool, a, githubProfile); await syncXLogin(pool, a, xProfile); await syncDiscordLogin(pool, a, discordProfile); } },
+        delete: { after: async (a) => forgetSocialLogin(pool, a) },
       },
       session: {
         create: {

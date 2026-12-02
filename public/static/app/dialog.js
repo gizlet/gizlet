@@ -9,6 +9,9 @@ export function opener(node) {
     if (!dialog?.showModal) return;
     e.preventDefault();
     node.closest("dialog[open]")?.close();
-    if (!dialog.open) dialog.showModal();
+    if (!dialog.open) {
+      dialog.showModal();
+      dialog.dispatchEvent(new Event("dialogopen"));
+    }
   });
 }

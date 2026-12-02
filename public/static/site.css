@@ -66,7 +66,8 @@
   --bg: #eceef1; --surface: #fff; --ink: #101114; --dim: #585d68; --line: #1011141f; --field-line: #10111433;
   --cobalt: #2b45ff; --cobalt-deep: #1a2fd6; --sun: #ffd23a;
   --mint: #2fd39a; --coral: #ff6b57; --sky: #5cc6ff; --pink: #ff8bc6;
-  --discord: #5865f2; --discord-deep: #4752c4; --qq: #0b7fc0;
+  --discord: #5865f2; --discord-deep: #4752c4; --qq: #0b7fc0; --qq-deep: #08689f;
+  --youtube: #e62222; --youtube-deep: #b71c1c;
   --sans: "Schibsted Grotesk", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
 }
@@ -101,30 +102,33 @@ code { font-family: var(--mono); font-size: .88em; background: #10111410; paddin
 :lang(zh) .row-head h2, :lang(ja) .row-head h2, :lang(zh) .section-title, :lang(ja) .section-title { letter-spacing: 0; }
 
 /* Header and footer */
-header.wrap { display: flex; align-items: center; gap: 24px; height: 72px; }
+header.wrap { display: flex; align-items: center; gap: 28px; height: 72px; }
 .brand { display: flex; align-items: center; gap: 10px; font-weight: 900; font-size: 23px; letter-spacing: -0.02em; text-decoration: none; }
 .brand .mark { width: 34px; height: 34px; flex: none; transition: transform .18s; }
 a.brand:hover .mark { transform: rotate(-4deg) translateY(-2px); }
 a.brand:hover .mark .cur, .handheld .boot .cur { animation: blink 1.06s steps(1) infinite; }
 @keyframes blink { 50% { opacity: 0; } }
+.header-nav { display: flex; align-items: center; gap: 8px; min-width: 0; margin-inline-start: auto; }
 /* The nav scrolls sideways rather than pushing Account off the screen (long Japanese labels). */
-header nav { margin-left: auto; display: flex; gap: 4px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+header nav { display: flex; gap: 4px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 header nav::-webkit-scrollbar { display: none; }
 header nav a:focus-visible { outline-offset: -3px; }
 header nav a { padding: 8px 14px; font-weight: 600; font-size: 15px; border-radius: 10px; }
 .login { padding: 9px 16px; font-weight: 700; font-size: 15px; text-decoration: none; white-space: nowrap; color: #fff; background: var(--cobalt); border-radius: 10px; }
 .login:hover { background: var(--cobalt-deep); }
-/* Discord beside Account, in Discord's own blurple; it draws close to Account rather than the header's wide gap. */
-.discord-link { display: inline-flex; align-items: center; gap: 7px; margin-inline-end: -12px; padding: 9px 14px; font-weight: 700; font-size: 15px; text-decoration: none; white-space: nowrap; color: #fff; background: var(--discord); border-radius: 10px; transition: background .12s; }
-.discord-link .ph-discord-logo { font-size: 19px; }
-.discord-link:hover { background: var(--discord-deep); }
-footer .footer-discord { display: inline-flex; align-items: center; gap: 6px; font-weight: 650; color: var(--discord); }
-footer .footer-discord:hover { color: var(--discord-deep); }
-footer .footer-discord .ph-discord-logo { font-size: 17px; }
-footer .footer-qq { padding: 0; font: inherit; color: inherit; text-decoration: none; background: none; border: 0; cursor: pointer; }
-footer .footer-qq:hover { color: var(--ink); }
-footer .footer-author { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; }
-footer .footer-author a { display: inline-flex; align-items: center; gap: 5px; }
+.header-social { display: flex; flex: none; }
+.header-social .social-link { display: grid; place-items: center; width: 36px; height: 40px; padding: 0; font-size: 23px; background: transparent; border: 0; border-radius: 10px; text-decoration: none; transition: color .12s; }
+.header-social .social-link:focus-visible { outline-color: currentColor; outline-offset: 0; }
+.discord-link { color: var(--discord); }
+.discord-link:hover { color: var(--discord-deep); }
+.qq-link { color: var(--qq); }
+.qq-link:hover { color: var(--qq-deep); }
+.x-link, .github-link, .tiktok-link { color: var(--ink); }
+.x-link:hover, .github-link:hover, .tiktok-link:hover { color: var(--dim); }
+.youtube-link { color: var(--youtube); }
+.youtube-link:hover { color: var(--youtube-deep); }
+.qq-icon { width: 1em; height: 1em; flex: none; }
+.header-social .qq-icon { font-size: 26px; }
 /* The language switcher: a disclosure, so it opens without scripts (menu.js closes it on Escape and
    outside it); its list is a .menu (below, "Menus"), dropping below it, flush right. */
 .menu-host { position: relative; }
@@ -325,12 +329,6 @@ a.rig-cart:hover { top: -10px; transform: rotate(var(--cart-tilt)); }
 .btn.discord .ph-arrow-right { transition: transform .15s; }
 .btn.discord:hover .ph-arrow-right { transform: translateX(4px); }
 .community .invite { font: 14px var(--mono); color: #ffffffb3; }
-.community-more { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 28px; }
-.community-more > span { flex-basis: 100%; font-weight: 600; font-size: 14px; color: #ffffffb3; }
-.community-chip { display: inline-flex; align-items: center; gap: 8px; padding: 8px 14px; font: 650 14px var(--sans); color: #fff; text-decoration: none; background: #ffffff1f; border: 0; border-radius: 8px; cursor: pointer; transition: background .12s; }
-.community-chip:hover { background: #ffffff38; }
-.community-chip .ph-icon { font-size: 17px; }
-.community .copy > p.community-note { margin-top: 12px; font-size: 13.5px; color: #ffffffa6; }
 .channel { overflow: hidden; color: #dbdee1; background: #313338; border-radius: 18px; box-shadow: 0 32px 60px -30px #0b1170e6; }
 .channel-head { display: flex; align-items: center; gap: 8px; padding: 16px 20px; font-weight: 700; color: #fff; border-bottom: 1px solid #ffffff12; }
 .channel-head b { font-weight: 600; font-size: 22px; line-height: 1; color: #80848e; }
@@ -445,12 +443,35 @@ html:has(.modal[open]) { overflow: hidden; }
 .social-modal { width: min(500px, calc(100vw - 36px)); overflow-y: auto; overscroll-behavior: contain; }
 .social-head { display: flex; align-items: center; gap: 14px; padding: 22px 28px; color: #fff; background: var(--discord); }
 .social-head h2 { margin: 0; color: #fff; font-size: 22px; }
-.social-head .ph-discord-logo { font-size: 34px; }
+.social-head .ph-icon, .social-head .qq-icon { font-size: 34px; }
 .qq-head { background: var(--qq); }
+.youtube-head { background: var(--youtube); }
+.x-head, .github-head, .tiktok-head { background: var(--ink); }
 .qq-badge { display: inline-grid; place-items: center; flex: none; padding: 2px 5px; font: 900 11px/1.2 var(--sans); letter-spacing: .02em; color: var(--qq); background: #fff; border-radius: 5px; }
-.qq-head .qq-badge { padding: 6px 9px; font-size: 17px; border-radius: 8px; }
 .social-modal .modal-body { padding-top: 22px; }
 .social-modal h3 { margin: 0 0 10px; font-weight: 800; font-size: 16px; }
+.social-links { margin: 0 0 24px; padding: 0; list-style: none; border-top: 1px solid var(--line); }
+.social-links li { border-bottom: 1px solid var(--line); }
+.social-links a { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 0; text-decoration: none; }
+.social-links a > span:first-child { min-width: 0; }
+.social-links b, .social-links small { display: block; }
+.social-links small { font-size: 13px; color: var(--dim); overflow-wrap: anywhere; }
+.social-links a:hover b { text-decoration: underline; }
+.social-links .ph-icon { color: var(--dim); }
+.social-modal p.social-ranking-note { font-size: 13px; }
+.social-ranking-note a { color: var(--dim); }
+.social-ranking-note a:hover { color: var(--ink); }
+.contributor-links a { gap: 12px; }
+.contributor-links .contributor-rank { flex: none; min-width: 18px; font-variant-numeric: tabular-nums; color: var(--dim); }
+.contributor-links .contributor-identity { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.contributor-identity b, .contributor-identity small { display: inline; }
+.contributor-identity b { margin-inline-end: 8px; }
+.contributor-fame { display: inline-flex; align-items: center; gap: 4px; flex: none; font-variant-numeric: tabular-nums; }
+.contributor-fame .ph-fire { color: var(--coral); }
+.contributor-retry { margin-bottom: 22px; }
+.social-help { margin-bottom: 22px; }
+.social-help summary { font-weight: 650; cursor: pointer; }
+.social-help[open] summary { margin-bottom: 12px; }
 .social-steps { margin: 0 0 22px; padding-inline-start: 22px; color: var(--dim); }
 .social-steps li + li { margin-top: 6px; }
 .social-steps li::marker { font-weight: 800; color: var(--ink); }
@@ -459,7 +480,7 @@ html:has(.modal[open]) { overflow: hidden; }
 .social-code > span { font-weight: 600; font-size: 13px; color: var(--dim); }
 .social-code code, .social-code b { flex: 1; min-width: 0; padding: 0; background: none; }
 .social-code code { font-size: 14px; }
-.qq-number b { font: 800 24px var(--mono); letter-spacing: .04em; }
+.qq-number b { min-width: max-content; font: 800 24px var(--mono); letter-spacing: .04em; }
 .social-actions { align-items: center; gap: 12px 20px; margin: 0; }
 .social-actions .btn.discord { padding: 12px 20px; font-size: 16px; color: #fff; background: var(--discord); border-color: var(--discord); }
 .social-actions .btn.discord:hover { background: var(--discord-deep); border-color: var(--discord-deep); }
@@ -775,6 +796,7 @@ button:disabled { opacity: .6; cursor: progress; }
   .cloud { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 480px) {
+  header .brand-name { display: none; }
   .cloud-new { grid-template-columns: minmax(0, 1fr); }
   .cloud-new button { justify-self: start; }
 }
@@ -1007,6 +1029,11 @@ button:disabled { opacity: .6; cursor: progress; }
 /* Small screens */
 @media (max-width: 1100px) {
   .make-grid { grid-template-columns: minmax(0, 1fr); gap: 36px; }
+  header.wrap { flex-wrap: wrap; gap: 6px 18px; height: auto; padding-top: 12px; padding-bottom: 6px; }
+  .header-nav { order: 3; flex: 1 0 100%; margin-inline-start: 0; }
+  .header-social { margin-inline-start: auto; }
+  header nav { flex: 1; justify-content: space-between; }
+  header nav a { padding-inline: 10px; }
 }
 @media (max-width: 1000px) {
   .stage-grid, .device-hero, .gz-hero, .gz-body { grid-template-columns: minmax(0, 1fr); }
@@ -1016,18 +1043,10 @@ button:disabled { opacity: .6; cursor: progress; }
   .gz-side { margin-top: 8px; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); }
   .rig { margin-top: 8px; }
   .scenes { grid-template-columns: minmax(0, 1fr); max-width: 560px; }
-  /* Discord's logo alone; its name stays for screen readers. */
-  .discord-link { padding: 8px 10px; }
-  .discord-link .discord-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-  .discord-link .ph-discord-logo { font-size: 21px; }
 }
 @media (max-width: 900px) {
   /* The globe alone; the language's name stays for screen readers. */
   .langs .lang-now { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-}
-/* Until the header wraps into two rows, the nav has no room to spare for Discord: the footer and the home page keep it. */
-@media (min-width: 561px) and (max-width: 860px) {
-  .discord-link { display: none; }
 }
 @media (max-width: 860px) {
   .hh-info, .hh-actions { gap: 6px; font-size: 12px; }
@@ -1037,8 +1056,7 @@ button:disabled { opacity: .6; cursor: progress; }
 }
 @media (max-width: 720px) {
   .wrap { padding-left: 18px; padding-right: 18px; }
-  header.wrap { gap: 10px; }
-  .discord-link { margin-inline-end: 0; }
+  header.wrap { column-gap: 10px; }
   header nav a { padding: 7px 9px; font-size: 14px; }
   .login { padding: 8px 12px; font-size: 14px; }
   .langs summary { padding: 7px 8px; }
@@ -1070,17 +1088,13 @@ button:disabled { opacity: .6; cursor: progress; }
   .device-list .signout-device { margin-left: 44px; }
 }
 @media (max-width: 560px) {
-  /* Two rows: the brand, languages and Account, then the nav across the whole width. */
-  header.wrap { flex-wrap: wrap; row-gap: 6px; height: auto; padding-top: 12px; padding-bottom: 6px; }
   header .brand { font-size: 20px; }
   header .brand .mark { width: 30px; height: 30px; }
-  header .langs { margin-left: auto; }
-  header nav { order: 3; flex: 1 0 100%; justify-content: space-between; margin-left: 0; overflow-x: auto; scrollbar-width: none; }
+  .header-social .social-link { width: 32px; }
   /* A handheld's name gets its own line; the links and buttons go under it. */
   .hh-list li:not([hidden]) { flex-wrap: wrap; row-gap: 6px; }
   .hh-info { flex: 1 1 100%; }
   .hh-actions { margin-inline-start: auto; }
-  header nav::-webkit-scrollbar { display: none; }
 }
 @media (max-width: 480px) {
   .carts, .explore .carts { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
@@ -1089,7 +1103,8 @@ button:disabled { opacity: .6; cursor: progress; }
   .cart .repo { display: none; }
 }
 @media (max-width: 440px) {
-  header.wrap { gap: 6px; padding-left: 12px; padding-right: 12px; }
+  header.wrap { padding-left: 12px; padding-right: 12px; }
+  .header-social .social-link { width: 30px; }
   header nav { gap: 0; }
   header nav a { padding: 7px 4px; font-size: 13.5px; }
   .langs summary { padding: 7px 4px; }
@@ -1097,7 +1112,7 @@ button:disabled { opacity: .6; cursor: progress; }
   header .brand .mark { width: 28px; height: 28px; }
 }
 @media (max-width: 360px) {
-  header.wrap { gap: 4px; padding-left: 10px; padding-right: 10px; }
+  header.wrap { column-gap: 8px; padding-left: 10px; padding-right: 10px; }
   header nav a { padding: 7px 3px; font-size: 13px; }
   .langs summary { padding: 7px 3px; }
   .login { padding: 8px 7px; font-size: 13px; }
