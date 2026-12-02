@@ -931,6 +931,7 @@ api.put(MY_LINK, (c) =>
     const m = await managedGizlet(c, u, pool);
     if ("error" in m) return m.error;
     const res = await claimLink(c.env, m.gizlet, id, u.id);
+    if (!res.ok && res.code === "not_found") return apiError(c, 404, "not_found", "gizlet is not indexed");
     if (!res.ok) return apiError(c, 409, "taken", `${id} is taken`);
     return c.json(linkJson(c, id, m.gizlet), 200, noStore);
   }),
@@ -1507,7 +1508,7 @@ api.put("/api/v1/admin/links/:id", async (c) => {
     const repositoryId = await repositoryIdAt(c.env, r);
     if (typeof repositoryId === "number") g = await adoptRepositoryId(c.env, g, repositoryId);
   }
-  await claimLink(c.env, g, id, null, true);
+  if (!(await claimLink(c.env, g, id, null, true)).ok) return apiError(c, 404, "not_found", "gizlet is not indexed");
   return c.json(linkJson(c, id, g));
 });
 

@@ -1,8 +1,8 @@
 CREATE TABLE deleted_gizlets (
   repo TEXT PRIMARY KEY,
-  purge_pending INTEGER NOT NULL DEFAULT 1
+  purged_at INTEGER NOT NULL DEFAULT 0
 );
-CREATE INDEX deleted_gizlets_pending ON deleted_gizlets (repo) WHERE purge_pending = 1;
+CREATE INDEX deleted_gizlets_purged ON deleted_gizlets (purged_at);
 
 CREATE TRIGGER remove_gizlet AFTER INSERT ON deleted_gizlets BEGIN
   DELETE FROM links WHERE gizlet = 'repo:' || NEW.repo OR

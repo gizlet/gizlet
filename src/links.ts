@@ -120,7 +120,7 @@ export async function currentLinks(env: Env, gizlets: Gizlet[]): Promise<Map<str
   return out;
 }
 
-export type ClaimResult = { ok: true; id: string } | { ok: false; code: "taken" };
+export type ClaimResult = { ok: true; id: string } | { ok: false; code: "taken" | "not_found" };
 
 /**
  * Make `id` the gizlet's current id. Its previous id, if any, is held for LINK_HOLD_MS. An id held
@@ -137,17 +137,21 @@ export async function claimLink(env: Env, g: Gizlet, id: string, userId: string 
     // Hold the gizlet's other current ids, if `id` is free for it.
     env.DB.prepare(
       `UPDATE links SET expires_at = ?1 WHERE expires_at IS NULL AND gizlet IN (SELECT value FROM json_each(?2)) AND id != ?3
+         AND EXISTS (SELECT 1 FROM gizlets WHERE repo = ?6)
          AND (?4 OR NOT EXISTS (SELECT 1 FROM links o WHERE o.id = ?3 AND o.gizlet NOT IN (SELECT value FROM json_each(?2)) AND (o.expires_at IS NULL OR o.expires_at > ?5)))`,
-    ).bind(now + LINK_HOLD_MS, keys, id, force ? 1 : 0, now),
+    ).bind(now + LINK_HOLD_MS, keys, id, force ? 1 : 0, now, g.repo),
     // Take `id`: new, already the gizlet's, lapsed, or moved by an admin.
     env.DB.prepare(
-      `INSERT INTO links (id, gizlet, repo, repository_id, user_id, expires_at, created_at) VALUES (?1, ?2, ?3, ?4, ?5, NULL, ?6)
+      `INSERT INTO links (id, gizlet, repo, repository_id, user_id, expires_at, created_at)
+       SELECT ?1, ?2, ?3, ?4, ?5, NULL, ?6 FROM gizlets WHERE repo = ?3
        ON CONFLICT (id) DO UPDATE SET gizlet = excluded.gizlet, repo = excluded.repo, repository_id = excluded.repository_id, user_id = excluded.user_id,
          expires_at = NULL, created_at = excluded.created_at
        WHERE ?7 OR links.gizlet IN (SELECT value FROM json_each(?8)) OR (links.expires_at IS NOT NULL AND links.expires_at <= ?6)`,
     ).bind(id, gizletKey(g), g.repo, g.repository_id ?? null, userId, now, force ? 1 : 0, keys),
   ]);
-  return claimed!.meta.changes > 0 ? { ok: true, id } : { ok: false, code: "taken" };
+  if (claimed!.meta.changes > 0) return { ok: true, id };
+  const exists = await env.DB.prepare("SELECT 1 FROM gizlets WHERE repo = ?").bind(g.repo).first();
+  return { ok: false, code: exists ? "taken" : "not_found" };
 }
 
 /** Stop using the gizlet's current id; it keeps working, and stays the gizlet's, for LINK_HOLD_MS. */

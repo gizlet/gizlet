@@ -244,20 +244,23 @@ export const isDeletedGizlet = (env: Env, repo: string) =>
 
 async function purgeDeletedFiles(env: Env, repo: string) {
   await deletePrefix(env, `${repo}/`);
-  await env.DB.prepare("UPDATE deleted_gizlets SET purge_pending = 0 WHERE repo = ?").bind(repo).run();
+  await env.DB.prepare("UPDATE deleted_gizlets SET purged_at = ? WHERE repo = ?").bind(Date.now(), repo).run();
 }
 
 export async function deleteGizlet(env: Env, repo: string): Promise<boolean> {
   await env.DB.prepare("INSERT OR IGNORE INTO deleted_gizlets (repo) SELECT repo FROM gizlets WHERE repo = ?").bind(repo).run();
-  const deleted = await env.DB.prepare("SELECT purge_pending FROM deleted_gizlets WHERE repo = ?").bind(repo).first<{ purge_pending: number }>();
+  const deleted = await env.DB.prepare("SELECT purged_at FROM deleted_gizlets WHERE repo = ?").bind(repo).first<{ purged_at: number }>();
   if (!deleted) return false;
-  if (deleted.purge_pending) await purgeDeletedFiles(env, repo);
+  if (!deleted.purged_at) await purgeDeletedFiles(env, repo);
   return true;
 }
 
 export async function retryDeletedFiles(env: Env) {
-  const { results } = await env.DB.prepare("SELECT repo FROM deleted_gizlets WHERE purge_pending = 1 LIMIT 20").all<{ repo: string }>();
-  for (const { repo } of results) await purgeDeletedFiles(env, repo);
+  const { results } = await env.DB.prepare("SELECT repo FROM deleted_gizlets WHERE purged_at < ? ORDER BY purged_at LIMIT 20")
+    .bind(Date.now() - 86_400_000).all<{ repo: string }>();
+  for (const { repo } of results) {
+    await purgeDeletedFiles(env, repo).catch((error: unknown) => console.error("deleted gizlet cleanup failed", repo, error));
+  }
 }
 
 /**
