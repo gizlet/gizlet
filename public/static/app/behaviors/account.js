@@ -145,6 +145,17 @@ export function mount(root, signal) {
     );
   }
 
+  const openrouter = root.querySelector("#openrouter-action");
+  openrouter?.addEventListener("click", () => busy(openrouter, async () => {
+    if (openrouter.dataset.connected === "true") {
+      await api("DELETE", "/api/v1/me/openrouter");
+      router.reload();
+    } else {
+      const { url } = await api("POST", "/api/v1/me/openrouter", {});
+      location.assign(url);
+    }
+  }), { signal });
+
   const unlink = document.querySelector("#unlink-github");
   unlink?.addEventListener("click", () =>
     busy(unlink, async () => {

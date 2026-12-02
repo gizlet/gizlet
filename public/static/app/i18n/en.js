@@ -303,6 +303,9 @@ export default {
     methods: "Sign-in methods",
     methodEmail: "Email and password",
     linkGithub: "Link GitHub",
+    openrouterConnect: "Connect OpenRouter",
+    openrouterConnected: "Connected. AI requests use your OpenRouter credits.",
+    openrouterOff: "Connect your account to use your OpenRouter credits with the Gizlet AI API.",
     unlinkGithub: "Unlink",
     linkX: "Link X",
     unlinkX: "Unlink",
@@ -514,6 +517,7 @@ export default {
     linkRemoved: "Removed. {url} keeps working for 30 days.",
     errors: {
       INVALID_EMAIL_OR_PASSWORD: "Wrong email or password.",
+      openrouter_link_failed: "OpenRouter did not finish connecting. Start the connection again.",
       INVALID_EMAIL: "That email address is not valid.",
       USER_ALREADY_EXISTS: "There is already an account with this email.",
       USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL: "There is already an account with this email.",

@@ -1,7 +1,9 @@
 import { Hono, type Context } from "hono";
 import { cors } from "hono/cors";
 import { githubAccount, myDevices, myGizlets, myWants, signInMethods, signOutDevice, type AccountUser } from "./account";
-import { createAuth, devGithubUrl, devOutbox, siteDomains } from "./auth";
+import { createAuth, devGithubUrl, devOutbox, linkOrigin, siteDomains } from "./auth";
+import { accountKey, connectionDate, finishConnection, inference, startConnection } from "./openrouter";
+import { aiDocs, aiSpec } from "./ai-docs";
 import {
   createPost,
   deletePost,
@@ -162,6 +164,8 @@ api.get("/api/v1", (c) =>
       "POST /api/v1/publish",
       "/api/v1/auth/* (Better Auth: sign-up/email, sign-in/email, sign-in/social, device/code, device/token, ...)",
       "GET /api/v1/me",
+      "GET /api/v1/ai/docs",
+      "GET /api/v1/ai/openapi.json",
       "GET /api/v1/me/gizlets",
       "PUT|DELETE /api/v1/me/gizlets/github.com/{owner}/{repo}/link",
       "GET /api/v1/me/devices",
@@ -554,6 +558,53 @@ async function signedIn(c: C, fn: (user: MeUser, pool: AuthPool, session: MeSess
 }
 
 const noStore = { "cache-control": "no-store" };
+
+api.get("/api/v1/ai/docs", (c) => c.html(aiDocs, 200, {
+  "content-security-policy": "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; form-action 'none'",
+}));
+api.get("/api/v1/ai/openapi.json", (c) => c.json(aiSpec));
+
+api.get("/api/v1/me/openrouter", (c) => signedIn(c, async (user, pool) =>
+  c.json({ connected_at: await connectionDate(pool, user.id) }, 200, noStore)));
+
+api.on(["POST", "DELETE"], "/api/v1/me/openrouter", async (c): Promise<Response> => {
+  const origin = linkOrigin(c.env, c.req.raw);
+  const caller = c.req.header("origin");
+  if (caller !== origin && caller !== c.env.SITE_ORIGIN) return apiError(c, 403, "invalid_origin", "Use this site's account settings.");
+  return signedIn(c, async (user, pool, session) => {
+    if (c.req.method === "DELETE") {
+      await pool.query("DELETE FROM openrouter_connection WHERE user_id=$1", [user.id]);
+      return c.body(null, 204, noStore);
+    }
+    return c.json({ url: await startConnection(c.env, pool, user.id, session.id, origin) }, 200, noStore);
+  });
+});
+
+api.get("/api/v1/me/openrouter/callback/:attempt", (c) => signedIn(c, async (user, pool, session) => {
+  const code = c.req.query("code");
+  const connected = code && await finishConnection(c.env, pool, user.id, session.id, linkOrigin(c.env, c.req.raw), c.req.param("attempt"), code).catch((error) => {
+    console.error("OpenRouter connection failed", error instanceof Error ? error.name : "unknown error");
+    return false;
+  });
+  return c.body(null, 303, { ...noStore, "referrer-policy": "no-referrer", location: connected ? "/account#profile" : "/account?error=openrouter_link_failed#profile" });
+}));
+
+const aiRequest = async (c: C): Promise<Response> => {
+  const bearer = c.req.header("authorization");
+  if (!bearer || !/^Bearer \S+$/i.test(bearer)) return apiError(c, 401, "unauthorized", "A Gizlet bearer token is required.");
+  return withAuth(c, async ({ auth, pool }) => {
+    const identity = await auth.api.getSession({ headers: new Headers({ authorization: bearer }) });
+    if (!identity) return apiError(c, 401, "unauthorized", "Invalid Gizlet token.");
+    const key = await accountKey(c.env, pool, identity.user.id);
+    if (!key) return apiError(c, 403, "openrouter_unlinked", "Connect OpenRouter in your Gizlet account.");
+    return inference(c.env, c.req.raw, key).catch(() => apiError(c, 502, "upstream_error", "OpenRouter is unavailable."));
+  });
+};
+api.get("/api/v1/models", aiRequest);
+api.get("/api/v1/audio/voices", aiRequest);
+api.post("/api/v1/chat/completions", aiRequest);
+api.post("/api/v1/audio/speech", aiRequest);
+api.post("/api/v1/audio/transcriptions", aiRequest);
 
 /** The signed-in user (session cookie or `Authorization: Bearer <token>`), with linked sign-in methods. */
 api.get("/api/v1/me", (c) =>

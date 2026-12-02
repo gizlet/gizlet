@@ -6,6 +6,7 @@
  */
 import type { Pool } from "pg";
 import { cloudSummary } from "./cloud";
+import { connectionDate } from "./openrouter";
 import { rolesOf, type Role } from "./roles";
 import { myContributions } from "./contributors";
 import { isRemoved, shownReason, summary, type GizletRow } from "./db";
@@ -152,6 +153,7 @@ export async function myGizlets(env: Env, pool: Pool, user: AccountUser) {
 }
 
 export interface AccountData {
+  openrouter: Date | null;
   user: AccountUser;
   methods: { id: string; provider: string }[];
   wants: Awaited<ReturnType<typeof myWants>>;
@@ -163,7 +165,7 @@ export interface AccountData {
 }
 
 export async function accountData(env: Env, pool: Pool, user: AccountUser): Promise<AccountData> {
-  const [methods, wants, devices, cloud, mine, role, contribution] = await Promise.all([
+  const [methods, wants, devices, cloud, mine, role, contribution, openrouter] = await Promise.all([
     signInMethods(pool, user.id),
     myWants(env, user.id),
     myDevices(pool, user.id),
@@ -171,8 +173,9 @@ export async function accountData(env: Env, pool: Pool, user: AccountUser): Prom
     myGizlets(env, pool, user),
     rolesOf(pool, user.id),
     myContributions(env, user.githubLogin),
+    connectionDate(pool, user.id),
   ]);
-  return { user, methods, wants, devices, cloud, mine, roles: role, contribution };
+  return { user, methods, wants, devices, cloud, mine, roles: role, contribution, openrouter };
 }
 
 /** The account page's data (public/static/app/views/account.js), as JSON: art sized for the web, dates as strings. */
@@ -181,6 +184,7 @@ export function accountPageData(env: Env, d: AccountData, githubEnabled: boolean
   return {
     user: { name: user.name, email: user.email, emailVerified: user.emailVerified, image: user.image ?? null, x_login: user.xLogin ?? null, discord_username: user.discordUsername ?? null, createdAt: new Date(user.createdAt).toISOString() },
     contribution: d.contribution,
+    openrouter: d.openrouter?.toISOString() ?? null,
     methods: d.methods,
     wants: d.wants,
     devices: d.devices,
