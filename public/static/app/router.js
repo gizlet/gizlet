@@ -605,7 +605,7 @@ function loaded() {
   // as a page seen before does, and is then brought up to date.
   const idle = globalThis.requestIdleCallback ?? ((f) => setTimeout(f, 1500));
   idle(() => {
-    for (const path of ["layout.js", "views/home.js", "views/explore.js", "views/gizlet.js", "views/install.js", "views/os.js"]) load(path).catch(() => {});
+    for (const path of ["layout.js", "views/home.js", "views/explore.js", "views/gizlet.js", "views/install.js", "views/blog.js"]) load(path).catch(() => {});
     messages(document.documentElement.lang).catch(() => {});
     for (const a of document.querySelectorAll("header nav a[href]")) prefetch(a, true);
   });

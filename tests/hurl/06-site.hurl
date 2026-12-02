@@ -229,22 +229,34 @@ HTTP 200
 [Asserts]
 xpath "string(//h1)" == "Hello Gizlet"
 
-# Gizlet OS: the layers and the launcher's guide, with every contents link landing on a heading.
 GET {{base}}/os?lang=en
+HTTP 301
+Location: /blog/gizlet-os?lang=en
+
+GET {{base}}/_data/en/os
 HTTP 200
 [Asserts]
-xpath "string(//h1)" == "Linux for the handheld in your pocket"
-xpath "string(//header//nav/a[@aria-current='page'])" == "OS"
-xpath "string(//header//nav/a[@aria-current='page']/@href)" == "/os"
-xpath "count(//ol[@class='os-stack']/li)" == 3
-xpath "count(//nav[@class='os-toc']//a)" == 13
-xpath "count(//nav[@class='os-toc']//a[not(substring(@href, 2) = //*[self::h2 or self::h3]/@id)])" == 0
+jsonpath "$.redirect" == "/blog/gizlet-os"
+
+GET {{base}}/blog?lang=en
+HTTP 200
+[Asserts]
+xpath "count(//header//nav/a[@href='/os'])" == 0
+xpath "count(//li[@class='blog-item']//h2/a[@href='/blog/gizlet-os'])" == 1
+
+GET {{base}}/blog/gizlet-os?lang=en
+HTTP 200
+[Asserts]
+xpath "string(//h1)" == "Gizlet OS: Linux for the handheld in your pocket"
+xpath "string(//header//nav/a[@aria-current='page']/@href)" == "/blog"
+xpath "count(//nav[@class='blog-toc']//a)" == 14
+xpath "count(//nav[@class='blog-toc']//a[not(substring(@href, 2) = //*[self::h2 or self::h3]/@id)])" == 0
 xpath "string(//h3[@id='time'])" == "Date & time"
 xpath "string(//img[@src='/static/os/time.webp']/@alt)" contains "Automatic (Public IP)"
-xpath "string(//a[contains(@class, 'btn sun')]/@href)" == "/install"
+xpath "count(//article//a[@href='/install'])" == 1
 body contains "<code>timezone=Asia/Shanghai</code>"
 
-GET {{base}}/os?lang=zh-CN
+GET {{base}}/blog/gizlet-os?lang=zh-CN
 HTTP 200
 [Asserts]
 xpath "string(//h3[@id='time'])" == "日期与时间"

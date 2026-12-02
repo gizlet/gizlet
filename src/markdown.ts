@@ -96,14 +96,16 @@ function render(src: string, options: MarkdownOptions, headings?: Heading[]): st
     if (h) {
       flush();
       const level = Math.min(6, h[1]!.length + 1);
-      const content = span(h[2]!);
+      const label = h[2]!;
+      const anchor = options.blog ? / \{#([a-z][a-z0-9-]{0,63})\}$/.exec(label) : null;
+      const content = span(anchor ? label.slice(0, anchor.index) : label);
       if (!headings) {
         out.push(`<h${level}>${content}</h${level}>`);
         continue;
       }
       // Letters and digits of any script, so headings in Chinese or Japanese keep readable anchors.
       const text = plain(content).trim();
-      const base = text.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-+|-+$/g, "").slice(0, 64).replace(/-+$/, "") || "section";
+      const base = anchor?.[1] || text.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-+|-+$/g, "").slice(0, 64).replace(/-+$/, "") || "section";
       let id = base;
       if (used.has(id)) {
         let n = next.get(base) ?? 2;

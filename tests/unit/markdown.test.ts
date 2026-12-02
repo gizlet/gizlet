@@ -115,6 +115,9 @@ test("blog posts: headings get anchors, unique and never the page's own ids", ()
   ]);
   // Previews and the feed keep plain headings.
   assert.equal(renderMarkdown("## Setup", { blog: true }), "<h3>Setup</h3>");
+  const translated = "## 日期与时间 {#time}";
+  assert.equal(renderBlogPost(translated).html, '<h3 id="time">日期与时间</h3>');
+  assert.equal(renderMarkdown(translated, { blog: true }), "<h3>日期与时间</h3>");
 });
 
 test("blog posts: many repeated headings render in linear time", () => {

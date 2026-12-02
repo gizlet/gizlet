@@ -142,7 +142,7 @@ test("controls sound once something is pressed, until the footer turns the sound
   const toggle = page.locator("footer #sfx-toggle");
   await expect(toggle).toHaveAccessibleName("Sound effects: on");
   // Browsers allow sound only once something on the page was pressed.
-  await page.locator("header nav a[href='/os']").hover();
+  await page.locator("header nav a[href='/blog']").hover();
   expect(await notes()).toBe(0);
   await page.mouse.click(5, 300);
   const cart = page.locator("main a.cart").first();
@@ -224,7 +224,7 @@ test.describe("on a touchscreen", () => {
     const notes = await countNotes(page);
     await page.goto("/explore");
     await ready(page, "explore");
-    await page.locator("header nav a[href='/os']").tap();
+    await page.locator("header nav a[href='/blog']").tap();
     await expect.poll(notes).toBeGreaterThan(0);
     expect(problems).toEqual([]);
   });
@@ -437,7 +437,7 @@ test("a page opened directly arrives whole, without running a script", async ({ 
 });
 
 test("the browser renders a page exactly as the server did", async ({ page, problems }) => {
-  for (const path of ["/", "/explore", SNAIL, "/os", "/install?status=voting", "/install/r36s", "/github.com/fixture-org", "/login"]) {
+  for (const path of ["/", "/explore", SNAIL, "/blog/gizlet-os", "/install?status=voting", "/install/r36s", "/github.com/fixture-org", "/login"]) {
     await page.goto(path);
     const view = (await page.locator("main").getAttribute("data-view"))!;
     await ready(page, view);
@@ -477,8 +477,8 @@ test("links, forms and Back and Forward change pages in place", async ({ page })
   await expect(page).toHaveURL(/\/explore\?q=rocket&kind=app&category=game$/);
   await expect(page.locator("main a.cart")).toHaveCount(1);
 
-  await page.click('header nav a[href="/os"]');
-  await ready(page, "os");
+  await page.click('header nav a[href="/blog"]');
+  await ready(page, "blog");
   await page.click('header nav a[href="/install"]');
   await ready(page, "install");
   await page.click('nav.chips a:has-text("Voting")');
@@ -487,12 +487,12 @@ test("links, forms and Back and Forward change pages in place", async ({ page })
   await page.goBack();
   await expect(page).toHaveURL(/\/install$/);
   await page.goBack();
-  await ready(page, "os");
+  await ready(page, "blog");
   await page.goBack();
   await ready(page, "explore");
   await expect(page.locator("#q")).toHaveValue("rocket");
   await page.goForward();
-  await ready(page, "os");
+  await ready(page, "blog");
 
   // The home page's box opens a repository from any way of writing it, through a redirect.
   await page.click('header nav a[href="/"]');
@@ -505,14 +505,14 @@ test("links, forms and Back and Forward change pages in place", async ({ page })
 });
 
 test("a page changed in place shows its gizlets' colours without asking for a stylesheet", async ({ page }) => {
-  await page.goto("/os");
-  await ready(page, "os");
+  await page.goto("/blog");
+  await ready(page, "blog");
   const styles: string[] = [];
   page.on("request", (r) => {
     if (/\/_theme\/|\/_patterns\.css/.test(r.url())) styles.push(r.url());
   });
-  await page.goto("/os");
-  await ready(page, "os");
+  await page.goto("/blog");
+  await ready(page, "blog");
   styles.length = 0;
   await page.click('header nav a[href="/explore"]');
   await ready(page, "explore");
@@ -787,8 +787,8 @@ test("Forward before a slow Back arrives keeps the page Forward went to", async 
   await page.goto("/explore");
   await ready(page, "explore");
   await markDocument(page);
-  await page.click('header nav a[href="/os"]');
-  await ready(page, "os");
+  await page.click('header nav a[href="/blog"]');
+  await ready(page, "blog");
   await page.route("**/_data/**", async (route) => {
     await new Promise((r) => setTimeout(r, 1500));
     await route.continue().catch(() => {});
@@ -796,10 +796,10 @@ test("Forward before a slow Back arrives keeps the page Forward went to", async 
   await page.goBack();
   await expect(page).toHaveURL(/\/explore$/);
   await page.goForward();
-  await expect(page).toHaveURL(/\/os$/);
+  await expect(page).toHaveURL(/\/blog$/);
   await page.waitForTimeout(2500);
-  await expect(page.locator("main")).toHaveAttribute("data-view", "os");
-  await expect(page).toHaveURL(/\/os$/);
+  await expect(page.locator("main")).toHaveAttribute("data-view", "blog");
+  await expect(page).toHaveURL(/\/blog$/);
   await expect(page.locator(".nav-progress.on")).toHaveCount(0);
   expect(await sameDocument(page)).toBe(true);
 });
@@ -853,8 +853,8 @@ test.describe("offline", () => {
     // Seen in place, and opened directly.
     await page.click('header nav a[href="/explore"]');
     await ready(page, "explore");
-    await page.click('header nav a[href="/os"]');
-    await ready(page, "os");
+    await page.click('header nav a[href="/blog"]');
+    await ready(page, "blog");
     const warmed = page.waitForResponse((r) => r.url().endsWith("/_data/en/install"));
     await page.goto(SNAIL);
     await ready(page, "gizlet");
@@ -871,9 +871,9 @@ test.describe("offline", () => {
     // Loaded whole: one opened directly before, and one only seen in place.
     await page.reload();
     await ready(page, "explore");
-    await page.goto("/os");
-    await ready(page, "os");
-    await expect(page.locator("main h1")).toContainText("Linux");
+    await page.goto("/blog");
+    await ready(page, "blog");
+    await expect(page.locator("main h1")).toHaveText("Blog");
     await page.goto(SNAIL);
     await expect(page.locator("main h1")).toHaveText("Rocket Snail");
     // The pages the header links to were fetched while an earlier page was idle.
