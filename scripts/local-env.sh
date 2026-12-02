@@ -26,17 +26,22 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 wait_for_address() {
-  local job=$1 log=$2 pattern=$3 address attempt
-  for attempt in $(seq 1 240); do
+  local job=$1 log=$2 pattern=$3 timeout=${4:-60} address
+  local deadline=$((SECONDS + timeout))
+  while kill -0 "$job" 2>/dev/null; do
     if [[ -f "$log" ]] && address=$(grep -Eom 1 "$pattern" "$log") && kill -0 "$job" 2>/dev/null; then
       printf '%s\n' "$address"
       return
     fi
-    kill -0 "$job" 2>/dev/null || break
+    if (( SECONDS >= deadline )); then
+      cat "$log" >&2
+      echo "$(basename "$log" .log) did not report an address within ${timeout}s." >&2
+      return 1
+    fi
     sleep 0.25
   done
-  cat "$log" >&2
-  echo "Timed out or exited while starting $(basename "$log" .log)." >&2
+  if [[ -f "$log" ]]; then cat "$log" >&2; fi
+  echo "$(basename "$log" .log) exited before reporting its address." >&2
   return 1
 }
 
@@ -57,6 +62,6 @@ start_local_services() {
 
 worker_address() {
   local ready
-  ready=$(wait_for_address "$1" "$STATE/dev.log" 'Ready on http://127\.0\.0\.1:[0-9]+') || return
+  ready=$(wait_for_address "$1" "$STATE/dev.log" 'Ready on http://127\.0\.0\.1:[0-9]+' 120) || return
   printf '%s\n' "${ready#Ready on }"
 }
