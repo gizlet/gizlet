@@ -17,7 +17,9 @@ source scripts/local-env.sh
 start_local_services
 pnpm exec wrangler d1 migrations apply gizlet --local --persist-to "$STATE/wrangler" >/dev/null
 
-PORT=$(node --input-type=module - "${PORT:-8787}" <<'EOF'
+requested_port=${PORT:-8787}
+pick_port() {
+  node --input-type=module - "$requested_port" <<'EOF'
 import { createServer } from "node:net";
 const port = Number(process.argv[2]);
 const server = createServer();
@@ -30,41 +32,57 @@ server.listen(port, "127.0.0.1", () => {
   server.close();
 });
 EOF
-)
-SITE="http://localhost:$PORT"
-API="http://127.0.0.1:$PORT"
+}
 
 # --local-upstream keeps the browser's Host and Origin; by default wrangler rewrites them to gizlet.io.
-pnpm exec wrangler dev --port "$PORT" --inspector-port 0 --ip 127.0.0.1 --local-upstream "localhost:$PORT" --persist-to "$STATE/wrangler" --show-interactive-dev-session=false --log-level info \
-  --var DEV_HOST_OVERRIDE:1 \
-  --var "SITE_ORIGIN:$SITE" \
-  --var "DL_ORIGIN:$SITE/assets" \
-  --var "GITHUB_WEB:$FIXTURE" \
-  --var "GITHUB_RAW:$FIXTURE" \
-  --var "GITHUB_API:$FIXTURE" \
-  --var "GITHUB_APP_CLIENT_ID:Iv-fixture" \
-  --var "GITHUB_APP_PRIVATE_KEY:$APP_KEY" \
-  --var "GITHUB_CLIENT_ID:Ov-fixture" \
-  --var "GITHUB_CLIENT_SECRET:fixture-oauth-secret" \
-  --var "X_CLIENT_ID:fixture-x" \
-  --var "X_CLIENT_SECRET:fixture-x-secret" \
-  --var "DISCORD_CLIENT_ID:fixture-discord" \
-  --var "DISCORD_CLIENT_SECRET:fixture-discord-secret" \
-  --var "OIDC_ISSUER:$FIXTURE" \
-  --var "OIDC_JWKS_URL:$FIXTURE/.well-known/jwks" \
-  --var "ADMIN_TOKEN:dev-admin" \
-  --var "BETTER_AUTH_SECRET:dev-secret-$(openssl rand -hex 16)" \
-  >"$STATE/dev.log" 2>&1 &
-worker_job=$!
-LOCAL_JOBS+=("$worker_job")
-deadline=$((SECONDS + 120))
-until curl -fsS --max-time 2 "$API/api/v1/healthz" >/dev/null 2>&1; do
-  if ! kill -0 "$worker_job" 2>/dev/null || (( SECONDS >= deadline )); then
-    cat "$STATE/dev.log" >&2
-    echo "Wrangler did not become ready at $API." >&2
-    exit 1
+launch_worker() {
+  local deadline
+  pnpm exec wrangler dev --port "$PORT" --inspector-port 0 --ip 127.0.0.1 --local-upstream "localhost:$PORT" --persist-to "$STATE/wrangler" --show-interactive-dev-session=false --log-level info \
+    --var DEV_HOST_OVERRIDE:1 \
+    --var "SITE_ORIGIN:$SITE" \
+    --var "DL_ORIGIN:$SITE/assets" \
+    --var "GITHUB_WEB:$FIXTURE" \
+    --var "GITHUB_RAW:$FIXTURE" \
+    --var "GITHUB_API:$FIXTURE" \
+    --var "GITHUB_APP_CLIENT_ID:Iv-fixture" \
+    --var "GITHUB_APP_PRIVATE_KEY:$APP_KEY" \
+    --var "GITHUB_CLIENT_ID:Ov-fixture" \
+    --var "GITHUB_CLIENT_SECRET:fixture-oauth-secret" \
+    --var "X_CLIENT_ID:fixture-x" \
+    --var "X_CLIENT_SECRET:fixture-x-secret" \
+    --var "DISCORD_CLIENT_ID:fixture-discord" \
+    --var "DISCORD_CLIENT_SECRET:fixture-discord-secret" \
+    --var "OIDC_ISSUER:$FIXTURE" \
+    --var "OIDC_JWKS_URL:$FIXTURE/.well-known/jwks" \
+    --var "ADMIN_TOKEN:dev-admin" \
+    --var "BETTER_AUTH_SECRET:dev-secret-$(openssl rand -hex 16)" \
+    >"$STATE/dev.log" 2>&1 &
+  worker_job=$!
+  LOCAL_JOBS+=("$worker_job")
+  deadline=$((SECONDS + 120))
+  while kill -0 "$worker_job" 2>/dev/null && (( SECONDS < deadline )); do
+    if curl -fsS --max-time 2 "$API/api/v1/healthz" >/dev/null 2>&1 && kill -0 "$worker_job" 2>/dev/null; then
+      return 0
+    fi
+    sleep 0.25
+  done
+  return 1
+}
+
+for attempt in 1 2 3 4 5; do
+  PORT=$(pick_port)
+  SITE="http://localhost:$PORT"
+  API="http://127.0.0.1:$PORT"
+  if launch_worker; then break; fi
+  if [[ "$requested_port" == 0 && "$attempt" != 5 ]] && grep -Eq 'Address already in use|EADDRINUSE' "$STATE/dev.log"; then
+    kill -TERM -- "-$worker_job" 2>/dev/null || true
+    wait "$worker_job" 2>/dev/null || true
+    echo "Port $PORT became busy, trying a different port." >&2
+    continue
   fi
-  sleep 0.25
+  cat "$STATE/dev.log" >&2
+  echo "Wrangler did not become ready at $API." >&2
+  exit 1
 done
 
 tail -n +1 -f "$STATE/dev.log" &
