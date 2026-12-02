@@ -121,6 +121,7 @@ header nav a { padding: 8px 14px; font-weight: 600; font-size: 15px; border-radi
 .menu-host summary:hover, .menu-host[open] summary { background: #1011140d; }
 .langs .ph-globe { font-size: 18px; }
 .menu-host .menu { left: auto; right: 0; transform-origin: top right; }
+.langs:not([open]) .menu { display: none; }
 .langs[open] .menu { animation: menu-in .16s cubic-bezier(.2, .8, .2, 1); }
 @media (prefers-reduced-motion: reduce) { .langs[open] .menu { animation: none; } }
 footer { margin-top: 72px; border-top: 1px solid var(--line); }
@@ -242,8 +243,13 @@ img.pic { object-fit: cover; background: #f4f5f7; }
 .rig { position: relative; display: grid; justify-items: center; padding-top: 118px; }
 .rig::after { content: ""; position: absolute; left: 12%; right: 12%; bottom: 34px; height: 36px; background: radial-gradient(closest-side, #0a1580aa, transparent); z-index: 0; }
 .rig .handheld { z-index: 1; transform: rotate(3deg); }
-.rig-cart { position: absolute; top: 0; left: 50%; z-index: 0; width: 150px; margin-left: -70px; padding: 24px 12px 90px; transform: rotate(-5deg); }
-a.rig-cart:hover { transform: rotate(-5deg) translateY(-10px); }
+.rig-cart { --cart-tilt: -5deg; position: absolute; top: 0; left: 50%; z-index: 0; width: 150px; margin-left: -70px; padding: 24px 12px 90px; transform: rotate(var(--cart-tilt)); }
+a.rig-cart { transition: top .18s, box-shadow .18s; }
+a.rig-cart:hover { top: -10px; transform: rotate(var(--cart-tilt)); }
+.rig-cart .grip[data-peetty="perch"] { top: -11px; left: 20%; right: 20%; height: 16px; transform: rotate(calc(0deg - var(--cart-tilt))); border: 2px solid var(--ink); border-radius: 4px; background-color: color-mix(in srgb, var(--c), #fff 32%); }
+@media (prefers-reduced-motion: no-preference) {
+  .stage .rig { margin-top: 96px; }
+}
 .rig .caption { position: relative; z-index: 1; margin-top: 30px; padding: 7px 14px; font-weight: 700; font-size: 15px; color: #fff; text-decoration: none; background: #ffffff1f; border-radius: 999px; }
 .rig .caption:hover { background: #ffffff33; }
 
