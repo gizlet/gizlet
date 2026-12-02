@@ -1,6 +1,16 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { landingName, manifestKind, manifestMismatches, parseManifest, pathProblem } from "../../src/check.ts";
+import { hostedGameProblem, landingName, manifestKind, manifestMismatches, parseManifest, pathProblem } from "../../src/check.ts";
+
+test("hosted game entries must be valid import-free core Wasm", () => {
+  const header = [0, 97, 115, 109, 1, 0, 0, 0];
+  assert.equal(hostedGameProblem(Uint8Array.from(header)), null);
+  const type = [1, 4, 1, 96, 0, 0];
+  const imported = [2, 7, 1, 1, 103, 1, 107, 0, 0];
+  assert.match(hostedGameProblem(Uint8Array.from([...header, ...type, ...imported]))!, /zero imports/);
+  assert.match(hostedGameProblem(Uint8Array.from([...header, 2, 127]))!, /not a valid/);
+  assert.match(hostedGameProblem(new Uint8Array(4 * 1024 * 1024 + 1))!, /4 MiB/);
+});
 
 const expected = { id: "dev.test", name: "Test", version: "1.0.0", kind: "app" as const, runtime: 1, target: "aarch64-unknown-linux-gnu", tier: "lite", entry: "bin/game" };
 

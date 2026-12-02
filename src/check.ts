@@ -316,6 +316,33 @@ export function landingName(name: string): string {
 
 /** Bytes of an entry executable read for its headers. */
 export const EXECUTABLE_HEAD_BYTES = 4096;
+const MAX_HOSTED_GAME = 4 * 1024 * 1024;
+
+export function hostedGameProblem(bytes: Uint8Array): string | null {
+  if (bytes.length < 8 || bytes.length > MAX_HOSTED_GAME || !WebAssembly.validate(bytes as Uint8Array<ArrayBuffer>)) {
+    return "is not a valid WebAssembly game module of at most 4 MiB";
+  }
+  let offset = 8;
+  function unsigned(): number {
+    let value = 0;
+    let shift = 0;
+    let part: number;
+    do {
+      part = bytes[offset++]!;
+      value += (part & 127) * 2 ** shift;
+      shift += 7;
+    } while (part & 128);
+    return value;
+  }
+  while (offset < bytes.length) {
+    const section = bytes[offset++]!;
+    const length = unsigned();
+    const end = offset + length;
+    if (section === 2 && unsigned() !== 0) return "imports host capabilities; hosted games must have zero imports";
+    offset = end;
+  }
+  return null;
+}
 
 /** Mach-O CPU types per target architecture. */
 const MACHO_CPU: Record<string, number> = { aarch64: 0x0100000c, arm64: 0x0100000c, arm64e: 0x0100000c, x86_64: 0x01000007, x86_64h: 0x01000007 };
@@ -441,13 +468,24 @@ export async function checkPackage(env: Env, key: string, file: string, size: nu
   if (!exe) fail(`has no entry file ${JSON.stringify(entry.slice(0, 120))}`);
   else {
     try {
-      const problem = executableProblem(expected.target, await readHead(env, key, exe, EXECUTABLE_HEAD_BYTES));
+      const hosted = entry.endsWith(".wasm") && expected.kind === "app" &&
+        (expected.target.endsWith("-apple-darwin") || expected.target.includes("-pc-windows-"));
+      let problem: string | null;
+      if (hosted) {
+        if (exe.size > MAX_HOSTED_GAME) problem = "exceeds the 4 MiB hosted game limit";
+        else {
+          const bytes = await readHead(env, key, exe, exe.size + 1);
+          problem = bytes.length !== exe.size ? "has an invalid module length" : hostedGameProblem(bytes);
+        }
+      } else {
+        problem = executableProblem(expected.target, await readHead(env, key, exe, EXECUTABLE_HEAD_BYTES));
+      }
       if (problem) fail(`entry ${JSON.stringify(entry.slice(0, 120))} ${problem}`);
+      if (!hosted && exe.mode !== null && !(exe.mode & 0o111)) warnings.push(`${file} entry ${JSON.stringify(entry.slice(0, 120))} is not executable`);
     } catch (e) {
       if (e instanceof Bad) fail(e.message);
       else throw e;
     }
-    if (exe.mode !== null && !(exe.mode & 0o111)) warnings.push(`${file} entry ${JSON.stringify(entry.slice(0, 120))} is not executable`);
   }
   if (expected.settings) {
     const program = names.get(expected.settings);
