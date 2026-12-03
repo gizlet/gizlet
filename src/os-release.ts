@@ -28,6 +28,13 @@ export async function latestOsRelease(bucket: R2Bucket, origin: string) {
   return { tag, manifest_url: `${base}/manifest.json`, signature_url: signature ? `${base}/manifest.json.sig` : null };
 }
 
+/** A board's card image in a release manifest: the image and its SHA256SUMS, relative to the release. */
+type BoardImage = { image?: { path?: string; checksum?: string } };
+
+/**
+ * The R36S's card image in the latest release. Gizlet OS 0.4.50 builds one image for the R36 family
+ * (the R36S V30 and R36MAX2) and lists it as `gameconsole.r36`; releases before it list `gameconsole.r36s`.
+ */
 export async function latestR36sRelease(bucket: R2Bucket, origin: string) {
   const tag = await latestOsTag(bucket);
   if (!tag) return null;
@@ -35,9 +42,10 @@ export async function latestR36sRelease(bucket: R2Bucket, origin: string) {
   const data = await manifest?.json<{
     tag?: string;
     schema_version?: number;
-    boards?: { gameconsole?: { r36s?: { image?: { path?: string; checksum?: string } } } };
+    boards?: { gameconsole?: { r36?: BoardImage; r36s?: BoardImage } };
   }>().catch(() => null);
-  const image = data?.boards?.gameconsole?.r36s?.image;
+  const boards = data?.boards?.gameconsole;
+  const image = boards?.r36?.image ?? boards?.r36s?.image;
   if (data?.schema_version !== 1 || data.tag !== tag || typeof image?.path !== "string" ||
       typeof image.checksum !== "string" || !OS_FILE.test(image.path) || !OS_FILE.test(image.checksum)) return null;
   const base = `${origin}/releases/${tag}`;

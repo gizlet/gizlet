@@ -14,7 +14,8 @@ HTTP 200
 [Asserts]
 jsonpath "$.schema_version" == 1
 jsonpath "$.tag" == "{{os_tag}}"
-jsonpath "$.boards.gameconsole.r36s.image.path" exists
+# The R36 family's one image (gameconsole.r36 since 0.4.50), which the R36S's install page offers.
+jsonpath "$.boards.gameconsole.r36.image.path" exists
 
 GET {{os_signature}}
 HTTP 200
