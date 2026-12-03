@@ -11,7 +11,7 @@
  * Handles are in Postgres with the accounts ("user".handle, migration 0009_handles.sql); held ones
  * in "handleHold".
  */
-import type { Pool } from "pg";
+import type { Pool, PoolClient } from "pg";
 import type { Env } from "./env";
 // With its extension: the unit tests run this file in Node (tests/unit/handles.test.ts).
 import { RESERVED } from "./links.ts";
@@ -47,11 +47,14 @@ async function isDeveloperLogin(env: Env, login: string): Promise<boolean> {
   return Boolean(await env.DB.prepare("SELECT 1 FROM gizlets WHERE owner = ? COLLATE NOCASE AND visibility NOT IN ('unpublished', 'blocked') LIMIT 1").bind(login).first());
 }
 
+/** A pool, or a client in a transaction. */
+type Db = { query: PoolClient["query"] };
+
 /** Whether `userId` may take `handle` now, regardless of when it last changed its own. */
-async function availableTo(env: Env, pool: Pool, handle: string, user: Pick<HandleUser, "id" | "githubLogin">): Promise<HandleProblem | null> {
+async function availableTo(env: Env, db: Db, handle: string, user: Pick<HandleUser, "id" | "githubLogin">): Promise<HandleProblem | null> {
   const format = handleFormatProblem(handle);
   if (format) return format;
-  const { rows } = await pool.query<{ taken: boolean; held: boolean }>(
+  const { rows } = await db.query<{ taken: boolean; held: boolean }>(
     `SELECT EXISTS (SELECT 1 FROM "user" WHERE lower(handle) = lower($1) AND id <> $2) AS taken,
             EXISTS (SELECT 1 FROM "handleHold" WHERE handle = lower($1) AND "userId" <> $2 AND "expiresAt" > now()) AS held`,
     [handle, user.id],
@@ -86,37 +89,49 @@ export async function ensureHandle(env: Env, pool: Pool, user: Pick<HandleUser, 
 
 /**
  * Set or change the account's handle. Changing it holds the old one for HANDLE_HOLD_MS, leading to
- * the new one; the account may take a held one of its own back. Changing only the case is free.
+ * the new one; the account may take a held one of its own back. Changing only the case is free. The
+ * account's row is locked while it changes, so two changes at once take turns and the second sees
+ * the first.
  */
 export async function setHandle(env: Env, pool: Pool, user: HandleUser, wanted: string, now = Date.now()): Promise<{ handle: string } | { problem: HandleProblem; retry_at?: string }> {
   const handle = wanted.trim();
-  const same = user.handle?.toLowerCase() === handle.toLowerCase();
-  if (user.handle === handle) return { handle };
-  if (!same) {
-    const problem = await availableTo(env, pool, handle, user);
-    if (problem) return { problem };
-    const changed = user.handleChangedAt ? new Date(user.handleChangedAt).getTime() : null;
-    if (user.handle && changed !== null && now - changed < HANDLE_CHANGE_MS) return { problem: "too_soon", retry_at: new Date(changed + HANDLE_CHANGE_MS).toISOString() };
-  } else if (handleFormatProblem(handle)) {
-    return { problem: "format" };
-  }
   const client = await pool.connect();
+  let open = false;
+  const answer = async (result: { handle: string } | { problem: HandleProblem; retry_at?: string }) => {
+    await client.query("ROLLBACK");
+    open = false;
+    return result;
+  };
   try {
     await client.query("BEGIN");
+    open = true;
+    const { rows } = await client.query<Pick<HandleUser, "handle" | "handleChangedAt">>(`SELECT handle, "handleChangedAt" FROM "user" WHERE id = $1 FOR UPDATE`, [user.id]);
+    const current = rows[0] ?? user;
+    if (current.handle === handle) return await answer({ handle });
+    const same = current.handle?.toLowerCase() === handle.toLowerCase();
+    if (!same) {
+      const problem = await availableTo(env, client, handle, user);
+      if (problem) return await answer({ problem });
+      const changed = current.handleChangedAt ? new Date(current.handleChangedAt).getTime() : null;
+      if (current.handle && changed !== null && now - changed < HANDLE_CHANGE_MS) return await answer({ problem: "too_soon", retry_at: new Date(changed + HANDLE_CHANGE_MS).toISOString() });
+    } else if (handleFormatProblem(handle)) {
+      return await answer({ problem: "format" });
+    }
     await client.query(`DELETE FROM "handleHold" WHERE handle = lower($1)`, [handle]);
-    if (user.handle && !same) {
+    if (current.handle && !same) {
       await client.query(
         `INSERT INTO "handleHold" (handle, "userId", "expiresAt") VALUES (lower($1), $2, $3)
          ON CONFLICT (handle) DO UPDATE SET "userId" = excluded."userId", "expiresAt" = excluded."expiresAt"`,
-        [user.handle, user.id, new Date(now + HANDLE_HOLD_MS)],
+        [current.handle, user.id, new Date(now + HANDLE_HOLD_MS)],
       );
     }
     // The first handle, and a change of case, start no wait for the next change.
-    await client.query(`UPDATE "user" SET handle = $1, "handleChangedAt" = CASE WHEN $3::boolean THEN "handleChangedAt" ELSE $4 END WHERE id = $2`, [handle, user.id, same || !user.handle, new Date(now)]);
+    await client.query(`UPDATE "user" SET handle = $1, "handleChangedAt" = CASE WHEN $3::boolean THEN "handleChangedAt" ELSE $4 END WHERE id = $2`, [handle, user.id, same || !current.handle, new Date(now)]);
     await client.query("COMMIT");
+    open = false;
     return { handle };
   } catch (e) {
-    await client.query("ROLLBACK").catch(() => {});
+    if (open) await client.query("ROLLBACK").catch(() => {});
     if (e instanceof Error && /unique|duplicate/i.test(e.message)) return { problem: "taken" };
     throw e;
   } finally {

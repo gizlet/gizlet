@@ -187,6 +187,11 @@ test("a new season counts again; a settled season keeps its totals, flames add e
 
   assert.equal(await scheduleSeason(env, 2, Date.now() + 100, null), "not_next");
   assert.equal(await scheduleSeason(env, 1, Date.now() - 1000, null), "too_early");
+  // Season 2 scheduled after it: season 1 cannot move to its start or past it.
+  assert.equal(await scheduleSeason(env, 1, Date.now() + 60_000, null), "ok");
+  assert.equal(await scheduleSeason(env, 2, Date.now() + 120_000, null), "ok");
+  assert.equal(await scheduleSeason(env, 1, Date.now() + 120_000, null), "too_late");
+  db.exec("DELETE FROM seasons WHERE number = 2; UPDATE seasons SET ends_at = NULL WHERE number = 1");
   assert.equal(await scheduleSeason(env, 1, Date.now() + 80, [0, 10, 20, 30, 40, 50, 60]), "ok");
   await new Promise((resolve) => setTimeout(resolve, 120));
   const [s0, s1] = await listSeasons(env);
@@ -274,6 +279,29 @@ test("a person's page shows activity only on gizlets a developer's page would sh
   const env = setUp(db);
   for (const repo of [REPO, SECRET, HIDDEN]) await recordEvent(env, { action: "like", repo, actor: actor("u1"), author: false });
   assert.deepEqual((await publicActivity(env, "u1", null)).map((a) => a.repo), [REPO]);
+});
+
+test("listing a gizlet and signing a handheld in judge again everything that waited, however much", async () => {
+  const db = migrated();
+  addGizlet(db, REPO, "dev", "published");
+  addGizlet(db, OTHER, "team", "listed");
+  const env = setUp(db);
+  // Many handheld downloads before the listing wait for their handhelds, not for it; the likes after them count.
+  for (let i = 0; i < 300; i++) await recordEvent(env, { action: "download", repo: REPO, actor: null, deviceId: `handheld-${String(i).padStart(10, "0")}` });
+  for (let i = 0; i < 520; i++) {
+    await recordEvent(env, { action: "like", repo: REPO, actor: actor(`fan${i}`), author: false });
+    db.exec(`INSERT INTO likes VALUES ('${REPO}', 'fan${i}', 1)`);
+  }
+  const before = await listingState(env, REPO);
+  db.prepare("UPDATE gizlets SET visibility = 'listed' WHERE repo = ?").run(REPO);
+  await noteListing(env, REPO, before, null, authors);
+  assert.equal(flame(db, REPO), 50 + 5 * 520);
+
+  // One handheld's many downloads: claimed to the last one, scored once.
+  for (let i = 0; i < 520; i++) await recordEvent(env, { action: "download", repo: OTHER, actor: null, deviceId: "handheld-busy-000001" });
+  assert.equal(await claimDevice(env, "handheld-busy-000001", { id: "u7" }, authors), 1);
+  const waiting = db.prepare("SELECT count(*) AS n FROM fame_events e LEFT JOIN fame_verdicts v ON v.event_id = e.id WHERE e.device_id = 'handheld-busy-000001' AND v.user_id IS NULL").get() as { n: number };
+  assert.equal(waiting.n, 0);
 });
 
 test("the log keeps 30 days", async () => {

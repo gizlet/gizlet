@@ -111,4 +111,18 @@ test("a handle changes once in 30 days; the old one leads to the new one for 90 
   assert.deepEqual(await setHandle(env, pool, user, "third-name", t0 + HANDLE_CHANGE_MS + 1000), { handle: "third-name" });
 });
 
+test("two handle changes at once take turns: the second waits 30 days, and the first one's old handle is held", async () => {
+  const t0 = Date.now();
+  let user = await account("racer");
+  assert.deepEqual(await setHandle(env, pool, user, "race-start", t0), { handle: "race-start" });
+  user = (await userById(pool, "racer"))!;
+  // Both start from the same account as it was read.
+  const [a, b] = await Promise.all([setHandle(env, pool, user, "race-a", t0 + 1000), setHandle(env, pool, user, "race-b", t0 + 1000)]);
+  const results = [a, b].map((r) => ("handle" in r ? r.handle : r.problem)).sort();
+  assert.deepEqual(results, ["race-a", "too_soon"]);
+  assert.deepEqual(await resolveHandle(pool, "race-start"), { moved: "race-a" });
+  const other = await account("race-other");
+  assert.deepEqual(await setHandle(env, pool, other, "race-b"), { handle: "race-b" });
+});
+
 const DAY_AGO = HANDLE_HOLD_MS + 24 * 60 * 60 * 1000;

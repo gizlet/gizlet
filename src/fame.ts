@@ -258,32 +258,50 @@ async function rejudge(env: Env, rows: EventRow[], userFor: (e: EventRow) => str
     const writeVerdict = env.DB.prepare(
       `INSERT INTO fame_verdicts (event_id, user_id, author, outcome, judged_at)
        VALUES (?1, ?2, ?3, CASE WHEN ?4 = 'scored' AND EXISTS (SELECT 1 FROM fame_records WHERE key = ?5) THEN 'repeat' ELSE ?4 END, ?6)
-       ON CONFLICT (event_id) DO UPDATE SET user_id = excluded.user_id, author = excluded.author, outcome = excluded.outcome, judged_at = excluded.judged_at`,
+       ON CONFLICT (event_id) DO UPDATE SET user_id = excluded.user_id, author = excluded.author, outcome = excluded.outcome, judged_at = excluded.judged_at
+       RETURNING outcome`,
     ).bind(e.id, userId, author === null ? null : author ? 1 : 0, verdict.outcome, key, now);
     if (!verdict.kind) {
       await writeVerdict.run();
       continue;
     }
-    await env.DB.batch([writeVerdict, recordStatement(env, season, verdict.kind, g, userId, e.id, creditDay(season, e.created_at, now), now), recountFlame(env, g.repo)]);
-    scored++;
+    const [written] = await env.DB.batch<{ outcome: Outcome }>([writeVerdict, recordStatement(env, season, verdict.kind, g, userId, e.id, creditDay(season, e.created_at, now), now), recountFlame(env, g.repo)]);
+    if (written?.results[0]?.outcome === "scored") scored++;
   }
   return scored;
 }
 
 const windowStart = (now = Date.now()) => now - LOG_DAYS * DAY_MS;
 const PENDING = PENDING_OUTCOMES.map((o) => `'${o}'`).join(", ");
+/** Events judged again a page at a time, by id. */
+const PAGE = 500;
+
+/** Judge again every event `select` finds after an id, a page at a time, to the end of the window. */
+async function rejudgeAll(bind: (after: number) => D1PreparedStatement, judgeAgain: (rows: EventRow[]) => Promise<number>): Promise<number> {
+  let scored = 0;
+  for (let after = 0; ; ) {
+    const { results } = await bind(after).all<EventRow>();
+    scored += await judgeAgain(results);
+    if (results.length < PAGE) return scored;
+    after = results[results.length - 1]!.id;
+  }
+}
 
 /**
- * A gizlet was listed: what was done on it in the last LOG_DAYS while it waited counts now.
+ * A gizlet was listed: what was done on it in the last LOG_DAYS while it waited counts now. A
+ * handheld's downloads before it signed in wait for that, not for the listing.
  */
 export async function rejudgeGizlet(env: Env, repo: string, authorFor: AuthorCheck): Promise<number> {
-  const { results } = await env.DB.prepare(
+  const query = env.DB.prepare(
     `SELECT ${EVENT_COLUMNS} FROM fame_events e LEFT JOIN fame_verdicts v ON v.event_id = e.id
-      WHERE e.repo = ? AND e.created_at > ? AND coalesce(v.outcome, e.outcome) IN (${PENDING}) ORDER BY e.id LIMIT 2000`,
-  )
-    .bind(repo, windowStart())
-    .all<EventRow>();
-  return rejudge(env, results, () => null, (e, userId) => authorFor({ id: userId, githubLogin: e.user_id === userId ? e.user_github : null }, e.repo));
+      WHERE e.repo = ?1 AND e.created_at > ?2 AND e.id > ?3 AND coalesce(v.outcome, e.outcome) IN (${PENDING})
+        AND NOT (e.user_id IS NULL AND v.user_id IS NULL AND e.action = 'download' AND coalesce(v.outcome, e.outcome) = 'unclaimed')
+      ORDER BY e.id LIMIT ${PAGE}`,
+  );
+  const since = windowStart();
+  return rejudgeAll((after) => query.bind(repo, since, after), (rows) =>
+    rejudge(env, rows, () => null, (e, userId) => authorFor({ id: userId, githubLogin: e.user_id === userId ? e.user_github : null }, e.repo)),
+  );
 }
 
 /**
@@ -295,13 +313,12 @@ export async function claimDevice(env: Env, deviceId: string, user: Someone, aut
   await env.DB.prepare("INSERT INTO fame_devices (device_id, user_id, linked_at) VALUES (?, ?, ?) ON CONFLICT (device_id) DO UPDATE SET user_id = excluded.user_id, linked_at = excluded.linked_at")
     .bind(deviceId, user.id, now)
     .run();
-  const { results } = await env.DB.prepare(
+  const query = env.DB.prepare(
     `SELECT ${EVENT_COLUMNS} FROM fame_events e LEFT JOIN fame_verdicts v ON v.event_id = e.id
-      WHERE e.device_id = ? AND e.user_id IS NULL AND v.user_id IS NULL AND e.created_at > ? ORDER BY e.id LIMIT 2000`,
-  )
-    .bind(deviceId, windowStart(now))
-    .all<EventRow>();
-  return rejudge(env, results, () => user.id, (e) => authorFor(user, e.repo));
+      WHERE e.device_id = ?1 AND e.user_id IS NULL AND v.user_id IS NULL AND e.created_at > ?2 AND e.id > ?3 ORDER BY e.id LIMIT ${PAGE}`,
+  );
+  const since = windowStart(now);
+  return rejudgeAll((after) => query.bind(deviceId, since, after), (rows) => rejudge(env, rows, () => user.id, (e) => authorFor(user, e.repo)));
 }
 
 /** The handheld's download, signed in: link it to the account first if it was not, which claims what it did before. */
@@ -629,9 +646,10 @@ export async function maintainFame(env: Env, pool: Pool | null): Promise<{ backf
 
 /**
  * Schedule season `number` to start at `startsAt`, ending the one before then: the season after the
- * newest, or one that has not started yet. Its tiers are the one before's unless given.
+ * newest, or one that has not started yet, still before the one after it. Its tiers are the one
+ * before's unless given.
  */
-export async function scheduleSeason(env: Env, number: number, startsAt: number, tiers: number[] | null): Promise<"ok" | "not_next" | "started" | "too_early"> {
+export async function scheduleSeason(env: Env, number: number, startsAt: number, tiers: number[] | null): Promise<"ok" | "not_next" | "started" | "too_early" | "too_late"> {
   const seasons = await listSeasons(env);
   const newest = seasons[seasons.length - 1]!;
   const existing = seasons.find((s) => s.number === number);
@@ -640,6 +658,9 @@ export async function scheduleSeason(env: Env, number: number, startsAt: number,
   if (!existing && number !== newest.number + 1) return "not_next";
   const previous = seasons.find((s) => s.number === number - 1);
   if (!previous || startsAt <= Math.max(previous.started_at, now)) return "too_early";
+  // A season scheduled already after this one keeps it before itself.
+  const following = seasons.find((s) => s.number === number + 1);
+  if (following && startsAt >= following.started_at) return "too_late";
   const json = JSON.stringify(tiers ?? parseThresholds(existing?.tiers ?? previous.tiers));
   await env.DB.batch([
     env.DB.prepare("INSERT INTO seasons (number, started_at, tiers) VALUES (?1, ?2, ?3) ON CONFLICT (number) DO UPDATE SET started_at = excluded.started_at, tiers = excluded.tiers").bind(number, startsAt, json),

@@ -1808,6 +1808,7 @@ api.put("/api/v1/admin/seasons/:number", async (c) => {
   if (res === "not_next") return apiError(c, 409, "not_next", "only the season after the newest can be scheduled");
   if (res === "started") return apiError(c, 409, "started", "this season has started");
   if (res === "too_early") return apiError(c, 400, "too_early", "a season starts in the future, after the one before it");
+  if (res === "too_late") return apiError(c, 400, "too_late", "a season starts before the one scheduled after it");
   return c.json({ seasons: (await listSeasons(c.env)).map((s) => seasonJson(s)) });
 });
 
