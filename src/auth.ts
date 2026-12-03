@@ -19,7 +19,7 @@ import { deviceAuthorization } from "better-auth/plugins/device-authorization";
 import { Pool } from "pg";
 // With its extension: Node runs this file too (tests, scripts/pg.ts).
 import { MAIL, requestLocale } from "./i18n.ts";
-import { DEFAULT_LINK_MIN_LENGTH } from "./links.ts";
+import { DEFAULT_LINK_MIN_LENGTH, RESERVED } from "./links.ts";
 
 /** The settings auth needs; a subset of the Worker's Env so scripts can build the same schema. */
 export interface AuthEnv {
@@ -52,6 +52,9 @@ export interface AuthEnv {
 
 /** Device flow clients: Gizlet OS and the gizlet CLI. */
 export const DEVICE_CLIENTS = ["gizlet-os", "gizlet-cli"];
+
+/** A handheld's own id (X-Gizlet-Device), which its downloads carry before and after it signs in. */
+export const DEVICE_ID = /^[A-Za-z0-9_-]{16,64}$/;
 
 /**
  * Whether account emails can go out: through Cloudflare Email Sending, or into the log on local
@@ -117,7 +120,8 @@ const mailLink = (env: AuthEnv, url: string, request: Request | undefined) =>
 
 /**
  * Keep the user's GitHub login and picture current. The login ties the account to the gizlets in
- * their repositories; the picture is the account's.
+ * their repositories; the picture is the account's. An account without a handle (src/handles.ts)
+ * takes its login when nobody has it.
  */
 async function syncGithubLogin(
   pool: Pool,
@@ -129,6 +133,15 @@ async function syncGithubLogin(
   if (typeof login !== "string") return;
   const image = typeof avatar_url === "string" && /^https:\/\//.test(avatar_url) ? avatar_url : null;
   await pool.query(`UPDATE "user" SET "githubLogin" = $1, image = coalesce($2, image) WHERE id = $3`, [login, image, account.userId]);
+  if (RESERVED.has(login.toLowerCase())) return;
+  await pool
+    .query(
+      `UPDATE "user" SET handle = $1 WHERE id = $2 AND handle IS NULL
+          AND NOT EXISTS (SELECT 1 FROM "user" o WHERE lower(o.handle) = lower($1))
+          AND NOT EXISTS (SELECT 1 FROM "handleHold" h WHERE h.handle = lower($1) AND h."userId" <> $2 AND h."expiresAt" > now())`,
+      [login, account.userId],
+    )
+    .catch((e: unknown) => console.error("default handle failed", e));
 }
 
 /** Unlinking GitHub unties the account from its repositories and drops the GitHub picture. */
@@ -299,12 +312,17 @@ export function authOptions(env: AuthEnv, pool: Pool, request?: Request): Better
         discordUsername: { type: "string", required: false, input: false },
         // The shortest short link (src/links.ts) the account may claim; admins change it.
         linkMinLength: { type: "number", required: false, input: false, defaultValue: DEFAULT_LINK_MIN_LENGTH },
+        // The account's page and card, gizlet.io/@<handle> (src/handles.ts), and when it last changed.
+        handle: { type: "string", required: false, input: false },
+        handleChangedAt: { type: "date", required: false, input: false },
       },
     },
     session: {
       additionalFields: {
         // The device flow client (src/auth.ts DEVICE_CLIENTS) of a console's session; null for browsers.
         clientId: { type: "string", required: false, input: false },
+        // The handheld's own id (X-Gizlet-Device) when it signed in; its downloads before go to the account (src/fame.ts).
+        deviceId: { type: "string", required: false, input: false },
       },
     },
     databaseHooks: {
@@ -317,7 +335,10 @@ export function authOptions(env: AuthEnv, pool: Pool, request?: Request): Better
         create: {
           before: async (session, ctx) => {
             const clientId = ctx?.path === "/device/token" ? (ctx.body as { client_id?: unknown } | undefined)?.client_id : undefined;
-            if (typeof clientId === "string" && DEVICE_CLIENTS.includes(clientId)) return { data: { ...session, clientId } };
+            if (typeof clientId === "string" && DEVICE_CLIENTS.includes(clientId)) {
+              const device = ctx?.headers?.get("x-gizlet-device")?.trim();
+              return { data: { ...session, clientId, ...(device && DEVICE_ID.test(device) ? { deviceId: device } : {}) } };
+            }
           },
         },
       },

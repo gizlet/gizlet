@@ -1,28 +1,41 @@
 import type { Pool } from "pg";
-import { fame, webListed } from "./db";
+import { webListed } from "./db";
 import { contributorRanking, officialProfile, type Contribution, type LinkedSocialAccount, type SocialPlatform } from "./contributor-ranking";
 import type { Env } from "./env";
+import { currentSeason, fameOfLogins, seasonStats, type RankingScope } from "./fame";
 
-export async function contributions(env: Env, owner?: string): Promise<Contribution[]> {
+export type { RankingScope };
+
+/**
+ * Contributors: the GitHub accounts that own public gizlets eligible for Explore, with their Fame
+ * (src/fame.ts) this season or over every season, the same numbers their cards and flames add up.
+ */
+export async function contributions(env: Env, pool: Pool | null, scope: RankingScope, owner?: string): Promise<Contribution[]> {
   const statement = env.DB.prepare(
-    `SELECT lower(g.owner) AS login, d.name, d.github_id, count(*) AS gizlets,
-       sum(g.downloads) AS downloads, sum(g.like_count) AS like_count, sum(g.comment_count) AS comment_count
+    `SELECT lower(g.owner) AS login, d.name, d.github_id, count(*) AS gizlets
      FROM gizlets g LEFT JOIN developers d ON d.login = g.owner COLLATE NOCASE
      WHERE g.private = 0 AND ${webListed("g")}${owner ? " AND lower(g.owner) = ?" : ""}
      GROUP BY lower(g.owner)`,
   );
-  const { results } = await (owner ? statement.bind(owner.toLowerCase()) : statement)
-    .all<Omit<Contribution, "fame"> & { downloads: number; like_count: number; comment_count: number }>();
-  return results.map((row) => ({ login: row.login, name: row.name, github_id: row.github_id, gizlets: row.gizlets, fame: fame(row) }));
+  const { results } = await (owner ? statement.bind(owner.toLowerCase()) : statement).all<Omit<Contribution, "fame">>();
+  const fame = await fameOfLogins(env, pool, results.map((row) => row.login), scope);
+  return results.map((row) => ({ login: row.login, name: row.name, github_id: row.github_id, gizlets: row.gizlets, fame: fame.get(row.login) ?? 0 }));
 }
 
-export async function myContributions(env: Env, login: string | null | undefined) {
-  const row = login ? (await contributions(env, login))[0] : undefined;
-  return { gizlets: row?.gizlets ?? 0, fame: row?.fame ?? 0 };
+/** The signed-in account's public gizlets and its Fame this season, as its card shows it. */
+export async function myContributions(env: Env, user: { id: string; githubLogin?: string | null }) {
+  const login = user.githubLogin ?? null;
+  const [gizlets, stats] = await Promise.all([
+    login
+      ? env.DB.prepare(`SELECT count(*) AS n FROM gizlets g WHERE g.private = 0 AND ${webListed("g")} AND lower(g.owner) = ?`).bind(login.toLowerCase()).first<{ n: number }>()
+      : null,
+    currentSeason(env).then((season) => seasonStats(env, season, user.id, login)),
+  ]);
+  return { gizlets: gizlets?.n ?? 0, fame: stats.fame };
 }
 
-export async function socialContributors(env: Env, platform: SocialPlatform, pool?: Pool) {
-  const totals = await contributions(env);
+export async function socialContributors(env: Env, platform: SocialPlatform, pool: Pool | null, scope: RankingScope = "season") {
+  const totals = await contributions(env, pool, scope);
   const official = officialProfile(platform, env.GIZLET_X_URL);
   const excluded = official ? [official.url] : [];
   if (platform === "github") return { official, contributors: contributorRanking(totals, platform, [], excluded) };

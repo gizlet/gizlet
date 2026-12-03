@@ -18,13 +18,13 @@ const recountLikes = (env: Env, repo: string) =>
 const recountComments = (env: Env, repo: string) =>
   env.DB.prepare("UPDATE gizlets SET comment_count = (SELECT COUNT(*) FROM comments WHERE repo = ?1 AND deleted_at IS NULL) WHERE repo = ?1").bind(repo);
 
-/** Like or unlike a gizlet; its likes after. Liking twice changes nothing. */
-export async function setLike(env: Env, repo: string, userId: string, liked: boolean): Promise<number> {
+/** Like or unlike a gizlet; its likes after, and whether this changed anything (liking twice does not). */
+export async function setLike(env: Env, repo: string, userId: string, liked: boolean): Promise<{ likes: number; changed: boolean }> {
   const write = liked
     ? env.DB.prepare("INSERT INTO likes (repo, user_id, created_at) VALUES (?, ?, ?) ON CONFLICT (repo, user_id) DO NOTHING").bind(repo, userId, Date.now())
     : env.DB.prepare("DELETE FROM likes WHERE repo = ? AND user_id = ?").bind(repo, userId);
-  const [, , count] = await env.DB.batch<{ like_count: number }>([write, recountLikes(env, repo), env.DB.prepare("SELECT like_count FROM gizlets WHERE repo = ?").bind(repo)]);
-  return count?.results[0]?.like_count ?? 0;
+  const [written, , count] = await env.DB.batch<{ like_count: number }>([write, recountLikes(env, repo), env.DB.prepare("SELECT like_count FROM gizlets WHERE repo = ?").bind(repo)]);
+  return { likes: count?.results[0]?.like_count ?? 0, changed: (written?.meta.changes ?? 0) > 0 };
 }
 
 /** The gizlets a user liked, newest first. */
@@ -153,13 +153,13 @@ export async function addComment(env: Env, c: NewComment): Promise<{ comment: Co
 
 /**
  * Delete a comment: its author may, or an admin (`userId` null). Its replies stay; it keeps its
- * place while they do. False when there is no such comment of theirs.
+ * place while they do. The comment as it was, or null when there is no such comment of theirs.
  */
-export async function deleteComment(env: Env, id: number, userId: string | null): Promise<boolean> {
-  const row = await env.DB.prepare("SELECT repo, user_id FROM comments WHERE id = ? AND deleted_at IS NULL").bind(id).first<{ repo: string; user_id: string }>();
-  if (!row || (userId !== null && row.user_id !== userId)) return false;
+export async function deleteComment(env: Env, id: number, userId: string | null): Promise<CommentRow | null> {
+  const row = await env.DB.prepare("SELECT * FROM comments WHERE id = ? AND deleted_at IS NULL").bind(id).first<CommentRow>();
+  if (!row || (userId !== null && row.user_id !== userId)) return null;
   await env.DB.batch([env.DB.prepare("UPDATE comments SET deleted_at = ?, body = '' WHERE id = ?").bind(Date.now(), id), recountComments(env, row.repo)]);
-  return true;
+  return row;
 }
 
 /** Ids of the user's comments on a gizlet, so pages offer to delete them. */

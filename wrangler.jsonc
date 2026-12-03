@@ -35,6 +35,7 @@
     { "binding": "CLOUD", "bucket_name": "gizlet-cloud" }
   ],
   "images": { "binding": "IMAGES" },
+  "browser": { "binding": "BROWSER" },
   "version_metadata": { "binding": "CF_VERSION_METADATA" },
   "send_email": [{ "name": "MAIL", "allowed_sender_addresses": ["hello@gizlet.io"] }],
   "queues": {

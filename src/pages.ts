@@ -4,11 +4,13 @@
  * sized for the web (src/device-art.ts, `~web`).
  */
 import { canonicalCategory, findGenre, genrePlace, GENRES, LEARNING, type Genre } from "./categories";
+import type { CardData } from "./card";
 import { listComments } from "./community";
 import { exploreFacets, featured, gizletDetail, listGizlets, parse, summary, type GizletRow, type ListSort } from "./db";
 import { webArtUrl } from "./device-art";
 import { developerFor, developerJson, gizletLinks, mergeLinks } from "./developers";
 import type { Env, Waiter } from "./env";
+import { gizletHistory, publicActivity } from "./fame";
 import type { Locale } from "./i18n";
 import { artKey } from "./mirror";
 import { renderMarkdown } from "./markdown";
@@ -137,6 +139,9 @@ function gizletBasics(env: Env, g: GizletRow, d: Detail) {
     publish: d.publish,
     likes: d.likes,
     comments: d.comments,
+    /** Marks shown on its page: awesome (set by curators), scanned. */
+    marks: d.marks,
+    rating: d.rating,
     // Thumbnails sized for the page; the full picture opens when one is pressed.
     screenshots: d.screenshots.map((full, i) => ({ full, src: tag ? webArtUrl(env, g.repo, tag, `screenshot-${i + 1}.webp`) : full })),
   };
@@ -151,11 +156,12 @@ export async function sheetData(env: Env, g: GizletRow, ctx: Waiter) {
 /** A gizlet's page. `short` is its short link id (src/links.ts), if it has one. */
 export async function gizletData(env: Env, g: GizletRow, lang: Locale, short: string | null, ctx: Waiter) {
   const d = await gizletDetail(env, g);
-  const [who, thread, mine, about] = await Promise.all([
+  const [who, thread, mine, about, history] = await Promise.all([
     around(env, g, d, ctx),
     listComments(env, g.repo, null),
     listGizlets(env, { owner: g.owner, scope: "web", sort: "likes", limit: 5, offset: 0 }),
     aboutHtml(env, g, lang),
+    gizletHistory(env, g.repo),
   ]);
   return {
     ...gizletBasics(env, g, d),
@@ -174,7 +180,23 @@ export async function gizletData(env: Env, g: GizletRow, lang: Locale, short: st
     more: mine.filter((m) => m.repo !== g.repo).slice(0, 4).map((m) => card(env, summary(env, m))),
     short,
     host: new URL(env.SITE_ORIGIN).host,
+    /** Its public history of the last 30 days (src/fame.ts), newest day first. */
+    history: history.days,
+    flame: d.fame,
   };
+}
+
+/**
+ * A person's page, gizlet.io/@<handle>: their card (src/card.ts, with its page and PNGs), the side it
+ * opens on, the seasons it can show, the gizlets of their GitHub account and what they did lately.
+ */
+export async function cardPageData(env: Env, shown: CardData & { png: Record<string, string | null>; page_url: string | null }, userId: string, side: "front" | "back") {
+  const login = shown.github_login;
+  const [rows, activity] = await Promise.all([
+    login ? listGizlets(env, { owner: login, scope: "developer", sort: "likes", limit: 12, offset: 0 }) : Promise.resolve([] as GizletRow[]),
+    publicActivity(env, userId, login),
+  ]);
+  return { card: shown, side, seasons: shown.seasons, works: rows.map((g) => card(env, summary(env, g))), activity };
 }
 
 /** A developer's page: their GitHub profile and links, and their gizlets; null for one without a gizlet on the site. */

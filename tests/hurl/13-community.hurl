@@ -262,15 +262,14 @@ GET {{base}}/api/v1/gizlets?q=fan-favourite&scope=web&sort=likes
 HTTP 200
 [Asserts]
 jsonpath "$.gizlets[0].likes" == 1
-# Fame: downloads, plus 10 a like and 5 a comment.
-jsonpath "$.gizlets[0].fame" == 10
+# Its flame counts Fame (src/fame.ts), which only listed gizlets earn: this one is published, not listed.
+jsonpath "$.gizlets[0].fame" == 0
 
-# Its cartridge shows its fame with a flame.
+# Its cartridge shows a flame only once it has some (tests/hurl/18-fame.hurl).
 GET {{base}}/explore?q=fan-favourite&lang=en
 HTTP 200
 [Asserts]
-xpath "string(//a[@href='/github.com/fixture-org/fan-favourite']//span[@class='fame'])" == "10"
-xpath "count(//a[@href='/github.com/fixture-org/fan-favourite']//span[@class='fame']/span[contains(@class, 'ph-fire')])" == 1
+xpath "count(//a[@href='/github.com/fixture-org/fan-favourite']//span[@class='fame'])" == 0
 
 DELETE {{base}}/api/v1/me/likes/github.com/fixture-org/rocket-snail
 Authorization: Bearer {{fan}}

@@ -1,6 +1,7 @@
 // Every view by name: the Worker renders them all; the browser imports one at a time (router.js).
 import * as account from "./account.js";
 import * as blog from "./blog.js";
+import * as card from "./card.js";
 import * as cloud from "./cloud.js";
 import * as developer from "./developer.js";
 import * as device from "./device.js";
@@ -14,4 +15,4 @@ import * as message from "./message.js";
 import * as post from "./post.js";
 import * as shell from "./shell.js";
 
-export const VIEWS = { account, blog, cloud, developer, device, explore, gizlet, handheld, home, install, login, message, post, shell };
+export const VIEWS = { account, blog, card, cloud, developer, device, explore, gizlet, handheld, home, install, login, message, post, shell };

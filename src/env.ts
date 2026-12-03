@@ -63,6 +63,10 @@ export interface Env {
   CF_VERSION_METADATA?: WorkerVersionMetadata;
   /** Set by src/site.ts on the request it makes for /_data/<lang>/...: the page's data, as JSON, in that language. */
   DATA_LANG?: string;
+  /** Cloudflare Browser Run: draws Fame cards' PNGs from their pages (src/card.ts). */
+  BROWSER?: Fetcher;
+  /** Local runs only: a renderer that does the same with a local Chromium (scripts/card-renderer.ts). */
+  CARD_RENDERER_URL?: string;
 }
 
 export interface MirrorJob {

@@ -1,6 +1,6 @@
 // The account page's Apps tab (views/account.js): curators find gizlets and set their visibility,
-// listed, published, taken down or back to the checks (/api/v1/me/apps, src/api.ts). Blocking a
-// gizlet for malware, and unblocking it, stay with admins.
+// listed, published, taken down or back to the checks (/api/v1/me/apps, src/api.ts), and mark the
+// ones worth a look awesome. Blocking a gizlet for malware, and unblocking it, stay with admins.
 import { fmt } from "../auth.js";
 import { busy, caller, el, say, strings } from "../staff.js";
 import { localized } from "../text.js";
@@ -38,6 +38,9 @@ export async function mount(root, signal) {
     const select = el("select", { name: "visibility", "aria-label": fmt(t.label, { name }) }, choices.map((v) => el("option", { value: v, selected: (g.locked ? g.visibility : "auto") === v }, t.set[v] ?? t.states[v])));
     const apply = el("button", { type: "submit", class: "small" }, t.save);
     const remove = admin ? el("button", { type: "button", class: "small secondary danger", onclick: () => erase(g, name, remove) }, t.remove) : null;
+    const awesome = g.visibility === "blocked"
+      ? null
+      : el("button", { type: "button", class: `small ${g.awesome ? "" : "secondary "}apps-awesome`, "aria-pressed": String(g.awesome), onclick: () => mark(g, name, li, !g.awesome, awesome) }, g.awesome ? t.unmarkAwesome : t.markAwesome);
     const notes = [g.locked ? t.manual : t.automatic, g.publish ? null : t.optedOut, g.private ? t.private : null].filter(Boolean).join(" · ");
     const li = el(
       "li",
@@ -48,14 +51,22 @@ export async function mount(root, signal) {
         { class: "apps-who" },
         el("a", { href: `/${g.repo}` }, el("b", {}, name)),
         el("small", {}, g.repo.replace(/^github\.com\//, "")),
-        el("p", { class: "apps-state" }, el("span", { class: `pill ${PILL[g.visibility]}` }, t.states[g.visibility]), el("span", {}, notes)),
+        el("p", { class: "apps-state" }, el("span", { class: `pill ${PILL[g.visibility]}` }, t.states[g.visibility]), g.awesome ? el("span", { class: "pill ok" }, t.awesome) : null, el("span", {}, notes)),
         g.reason ? el("p", { class: "apps-reason" }, g.reason) : null,
       ),
       g.visibility === "blocked" && !admin
         ? null
-        : el("form", { class: "apps-set", method: "post", onsubmit: (e) => (e.preventDefault(), set(g, name, li, select.value, apply)) }, select, apply, remove),
+        : el("form", { class: "apps-set", method: "post", onsubmit: (e) => (e.preventDefault(), set(g, name, li, select.value, apply)) }, select, apply, awesome, remove),
     );
     return li;
+  }
+
+  function mark(g, name, li, on, button) {
+    busy(button, async () => {
+      const { gizlet } = await api(on ? "PUT" : "DELETE", `/api/v1/me/apps/${g.repo}/marks/awesome`);
+      li.replaceWith(row(gizlet));
+      say(fmt(t.saved, { name, state: on ? t.awesome : t.states[gizlet.visibility] }));
+    });
   }
 
   function set(g, name, li, visibility, button) {

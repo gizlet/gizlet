@@ -3,6 +3,7 @@ import type { Pool } from "pg";
 import { devGithubUrl, type Auth } from "./auth.ts";
 import { deletePrefix, transaction } from "./cloud.ts";
 import type { Env } from "./env";
+import { forgetFameAccount } from "./fame.ts";
 import { rescoreStatement } from "./score.ts";
 
 const nonce = () => randomBytes(32).toString("base64url");
@@ -122,6 +123,7 @@ export async function cleanDeletedAccount(env: Env, pool: Pool, userId: string):
     ...["created_by", "updated_by", "published_by"].map((field) =>
       database.prepare(`UPDATE blog_posts SET ${field}='system:deleted' WHERE ${field}=?`).bind(userId)),
   ]);
+  await forgetFameAccount(env, userId);
   await deletePrefix(env.CLOUD, `users/${userId}/`);
   await pool.query(`DELETE FROM cloud_trash WHERE "userId"=$1`, [userId]);
   await pool.query("DELETE FROM account_deletion_cleanup WHERE user_id=$1 AND created_at<=now()-interval '1 hour'", [userId]);

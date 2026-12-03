@@ -1,3 +1,5 @@
+// The contributor lists in the X, GitHub and Discord dialogs (layout.js): loaded when a dialog opens,
+// ranked by this season's Fame or, with the toggle, every season's (src/contributors.ts).
 import { html } from "./html.js";
 import { icon } from "./ui.js";
 
@@ -6,9 +8,11 @@ export function contributors(node) {
   const status = node.querySelector('[role="status"]');
   const list = node.querySelector("ol");
   const retry = node.querySelector(".contributor-retry");
+  const scopes = [...node.querySelectorAll("[data-scope]")];
   const numbers = new Intl.NumberFormat(node.ownerDocument.documentElement.lang);
   const fallback = node.dataset.officialUrl ? { official: true, name: "Gizlet", url: node.dataset.officialUrl } : null;
   let controller;
+  let scope = "season";
 
   function render(official, contributors) {
     const rows = contributors.filter((entry) => !official || entry.url.toLowerCase().replace(/\/$/, "") !== official.url.toLowerCase().replace(/\/$/, ""));
@@ -32,7 +36,7 @@ export function contributors(node) {
     render(fallback, []);
     retry.hidden = true;
     try {
-      const response = await fetch(`/api/v1/social/contributors/${node.dataset.platform}`, { signal: request.signal, cache: "no-store" });
+      const response = await fetch(`/api/v1/social/contributors/${node.dataset.platform}${scope === "season" ? "" : `?scope=${scope}`}`, { signal: request.signal, cache: "no-store" });
       if (!response.ok) throw new Error("contributors unavailable");
       const data = await response.json();
       if (!Array.isArray(data.contributors)) throw new Error("invalid contributors");
@@ -51,4 +55,16 @@ export function contributors(node) {
   dialog.addEventListener("dialogopen", load);
   dialog.addEventListener("close", () => controller?.abort());
   retry.addEventListener("click", load);
+  for (const button of scopes) {
+    button.addEventListener("click", () => {
+      if (scope === button.dataset.scope) return;
+      scope = button.dataset.scope;
+      for (const b of scopes) {
+        const on = b === button;
+        b.setAttribute("aria-pressed", String(on));
+        b.classList.toggle("secondary", !on);
+      }
+      load();
+    });
+  }
 }

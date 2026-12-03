@@ -1,7 +1,7 @@
-// Likes and comments on gizlet pages and their sheets (sheet.js): like buttons, the comment form,
-// replies, more comments, and deleting one's own. Signed out, liking or commenting asks to sign in,
-// which comes back to this page. Comments are built with textContent, never parsed as HTML; they
-// match ../community.js, which renders the page's own.
+// Likes, ratings and comments on gizlet pages and their sheets (sheet.js): like buttons, the stars, the
+// comment form, replies, more comments, and deleting one's own. Signed out, liking, rating or
+// commenting asks to sign in, which comes back to this page. Comments are built with textContent,
+// never parsed as HTML; they match ../community.js, which renders the page's own.
 import { router } from "../nav.js";
 import { play } from "../sfx.js";
 import { day } from "../text.js";
@@ -27,6 +27,15 @@ function session() {
     .then(async (res) => (res.ok ? { signedIn: true, likes: new Set((await res.json()).likes) } : { signedIn: false, likes: new Set() }))
     .catch(() => ({ signedIn: false, likes: new Set() }));
   return me;
+}
+
+let rated;
+/** The signed-in user's ratings by repository; asked once a page, only where there are stars. */
+function ratings() {
+  rated ??= api("/api/v1/me/ratings")
+    .then(async (res) => (res.ok ? new Map((await res.json()).ratings.map((r) => [r.repo, r.stars])) : null))
+    .catch(() => null);
+  return rated;
 }
 
 let toastTimer;
@@ -98,6 +107,47 @@ const el = (tag, className, text) => {
   return node;
 };
 const glyph = (name) => el("span", `ph-icon ph-${name}`);
+
+/** Mark a rating's stars up to `stars` (0 for none). */
+function paintStars(widget, stars) {
+  widget.dataset.mine = String(stars);
+  for (const b of widget.querySelectorAll("button.star")) {
+    const n = Number(b.dataset.stars);
+    b.setAttribute("aria-pressed", String(n === stars));
+    b.classList.toggle("on", n <= stars);
+  }
+}
+
+/** Press a star: rate the gizlet that many, or take the rating back when it is the one given. */
+async function rate(widget, button) {
+  const signed = await ratings();
+  if (!signed) return askToSignIn(fmt(t.signInRate, { name: widget.dataset.name }));
+  const repo = widget.dataset.rate;
+  const stars = Number(button.dataset.stars);
+  const clear = Number(widget.dataset.mine ?? 0) === stars;
+  button.disabled = true;
+  try {
+    const res = await api(`/api/v1/me/ratings/${repo}`, clear ? { method: "DELETE" } : { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ stars }) });
+    if (res.status === 401) {
+      rated = undefined;
+      return askToSignIn(fmt(t.signInRate, { name: widget.dataset.name }));
+    }
+    if (res.status === 403) {
+      const data = await res.json().catch(() => null);
+      return toast(data?.error?.code === "own_gizlet" ? t.ownGizlet : t.gone);
+    }
+    if (!res.ok) return toast(fmt(t.failed, { status: res.status }));
+    if (clear) signed.delete(repo);
+    else signed.set(repo, stars);
+    paintStars(widget, clear ? 0 : stars);
+    toast(clear ? t.unrated : fmt(t.rated, { n: stars }));
+    play(clear ? "unlike" : "like");
+  } catch {
+    toast(fmt(t.failed, { status: 0 }));
+  } finally {
+    button.disabled = false;
+  }
+}
 
 function avatar(author) {
   if (author.image) {
@@ -305,7 +355,7 @@ function setUpComments(section) {
   });
 }
 
-/** Make the likes and comments under `root` work. */
+/** Make the likes, ratings and comments under `root` work. */
 export function setUp(root) {
   const likes = root.querySelectorAll("button.like[data-like]");
   for (const b of likes) b.addEventListener("click", () => like(b));
@@ -315,11 +365,19 @@ export function setUp(root) {
     });
   }
   for (const section of root.querySelectorAll("section.comments[data-repo]")) setUpComments(section);
+  const stars = root.querySelectorAll(".rating[data-rate]");
+  for (const widget of stars) for (const b of widget.querySelectorAll("button.star")) b.addEventListener("click", () => rate(widget, b));
+  if (stars.length) {
+    ratings().then((mine) => {
+      for (const widget of stars) paintStars(widget, mine?.get(widget.dataset.rate) ?? 0);
+    });
+  }
 }
 
 /** A page with likes or comments is on screen: who is signed in is asked again, once. */
 export function mount(root, signal) {
   me = undefined;
+  rated = undefined;
   const dialog = root.querySelector("#community-signin");
   dialog?.addEventListener("click", (e) => {
     if (e.target === e.currentTarget) e.currentTarget.close();

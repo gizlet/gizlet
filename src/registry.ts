@@ -1,7 +1,10 @@
 /** Indexing releases into the registry, and deciding what is listed. */
 import { isRemoved, notRemoved, parse, pickInstall, type GizletRow, type ReleaseRow, type Visibility } from "./db";
 import type { Env, Waiter } from "./env";
+import { listingState, noteListing, type Actor } from "./fame";
+import { authorCheck } from "./fame-authors";
 import { fetchGizletToml, NotFound, reader, repositoryById, repositoryIdAt, type Reader, type RepoInfo } from "./github";
+import type { Pool } from "pg";
 import { bindLinks } from "./links";
 import { queueMirror } from "./mirror";
 import { deletePrefix } from "./r2";
@@ -115,6 +118,7 @@ export async function indexRelease(env: Env, ref: RepoRef, tag: string, opts: In
  * indexed, and a release that then fails does not bring back an older release's listing.
  */
 export async function refreshLatest(env: Env, repo: string): Promise<void> {
+  const before = await listingState(env, repo);
   let newestReady: ReleaseRow | null = null;
   for (let attempt = 1; ; attempt++) {
     const copied = await copyLatest(env, repo);
@@ -123,6 +127,8 @@ export async function refreshLatest(env: Env, repo: string): Promise<void> {
   }
   await updateVisibility(env, repo, newestReady);
   await rescore(env, repo);
+  // A release that opts out of the lists, or back in, unlists or lists it.
+  await noteListing(env, repo, before, null, authorCheck(env, null)).catch((e: unknown) => console.error("listing event failed", repo, e));
 }
 
 /** How often refreshLatest reads the releases again when they changed before it could write. */
@@ -226,7 +232,18 @@ async function updateVisibility(env: Env, repo: string, newestReady: ReleaseRow 
  * statement that would change it, so an admin's block made meanwhile is never undone. The checks
  * never touch a gizlet set by hand. False when nothing changed: no such gizlet, or a kept block.
  */
-export async function setVisibility(env: Env, repo: string, visibility: Visibility | "auto", reason: string | null, { keepBlocked = false } = {}): Promise<boolean> {
+/**
+ * Set a gizlet's visibility by hand, or hand it back to the checks (`auto`). Listing or unlisting it
+ * is logged for Fame as `actor`'s; listing it judges again what was done on it while it waited
+ * (src/fame.ts), asking GitHub through `pool` who develops it.
+ */
+export async function setVisibility(
+  env: Env,
+  repo: string,
+  visibility: Visibility | "auto",
+  reason: string | null,
+  { keepBlocked = false, actor = null, pool = null }: { keepBlocked?: boolean; actor?: Actor | null; pool?: Pool | null } = {},
+): Promise<boolean> {
   const unblocked = keepBlocked ? " AND visibility != 'blocked'" : "";
   if (visibility === "auto") {
     const res = await env.DB.prepare(`UPDATE gizlets SET visibility_locked = 0 WHERE repo = ?${unblocked}`).bind(repo).run();
@@ -234,9 +251,11 @@ export async function setVisibility(env: Env, repo: string, visibility: Visibili
     await refreshLatest(env, repo);
     return true;
   }
+  const before = await listingState(env, repo);
   const res = await env.DB.prepare(`UPDATE gizlets SET visibility = ?, visibility_reason = ?, visibility_locked = 1 WHERE repo = ?${unblocked}`).bind(visibility, reason, repo).run();
   if (!res.meta.changes) return false;
   if (visibility === "blocked") await deletePrefix(env, `${repo}/`);
+  await noteListing(env, repo, before, actor, authorCheck(env, pool)).catch((e: unknown) => console.error("listing event failed", repo, e));
   return true;
 }
 

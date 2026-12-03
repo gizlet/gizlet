@@ -19,6 +19,7 @@
     "role": "bash scripts/role.sh"
   },
   "dependencies": {
+    "@cloudflare/puppeteer": "2.0.1",
     "better-auth": "1.7.28",
     "hono": "4.13.22",
     "jose": "6.2.18",

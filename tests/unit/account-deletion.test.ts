@@ -35,6 +35,8 @@ test("expired confirmation preserves the account; failed and late cloud writes a
     let unavailable = true;
     const env = {
       DB: { prepare: () => ({ bind: () => ({ all: () => ({ results: [] }) }) }), batch: async () => [] },
+      // Fame's card pictures (src/fame.ts forgetFameAccount): none for this account.
+      BUCKET: { list: async () => ({ objects: [], truncated: false }), delete: async () => {} },
       CLOUD: {
         list: async ({ prefix }: { prefix: string }) => ({ objects: [...files].filter((key) => key.startsWith(prefix)).map((key) => ({ key })) }),
         delete: async (keys: string[]) => {

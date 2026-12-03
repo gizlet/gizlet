@@ -90,6 +90,8 @@ const USERS = {
   "fixture-duplicate": { id: 7006, name: "Same Name", email: "duplicate@fixture.test", orgs: [], perm: () => null },
   // Develops fan-favourite and the private secret-gizlet (13-community: developers' comments are marked as theirs).
   "fan-dev": { id: 7005, name: "Fan Dev", email: "fan-dev@fixture.test", orgs: ["fixture-org"], perm: (key) => (key === "fixture-org/fan-favourite" || key === "fixture-org/secret-gizlet" ? "admin" : "pull") },
+  // Develops fame-dev/fame-game, whose Fame tests/hurl/18-fame.hurl counts.
+  "fame-dev": { id: 7006, name: "Fame Dev", email: "fame-dev@fixture.test", orgs: [], perm: (key) => (key.startsWith("fame-dev/") ? "admin" : "pull") },
 };
 /** Public profiles (GET /users/<login>, /users/<login>/social_accounts), as anyone reads them. */
 const PROFILES = {
@@ -434,6 +436,8 @@ addRelease("fixture-org/fan-favourite", "1.0.0", { subcategories: ["puzzle"], ca
 addRelease("fixture-org/flashcards", "1.0.0", { category: "learning", subcategories: [], targets: handheld });
 addRelease("fixture-org/wrong-subcategory", "1.0.0", { subcategories: ["utility"], category: "game", targets: handheld });
 addRelease("fixture-org/taken-down", "1.0.0", { tags: ["action"], targets: handheld });
+// Seasons of Fame (18-fame): listed by the test, with likes, comments, ratings and a handheld's downloads.
+addRelease("fame-dev/fame-game", "1.0.0", { targets: handheld });
 // Blocked while its downloads are held (13-community).
 addRelease("fixture-org/held-block", "1.0.0", { targets: handheld });
 {

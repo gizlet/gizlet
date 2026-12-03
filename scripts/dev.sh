@@ -15,6 +15,11 @@ cd "$(dirname "$0")/.."
 STATE=$(mktemp -d "${TMPDIR:-/tmp}/gizlet-dev.XXXXXX")
 source scripts/local-env.sh
 start_local_services
+# Fame cards' PNGs (src/card.ts): drawn by a local Chromium where Browser Run draws them in production.
+node scripts/card-renderer.ts 0 >"$STATE/renderer.log" 2>&1 &
+renderer_job=$!
+LOCAL_JOBS+=("$renderer_job")
+RENDERER=$(wait_for_address "$renderer_job" "$STATE/renderer.log" 'http://127\.0\.0\.1:[0-9]+')
 pnpm exec wrangler d1 migrations apply gizlet --local --persist-to "$STATE/wrangler" >/dev/null
 
 requested_port=${PORT:-8787}
@@ -55,6 +60,7 @@ launch_worker() {
     --var "OIDC_ISSUER:$FIXTURE" \
     --var "OIDC_JWKS_URL:$FIXTURE/.well-known/jwks" \
     --var "ADMIN_TOKEN:dev-admin" \
+    --var "CARD_RENDERER_URL:$RENDERER" \
     --var "BETTER_AUTH_SECRET:dev-secret-$(openssl rand -hex 16)" \
     >"$STATE/dev.log" 2>&1 &
   worker_job=$!

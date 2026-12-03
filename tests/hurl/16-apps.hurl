@@ -95,7 +95,7 @@ GET {{base}}/account?lang=zh-CN
 Authorization: Bearer {{curator}}
 HTTP 200
 [Asserts]
-xpath "count(//*[contains(@class,'acct-tabs')]//*[@role='tab'])" == 7
+xpath "count(//*[contains(@class,'acct-tabs')]//*[@role='tab'])" == 8
 xpath "string(//a[@id='tab-apps'])" == "应用管理"
 xpath "count(//*[@id='tab-blog'])" == 0
 xpath "count(//*[@id='tab-users'])" == 0
@@ -231,7 +231,7 @@ GET {{base}}/account?lang=en
 Authorization: Bearer {{chief}}
 HTTP 200
 [Asserts]
-xpath "count(//*[contains(@class,'acct-tabs')]//*[@role='tab'])" == 9
+xpath "count(//*[contains(@class,'acct-tabs')]//*[@role='tab'])" == 10
 xpath "string(//a[@id='tab-blog'])" == "Blog editor"
 xpath "string(//a[@id='tab-apps'])" == "Apps"
 xpath "string(//a[@id='tab-users'])" == "Users"

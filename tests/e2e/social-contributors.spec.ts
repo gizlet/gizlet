@@ -17,7 +17,7 @@ async function bindX(page: Page) {
   await expect(page.locator("#unlink-x")).toBeVisible();
 }
 
-test("verified X accounts inherit only their GitHub owner's public Fame and lose it on unlink", async ({ page, browser, baseURL, problems }) => {
+test("verified X accounts inherit only their GitHub owner's season Fame and lose it on unlink", async ({ page, browser, baseURL, problems }) => {
   test.setTimeout(120_000);
   await page.context().setExtraHTTPHeaders({ "cf-connecting-ip": "192.0.2.10" });
   await githubSignIn(page, "fixture-dev");
@@ -33,7 +33,8 @@ test("verified X accounts inherit only their GitHub owner's public Fame and lose
   for (const repo of ["contribution-a", "contribution-b", "contribution-opt-out", "contribution-private"]) {
     expect((await page.request.get(`/api/v1/gizlets/github.com/fixture-dev/${repo}`)).ok()).toBe(true);
     await expect.poll(async () => (await (await page.request.get(`/api/v1/gizlets/github.com/fixture-dev/${repo}/releases/v1.0.0`)).json()).status).toBe("ready");
-    await visibility(repo, repo === "contribution-private" ? "listed" : "published");
+    // Listed, so what people do on them earns Fame (src/fame.ts); the opt-out stays out of every list.
+    await visibility(repo, repo === "contribution-opt-out" ? "published" : "listed");
   }
   for (const repo of ["contribution-a", "contribution-b"]) {
     await page.request.delete(`/api/v1/me/likes/github.com/fixture-dev/${repo}`);
@@ -42,10 +43,17 @@ test("verified X accounts inherit only their GitHub owner's public Fame and lose
   }
   const original = (await board("github")).contributors.find((entry: { login: string }) => entry.login === "fixture-dev");
   expect(original.gizlets).toBe(2);
-  const like = await page.request.put("/api/v1/me/likes/github.com/fixture-dev/contribution-a");
-  expect(like.ok()).toBe(true);
-  const comment = await page.request.post("/api/v1/me/comments/github.com/fixture-dev/contribution-b", { data: { body: "A contribution test comment." } });
-  expect(comment.ok()).toBe(true);
+  // The developer's own like counts nothing; a fan's like (+5) and comment (+10) count for them.
+  expect((await page.request.put("/api/v1/me/likes/github.com/fixture-dev/contribution-a")).ok()).toBe(true);
+  const fans = await browser.newContext({ baseURL, extraHTTPHeaders: { "cf-connecting-ip": "192.0.2.12" } });
+  try {
+    const fan = await fans.newPage();
+    await githubSignIn(fan, "fixture-loner");
+    expect((await fan.request.put("/api/v1/me/likes/github.com/fixture-dev/contribution-a")).ok()).toBe(true);
+    expect((await fan.request.post("/api/v1/me/comments/github.com/fixture-dev/contribution-b", { data: { body: "A contribution test comment." } })).ok()).toBe(true);
+  } finally {
+    await fans.close();
+  }
   const total = original.fame + 15;
   await expect.poll(async () => (await board("github")).contributors.find((entry: { login: string }) => entry.login === "fixture-dev")?.fame).toBe(total);
 
@@ -70,8 +78,9 @@ test("verified X accounts inherit only their GitHub owner's public Fame and lose
   await expect(dialog.locator("h3")).toHaveCount(0);
   await page.keyboard.press("Escape");
 
+  // Taken down, a gizlet stops adding to its developer's Fame: here its listing (+50) and the fan's like (+5).
   await visibility("contribution-a", "unpublished");
-  expect((await board("x")).contributors.find((entry: { login: string }) => entry.login === "fixturedev")).toMatchObject({ gizlets: 1, fame: original.fame + 5 });
+  expect((await board("x")).contributors.find((entry: { login: string }) => entry.login === "fixturedev")).toMatchObject({ gizlets: 1, fame: total - 55 });
   await visibility("contribution-b", "blocked");
   expect((await board("x")).contributors.some((entry: { login: string }) => entry.login === "fixturedev")).toBe(false);
   await visibility("contribution-a", "published");
@@ -244,10 +253,10 @@ test("Discord binding adds ranked personal profile links after the official serv
 
 test("the Fame guide opens in place from each ranked dialog and keeps the chosen language", async ({ page, problems }) => {
   const titles = [
-    ["en", "Earn Fame and join the contributor leaderboard"],
-    ["zh-CN", "获得声望上榜：让你的 gizlet 被更多人看见"],
-    ["zh-TW", "獲得聲望上榜：讓你的 gizlet 被更多人看見"],
-    ["ja", "Fame を獲得して貢献ランキングに参加する"],
+    ["en", "Earn Fame: seasons, cards and the contributor leaderboard"],
+    ["zh-CN", "获得 Fame：赛季、卡片和贡献榜"],
+    ["zh-TW", "獲得 Fame：賽季、卡片和貢獻榜"],
+    ["ja", "Fame を獲得する：シーズン、カード、貢献ランキング"],
   ];
   for (const [locale, title] of titles) {
     for (const platform of ["github", "x", "discord"]) {
@@ -263,7 +272,7 @@ test("the Fame guide opens in place from each ranked dialog and keeps the chosen
       expect(await sameDocument(page)).toBe(true);
       await expect(dialog).toBeHidden();
       await expect(page.locator("main h1")).toHaveText(title!);
-      await expect(page.locator(".blog-body")).toContainText("195");
+      await expect(page.locator(".blog-body")).toContainText("1 + 5 + 10");
       await expect(page.locator('.blog-body a[href="/account#security"]')).toBeVisible();
     }
   }

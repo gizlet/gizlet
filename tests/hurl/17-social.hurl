@@ -32,32 +32,34 @@ jsonpath "$.error.code" == "bad_request"
 GET {{base}}/blog/earn-fame?lang=en
 HTTP 200
 [Asserts]
-xpath "string(//main//h1)" == "Earn Fame and join the contributor leaderboard"
-body contains "100 + 80 + 15"
+# Rewritten for seasons of Fame (D1 migration 0030_fame_seasons_guide.sql).
+xpath "string(//main//h1)" == "Earn Fame: seasons, cards and the contributor leaderboard"
+body contains "1 + 5 + 10"
+body contains "/account#fame"
 xpath "count(//nav[@class='blog-toc'])" == 1
 
 GET {{base}}/blog/earn-fame?lang=zh-CN
 HTTP 200
 [Asserts]
-xpath "string(//main//h1)" == "获得声望上榜：让你的 gizlet 被更多人看见"
-body contains "组织名下的作品归组织"
+xpath "string(//main//h1)" == "获得 Fame：赛季、卡片和贡献榜"
+body contains "组织仓库的作品归组织"
 
 GET {{base}}/blog/earn-fame?lang=zh-TW
 HTTP 200
 [Asserts]
-xpath "string(//main//h1)" == "獲得聲望上榜：讓你的 gizlet 被更多人看見"
+xpath "string(//main//h1)" == "獲得 Fame：賽季、卡片和貢獻榜"
 
 GET {{base}}/blog/earn-fame?lang=ja
 HTTP 200
 [Asserts]
-xpath "string(//main//h1)" == "Fame を獲得して貢献ランキングに参加する"
+xpath "string(//main//h1)" == "Fame を獲得する：シーズン、カード、貢献ランキング"
 
 GET {{base}}/_data/zh-CN/blog/earn-fame
 HTTP 200
 [Asserts]
 jsonpath "$.view" == "post"
 jsonpath "$.data.locale" == "zh-CN"
-jsonpath "$.data.html" contains "195"
+jsonpath "$.data.html" contains "16 Fame"
 jsonpath "$.data.html" contains "/account#security"
 
 GET {{base}}/blog/feed.xml

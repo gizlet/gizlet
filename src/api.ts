@@ -1,7 +1,7 @@
 import { Hono, type Context } from "hono";
 import { cors } from "hono/cors";
 import { githubAccount, myDevices, myGizlets, myWants, signInMethods, signOutDevice, type AccountUser } from "./account";
-import { createAuth, devGithubUrl, devOutbox, linkOrigin, siteDomains } from "./auth";
+import { createAuth, DEVICE_ID, devGithubUrl, devOutbox, linkOrigin, siteDomains } from "./auth";
 import { cleanDeletedAccount, deleteVerifiedAccount, deletionStatePrefix, finishDeletionOAuth, startDeletionCheck } from "./account-deletion";
 import { accountKey, connectionDate, finishConnection, inference, startConnection } from "./openrouter";
 import { aiDocs, aiSpec } from "./ai-docs";
@@ -47,9 +47,25 @@ import {
   type CommitResult,
 } from "./cloud";
 import { addComment, deleteComment, listComments, myComments, myLikes, setLike, type CommentProblem } from "./community";
+import { cardData, cardJson as cardWithUrls, cardUrl } from "./card";
+import {
+  accountHistory,
+  claimDevice,
+  currentSeason,
+  gizletHistory,
+  listSeasons,
+  logEvent,
+  maintainFame,
+  scheduleSeason,
+  seasonJson,
+  type Actor,
+} from "./fame";
+import { authorCheck, authorOf } from "./fame-authors";
+import { parseThresholds, TIERS } from "./fame-rules";
+import { ensureHandle, findHandle, githubVerified, setHandle, userById, type HandleProblem } from "./handles";
 import { featured, getGizlet, gizletDetail, isRemoved, LIST_SORTS, shownReason, shownVisibility, listGizlets, listReleases, packageJson, pickInstall, releaseJson, rowClassification, summary, VISIBILITIES, type GizletRow, type ListSort, type PackageRow, type ReleaseRow, type Visibility } from "./db";
 import { developerFor, developerJson } from "./developers";
-import { myContributions, socialContributors } from "./contributors";
+import { myContributions, socialContributors, type RankingScope } from "./contributors";
 import { deviceView, findCatalogHandheld, findHandheld, handheldImage, handheldJson, listHandhelds, portProgress, wantCounts } from "./devices";
 import type { Env } from "./env";
 import { appCanManage, canManage, githubUser, NotFound, repositoryIdAt, reader, UpstreamError, UserTokenRejected } from "./github";
@@ -106,12 +122,32 @@ async function devGithubResponse(env: Env, res: Response): Promise<Response> {
   return out;
 }
 
+/**
+ * A handheld that signed in with the device flow and named itself (X-Gizlet-Device): its downloads
+ * from before go to the account now (src/fame.ts).
+ */
+async function claimSignedInDevice(c: C, auth: ReturnType<typeof createAuth>["auth"], pool: ReturnType<typeof createAuth>["pool"], res: Response): Promise<void> {
+  const device = c.req.header("x-gizlet-device")?.trim();
+  if (!device || !DEVICE_ID.test(device) || !res.ok) return;
+  const token = ((await res.clone().json().catch(() => null)) as { access_token?: unknown } | null)?.access_token;
+  if (typeof token !== "string") return;
+  const session = await auth.api.getSession({ headers: new Headers({ authorization: `Bearer ${token}` }) }).catch(() => null);
+  const user = session?.user as AccountUser | undefined;
+  if (user) await claimDevice(c.env, device, user, authorCheck(c.env, pool));
+}
+
 /** The Better Auth handler, mounted under /api/v1/auth on gizlet.io. */
 export const authHandler = (c: C) =>
-  withAuth(c, async ({ auth }) => {
+  withAuth(c, async ({ auth, pool }) => {
     const res = await auth.handler(c.req.raw);
+    if (c.req.method === "POST" && new URL(c.req.url).pathname === "/api/v1/auth/device/token") {
+      await claimSignedInDevice(c, auth, pool, res).catch((e: unknown) => console.error("device claim failed", e));
+    }
     return c.env.DEV_HOST_OVERRIDE === "1" ? devGithubResponse(c.env, res) : res;
   });
+
+/** Who an account is for Fame's log, as it shows itself now. */
+const actorOf = (u: AccountUser): Actor => ({ id: u.id, name: u.name || u.githubLogin || null, image: u.image ?? null, github: u.githubLogin ?? null, handle: u.handle ?? null });
 
 export const api = new Hono<App>();
 
@@ -192,7 +228,14 @@ api.get("/api/v1", (c) =>
       "GET|POST /api/v1/me/comments/github.com/{owner}/{repo}",
       "DELETE /api/v1/me/comments/{id}",
       "GET /api/v1/developers/github.com/{owner}",
-      "GET /api/v1/social/contributors/{github|x|discord}",
+      "GET /api/v1/social/contributors/{github|x|discord}?scope=season|total",
+      "GET /api/v1/gizlets/github.com/{owner}/{repo}/history",
+      "GET /api/v1/seasons",
+      "GET /api/v1/users/{handle}/card?season=",
+      "GET /api/v1/me/fame?season=",
+      "GET /api/v1/me/fame/history?cursor=",
+      "PUT /api/v1/me/handle",
+      "PUT|DELETE /api/v1/me/apps/github.com/{owner}/{repo}/marks/awesome",
     ],
   }),
 );
@@ -204,10 +247,11 @@ api.get("/api/v1/healthz", async (c) => {
 api.get("/api/v1/social/contributors/:platform", async (c) => {
   const platform = c.req.param("platform");
   if (platform !== "github" && platform !== "x" && platform !== "discord") return apiError(c, 400, "bad_request", "platform must be github, x or discord");
-  const listing = platform === "github"
-    ? await socialContributors(c.env, platform)
-    : await withAuth(c, ({ pool }) => socialContributors(c.env, platform, pool));
-  return c.json({ platform, ...listing }, 200, { "cache-control": "no-store" });
+  const scope = (c.req.query("scope") ?? "season") as RankingScope;
+  if (scope !== "season" && scope !== "total") return apiError(c, 400, "bad_request", "scope must be season or total");
+  // Accounts' own Fame needs their GitHub logins, from Postgres, on every platform.
+  const listing = await withAuth(c, ({ pool }) => socialContributors(c.env, platform, pool, scope));
+  return c.json({ platform, scope, ...listing }, 200, { "cache-control": "no-store" });
 });
 
 api.get("/api/v1/os/releases/latest", async (c) => {
@@ -310,6 +354,99 @@ api.get("/api/v1/developers/github.com/:owner", async (c) => {
   const developer = developerJson(c.env, rows[0]!.owner, await developerFor(c.env, rows[0]!.owner, c.executionCtx));
   return c.json({ developer, gizlets: rows.map((g) => summary(c.env, g)) });
 });
+
+/**
+ * The gizlet's public history of the last 30 days (src/fame.ts): downloads counted by day; likes,
+ * comments, ratings, listings and awesome marks with who did them as they showed themselves. No
+ * account ids, devices or stars, and nothing taken back.
+ */
+api.get(`${GIZLET}/history`, async (c) => {
+  const r = await gizletOr404(c);
+  if ("error" in r) return r.error;
+  return c.json(await gizletHistory(c.env, r.gizlet.repo), 200, { "cache-control": "public, max-age=60" });
+});
+
+/** The seasons of Fame, oldest first, with each one's tier thresholds. */
+api.get("/api/v1/seasons", async (c) => {
+  const now = Date.now();
+  return c.json({ seasons: (await listSeasons(c.env)).map((s) => seasonJson(s, now)), tiers: TIERS.map((t) => t.key) }, 200, { "cache-control": "public, max-age=60" });
+});
+
+/** A card's season from `?season=`: null for the current one, undefined when it is not a number. */
+function seasonParam(c: C): number | null | undefined {
+  const s = c.req.query("season");
+  if (s === undefined || s === "") return null;
+  return /^\d{1,4}$/.test(s) ? Number(s) : undefined;
+}
+
+const cardJson = (env: Env, card: NonNullable<Awaited<ReturnType<typeof cardData>>>) => cardWithUrls(env.SITE_ORIGIN, card);
+
+/** A handle's public card for a season (the current one by default). A handle that changed leads to the new one. */
+api.get("/api/v1/users/:handle/card", async (c) => {
+  const season = seasonParam(c);
+  if (season === undefined) return apiError(c, 400, "bad_request", "season must be a season number");
+  return withAuth(c, async ({ pool }) => {
+    const found = await findHandle(c.env, pool, c.req.param("handle"));
+    if (!found) return apiError(c, 404, "not_found", "no one has this handle");
+    if ("moved" in found) {
+      const q = new URL(c.req.url).search;
+      return c.redirect(`/api/v1/users/${encodeURIComponent(found.moved)}/card${q}`, 301);
+    }
+    const user = found.user;
+    const card = await cardData(c.env, { ...user, handle: user.handle! }, season);
+    if (!card) return apiError(c, 404, "not_found", "no such season yet");
+    return c.json(cardJson(c.env, card), 200, { "cache-control": card.current ? "public, max-age=60" : "public, max-age=3600" });
+  });
+});
+
+/** The signed-in account's Fame this season (or `?season=`), its tier and its card. */
+api.get("/api/v1/me/fame", (c) =>
+  signedIn(c, async (u, pool) => {
+    const season = seasonParam(c);
+    if (season === undefined) return apiError(c, 400, "bad_request", "season must be a season number");
+    const handle = await ensureHandle(c.env, pool, { id: u.id, githubLogin: u.githubLogin ?? null, handle: u.handle ?? null });
+    const user = await userById(pool, u.id);
+    if (!user) return apiError(c, 401, "unauthorized", "sign in first");
+    const card = await cardData(c.env, { ...user, handle }, season);
+    if (!card) return apiError(c, 404, "not_found", "no such season yet");
+    const seasons = await listSeasons(c.env);
+    const row = seasons.find((s) => s.number === card.season)!;
+    return c.json({ handle, season: seasonJson(row), card: cardJson(c.env, card) }, 200, noStore);
+  }),
+);
+
+/** The signed-in account's history of the last 30 days, newest first, each with how it was judged. */
+api.get("/api/v1/me/fame/history", (c) =>
+  signedIn(c, async (u) => {
+    const cursor = Number.parseInt(c.req.query("cursor") ?? "", 10);
+    return c.json(await accountHistory(c.env, u.id, Number.isSafeInteger(cursor) && cursor > 0 ? cursor : null), 200, noStore);
+  }),
+);
+
+const HANDLE_PROBLEMS: Record<HandleProblem, [400 | 409, string]> = {
+  format: [400, "a handle is letters, digits and single hyphens, at most 39, not starting or ending with a hyphen"],
+  reserved: [400, "this word is reserved"],
+  taken: [409, "someone has this handle"],
+  protected: [409, "this is the GitHub login of a developer on Gizlet; only the account linked to it can use it"],
+  too_soon: [409, "a handle can change once every 30 days"],
+};
+
+/** Set or change the signed-in account's handle. Body: {"handle": "..."}. */
+api.put("/api/v1/me/handle", (c) =>
+  signedIn(c, async (u, pool) => {
+    if (notJson(c)) return apiError(c, 400, "bad_request", "send application/json");
+    const b = await c.req.json<{ handle?: unknown }>().catch(() => null);
+    if (typeof b?.handle !== "string") return apiError(c, 400, "bad_request", 'body must be {"handle": "..."}');
+    const user = await userById(pool, u.id);
+    if (!user) return apiError(c, 401, "unauthorized", "sign in first");
+    const res = await setHandle(c.env, pool, user, b.handle);
+    if ("problem" in res) {
+      const [status, message] = HANDLE_PROBLEMS[res.problem];
+      return apiError(c, status, res.problem === "too_soon" ? "too_soon" : `handle_${res.problem}`, message, res.retry_at ? { retry_at: res.retry_at } : {});
+    }
+    return c.json({ handle: res.handle, page_url: cardUrl(c.env.SITE_ORIGIN, res.handle, {}), verified: githubVerified({ handle: res.handle, githubLogin: user.githubLogin }) }, 200, noStore);
+  }),
+);
 
 api.get(`${GIZLET}/releases`, async (c) => {
   const r = await gizletOr404(c);
@@ -659,7 +796,8 @@ api.get("/api/v1/me", (c) =>
     const session = await auth.api.getSession({ headers: c.req.raw.headers });
     if (!session) return apiError(c, 401, "unauthorized", "sign in first");
     const u = session.user as MeUser;
-    const [accounts, roles, contribution] = await Promise.all([signInMethods(pool, u.id), rolesOf(pool, u.id), myContributions(c.env, u.githubLogin)]);
+    const handle = await ensureHandle(c.env, pool, { id: u.id, githubLogin: u.githubLogin ?? null, handle: u.handle ?? null });
+    const [accounts, roles, contribution] = await Promise.all([signInMethods(pool, u.id), rolesOf(pool, u.id), myContributions(c.env, u)]);
     return c.json(
       {
         user: {
@@ -672,6 +810,8 @@ api.get("/api/v1/me", (c) =>
           x_login: u.xLogin ?? null,
           discord_username: u.discordUsername ?? null,
           link_min_length: minLengthOf(u.linkMinLength),
+          handle,
+          page_url: handle ? cardUrl(c.env.SITE_ORIGIN, handle, {}) : null,
           created_at: new Date(u.createdAt).toISOString(),
           roles,
         },
@@ -1098,7 +1238,7 @@ api.get(RATING, (c) =>
 
 /** Body: {"stars": 1-5}. One rating per account; rating again replaces it. Developers cannot rate their own gizlets. */
 api.put(RATING, (c) =>
-  signedIn(c, async (u) => {
+  signedIn(c, async (u, pool) => {
     const r = await rateable(c);
     if ("error" in r) return r.error;
     const b = await c.req.json<{ stars?: unknown }>().catch(() => null);
@@ -1106,11 +1246,19 @@ api.put(RATING, (c) =>
     if (typeof stars !== "number" || !Number.isInteger(stars) || stars < 1 || stars > 5) return apiError(c, 400, "bad_request", 'body must be {"stars": 1-5}');
     if (u.githubLogin && u.githubLogin.toLowerCase() === r.gizlet.owner.toLowerCase()) return apiError(c, 403, "own_gizlet", "you cannot rate your own gizlet");
     const now = Date.now();
-    await c.env.DB.prepare(
-      "INSERT INTO ratings (repo, user_id, stars, created_at, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (repo, user_id) DO UPDATE SET stars = excluded.stars, updated_at = excluded.updated_at",
-    )
-      .bind(r.gizlet.repo, u.id, stars, now, now)
-      .run();
+    const [before] = await c.env.DB.batch<{ stars: number }>([
+      c.env.DB.prepare("SELECT stars FROM ratings WHERE repo = ? AND user_id = ?").bind(r.gizlet.repo, u.id),
+      c.env.DB.prepare(
+        "INSERT INTO ratings (repo, user_id, stars, created_at, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (repo, user_id) DO UPDATE SET stars = excluded.stars, updated_at = excluded.updated_at",
+      ).bind(r.gizlet.repo, u.id, stars, now, now),
+    ]);
+    const previous = before?.results[0]?.stars ?? null;
+    if (previous !== stars) {
+      const repo = r.gizlet.repo;
+      // Asked before answering: the database connection closes with the request.
+      const author = await authorOf(c.env, pool, u, repo);
+      logEvent(c.env, c.executionCtx, { action: previous === null ? "rate" : "rerate", repo, actor: actorOf(u), detail: { stars, previous }, author });
+    }
     await rescore(c.env, r.gizlet.repo);
     const g = (await getGizlet(c.env, r.gizlet.repo))!;
     return c.json({ repo: g.repo, stars, rating: ratingOf(g), score: g.score }, 200, { "cache-control": "no-store" });
@@ -1136,10 +1284,13 @@ const LIKE = "/api/v1/me/likes/github.com/:owner/:repo";
 
 /** Like a gizlet that is not taken down; liking it again changes nothing. Answered with its likes. */
 api.put(LIKE, (c) =>
-  signedIn(c, async (u) => {
+  signedIn(c, async (u, pool) => {
     const r = await rateable(c);
     if ("error" in r) return r.error;
-    const likes = await setLike(c.env, r.gizlet.repo, u.id, true);
+    const { likes, changed } = await setLike(c.env, r.gizlet.repo, u.id, true);
+    const repo = r.gizlet.repo;
+    // Asked before answering: the database connection closes with the request.
+    if (changed) logEvent(c.env, c.executionCtx, { action: "like", repo, actor: actorOf(u), author: await authorOf(c.env, pool, u, repo) });
     return c.json({ repo: r.gizlet.repo, liked: true, likes }, 200, noStore);
   }),
 );
@@ -1149,7 +1300,8 @@ api.delete(LIKE, (c) =>
   signedIn(c, async (u) => {
     const r = ref(c);
     if (!r) return apiError(c, 400, "bad_request", "not a GitHub repository");
-    const likes = await setLike(c.env, r.key, u.id, false);
+    const { likes, changed } = await setLike(c.env, r.key, u.id, false);
+    if (changed) logEvent(c.env, c.executionCtx, { action: "unlike", repo: r.key, actor: actorOf(u) });
     return c.json({ repo: r.key, liked: false, likes }, 200, noStore);
   }),
 );
@@ -1174,30 +1326,10 @@ const COMMENT_PROBLEMS: Record<CommentProblem, [400 | 404 | 409 | 429, string]> 
 };
 
 /**
- * Whether the user develops the gizlet: an admin or maintainer of its repository (which its owner
- * is). GitHub is asked each time with the linked account's token, for the repository by its id, and
- * the account it answers for must be the linked one by its id: logins change hands, so neither the
- * gizlet's stored owner nor a login proves anything.
- */
-async function develops(c: C, pool: AuthPool, userId: string, g: GizletRow): Promise<boolean> {
-  const account = await githubAccount(pool, userId);
-  if (!account) return false;
-  try {
-    const me = await githubUser(c.env, account.token);
-    if (String(me.id) !== account.githubId) return false;
-    const repo = { owner: g.owner, name: g.name_repo, key: g.repo };
-    if ((await canManage(c.env, account.token, repo, g.repository_id ?? null)) !== null) return true;
-    // Users' tokens do not see private repositories; the app installed there asks for this login.
-    return g.private === 1 && (await appCanManage(c.env, repo, me.login, g.repository_id ?? null)) !== null;
-  } catch {
-    return false;
-  }
-}
-
-/**
  * Comment on a gizlet that is not taken down. Body: {"body": "...", "parent_id"?: n}, sent as
  * application/json (so another site's form cannot post one). Comments by the gizlet's developers
- * are marked as theirs.
+ * are marked as theirs (src/fame.ts authorOf: its owner, or an admin or maintainer of its repository
+ * as GitHub answers for the linked account).
  */
 api.post(MY_COMMENTS, (c) =>
   signedIn(c, async (u, pool) => {
@@ -1208,13 +1340,15 @@ api.post(MY_COMMENTS, (c) =>
     if (typeof b?.body !== "string") return apiError(c, 400, "bad_request", 'body must be {"body": "<text>", "parent_id"?: <id>}');
     const parentId = b.parent_id === undefined || b.parent_id === null ? null : Number(b.parent_id);
     if (parentId !== null && !Number.isSafeInteger(parentId)) return apiError(c, 400, "bad_request", "parent_id must be a comment id");
+    // Asked of GitHub each time, so a new maintainer's comment is marked at once.
+    const developer = await authorOf(c.env, pool, u, r.gizlet.repo, { fresh: true });
     const res = await addComment(c.env, {
       repo: r.gizlet.repo,
       userId: u.id,
       name: u.name || u.githubLogin || "?",
       image: u.image ?? null,
       github: u.githubLogin ?? null,
-      developer: await develops(c, pool, u.id, r.gizlet),
+      developer,
       body: b.body,
       parentId,
     });
@@ -1222,6 +1356,15 @@ api.post(MY_COMMENTS, (c) =>
       const [status, message] = COMMENT_PROBLEMS[res.problem];
       return apiError(c, status, res.problem, message);
     }
+    const comment = res.comment;
+    logEvent(c.env, c.executionCtx, {
+      action: "comment",
+      repo: r.gizlet.repo,
+      actor: actorOf(u),
+      detail: { comment_id: comment.id, parent_id: comment.parent_id },
+      author: developer,
+      reply: comment.parent_id !== null,
+    });
     return c.json(res.comment, 201, noStore);
   }),
 );
@@ -1230,7 +1373,9 @@ api.post(MY_COMMENTS, (c) =>
 api.delete("/api/v1/me/comments/:id", (c) =>
   signedIn(c, async (u) => {
     const id = Number(c.req.param("id"));
-    if (!Number.isSafeInteger(id) || !(await deleteComment(c.env, id, u.id))) return apiError(c, 404, "not_found", "no such comment of yours");
+    const deleted = Number.isSafeInteger(id) ? await deleteComment(c.env, id, u.id) : null;
+    if (!deleted) return apiError(c, 404, "not_found", "no such comment of yours");
+    logEvent(c.env, c.executionCtx, { action: "uncomment", repo: deleted.repo, actor: actorOf(u), detail: { comment_id: id, parent_id: deleted.parent_id } });
     return c.body(null, 204);
   }),
 );
@@ -1474,6 +1619,8 @@ function appJson(env: Env, g: GizletRow) {
     reason: g.visibility_reason,
     /** False when its gizlet.toml says `publish = false`: out of every list, whatever is set. */
     publish: g.publish !== 0,
+    /** Marked awesome by a curator: its first mark on a listed gizlet adds to its Fame (src/fame.ts). */
+    awesome: sum.marks.includes("awesome"),
     updated_at: new Date(g.updated_at).toISOString(),
   };
 }
@@ -1510,7 +1657,7 @@ api.delete("/api/v1/me/apps/github.com/:owner/:repo", (c) =>
  * | "auto", "reason"?}. Blocking (for malware: it deletes the gizlet's files) and unblocking are for admins.
  */
 api.post("/api/v1/me/apps/github.com/:owner/:repo/visibility", (c) =>
-  staff(c, "apps", async (_, __, roles) => {
+  staff(c, "apps", async (user, pool, roles) => {
     if (notJson(c)) return apiError(c, 400, "bad_request", "send application/json");
     const r = ref(c);
     if (!r || !(await getGizlet(c.env, r.key))) return apiError(c, 404, "not_found", "gizlet is not indexed");
@@ -1522,13 +1669,44 @@ api.post("/api/v1/me/apps/github.com/:owner/:repo/visibility", (c) =>
     if (v === "blocked" && !admin) return denied();
     const reason = typeof b?.reason === "string" && b.reason.trim() ? b.reason.trim().slice(0, 500) : null;
     // A curator's change leaves a blocked gizlet blocked, in the same write: an admin may block it meanwhile.
-    const changed = await setVisibility(c.env, r.key, v as Visibility | "auto", reason, { keepBlocked: !admin });
+    const changed = await setVisibility(c.env, r.key, v as Visibility | "auto", reason, { keepBlocked: !admin, actor: actorOf(user), pool });
     const gizlet = await getGizlet(c.env, r.key);
     if (!gizlet) return apiError(c, 404, "not_found", "gizlet is not indexed");
     if (!changed) return denied();
     return c.json({ gizlet: appJson(c.env, gizlet) }, 200, noStore);
   }),
 );
+
+/**
+ * Mark a gizlet awesome, or take the mark back: curators pick the gizlets worth a look. The first
+ * awesome mark of a listed gizlet adds to its Fame (src/fame.ts).
+ */
+const setAwesome = (on: boolean) => (c: C) =>
+  staff(c, "apps", async (user) => {
+    const r = ref(c);
+    if (!r || !(await getGizlet(c.env, r.key))) return apiError(c, 404, "not_found", "gizlet is not indexed");
+    await markAwesome(c, r.key, on, null, actorOf(user));
+    const gizlet = (await getGizlet(c.env, r.key))!;
+    return c.json({ gizlet: appJson(c.env, gizlet) }, 200, noStore);
+  });
+api.put("/api/v1/me/apps/github.com/:owner/:repo/marks/awesome", setAwesome(true));
+api.delete("/api/v1/me/apps/github.com/:owner/:repo/marks/awesome", setAwesome(false));
+
+/** Set or clear a gizlet's awesome mark, logging the change for Fame; whether it changed. */
+async function markAwesome(c: C, repo: string, on: boolean, note: string | null, actor: Actor | null): Promise<boolean> {
+  const had = Boolean(await c.env.DB.prepare("SELECT 1 FROM marks WHERE repo = ? AND mark = 'awesome'").bind(repo).first());
+  if (on) {
+    await c.env.DB.prepare("INSERT INTO marks (repo, mark, note, created_at) VALUES (?, 'awesome', ?, ?) ON CONFLICT (repo, mark) DO UPDATE SET note = coalesce(excluded.note, marks.note)")
+      .bind(repo, note, Date.now())
+      .run();
+  } else {
+    await c.env.DB.prepare("DELETE FROM marks WHERE repo = ? AND mark = 'awesome'").bind(repo).run();
+  }
+  await rescore(c.env, repo);
+  const changed = on !== had;
+  if (changed) logEvent(c.env, c.executionCtx, { action: on ? "awesome" : "unawesome", repo, actor, detail: note ? { note } : {} });
+  return changed;
+}
 
 // --- Curation (bearer ADMIN_TOKEN) -------------------------------------------------------------
 
@@ -1589,7 +1767,7 @@ api.post("/api/v1/admin/gizlets/github.com/:owner/:repo/visibility", async (c) =
   const v = VISIBILITY_ALIASES[b?.visibility ?? ""] ?? b?.visibility;
   if (v !== "auto" && !VISIBILITIES.includes(v as Visibility)) return apiError(c, 400, "bad_request", `visibility must be ${VISIBILITIES.join(", ")} or auto`);
   const reason = typeof b?.reason === "string" && b.reason.trim() ? b.reason.trim().slice(0, 500) : null;
-  await setVisibility(c.env, r.key, v as Visibility | "auto", reason);
+  await withAuth(c, ({ pool }) => setVisibility(c.env, r.key, v as Visibility | "auto", reason, { pool }));
   const g = (await getGizlet(c.env, r.key))!;
   return c.json({ repo: g.repo, visibility: shownVisibility(g), visibility_reason: shownReason(g), locked: g.visibility_locked === 1, publish: g.publish !== 0 });
 });
@@ -1599,9 +1777,42 @@ const ADMIN_GIZLET = "/api/v1/admin/gizlets/github.com/:owner/:repo";
 /** Delete anyone's comment. */
 api.delete("/api/v1/admin/comments/:id", async (c) => {
   const id = Number(c.req.param("id"));
-  if (!Number.isSafeInteger(id) || !(await deleteComment(c.env, id, null))) return apiError(c, 404, "not_found", "no such comment");
+  const deleted = Number.isSafeInteger(id) ? await deleteComment(c.env, id, null) : null;
+  if (!deleted) return apiError(c, 404, "not_found", "no such comment");
+  logEvent(c.env, c.executionCtx, {
+    action: "uncomment",
+    repo: deleted.repo,
+    actor: { id: deleted.user_id, name: deleted.author_name, image: deleted.author_image, github: deleted.author_github, handle: null },
+    detail: { comment_id: id, parent_id: deleted.parent_id, by: "staff" },
+  });
   return c.body(null, 204);
 });
+
+/**
+ * Schedule the next season of Fame: it starts at `starts_at` (ISO 8601, in the future) and ends the
+ * one before then. Body: {"starts_at": "...", "tiers"?: [0, ...] (seven rising thresholds; the
+ * previous season's by default)}. A season that has not started can be scheduled again.
+ */
+api.put("/api/v1/admin/seasons/:number", async (c) => {
+  const number = Number(c.req.param("number"));
+  if (!Number.isSafeInteger(number) || number < 1) return apiError(c, 400, "bad_request", "season must be a number from 1");
+  const b = await c.req.json<{ starts_at?: unknown; tiers?: unknown }>().catch(() => null);
+  const startsAt = typeof b?.starts_at === "string" ? Date.parse(b.starts_at) : Number.NaN;
+  if (!Number.isFinite(startsAt)) return apiError(c, 400, "bad_request", 'body must be {"starts_at": "<ISO 8601>", "tiers"?: [...]}');
+  let tiers: number[] | null = null;
+  if (b?.tiers !== undefined) {
+    tiers = parseThresholds(JSON.stringify(b.tiers));
+    if (JSON.stringify(tiers) !== JSON.stringify(b.tiers)) return apiError(c, 400, "bad_request", `tiers must be ${TIERS.length} rising numbers starting at 0`);
+  }
+  const res = await scheduleSeason(c.env, number, startsAt, tiers);
+  if (res === "not_next") return apiError(c, 409, "not_next", "only the season after the newest can be scheduled");
+  if (res === "started") return apiError(c, 409, "started", "this season has started");
+  if (res === "too_early") return apiError(c, 400, "too_early", "a season starts in the future, after the one before it");
+  return c.json({ seasons: (await listSeasons(c.env)).map((s) => seasonJson(s)) });
+});
+
+/** Run Fame's part of the cron now: season 0's start, settling and purging seasons, and the log's retention. */
+api.post("/api/v1/admin/fame/maintain", (c) => withAuth(c, async ({ pool }) => c.json(await maintainFame(c.env, pool), 200, noStore)));
 
 /**
  * Set a short link by hand. Body: {"repo": "<GitHub repository address>"}. Any valid id, of any
@@ -1677,10 +1888,7 @@ api.put(`${ADMIN_GIZLET}/marks/:mark`, async (c) => {
   }
   const b = await c.req.json<{ note?: unknown }>().catch(() => ({}) as { note?: unknown });
   const note = typeof b.note === "string" && b.note.trim() ? b.note.trim().slice(0, 500) : null;
-  await c.env.DB.prepare("INSERT INTO marks (repo, mark, note, created_at) VALUES (?, ?, ?, ?) ON CONFLICT (repo, mark) DO UPDATE SET note = excluded.note")
-    .bind(r.key, mark, note, Date.now())
-    .run();
-  await rescore(c.env, r.key);
+  await markAwesome(c, r.key, true, note, null);
   const g = (await getGizlet(c.env, r.key))!;
   return c.json({ repo: g.repo, marks: JSON.parse(g.marks) as string[], score: g.score });
 });
@@ -1688,8 +1896,12 @@ api.put(`${ADMIN_GIZLET}/marks/:mark`, async (c) => {
 api.delete(`${ADMIN_GIZLET}/marks/:mark`, async (c) => {
   const r = ref(c);
   if (!r || !(await getGizlet(c.env, r.key))) return apiError(c, 404, "not_found", "gizlet is not indexed");
-  await c.env.DB.prepare("DELETE FROM marks WHERE repo = ? AND mark = ?").bind(r.key, c.req.param("mark")).run();
-  await rescore(c.env, r.key);
+  if (c.req.param("mark") === "awesome") {
+    await markAwesome(c, r.key, false, null, null);
+  } else {
+    await c.env.DB.prepare("DELETE FROM marks WHERE repo = ? AND mark = ?").bind(r.key, c.req.param("mark")).run();
+    await rescore(c.env, r.key);
+  }
   const g = (await getGizlet(c.env, r.key))!;
   return c.json({ repo: g.repo, marks: JSON.parse(g.marks) as string[], score: g.score });
 });
