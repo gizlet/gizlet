@@ -731,17 +731,22 @@ test("signing in while the account page's data is on its way asks for it again, 
   await expect(page.locator("main")).toHaveAttribute("data-view", "account");
 });
 
-test("the Flash tab opens the published R36S guide", async ({ page }) => {
+test("the Flash tab opens the desktop installation guide and leads back to the downloads", async ({ page }) => {
   await page.goto("/install?lang=zh-CN");
   await ready(page, "install");
   await expect(page.locator("header nav a")).toHaveText(["首页", "Gizlets", "刷机", "Blog"]);
   const guide = page.locator(".install-band a");
-  await expect(guide).toHaveText("R36S 刷机教程（macOS / Windows）");
+  await expect(guide).toHaveText("安装 Gizlet 桌面程序");
   await guide.click();
   await ready(page, "post");
   await expect(page.locator(".blog-body")).toHaveAttribute("lang", "zh-CN");
-  await expect(page.locator(".blog-body h3")).toHaveText(["准备一张备用卡", "用 macOS 写卡", "用 Windows 写卡", "从 TF1 卡槽开机"]);
-  await expect(page.locator(".blog-body a").filter({ hasText: "R36S 烧录方法" }).first()).toHaveAttribute("href", "https://gizlet.io/install/r36s#flash");
+  await expect(page.locator(".blog-body h3")).toHaveText(["安装桌面程序", "首次制作系统卡", "更新已有的系统卡"]);
+  await page.locator(".blog-body a", { hasText: "桌面下载页" }).click();
+  await expect(page).toHaveURL(/\/install#desktop$/);
+  await expect(page.locator("#desktop")).toBeInViewport();
+  for (const download of ["/assets/macos/download/arm64", "/assets/macos/download/x86_64", "/assets/windows/latest/x64"]) {
+    await expect(page.locator(`.platforms a[href="${download}"]`)).toBeVisible();
+  }
 });
 
 test("the language changes in place", async ({ page }) => {

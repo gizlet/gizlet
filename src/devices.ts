@@ -200,6 +200,6 @@ export function handheldData(id: string, release: R36sRelease | null) {
     specs: d.specs,
     panels: d.panels,
     board: d.board,
-    release: release && { tag: release.tag, base: release.base, shell: release.shell, powershell: release.powershell, filename: release.filename, image: release.image, checksum: release.checksum },
+    release,
   };
 }

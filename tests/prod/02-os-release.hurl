@@ -42,7 +42,8 @@ HTTP 200
 [Captures]
 os_version: regex "Gizlet OS release <b>(v[0-9]+\\.[0-9]+\\.[0-9]+)</b>"
 [Asserts]
-body contains "https://gizlet.io/assets/releases/{{os_version}}/flash.sh"
-body contains "https://gizlet.io/assets/releases/{{os_version}}/flash.ps1"
+body contains "/install#desktop"
+body not contains "flash.sh"
+body not contains "flash.ps1"
 xpath "string(//details[@class='manual']//a[contains(@href, '.img.gz')]/@href)" startsWith "https://gizlet.io/assets/releases/{{os_version}}/"
 xpath "string(//details[@class='manual']//a[contains(@href, 'SHA256SUMS')]/@href)" startsWith "https://gizlet.io/assets/releases/{{os_version}}/"

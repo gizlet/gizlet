@@ -20,6 +20,31 @@ function before(name: string): DatabaseSync {
 
 const apply = (db: DatabaseSync, name: string) => db.exec(readFileSync(new URL(name, DIR), "utf8"));
 
+test("the desktop guide replaces the published shell tutorial in every language and keeps an editor's draft", async () => {
+  const migration = "0028_desktop_card_guide.sql";
+  const db = before(migration);
+  const slug = "flash-gizlet-os-r36s";
+  try {
+    db.prepare("UPDATE blog_posts SET body = 'Unpublished draft' WHERE slug = ?").run(slug);
+    apply(db, migration);
+    const env = { DB: { prepare: (sql: string) => ({ bind: (...values: string[]) => ({ first: async () => db.prepare(sql).get(...values) ?? null }) }) } };
+    for (const locale of ["en", "zh-CN", "zh-TW", "ja"] as const) {
+      const guide = await publishedPost(env as never, slug, locale);
+      const os = await publishedPost(env as never, "gizlet-os", locale);
+      assert.equal(guide?.locale, locale);
+      assert.match(guide.body, /\/install#desktop/);
+      assert.match(guide.body, /TF1/);
+      assert.doesNotMatch(guide.body, /PowerShell|brew install|curl|jq --version/);
+      assert.equal(os?.locale, locale);
+      assert.match(os.body, /\/install#desktop/);
+      assert.doesNotMatch(os.body, /\/install\/r36s#flash/);
+    }
+    assert.equal(db.prepare("SELECT body FROM blog_posts WHERE slug = ?").get(slug)?.body, "Unpublished draft");
+  } finally {
+    db.close();
+  }
+});
+
 test("the Fame guide is published in every site language and can be seeded again safely", async () => {
   const migration = "0026_fame_guide.sql";
   const db = before(migration);
