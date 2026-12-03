@@ -206,7 +206,9 @@ async function screenshot(env: Env, url: string, width: number, height: number, 
   try {
     const page = await browser.newPage();
     await page.setViewport({ width, height, deviceScaleFactor: 1 });
-    await page.goto(url, { waitUntil: "load", timeout: 20_000 });
+    const answer = await page.goto(url, { waitUntil: "load", timeout: 20_000 });
+    // The page refuses a version it no longer shows (409): this drawing is not for that version.
+    if (!answer?.ok()) throw new RenderUnavailable(`the card page answered ${answer?.status() ?? "nothing"}`);
     await page.waitForSelector("html[data-ready]", { timeout: 20_000 });
     const png = await page.screenshot({ type: "png", omitBackground: transparent, clip: { x: 0, y: 0, width, height } });
     return (png as Uint8Array).slice().buffer as ArrayBuffer;

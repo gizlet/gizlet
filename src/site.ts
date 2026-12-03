@@ -274,7 +274,8 @@ site.get("/:at{@[A-Za-z0-9][A-Za-z0-9-]{0,38}}", async (c) => {
       return asImage ? c.text("no one has this handle\n", 404) : notFound(c);
     }
     const moved = "moved" in found ? found.moved : found.user.handle !== handle ? found.user.handle : null;
-    if (moved) return go(c, `/@${moved}${url.search}`, 301);
+    // Temporary: a handle can change again, or back, and a kept redirect would loop.
+    if (moved) return go(c, `/@${moved}${url.search}`);
     const user = "user" in found ? found.user : null;
     if (!user) return notFound(c);
     const card = await cardData(c.env, user, query.season);
@@ -284,6 +285,8 @@ site.get("/:at{@[A-Za-z0-9][A-Za-z0-9-]{0,38}}", async (c) => {
     if (query.capture) {
       c.header("cache-control", "no-store");
       c.header("x-robots-tag", "noindex");
+      // The PNG is kept under the version it was asked for: a card that changed since is not that one.
+      if (query.version !== null && query.version !== card.version) return c.text("the card changed; ask again\n", 409);
       return c.html(cardCapture({ card, side: query.side, frame: query.frame, size: CARD_FRAMES[query.frame] }, { root: staticRoot(siteVersion(c.env)) }).toString());
     }
     if (asImage) {

@@ -465,12 +465,12 @@ jsonpath "$.error.retry_at" isIsoDate
 
 # The old handle leads to the new one, and nobody else can take it meanwhile.
 GET {{base}}/@fan-{{run}}?side=back
-HTTP 301
+HTTP 302
 [Asserts]
 header "Location" == "/@fan-two-{{run}}?side=back"
 
 GET {{base}}/api/v1/users/fan-{{run}}/card
-HTTP 301
+HTTP 302
 [Asserts]
 header "Location" == "/api/v1/users/fan-two-{{run}}/card"
 
@@ -507,7 +507,7 @@ jsonpath "$.data.works[0].repo" == "github.com/fame-dev/fame-game"
 
 # Handles match whatever their case; the page answers at the handle as written.
 GET {{base}}/@FAME-DEV
-HTTP 301
+HTTP 302
 [Asserts]
 header "Location" == "/@fame-dev"
 
@@ -518,6 +518,10 @@ HTTP 200
 header "Cache-Control" == "no-store"
 xpath "string(//body/@class)" == "card-capture frame-og"
 xpath "string(//canvas/@width)" == "1200"
+
+# Asked for a version it no longer shows, it says so: a PNG is kept only under the version it shows.
+GET {{base}}/@fame-dev?capture=1&side=back&frame=og&v=0000000000000000
+HTTP 409
 
 GET {{base}}/@fame-dev?format=gif
 HTTP 400

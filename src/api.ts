@@ -390,7 +390,7 @@ api.get("/api/v1/users/:handle/card", async (c) => {
     if (!found) return apiError(c, 404, "not_found", "no one has this handle");
     if ("moved" in found) {
       const q = new URL(c.req.url).search;
-      return c.redirect(`/api/v1/users/${encodeURIComponent(found.moved)}/card${q}`, 301);
+      return c.redirect(`/api/v1/users/${encodeURIComponent(found.moved)}/card${q}`, 302);
     }
     const user = found.user;
     const card = await cardData(c.env, { ...user, handle: user.handle! }, season);

@@ -22,7 +22,8 @@ const server = createServer(async (req, res) => {
     const { url, width, height, transparent } = JSON.parse(body) as { url: string; width: number; height: number; transparent: boolean };
     const page = await (await launch()).newPage({ viewport: { width, height }, deviceScaleFactor: 1 });
     try {
-      await page.goto(url, { waitUntil: "load", timeout: 20_000 });
+      const answer = await page.goto(url, { waitUntil: "load", timeout: 20_000 });
+      if (!answer?.ok()) throw new Error(`the card page answered ${answer?.status() ?? "nothing"}`);
       await page.waitForSelector("html[data-ready]", { state: "attached", timeout: 20_000 });
       const png = await page.screenshot({ type: "png", omitBackground: transparent, clip: { x: 0, y: 0, width, height } });
       res.writeHead(200, { "content-type": "image/png" }).end(png);
