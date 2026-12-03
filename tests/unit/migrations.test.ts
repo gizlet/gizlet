@@ -270,3 +270,41 @@ test("0014_community keeps unpublished gizlets unpublished and makes votes likes
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM likes WHERE created_at > 0").get()!.n, 2);
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE name = 'gizlet_votes'").get()!.n, 0);
 });
+
+test("0029_fame_seasons starts season 0 and keeps the downloads counted before as each gizlet's flame", () => {
+  const migration = "0029_fame_seasons.sql";
+  const db = before(migration);
+  db.prepare("INSERT INTO gizlets (repo, owner, name_repo, app_id, name, downloads, created_at, updated_at, checked_at) VALUES ('github.com/o/a', 'o', 'a', 'a', 'a', 42, 0, 0, 0)").run();
+  const started = Date.now();
+  apply(db, migration);
+  const s0 = db.prepare("SELECT * FROM seasons").all();
+  assert.equal(s0.length, 1);
+  assert.equal(s0[0]!.number, 0);
+  assert.equal(s0[0]!.ends_at, null);
+  assert.equal(s0[0]!.tiers, "[0,100,300,800,2000,5000,10000]");
+  assert.ok(Math.abs(Number(s0[0]!.started_at) - started) < 5000);
+  assert.deepEqual({ ...db.prepare("SELECT downloads, fame_base, flame FROM gizlets").get() }, { downloads: 42, fame_base: 42, flame: 42 });
+});
+
+test("0030_fame_seasons_guide rewrites the seeded Fame guide in every language and leaves an edited one alone", async () => {
+  const migration = "0030_fame_seasons_guide.sql";
+  const db = before(migration);
+  apply(db, migration);
+  const env = { DB: { prepare: (sql: string) => ({ bind: (...values: string[]) => ({ first: async () => db.prepare(sql).get(...values) ?? null }) }) } };
+  for (const [locale, title] of [["en", "Earn Fame: seasons, cards and the contributor leaderboard"], ["zh-CN", "获得 Fame：赛季、卡片和贡献榜"], ["zh-TW", "獲得 Fame：賽季、卡片和貢獻榜"], ["ja", "Fame を獲得する：シーズン、カード、貢献ランキング"]] as const) {
+    const article = await publishedPost(env as never, "earn-fame", locale);
+    assert.ok(article);
+    assert.equal(article.title, title);
+    assert.match(article.body, /16 Fame/);
+    assert.match(article.body, /\/account#fame/);
+    assert.match(article.body, /\/account#security/);
+    assert.doesNotMatch(article.body, /195/);
+  }
+  assert.equal(db.prepare("SELECT count(*) AS n FROM blog_translations WHERE translation_key = 'earn-fame-v1'").get()!.n, 0);
+
+  const edited = before(migration);
+  edited.prepare("UPDATE blog_posts SET body = 'Our own words', published_body = 'Our own words', updated_by = 'editor' WHERE slug = 'earn-fame'").run();
+  apply(edited, migration);
+  const kept = edited.prepare("SELECT title, published_body, translation_key FROM blog_posts WHERE slug = 'earn-fame'").get()!;
+  assert.deepEqual({ ...kept }, { title: "Earn Fame and join the contributor leaderboard", published_body: "Our own words", translation_key: "earn-fame-v1" });
+});

@@ -11,6 +11,9 @@
 
 @font-face { font-family: "Gizlet Phosphor"; src: url("/static/fonts/phosphor-fill.7d161b25e685.woff2") format("woff2"); font-style: normal; font-weight: 400; font-display: block; }
 @font-face { font-family: "Gizlet Phosphor Regular"; src: url("/static/fonts/phosphor-regular.f71bff2f4274.woff2") format("woff2"); font-style: normal; font-weight: 400; font-display: block; }
+/* Fame cards (public/static/app/fame-card.js): figures in Playfair Display Italic 800, handles in Comfortaa 700, Latin only (SIL OFL). */
+@font-face { font-family: "Playfair Display"; font-style: italic; font-weight: 800; font-display: swap; src: url("/static/fonts/playfair-display-italic-800.dd0d16ee5b73.woff2") format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "Comfortaa"; font-style: normal; font-weight: 700; font-display: swap; src: url("/static/fonts/comfortaa-700.9c04952bd228.woff2") format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
 @font-face { font-family: "Barlow Condensed"; src: url("/static/fonts/barlow-condensed-vote-bold.woff2") format("woff2"); font-style: normal; font-weight: 700; font-display: swap; }
 .ph-icon { display: inline-block; flex: none; width: 1em; height: 1em; line-height: 1; vertical-align: -.125em; }
 .ph-icon::before { display: block; font: normal 400 1em/1 "Gizlet Phosphor"; font-synthesis: none; }
@@ -1308,3 +1311,91 @@ button:active:not(:disabled), .login:active, .addr button:active { transform: sc
   .sheet, .modal, .sheet::backdrop, .modal::backdrop, .pick-list, .pick .ph-caret-down, .menu-host .ph-caret-down { transition: none; }
   a:hover .ph-arrow-right, a:hover .ph-arrow-left, button:active:not(:disabled), .login:active, .addr button:active { transform: none; }
 }
+
+/* --- Fame: a person's page and card (views/card.js, behaviors/card.js), its PNG capture (card-capture.js),
+   the account's Fame tab, a gizlet's stars and activity, and the contributor lists' season toggle. --- */
+.card-band { color: #fff; background: radial-gradient(ellipse at 30% 30%, #2c2e34 0, #1d1e23 46%, #121316 100%); }
+.card-hero { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); gap: 40px 56px; align-items: center; }
+.card-bench { display: grid; justify-items: center; gap: 18px; }
+.card-scene { position: relative; width: min(100%, 680px); aspect-ratio: 1000 / 631; perspective: 1200px; }
+.card-shadow { position: absolute; inset: 9% 3% -3%; border-radius: 10%; background: #000; filter: blur(20px); opacity: .72; pointer-events: none; }
+.fame-card, .card-turn { position: absolute; inset: 0; width: 100%; height: 100%; transform-style: preserve-3d; border-radius: 3.7% / 5.9%; }
+.fame-card { padding: 0; border: 0; background: transparent; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; outline-offset: 8px; }
+.fame-card:active { cursor: grabbing; }
+.card-edge, .card-face { position: absolute; inset: 0; display: block; border-radius: inherit; pointer-events: none; }
+.card-edge { background: var(--edge, #26282c); transform: translateZ(var(--depth)); }
+.card-face { overflow: hidden; background: var(--base, #3e4146); backface-visibility: hidden; -webkit-backface-visibility: hidden; transform: translateZ(2px); }
+.card-face.card-back { transform: rotateY(180deg) translateZ(2px); visibility: hidden; }
+.card-face > * { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: inherit; }
+.card-face .foil { mix-blend-mode: screen; }
+.card-face .foil:not(.still), .fame-card.moving .card-face .foil.still { visibility: hidden; }
+.fame-card.moving .card-face .foil:not(.still) { visibility: visible; }
+.card-face .glint { background: linear-gradient(112deg, transparent 18%, #ffffff1f 46%, transparent 68%) var(--shine, 50%) center / 180% 100%; mix-blend-mode: screen; box-shadow: inset 0 1px 1px var(--rim, #ffffff38), inset 0 -1px 2px #00000073; }
+.card-bench:not(.drawn) .fame-card { opacity: 0; }
+.card-still { width: min(100%, 680px); height: auto; }
+.card-hint { margin: 0; font-size: 13px; color: #9a9ea8; text-align: center; }
+.card-copy h1 { font-size: clamp(40px, 5.4vw, 72px); overflow-wrap: anywhere; }
+.card-copy .kicker { color: var(--sun); }
+.card-copy .note { margin-top: 10px; color: #ffffffb8; }
+.card-copy .note a { color: #fff; }
+.card-facts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-top: 18px; font-weight: 700; font-size: 18px; }
+.card-tier { font: italic 800 22px/1 "Playfair Display", Georgia, serif; }
+.card-actions { margin-top: 26px; }
+.card-seasons { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 22px; font-weight: 700; font-size: 15px; }
+.card-seasons a { color: #ffffffc7; }
+.card-seasons [aria-current] { color: var(--sun); }
+.card-page { display: grid; gap: 64px; padding-top: 64px; padding-bottom: 72px; }
+.card-events { margin: 0; padding: 0 24px; list-style: none; background: #fff; border: 1px solid var(--line); border-radius: 22px; }
+.card-events li { display: flex; align-items: baseline; gap: 14px; padding: 14px 0; border-top: 1px solid var(--line); }
+.card-events li:first-child { border-top: 0; }
+.card-events a { flex: 1; min-width: 0; font-weight: 650; text-decoration: none; overflow-wrap: anywhere; }
+.card-events time { flex: none; font-size: 14px; color: var(--dim); }
+.card-points, .history-points, .fame-points { flex: none; font-weight: 750; font-variant-numeric: tabular-nums; color: var(--mint); }
+html.card-capture, body.card-capture { margin: 0; overflow: hidden; background: transparent; }
+body.card-capture canvas.capture { position: fixed; top: 0; left: 0; display: block; }
+
+.acct-fame-figure { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; margin: 0; }
+.acct-fame-figure b { font: italic 800 64px/1 "Playfair Display", Georgia, serif; letter-spacing: -0.01em; }
+.acct-fame-figure span { font-weight: 700; color: var(--dim); }
+.fame-history { margin: 0; padding: 0 24px; list-style: none; background: #fff; border: 1px solid var(--line); border-radius: 22px; }
+.fame-row { display: grid; grid-template-columns: minmax(0, 1fr) auto 3.5em; align-items: center; gap: 6px 16px; padding: 14px 0; border-top: 1px solid var(--line); }
+.fame-row:first-child { border-top: 0; }
+.fame-row b { display: block; font-weight: 650; overflow-wrap: anywhere; }
+.fame-row small { color: var(--dim); }
+.fame-outcome { font-size: 14px; color: var(--dim); }
+.fame-row.outcome-scored .fame-outcome { font-weight: 700; color: var(--ink); }
+.fame-points { text-align: end; }
+
+.rating { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-top: 16px; }
+.rating-avg { display: inline-flex; align-items: center; gap: 6px; }
+.rating-avg b { font-size: 18px; }
+.rating-avg .ph-star { color: var(--sun); }
+.rating-avg small { opacity: .8; }
+.rating-stars { display: inline-flex; gap: 2px; }
+.rating .star { padding: 4px; font-size: 22px; line-height: 1; color: inherit; background: none; border: 0; opacity: .45; cursor: pointer; }
+.rating .star.on { color: var(--sun); opacity: 1; }
+.rating .star:hover, .rating .star:focus-visible { opacity: 1; }
+.rating-stars:hover .star { color: var(--sun); opacity: 1; }
+.rating-stars .star:hover ~ .star { color: inherit; opacity: .45; }
+.gz-awesome { margin-bottom: -18px; }
+.gz-flame .ph-fire { margin-inline-end: 4px; color: var(--coral); }
+.gz-history { margin-top: 56px; }
+.gz-history > .note { margin: 8px 0 20px; color: var(--dim); }
+.history-days { display: grid; gap: 18px; margin: 0; padding: 0; list-style: none; }
+.history-days time { display: block; margin-bottom: 6px; font-weight: 700; font-size: 13px; letter-spacing: .06em; text-transform: uppercase; color: var(--dim); }
+.history-days ul { margin: 0; padding: 0 20px; list-style: none; background: #fff; border: 1px solid var(--line); border-radius: 18px; }
+.history-event { display: flex; align-items: center; gap: 12px; padding: 11px 0; border-top: 1px solid var(--line); }
+.history-event:first-child { border-top: 0; }
+.history-event > span:not(.ph-icon):not(.history-points) { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.history-event .ph-heart { color: var(--coral); } .history-event .ph-seal-check { color: var(--cobalt); } .history-event .ph-star { color: #c99a00; }
+.history-none { color: var(--dim); }
+
+.contributor-scope { display: flex; gap: 6px; margin-bottom: 12px; }
+.apps-awesome[aria-pressed="true"] { background: var(--cobalt); color: #fff; }
+
+@media (max-width: 900px) {
+  .card-hero { grid-template-columns: 1fr; }
+  .fame-row { grid-template-columns: minmax(0, 1fr) 3.5em; }
+  .fame-outcome { grid-row: 2; }
+}
+@media (prefers-reduced-motion: reduce) { .fame-card { cursor: pointer; } }

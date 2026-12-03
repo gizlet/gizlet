@@ -5,6 +5,7 @@
  * public/static/app/views/account.js; the API (src/api.ts) serves the same data under /v1/me.
  */
 import type { Pool } from "pg";
+import { cardData, cardUrl, type CardData } from "./card";
 import { cloudSummary } from "./cloud";
 import { connectionDate } from "./openrouter";
 import { rolesOf, type Role } from "./roles";
@@ -12,7 +13,9 @@ import { myContributions } from "./contributors";
 import { isRemoved, shownReason, summary, type GizletRow } from "./db";
 import { findCatalogHandheld, handheldJson, portProgress } from "./devices";
 import type { Env } from "./env";
+import { accountHistory } from "./fame";
 import { UpstreamError, UserTokenRejected, userOrgs, userRepos } from "./github";
+import { ensureHandle, HANDLE_CHANGE_MS, userById } from "./handles";
 import { currentLinks, minLengthOf, shortUrl } from "./links";
 import { card } from "./pages";
 
@@ -27,6 +30,9 @@ export interface AccountUser {
   xLogin?: string | null;
   discordUsername?: string | null;
   linkMinLength?: number | null;
+  /** The account's page and card, gizlet.io/@<handle> (src/handles.ts). */
+  handle?: string | null;
+  handleChangedAt?: Date | string | null;
   createdAt: Date | string;
 }
 
@@ -166,20 +172,32 @@ export interface AccountData {
   mine: Awaited<ReturnType<typeof myGizlets>>;
   roles: Role[];
   contribution: Awaited<ReturnType<typeof myContributions>>;
+  /** This season's card, its handle (null until it has one) and when it may change again, and the account's history of the last 30 days. */
+  fame: { handle: string | null; card: CardData; next_change_at: string | null; history: Awaited<ReturnType<typeof accountHistory>> };
+}
+
+/** The account's card this season and its own history, for the account page's Fame tab. */
+async function accountFame(env: Env, pool: Pool, user: AccountUser): Promise<AccountData["fame"]> {
+  const handle = await ensureHandle(env, pool, { id: user.id, githubLogin: user.githubLogin ?? null, handle: user.handle ?? null });
+  const row = (await userById(pool, user.id))!;
+  const [card, history] = await Promise.all([cardData(env, { ...row, handle }, null), accountHistory(env, user.id, null, 30)]);
+  const changed = row.handleChangedAt ? new Date(row.handleChangedAt).getTime() + HANDLE_CHANGE_MS : null;
+  return { handle, card: card!, next_change_at: changed && changed > Date.now() ? new Date(changed).toISOString() : null, history };
 }
 
 export async function accountData(env: Env, pool: Pool, user: AccountUser): Promise<AccountData> {
-  const [methods, wants, devices, cloud, mine, role, contribution, openrouter] = await Promise.all([
+  const [methods, wants, devices, cloud, mine, role, contribution, openrouter, fame] = await Promise.all([
     signInMethods(pool, user.id),
     myWants(env, user.id),
     myDevices(pool, user.id),
     cloudSummary(env, pool, user.id),
     myGizlets(env, pool, user),
     rolesOf(pool, user.id),
-    myContributions(env, user.githubLogin),
+    myContributions(env, user),
     connectionDate(pool, user.id),
+    accountFame(env, pool, user),
   ]);
-  return { user, methods, wants, devices, cloud, mine, roles: role, contribution, openrouter };
+  return { user, methods, wants, devices, cloud, mine, roles: role, contribution, openrouter, fame };
 }
 
 /** The account page's data (public/static/app/views/account.js), as JSON: art sized for the web, dates as strings. */
@@ -189,6 +207,7 @@ export function accountPageData(env: Env, d: AccountData, githubEnabled: boolean
     user: { name: user.name, email: user.email, emailVerified: user.emailVerified, image: user.image ?? null, x_login: user.xLogin ?? null, discord_username: user.discordUsername ?? null, createdAt: new Date(user.createdAt).toISOString() },
     contribution: d.contribution,
     openrouter: d.openrouter?.toISOString() ?? null,
+    fame: { ...d.fame, page_url: d.fame.handle ? cardUrl(env.SITE_ORIGIN, d.fame.handle, {}) : null },
     methods: d.methods,
     wants: d.wants,
     devices: d.devices,

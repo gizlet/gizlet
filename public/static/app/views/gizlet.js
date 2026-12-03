@@ -1,10 +1,11 @@
 // A gizlet's page, gizlet.io/github.com/<owner>/<repo>: a band in the gizlet's own colour with its
-// cartridge going into a handheld, the link to install it and a like button, screenshots, the about
-// page from its repository, comments, its controls, its developer with their links and its details.
+// cartridge going into a handheld, the link to install it, a like button and its star rating, its
+// awesome mark, screenshots, the about page from its repository, comments and its activity of the
+// last 30 days, its controls, its developer with their links and its details.
 // `sheet` is the same gizlet in short, which Explore, the home page and developer pages open over
 // themselves (behaviors/sheet.js). Everything comes from the Worker and its download paths, so the
 // page works the same through a mirror that cannot reach GitHub. Data: src/pages.ts (gizletData).
-import { commentsSection, developerCard, developerChip, likeButton, signInDialog } from "../community.js";
+import { commentsSection, developerCard, developerChip, historySection, likeButton, ratingStars, signInDialog } from "../community.js";
 import { html, raw } from "../html.js";
 import { day, localized, plural, rich } from "../text.js";
 import { gizletStyles, patternClasses, themeClass } from "../theme.js";
@@ -43,10 +44,11 @@ function installBox(d, t) {
 /** Listed in the handheld Store, published on the web only and why not listed yet, or kept out of the lists by its developer. */
 function status(d, t) {
   const c = t.community.gizlet;
-  if (!d.publish) return html`<p class="gz-status">${pill("wait", c.optedOut, "circle")}${c.optedOutText}</p>`;
-  if (d.visibility === "listed") return html`<p class="gz-status">${pill("ok", c.pick, "storefront")}${c.pickText}</p>`;
+  const awesome = d.marks?.includes("awesome") ? html`<p class="gz-status gz-awesome">${pill("ok", c.awesome, "seal-check")}${c.awesomeText}</p>` : "";
+  if (!d.publish) return html`${awesome}<p class="gz-status">${pill("wait", c.optedOut, "circle")}${c.optedOutText}</p>`;
+  if (d.visibility === "listed") return html`${awesome}<p class="gz-status">${pill("ok", c.pick, "storefront")}${c.pickText}</p>`;
   const why = d.why ? html` <code>${d.why}</code>` : "";
-  return html`<p class="gz-status">${pill("wait", c.published, "circle")}${c.publishedText}${why}</p>`;
+  return html`${awesome}<p class="gz-status">${pill("wait", c.published, "circle")}${c.publishedText}${why}</p>`;
 }
 
 const commentsLink = (t, lang, d, href) => html`<a class="gz-comments" href="${href}">${icon("chat-circle")}${plural(lang, t.community.gizlet.comments, d.comments)}</a>`;
@@ -76,6 +78,7 @@ export function render(d, { t, lang }) {
       ${installBox(d, t)}
       ${installable ? "" : html`<p class="gz-wait">${s.checking}</p>`}
       <div class="gz-social">${likeButton(t, lang, d.repo, name, d.likes, true)}${commentsLink(t, lang, d, "#comments")}</div>
+      ${ratingStars(t, lang, d.repo, name, d.rating)}
       <p class="gz-facts">${shortShown ? html`<a class="gz-short" href="/${d.short}">${shortShown}</a>` : ""}${d.version ? html`<span>${s.version(d.version)}</span>` : ""}${d.license ? html`<span>${d.license}</span>` : ""}<span>${updated}</span></p>
     </div>
     <div class="rig gz-rig">
@@ -100,6 +103,7 @@ ${d.screenshots.length
       <div class="prose">${d.about ? raw(d.about) : html`<p>${description ?? ""}</p>`}</div>
     </section>
     ${commentsSection(t, lang, d.repo, name, d.comments, d.thread)}
+    ${historySection(t, lang, d.history ?? [])}
   </div>
   <aside class="gz-side">
     ${developerCard(t, lang, dev, d.links, d.private ? null : d.github_url)}
@@ -116,6 +120,7 @@ ${d.screenshots.length
         <div><dt>${s.updated}</dt><dd>${updated}</dd></div>
         ${d.license ? html`<div><dt>${s.license}</dt><dd>${d.license}</dd></div>` : ""}
         <div><dt>${s.downloads}</dt><dd>${d.downloads}</dd></div>
+        <div><dt>${c.gizlet.fame}</dt><dd class="gz-flame">${icon("fire")}${new Intl.NumberFormat(lang).format(d.flame ?? 0)}</dd></div>
         ${d.tags.length ? html`<div><dt>${s.tags}</dt><dd class="gz-tags">${d.tags.map((tag) => html`<span>${tag}</span>`)}</dd></div>` : ""}
         <div><dt>${s.source}</dt><dd><a href="${d.github_url}">${d.repo.replace(/^github\.com\//, "")}</a></dd></div>
         ${shortShown ? html`<div><dt>${s.shortLink}</dt><dd><a href="/${d.short}">${shortShown}</a></dd></div>` : ""}

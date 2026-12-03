@@ -1,10 +1,11 @@
-// gizlet.io/account for the signed-in user: profile, the handhelds they want and the devices signed
-// in, their cloud storage, their gizlets as cartridges, short links, and security. The forms work through
+// gizlet.io/account for the signed-in user: profile, their Fame this season with their handle and what
+// Fame recorded of them, the handhelds they want and the devices signed in, their cloud storage, their
+// gizlets as cartridges, short links, and security. The forms work through
 // behaviors/account.js. Blog editors and admins also get the Blog editor tab, and admins the Users
 // tab, which behaviors/blog-admin.js fills in. Data: src/account.ts (accountData), as src/site.ts sends it.
 import { html, raw } from "../html.js";
 import { LOCALES, LOCALE_NAMES } from "../locales.js";
-import { bytes, day, localized, moment, rich } from "../text.js";
+import { bytes, day, fmt, localized, moment, rich } from "../text.js";
 import { gizletStyles, patternClasses } from "../theme.js";
 import { art, copyButton, count, dropdown, empty, ghostCart, handheld, icon, pill, shell, tablist } from "../ui.js";
 import { amount, madeBy } from "./cloud.js";
@@ -18,7 +19,7 @@ export const shows = (d) => d.mine.gizlets;
 
 export const styles = (d) => gizletStyles(shows(d));
 
-export const TABS = ["profile", "handhelds", "cloud", "gizlets", "links", "security"];
+export const TABS = ["profile", "fame", "handhelds", "cloud", "gizlets", "links", "security"];
 
 /** What a staff role allows (src/roles.ts): admins may do everything. */
 const ABILITY = { blog: "editor", apps: "curator", users: null };
@@ -107,6 +108,8 @@ ${empty("game-controller", t.noWants, { id: "no-wants", hidden: d.wants.length >
     return html`<li>${icon("game-controller")}<div><b>${name}</b><small>${t.deviceTimes(day(lang, s.signed_in_at), day(lang, s.last_active_at))}</small></div><button type="button" class="secondary small signout-device" data-session="${s.id}" data-name="${name}">${t.signOutDevice}</button></li>`;
   })}</ul>
 <p class="acct-note" id="no-devices"${d.devices.length ? raw(" hidden") : ""}>${rich(t.noDevices)}</p>`;
+
+  const fame = famePanel(all, lang, d.fame, host);
 
   const { cloud: store } = d;
   const cloud = html`<div class="acct-head"><h2>${t.cloud}</h2><p>${t.cloudText(store.keep_revisions)}</p><p class="note">${t.cloudOs}</p></div>
@@ -230,7 +233,7 @@ ${!mine.github_login
 
   const tabs = tabsOf(d);
   const counts = { handhelds: d.wants.length, cloud: store.profiles.length, gizlets: mine.gizlets.length };
-  const panels = { profile, handhelds, cloud, gizlets, links, security, blog: can(d.staff, "blog") && blogPanel(all, host), apps: can(d.staff, "apps") && appsPanel(all), users: can(d.staff, "users") && usersPanel(d.staff, all) };
+  const panels = { profile, fame, handhelds, cloud, gizlets, links, security, blog: can(d.staff, "blog") && blogPanel(all, host), apps: can(d.staff, "apps") && appsPanel(all), users: can(d.staff, "users") && usersPanel(d.staff, all) };
   return html`<section class="band acct-band">
   <div class="wrap acct-hero">
     ${avatar(user)}
@@ -252,6 +255,44 @@ ${!mine.github_login
 ${tabs.map((id, i) => html`<section class="acct-panel" id="panel-${id}" role="tabpanel" aria-labelledby="tab-${id}"${i ? raw(" hidden") : ""}>${panels[id]}</section>\n`)}
 </div>
 <p id="message" class="toast" role="status"></p>`;
+}
+
+/**
+ * The Fame panel: this season's Fame and tier, the handle the account's page and card go by
+ * (behaviors/account.js sets it), and what Fame recorded of the account in the last 30 days, each
+ * with how it was judged (src/fame.ts accountHistory).
+ */
+function famePanel(all, lang, fame, host) {
+  const t = all.account.fame;
+  const card = fame.card;
+  const number = (n) => new Intl.NumberFormat(lang).format(n);
+  const row = (e) => html`<li class="fame-row outcome-${e.outcome}">
+  <div><b>${t.actions[e.action] ?? e.action} <a href="/${e.repo}">${e.name ?? e.repo.replace(/^github\.com\//, "")}</a></b>
+    <small>${[moment(lang, e.at), e.device ? t.device(e.device) : null, e.reply ? t.reply : null, e.stars ? "★".repeat(e.stars) : null].filter(Boolean).join(" · ")}</small></div>
+  <span class="fame-outcome">${t.outcomes[e.outcome] ?? e.outcome}</span>
+  <span class="fame-points">${e.points ? `+${number(e.points)}` : ""}</span>
+</li>`;
+  return html`<div class="acct-grid">
+  <section class="acct-card acct-fame tier-${card.tier.key}">
+    <h2>${t.title}</h2>
+    <p class="acct-fame-figure"><b>${number(card.fame)}</b><span>${all.card.tiers[card.tier.key]} · ${fmt(all.card.season, { n: card.season })}</span></p>
+    <p class="note">${card.next ? fmt(all.card.next, { n: number(card.next.minimum - card.fame), tier: all.card.tiers[card.next.key] }) : all.card.top}</p>
+    <p class="note">${t.text}</p>
+    <p class="btns"><a class="btn sun" id="fame-page" href="${fame.handle ? `/@${fame.handle}` : "#fame"}"${fame.handle ? "" : raw(" hidden")}>${t.open}</a><a class="btn" href="/blog/earn-fame">${all.card.guide}</a></p>
+  </section>
+  <section class="acct-card">
+    <h2>${t.handle}</h2>
+    <form id="handle-form" class="acct-form" method="post" data-current="${fame.handle ?? ""}">
+      <label for="handle-input" class="visually-hidden">${t.handle}</label>
+      <div class="addr"><span class="prefix">${host}/@</span><input id="handle-input" name="handle" value="${fame.handle ?? ""}" maxlength="39" autocomplete="username" autocapitalize="off" spellcheck="false" required><button type="submit">${t.save}</button></div>
+    </form>
+    ${fame.handle ? "" : html`<p class="acct-note">${t.handleNone}</p>`}
+    <p class="note">${t.handleText(host)}</p>
+    ${fame.next_change_at ? html`<p class="note">${t.handleNext(day(lang, fame.next_change_at))}</p>` : ""}
+  </section>
+</div>
+<div class="acct-head"><h2>${t.history}</h2><p>${t.historyText}</p></div>
+${fame.history.events.length ? html`<ul class="fame-history">${fame.history.events.map(row)}</ul>` : empty("fire", t.noHistory)}`;
 }
 
 /** The Blog editor panel, which behaviors/blog-admin.js runs. */

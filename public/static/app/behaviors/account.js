@@ -94,6 +94,23 @@ export function mount(root, signal) {
     say(fmt(t.emailSent, { email: newEmail }));
   });
 
+  // --- Fame: the handle the account's page and card go by (PUT /api/v1/me/handle) -------------------
+
+  const handleForm = document.querySelector("#handle-form");
+  onSubmit(handleForm, async () => {
+    const handle = handleForm.elements.handle.value.trim();
+    if (!handle || handle === handleForm.dataset.current) return;
+    const saved = await api("PUT", "/api/v1/me/handle", { handle });
+    handleForm.dataset.current = saved.handle;
+    handleForm.elements.handle.value = saved.handle;
+    const page = document.querySelector("#fame-page");
+    if (page) {
+      page.href = `/@${saved.handle}`;
+      page.hidden = false;
+    }
+    say(fmt(t.handleSaved, { url: `${HOST}/@${saved.handle}` }));
+  });
+
   // --- Handhelds -------------------------------------------------------------------------------------
 
   /** Remove a list item; when the list empties, its empty state shows instead. */

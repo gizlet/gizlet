@@ -13,20 +13,24 @@ import type { ContentfulStatusCode, RedirectStatusCode } from "hono/utils/http-s
 import { accountData, accountPageData, type AccountUser } from "./account";
 import { siteHosts, withAuth } from "./api";
 import { blogFeed, blogIndexData, blogPostData } from "./blog-page";
+import { CARD_FRAMES, cardData, cardImage, cardJson, cardUrl, parseCardQuery, RenderUnavailable } from "./card";
+import { CardBusy } from "./card-image";
 import { getProfile, KEEP_REVISIONS, listRevisions, readRevision } from "./cloud";
 import { dlUrl, isRemoved } from "./db";
 import type { Env } from "./env";
 import { findHandheld, handheldData, installData, portProgress, wantCounts } from "./devices";
+import { findHandle } from "./handles";
 import { availableR36sRelease } from "./os-release";
 import { MAX_THEMES, patternRule, THEME_FILE, THEME_VERSION, themeCss } from "./theme";
 import { DEFAULT_LOCALE, LOCALES, matchLocale, MESSAGES, requestLocale, type Locale } from "./i18n";
 import { ensureGizlet } from "./registry";
 import { currentLink, LINK_MAX, LINK_MIN, resolveLink, shortLinkIn } from "./links";
-import { developerData, exploreData, gizletData, homeData, sheetData } from "./pages";
+import { cardPageData, developerData, exploreData, gizletData, homeData, sheetData } from "./pages";
 import { parseRepoAddress, repoRef } from "./repo";
 import { siteVersion } from "./version";
-import { documentHtml } from "../public/static/app/layout.js";
+import { documentHtml, staticRoot } from "../public/static/app/layout.js";
 import { VIEWS } from "../public/static/app/views/index.js";
+import { capture as cardCapture } from "../public/static/app/views/card.js";
 import { sheet as gizletSheet } from "../public/static/app/views/gizlet.js";
 import { results as handheldResults } from "../public/static/app/views/install.js";
 
@@ -245,6 +249,71 @@ site.get("/github.com/:owner", async (c) => {
   const data = await developerData(c.env, c.req.param("owner"), c.executionCtx);
   if (!data) return notFound(c);
   return respond(c, "developer", data);
+});
+
+/**
+ * A person's page and Fame card, gizlet.io/@<handle> (src/card.ts): the page (`format=html`), or a
+ * face of the card as a PNG (`format=png`, `side=front|back`, `frame=card|og`), for the current
+ * season or `season=<n>`. `v` names the version a PNG URL was made for, which makes it cacheable for
+ * good. A handle that changed leads to the new one; a GitHub login with gizlets but no account here,
+ * to its developer page. `capture=1` is the bare face Browser Run photographs.
+ */
+site.get("/:at{@[A-Za-z0-9][A-Za-z0-9-]{0,38}}", async (c) => {
+  const query = parseCardQuery(c.req.query());
+  if ("problem" in query) return c.text(`${query.problem}\n`, 400);
+  const handle = c.req.param("at").slice(1);
+  const url = new URL(c.req.url);
+  const asImage = query.format === "png";
+  return withAuth(c, async ({ pool }) => {
+    const found = await findHandle(c.env, pool, handle);
+    if (!found) {
+      const developer = await c.env.DB.prepare("SELECT owner FROM gizlets WHERE owner = ? COLLATE NOCASE AND visibility NOT IN ('unpublished', 'blocked') LIMIT 1")
+        .bind(handle)
+        .first<{ owner: string }>();
+      if (developer && !asImage && !query.capture) return go(c, `/github.com/${developer.owner}`);
+      return asImage ? c.text("no one has this handle\n", 404) : notFound(c);
+    }
+    const moved = "moved" in found ? found.moved : found.user.handle !== handle ? found.user.handle : null;
+    // Temporary: a handle can change again, or back, and a kept redirect would loop.
+    if (moved) return go(c, `/@${moved}${url.search}`);
+    const user = "user" in found ? found.user : null;
+    if (!user) return notFound(c);
+    const card = await cardData(c.env, user, query.season);
+    if (!card) return asImage ? c.text("no such season yet\n", 404) : notFound(c);
+    // Browser Run opens the page on the site; local runs' renderer, on the address the test reached.
+    const origin = c.env.DEV_HOST_OVERRIDE === "1" ? url.origin : c.env.SITE_ORIGIN;
+    if (query.capture) {
+      c.header("cache-control", "no-store");
+      c.header("x-robots-tag", "noindex");
+      // The PNG is kept under the version it was asked for: a card that changed since is not that one.
+      if (query.version !== null && query.version !== card.version) return c.text("the card changed; ask again\n", 409);
+      return c.html(cardCapture({ card, side: query.side, frame: query.frame, size: CARD_FRAMES[query.frame] }, { root: staticRoot(siteVersion(c.env)) }).toString());
+    }
+    if (asImage) {
+      const captureUrl = cardUrl(origin, user.handle!, { capture: 1, side: query.side, season: card.season, frame: query.frame, v: card.version });
+      try {
+        const image = await cardImage(c.env, user.id, card, query.side, query.frame, captureUrl);
+        const headers = new Headers({ "content-type": "image/png", etag: image.etag, "x-content-type-options": "nosniff", "access-control-allow-origin": "*" });
+        // A URL naming the version it shows never changes; any other is checked each time, so a
+        // new drawing shows at once.
+        headers.set("cache-control", query.version !== null && query.version === image.version ? "public, max-age=31536000, immutable" : "public, no-cache");
+        if (c.req.header("if-none-match") === image.etag) {
+          await image.body.cancel();
+          return new Response(null, { status: 304, headers });
+        }
+        return new Response(image.body, { headers });
+      } catch (e) {
+        if (e instanceof RenderUnavailable) {
+          console.error("card render failed", e.message);
+          return c.text("the card could not be drawn; try again soon\n", 503, { "retry-after": "60" });
+        }
+        if (e instanceof CardBusy) return c.text("the card is being drawn; try again in a moment\n", 503, { "retry-after": "5" });
+        throw e;
+      }
+    }
+    c.header("cache-control", "no-cache");
+    return respond(c, "card", await cardPageData(c.env, cardJson(c.env.SITE_ORIGIN, card), user.id, query.side));
+  });
 });
 
 /** Pattern tiles (gizlet.toml `pattern`) of the gizlets a page shows: ?r=github.com/<owner>/<repo>, repeated (src/theme.ts). */

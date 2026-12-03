@@ -24,6 +24,7 @@ const BEHAVIORS = {
   home: ["ticker", "sheet", "community"],
   explore: ["explore-tags", "sheet", "community"],
   developer: ["sheet", "community"],
+  card: ["card", "sheet", "community"],
   gizlet: ["devices", "community", "code-copy"],
   install: ["devices"],
   handheld: ["devices"],

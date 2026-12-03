@@ -1,8 +1,12 @@
 /** Package, art and OS downloads from R2, with GitHub fallback for store files. */
 import { Hono, type Context } from "hono";
+import type { AccountUser } from "./account";
+import { withAuth } from "./api";
 import { dlUrl, isRemoved, packageUrl, type ReleaseRow } from "./db";
 import { deviceArt, deviceArtKey, storeDeviceArt, WEB_DIR, webArt, webArtKey } from "./device-art";
 import type { Env } from "./env";
+import { deviceIdOf, linkDevice, recordEvent } from "./fame";
+import { authorCheck, authorOf } from "./fame-authors";
 import { BLOG_IMAGE_NAME, blogImageKey } from "./blog-images";
 import { assetUrl, rawUrl, readCapped, reader } from "./github";
 import { artKey, contentType, indexedFiles, MAX_ART_BYTES } from "./mirror";
@@ -18,6 +22,40 @@ export const dl = new Hono<App>();
 const TAG = /^[A-Za-z0-9._+-]{1,100}$/;
 const EDGE_CACHE_MAX_BYTES = 512_000_000;
 const IMMUTABLE = "public, max-age=31536000, immutable";
+
+/** Whether a request carries a session: a bearer token, or the site's session cookie. */
+const hasSession = (c: Context<App>) => /^Bearer\s/i.test(c.req.header("authorization") ?? "") || /session_token=/.test(c.req.header("cookie") ?? "");
+
+/**
+ * Log a package download for Fame (src/fame.ts): by the signed-in account, from the handheld that
+ * names itself in X-Gizlet-Device. A handheld's download before it signs in waits for it to.
+ */
+async function logDownload(c: Context<App>, repo: string, tag: string, file: string): Promise<void> {
+  const deviceId = deviceIdOf(c.req.header("x-gizlet-device"));
+  const detail = { tag, file };
+  if (!hasSession(c)) {
+    await recordEvent(c.env, { action: "download", repo, actor: null, deviceId, detail });
+    return;
+  }
+  await withAuth(c, async ({ auth, pool }) => {
+    const session = await auth.api.getSession({ headers: c.req.raw.headers }).catch(() => null);
+    const u = session?.user as AccountUser | undefined;
+    if (!u) {
+      await recordEvent(c.env, { action: "download", repo, actor: null, deviceId, detail });
+      return;
+    }
+    if (deviceId) await linkDevice(c.env, deviceId, u, authorCheck(c.env, pool));
+    const author = await authorOf(c.env, pool, u, repo);
+    await recordEvent(c.env, {
+      action: "download",
+      repo,
+      actor: { id: u.id, name: u.name || u.githubLogin || null, image: u.image ?? null, github: u.githubLogin ?? null, handle: u.handle ?? null },
+      deviceId,
+      detail,
+      author,
+    });
+  });
+}
 
 /** Serve an R2 object with Range, conditional and immutable caching headers; null when it is not in R2. */
 async function fromR2(c: Context<App>, key: string, file: string, cacheControl: string, sha256: string | null, onDownload: () => void, edgeCache = false): Promise<Response | null> {
@@ -186,6 +224,13 @@ dl.on(["GET", "HEAD"], "/developers/github.com/:login/:file", async (c) => {
   return (await fromR2(c, key, file, IMMUTABLE, null, () => {})) ?? c.text("Not found", 404);
 });
 
+/** An account's picture as Fame cards draw it (src/card.ts), named by its hash, so it never changes. */
+dl.on(["GET", "HEAD"], "/avatars/:file", async (c) => {
+  const file = c.req.param("file");
+  if (!/^[0-9a-f]{16}\.png$/.test(file)) return c.text("Not found", 404);
+  return (await fromR2(c, `avatars/${file}`, file, IMMUTABLE, null, () => {}, true)) ?? c.text("Not found", 404);
+});
+
 /** An image of a blog post (src/blog-images.ts), named by its hash, so it never changes. */
 dl.on(["GET", "HEAD"], "/blog/images/:file", async (c) => {
   const file = c.req.param("file");
@@ -306,6 +351,7 @@ dl.on(["GET", "HEAD"], "/github.com/:owner/:repo/:tag/:file{.+}", async (c) => {
   const countDownload = () => {
     if (isPackage && c.req.method === "GET" && !c.req.header("range")) {
       c.executionCtx.waitUntil(c.env.DB.prepare("UPDATE gizlets SET downloads = downloads + 1 WHERE repo = ?").bind(r.key).run());
+      c.executionCtx.waitUntil(logDownload(c, r.key, tag, file).catch((e: unknown) => console.error("download event failed", r.key, e)));
     }
   };
   const res = await fromR2(c, key, file, cacheControl, isPackage ? rel.sha256 : null, countDownload, edgeCache);

@@ -944,7 +944,9 @@ test("community links stay free of underlines on hover", async ({ page }) => {
   const invite = dialog.locator(".official-contributor a");
   await invite.hover();
   await expect(invite).toHaveCSS("text-decoration-line", "none");
-  await dialog.getByRole("link", { name: "获得声望上榜" }).focus();
+  // After the guide and the ranking's season and all-time buttons, the list.
+  await expect(dialog.getByRole("link", { name: "获得声望上榜" })).toBeVisible();
+  await dialog.locator('[data-scope="total"]').focus();
   await page.keyboard.press("Tab");
   await expect(invite).toBeFocused();
   await expect(invite).toHaveCSS("outline-style", "solid");

@@ -70,6 +70,7 @@ const steps = (list) => html`<ol class="social-steps">${list.map((step) => html`
 function contributorList(s, platform, officialUrl = "") {
   return html`<p class="social-ranking-note"><a href="/blog/earn-fame">${s.earnFame}</a></p>
   <div class="contributor-list" data-platform="${platform}" data-official-url="${officialUrl}" data-official="${s.official}" data-loading="${s.loading}" data-empty="${s.empty}" data-error="${s.failed}" data-one="${s.gizletOne}" data-many="${s.gizletMany}" data-fame="${s.fameHelp}">
+    <div class="contributor-scope" role="group" aria-label="${s.scope.label}"><button type="button" class="small" data-scope="season" aria-pressed="true">${s.scope.season}</button><button type="button" class="small secondary" data-scope="total" aria-pressed="false">${s.scope.total}</button></div>
     <ol class="social-links contributor-links" aria-label="${s.ranking}"${officialUrl ? "" : raw(" hidden")}>
       ${officialUrl ? html`<li class="official-contributor"><a href="${officialUrl}" target="_blank" rel="noopener noreferrer"><span class="contributor-rank">0</span><span class="contributor-identity"><b>Gizlet</b><small>${s.official}</small></span><span class="contributor-fame">${icon("arrow-square-out")}</span></a></li>` : ""}
     </ol>
@@ -166,6 +167,7 @@ export function documentHtml(ctx, name, view, data, rendered) {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${view.title(data, t, lang)}</title>
 <meta name="description" content="${view.description?.(data, t) || t.meta.description}">
+${view.meta?.(data, ctx) ?? ""}
 <meta name="theme-color" content="#eceef1">
 <link rel="icon" href="/favicon.ico" sizes="48x48">
 <link rel="icon" href="/static/icon.svg" type="image/svg+xml">

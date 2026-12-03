@@ -83,6 +83,10 @@ export interface GizletRow {
   like_count: number;
   /** Comments that are not deleted, replies included. */
   comment_count: number;
+  /** Downloads counted before seasons of Fame, which credit nobody (src/fame.ts). */
+  fame_base: number;
+  /** Its flame: fame_base plus its Fame of every season, kept by src/fame.ts. */
+  flame: number;
   created_at: number;
   updated_at: number;
   checked_at: number;
@@ -146,7 +150,8 @@ export function dlUrl(env: Env, repo: string, tag: string, file: string): string
   return `${env.DL_ORIGIN}/${repo}/${encodeURIComponent(tag)}/${file.split("/").map(encodeURIComponent).join("/")}`;
 }
 
-export const fame = (g: Pick<GizletRow, "downloads" | "like_count" | "comment_count">) => g.downloads + 10 * g.like_count + 5 * g.comment_count;
+/** A gizlet's flame: its Fame over every season, with the downloads counted before seasons (src/fame.ts). */
+export const fame = (g: Pick<GizletRow, "flame">) => g.flame;
 
 type ListingRow = Pick<GizletRow, "repo" | "app_id" | "version" | "kind" | "category" | "tags">;
 
@@ -188,7 +193,7 @@ export function summary(env: Env, g: GizletRow) {
     score: g.score,
     likes: g.like_count,
     comments: g.comment_count,
-    /** Its fame: downloads, plus 10 a like and 5 a comment, which take more than a download. */
+    /** Its flame: its Fame over every season (src/fame-rules.ts), with the downloads counted before seasons. */
     fame: fame(g),
     private: g.private === 1,
     visibility: shownVisibility(g),

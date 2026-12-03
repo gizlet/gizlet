@@ -1,5 +1,6 @@
-// Parts that gizlet pages, their sheets and developer pages share: like buttons, developers with their
-// links, and comments. behaviors/community.js makes them work: liking, commenting and signing in.
+// Parts that gizlet pages, their sheets and developer pages share: like buttons, star ratings, developers
+// with their links, comments and a gizlet's recent activity. behaviors/community.js makes them work:
+// liking, commenting and signing in; behaviors/rating.js, rating.
 import { html } from "./html.js";
 import { day, plural } from "./text.js";
 import { icon } from "./ui.js";
@@ -56,6 +57,42 @@ export const developerChip = (d) => html`<a class="dev-chip" href="${developerHr
 export function likeButton(t, lang, repo, name, likes, big = false) {
   const c = t.community;
   return html`<button type="button" class="like${big ? " big" : ""}" data-like="${repo}" data-name="${name}" data-likes="${likes}" aria-pressed="false" title="${plural(lang, c.gizlet.likes, likes)}">${icon("heart")}<span class="like-label">${c.gizlet.like}</span><span class="like-n">${new Intl.NumberFormat(lang).format(likes)}</span></button>`;
+}
+
+/**
+ * Rate a gizlet from 1 to 5 stars: its average and how many rated it, and five stars to press;
+ * behaviors/rating.js marks the signed-in user's own rating and sends theirs.
+ */
+export function ratingStars(t, lang, repo, name, rating) {
+  const c = t.community.gizlet;
+  const average = rating?.average;
+  return html`<div class="rating" data-rate="${repo}" data-name="${name}">
+  <span class="rating-avg">${average ? html`<b>${average.toFixed(1)}</b>${icon("star")}` : ""}<small>${rating?.count ? plural(lang, c.ratings, rating.count) : c.noRatings}</small></span>
+  <span class="rating-stars" role="group" aria-label="${c.rate}">${[1, 2, 3, 4, 5].map((n) => html`<button type="button" class="star" data-stars="${n}" aria-pressed="false" aria-label="${plural(lang, t.community.js.rateStar, n)}">${icon("star")}</button>`)}</span>
+</div>`;
+}
+
+/**
+ * A gizlet's public activity of the last 30 days (src/fame.ts gizletHistory), newest day first: its
+ * downloads counted by day, and likes, comments, ratings, listings and awesome marks with who did them.
+ */
+export function historySection(t, lang, days) {
+  const c = t.community.gizlet;
+  const who = (u) => (u?.handle ? html`<a href="/@${u.handle}">@${u.handle}</a>` : u?.name || c.someone);
+  const ICONS = { like: "heart", comment: "chat-circle", rate: "star", awesome: "seal-check", unawesome: "seal-check", list: "storefront", unlist: "storefront" };
+  const line = (e) => {
+    const [before, ...rest] = (c.events[e.action] ?? e.action).split("{who}");
+    const text = rest.length ? html`${before}${who(e.user)}${rest.join("")}` : before;
+    return html`<li class="history-event history-${e.action}">${icon(ICONS[e.action] ?? "fire")}<span>${text}</span>${e.points ? html`<span class="history-points">+${new Intl.NumberFormat(lang).format(e.points)}</span>` : ""}</li>`;
+  };
+  return html`<section class="gz-history" id="history">
+  <h2 class="section-title">${c.history}</h2>
+  <p class="note">${c.historyText}</p>
+  ${days.length
+    ? html`<ol class="history-days">${days.map((d) => html`<li><time datetime="${d.day}">${day(lang, d.day)}</time>
+    <ul>${d.downloads ? html`<li class="history-event history-download">${icon("game-controller")}<span>${plural(lang, c.downloads, d.downloads)}</span></li>` : ""}${d.events.map(line)}</ul></li>`)}</ol>`
+    : html`<p class="history-none">${c.noHistory}</p>`}
+</section>`;
 }
 
 export function linkList(t, links) {
