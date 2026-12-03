@@ -369,6 +369,50 @@ test("judging again that fails part-way is carried on by the cron, and a handhel
   assert.equal((db.prepare("SELECT count(*) AS n FROM fame_pending").get() as { n: number }).n, 0);
 });
 
+test("season 0's start and a season's settling take a handful of queries, however many people there are", async () => {
+  const migration = MIGRATIONS.find((f) => f.startsWith("0029_fame_seasons"))!;
+  const db = migrated(migration);
+  addGizlet(db, REPO, "dev", "listed");
+  const like = db.prepare("INSERT INTO likes VALUES (?, ?, 1)");
+  for (let i = 0; i < 1200; i++) like.run(REPO, `fan${i}`);
+  for (const f of MIGRATIONS.filter((f) => f >= migration)) applyMigration(db, f);
+  // D1 allows a Worker invocation only so many queries: count them.
+  const real = d1(db);
+  let queries = 0;
+  const env = { DB: { prepare: (sql: string) => (queries++, real.prepare(sql)), batch: real.batch.bind(real) } } as never;
+  const pool = accounts(Array.from({ length: 1200 }, (_, i) => ({ id: `fan${i}`, login: null })));
+  assert.equal(await backfillSeasonZero(env, pool as never), true);
+  assert.ok(queries < 20, `season 0's start took ${queries} queries`);
+  assert.equal(flame(db, REPO), 50 + 5 * 1200);
+
+  assert.equal(await scheduleSeason(env, 1, Date.now() + 50, null), "ok");
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  endedAgo(db, 31 * 60 * 1000);
+  queries = 0;
+  assert.deepEqual((await maintainFame(env, pool as never)).settled, [0]);
+  assert.ok(queries < 40, `settling took ${queries} queries`);
+  assert.equal((db.prepare("SELECT count(*) AS n FROM fame_season_users WHERE season = 0").get() as { n: number }).n, 1200);
+  assert.equal((await seasonStats(env, (await listSeasons(env))[0]!, "fan7", null)).fame, 1);
+  assert.equal(flame(db, REPO), 50 + 5 * 1200, "settling keeps the flame");
+});
+
+test("deleting an account leaves another account's events on a handheld they both used", async () => {
+  const db = migrated();
+  addGizlet(db, REPO, "dev", "listed");
+  const env = setUp(db);
+  await recordEvent(env, { action: "download", repo: REPO, actor: actor("a"), deviceId: "handheld-shared-0002", author: false });
+  // Then b signs in on it, and a download of it arrives without its session.
+  await claimDevice(env, "handheld-shared-0002", { id: "b" }, authors);
+  await recordEvent(env, { action: "download", repo: REPO, actor: null, deviceId: "handheld-shared-0002" });
+  const bucket = { list: async () => ({ objects: [], truncated: false }), delete: async () => {} };
+  await forgetFameAccount({ DB: d1(db), BUCKET: bucket } as never, "b");
+  const kept = db.prepare("SELECT user_id, user_name, device_id FROM fame_events WHERE user_id = 'a'").get();
+  assert.deepEqual({ ...kept }, { user_id: "a", user_name: "Name a", device_id: "handheld-shared-0002" });
+  assert.equal((db.prepare("SELECT count(*) AS n FROM fame_events WHERE user_id IS NULL AND device_id IS NOT NULL").get() as { n: number }).n, 0);
+  assert.equal((db.prepare("SELECT count(*) AS n FROM fame_pending").get() as { n: number }).n, 0);
+  assert.deepEqual((await accountHistory(env, "a", null)).events.map((e) => [e.action, e.outcome]), [["download", "scored"]]);
+});
+
 test("the log keeps 30 days", async () => {
   const db = migrated();
   addGizlet(db, REPO, "dev", "listed");

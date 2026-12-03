@@ -126,15 +126,34 @@ const creditDay = (season: SeasonRow, at: number, now: number) => dayOf(at >= se
  * The record an event earns. `judgedFor` (an event judged again) writes it only while the event's
  * verdict is still for `userId`, in the same batch: two judging it at once cannot both score it.
  */
-function recordStatement(env: Env, season: SeasonRow, kind: ScoredKind, g: GizletState, userId: string | null, eventId: number | null, day: string, now: number, judgedFor: number | null = null) {
+/** A record's columns, as fame_records orders them: key, season, kind, repo, owner, user_id, points, event_id, day, created_at. */
+function recordValues(season: SeasonRow, kind: ScoredKind, g: Pick<GizletState, "repo" | "owner">, userId: string | null, eventId: number | null, day: string, now: number) {
   const points = FAME_POINTS[kind];
   const once = kind === "list" || kind === "awesome";
+  return [recordKey(season.number, kind, g.repo, userId), season.number, kind, g.repo, g.owner.toLowerCase(), once ? null : userId, once ? 0 : points.user, points.gizlet, eventId, day, now];
+}
+
+/** Rows written a few hundred to a statement, from one JSON parameter: a handful of D1 queries, however many rows. */
+const ROWS_PER_STATEMENT = 400;
+
+/** `insert` (an INSERT INTO with its columns) for each row of `rows`, as few statements; `tail` follows each (ON CONFLICT ...). */
+function insertRows(env: Env, insert: string, rows: unknown[][], tail = ""): D1PreparedStatement[] {
+  if (!rows.length) return [];
+  const values = rows[0]!.map((_, i) => `json_extract(value, '$[${i}]')`).join(", ");
+  const statements: D1PreparedStatement[] = [];
+  for (let i = 0; i < rows.length; i += ROWS_PER_STATEMENT) {
+    statements.push(env.DB.prepare(`${insert} SELECT ${values} FROM json_each(?) WHERE true ${tail}`).bind(JSON.stringify(rows.slice(i, i + ROWS_PER_STATEMENT))));
+  }
+  return statements;
+}
+
+function recordStatement(env: Env, season: SeasonRow, kind: ScoredKind, g: GizletState, userId: string | null, eventId: number | null, day: string, now: number, judgedFor: number | null = null) {
   return env.DB.prepare(
     `INSERT INTO fame_records (key, season, kind, repo, owner, user_id, user_points, gizlet_points, event_id, day, created_at)
      SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, coalesce(?9, last_insert_rowid()), ?10, ?11
       WHERE ?12 IS NULL OR EXISTS (SELECT 1 FROM fame_verdicts WHERE event_id = ?12 AND user_id IS ?13)
      ON CONFLICT (key) DO NOTHING`,
-  ).bind(recordKey(season.number, kind, g.repo, userId), season.number, kind, g.repo, g.owner.toLowerCase(), once ? null : userId, once ? 0 : points.user, points.gizlet, eventId, day, now, judgedFor, userId);
+  ).bind(...recordValues(season, kind, g, userId, eventId, day, now), judgedFor, userId);
 }
 
 /**
@@ -605,21 +624,18 @@ async function settleSeason(env: Env, pool: Pool, season: SeasonRow): Promise<vo
     w.ratings += r.rt;
     w.daily[r.day] = (w.daily[r.day] ?? 0) + r.p;
   }
-  const writes = [
-    ...[...people].map(([id, p]) =>
-      env.DB.prepare(
-        `INSERT OR REPLACE INTO fame_season_users (season, user_id, github_login, fame, own, crafted, tier, daily, collected, crafted_downloads, crafted_likes)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      ).bind(season.number, id, p.login, p.fame, p.own, p.crafted, tierIndex(p.fame, thresholds), JSON.stringify(p.daily), p.collected, p.crafted_downloads, p.crafted_likes),
-    ),
-    ...[...works].map(([repo, w]) =>
-      env.DB.prepare("INSERT OR REPLACE INTO fame_season_gizlets (season, repo, owner, fame, downloads, likes, comments, ratings, daily) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
-        .bind(season.number, repo, w.owner, w.fame, w.downloads, w.likes, w.comments, w.ratings, JSON.stringify(w.daily)),
-    ),
-  ];
-  for (let i = 0; i < writes.length; i += 50) await env.DB.batch(writes.slice(i, i + 50));
-  // The flames move from the records to the totals in the same batch that marks it settled.
+  // The totals, the flames moving from the records to them, and the season marked settled: one batch.
   await env.DB.batch([
+    ...insertRows(
+      env,
+      "INSERT OR REPLACE INTO fame_season_users (season, user_id, github_login, fame, own, crafted, tier, daily, collected, crafted_downloads, crafted_likes)",
+      [...people].map(([id, p]) => [season.number, id, p.login, p.fame, p.own, p.crafted, tierIndex(p.fame, thresholds), JSON.stringify(p.daily), p.collected, p.crafted_downloads, p.crafted_likes]),
+    ),
+    ...insertRows(
+      env,
+      "INSERT OR REPLACE INTO fame_season_gizlets (season, repo, owner, fame, downloads, likes, comments, ratings, daily)",
+      [...works].map(([repo, w]) => [season.number, repo, w.owner, w.fame, w.downloads, w.likes, w.comments, w.ratings, JSON.stringify(w.daily)]),
+    ),
     env.DB.prepare("UPDATE seasons SET settled_at = ? WHERE number = ? AND settled_at IS NULL").bind(Date.now(), season.number),
     env.DB.prepare(`UPDATE gizlets SET flame = ${FLAME} WHERE repo IN (SELECT DISTINCT repo FROM fame_records WHERE season = ?)`).bind(season.number),
   ]);
@@ -662,11 +678,11 @@ export async function backfillSeasonZero(env: Env, pool: Pool | null): Promise<b
     for (const r of rows) if (r.login) logins.set(r.id, r.login);
   }
   const now = Date.now();
-  const writes: D1PreparedStatement[] = [];
-  const add = (kind: ScoredKind, rows: BackfillRow[]) => {
-    for (const r of rows) {
+  const rows: unknown[][] = [];
+  const add = (kind: ScoredKind, found: BackfillRow[]) => {
+    for (const r of found) {
       if (r.user_id && logins.get(r.user_id) === r.owner.toLowerCase()) continue;
-      writes.push(recordStatement(env, s0, kind, { repo: r.repo, owner: r.owner, visibility: "listed", publish: 1 }, r.user_id ?? null, 0, dayOf(Math.min(r.at, now)), now));
+      rows.push(recordValues(s0, kind, r, r.user_id ?? null, null, dayOf(Math.min(r.at, now)), now));
     }
   };
   add("list", list!.results);
@@ -674,9 +690,9 @@ export async function backfillSeasonZero(env: Env, pool: Pool | null): Promise<b
   add("like", likes!.results);
   add("comment", comments!.results);
   add("rate", ratings!.results);
-  for (let i = 0; i < writes.length; i += 50) await env.DB.batch(writes.slice(i, i + 50));
+  // A few hundred records a statement, and all of it in one batch: done whole, or tried again whole.
   await env.DB.batch([
-    env.DB.prepare("UPDATE fame_records SET event_id = NULL WHERE event_id = 0"),
+    ...insertRows(env, "INSERT INTO fame_records (key, season, kind, repo, owner, user_id, user_points, gizlet_points, event_id, day, created_at)", rows, "ON CONFLICT (key) DO NOTHING"),
     env.DB.prepare(`UPDATE gizlets SET flame = ${FLAME}`),
     env.DB.prepare("UPDATE seasons SET backfilled_at = ? WHERE number = 0").bind(now),
   ]);
@@ -758,7 +774,14 @@ export async function forgetFameAccount(env: Pick<Env, "DB" | "BUCKET">, userId:
   await env.DB.batch([
     env.DB.prepare(
       `UPDATE fame_events SET user_id = NULL, device_id = NULL, user_name = NULL, user_image = NULL, user_github = NULL, user_handle = NULL
-        WHERE user_id = ?1 OR device_id IN (SELECT device_id FROM fame_devices WHERE user_id = ?1)`,
+        WHERE user_id = ?1`,
+    ).bind(userId),
+    // Its handhelds' downloads before they signed in, unless another account was credited with them: a
+    // handheld another account used keeps that account's own events as they were.
+    env.DB.prepare(
+      `UPDATE fame_events SET device_id = NULL
+        WHERE user_id IS NULL AND device_id IN (SELECT device_id FROM fame_devices WHERE user_id = ?1)
+          AND NOT EXISTS (SELECT 1 FROM fame_verdicts v WHERE v.event_id = fame_events.id AND v.user_id IS NOT NULL AND v.user_id <> ?1)`,
     ).bind(userId),
     env.DB.prepare("UPDATE fame_verdicts SET user_id = NULL WHERE user_id = ?").bind(userId),
     env.DB.prepare("UPDATE fame_records SET user_id = NULL, user_points = 0 WHERE user_id = ?").bind(userId),
