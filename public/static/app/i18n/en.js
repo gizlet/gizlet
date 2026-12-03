@@ -187,6 +187,8 @@ export default {
       { title: "Choose the image and target card", text: "In Flash, select the R36S image and check the card name and capacity. A full write erases the selected card. Wait for verification to finish." },
       { title: "Boot the handheld", text: "Put the card in the TF1 slot and turn it on. Gizlet OS starts in the Gizlet launcher." },
     ],
+    copy: "Copy",
+    copied: "Copied",
     panelsTitle: "Supported screens",
     panels: { original: "Original (ST7703)", v30p4: "V30 board, Panel 4" },
     panelHelp: "Both panels use the same image. The handheld selects its display configuration at boot.",

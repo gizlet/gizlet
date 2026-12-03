@@ -187,6 +187,8 @@ export default {
       { title: "选择镜像和目标卡", text: "在刷机页选择 R36S 镜像，核对卡名和容量。整卡写入会清除所选卡上的全部数据。请等到校验完成。" },
       { title: "开机", text: "把卡插进掌机的 TF1 卡槽，开机后进入 Gizlet 启动器。" },
     ],
+    copy: "复制",
+    copied: "已复制",
     panelsTitle: "支持的屏幕",
     panels: { original: "原版（ST7703）", v30p4: "V30 主板，Panel 4" },
     panelHelp: "这两种屏幕共用一个镜像。掌机在启动时选择屏幕配置。",

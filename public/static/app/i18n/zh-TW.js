@@ -187,6 +187,8 @@ export default {
       { title: "選擇映像檔與目標卡", text: "在燒錄頁面選擇 R36S 映像檔，核對卡片名稱與容量。整卡寫入會清除所選卡片上的所有資料。請等候驗證完成。" },
       { title: "開機", text: "把卡插進掌機的 TF1 卡槽，開機後會進入 Gizlet 啟動器。" },
     ],
+    copy: "複製",
+    copied: "已複製",
     panelsTitle: "支援的螢幕",
     panels: { original: "原版（ST7703）", v30p4: "V30 主機板，Panel 4" },
     panelHelp: "這兩種螢幕共用同一個映像檔，掌機開機時會選擇螢幕設定。",
