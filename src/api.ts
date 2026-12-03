@@ -2,6 +2,7 @@ import { Hono, type Context } from "hono";
 import { cors } from "hono/cors";
 import { githubAccount, myDevices, myGizlets, myWants, signInMethods, signOutDevice, type AccountUser } from "./account";
 import { createAuth, devGithubUrl, devOutbox, linkOrigin, siteDomains } from "./auth";
+import { cleanDeletedAccount, deleteVerifiedAccount, deletionStatePrefix, finishDeletionOAuth, startDeletionCheck } from "./account-deletion";
 import { accountKey, connectionDate, finishConnection, inference, startConnection } from "./openrouter";
 import { aiDocs, aiSpec } from "./ai-docs";
 import {
@@ -164,6 +165,8 @@ api.get("/api/v1", (c) =>
       "POST /api/v1/publish",
       "/api/v1/auth/* (Better Auth: sign-up/email, sign-in/email, sign-in/social, device/code, device/token, ...)",
       "GET /api/v1/me",
+      "POST /api/v1/me/deletion/verify",
+      "POST /api/v1/me/deletion/confirm",
       "GET /api/v1/ai/docs",
       "GET /api/v1/ai/openapi.json",
       "GET /api/v1/me/gizlets",
@@ -541,6 +544,22 @@ api.post("/api/v1/publish", async (c) => {
 
 // --- Accounts ----------------------------------------------------------------------------------
 
+api.get("/api/v1/auth/callback/:provider", async (c, next) => {
+  const state = c.req.query("state");
+  if (!state?.startsWith(deletionStatePrefix)) return next();
+  c.header("cache-control", "no-store");
+  c.header("referrer-policy", "no-referrer");
+  return withAuth(c, async ({ auth, pool }) => {
+    const identity = await auth.api.getSession({ headers: c.req.raw.headers });
+    const code = c.req.query("code");
+    if (identity && code && !c.req.query("error")) {
+      const result = await finishDeletionOAuth(c.env, auth, pool, identity, c.req.param("provider"), state, code).catch(() => null);
+      if (result && "proof" in result) return c.redirect(`/account#security/delete/${result.proof}`);
+    }
+    return c.redirect("/account?error=delete_verify_failed#security");
+  });
+});
+
 api.on(["GET", "POST"], "/api/v1/auth/*", authHandler);
 
 type MeUser = AccountUser;
@@ -558,6 +577,34 @@ async function signedIn(c: C, fn: (user: MeUser, pool: AuthPool, session: MeSess
 }
 
 const noStore = { "cache-control": "no-store" };
+
+api.use("/api/v1/me/deletion/*", async (c, next) => {
+  const origin = c.req.header("origin");
+  if (origin !== linkOrigin(c.env, c.req.raw) && origin !== c.env.SITE_ORIGIN) return apiError(c, 403, "invalid_origin", "Use this site's account settings.");
+  c.header("cache-control", "no-store");
+  return next();
+});
+
+api.post("/api/v1/me/deletion/verify", (c) => withAuth(c, async ({ auth, pool }) => {
+  const identity = await auth.api.getSession({ headers: c.req.raw.headers });
+  if (!identity) return apiError(c, 401, "unauthorized", "Sign in first.");
+  const body = await c.req.json<{ accountId?: unknown; password?: unknown }>().catch(() => null);
+  if (typeof body?.accountId !== "string") return apiError(c, 400, "delete_verify_failed", "Choose a linked sign-in method.");
+  const result = await startDeletionCheck(c.env, auth, pool, identity, c.req.raw, body.accountId, typeof body.password === "string" ? body.password : undefined);
+  if ("error" in result) return apiError(c, result.error === "delete_rate_limited" ? 429 : 403, result.error, "Could not verify this sign-in method.");
+  return c.json(result);
+}));
+
+api.post("/api/v1/me/deletion/confirm", (c) => withAuth(c, async ({ auth, pool }) => {
+  const identity = await auth.api.getSession({ headers: c.req.raw.headers });
+  if (!identity) return apiError(c, 401, "unauthorized", "Sign in first.");
+  const body = await c.req.json<{ proof?: unknown; confirm?: unknown }>().catch(() => null);
+  if (body?.confirm !== true || typeof body.proof !== "string" || !await deleteVerifiedAccount(pool, identity, body.proof)) {
+    return apiError(c, 403, "delete_verify_failed", "Verify this account again before deleting it.");
+  }
+  c.executionCtx.waitUntil(withCloudPool(c.env, (own) => cleanDeletedAccount(c.env, own, identity.user.id)));
+  return auth.api.signOut({ headers: c.req.raw.headers, asResponse: true });
+}));
 
 api.get("/api/v1/ai/docs", (c) => c.html(aiDocs, 200, {
   "content-security-policy": "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; form-action 'none'",
@@ -629,7 +676,7 @@ api.get("/api/v1/me", (c) =>
           roles,
         },
         sign_in_methods: accounts.map((a) => a.provider),
-        accounts,
+        accounts: accounts.map(({ id, provider }) => ({ id, provider })),
         contribution,
         session: { expires_at: new Date(session.session.expiresAt).toISOString() },
       },

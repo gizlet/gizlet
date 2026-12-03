@@ -46,9 +46,13 @@ export async function githubAccount(pool: Pool, userId: string): Promise<{ token
 }
 
 /** Sign-in methods and the Better Auth account ids, which unlinking needs. */
-export async function signInMethods(pool: Pool, userId: string): Promise<{ id: string; provider: string }[]> {
-  const { rows } = await pool.query<{ id: string; providerId: string }>(`SELECT id, "providerId" FROM account WHERE "userId" = $1 ORDER BY "createdAt"`, [userId]);
-  return rows.map((a) => ({ id: a.id, provider: a.providerId === "credential" ? "email" : a.providerId }));
+export async function signInMethods(pool: Pool, userId: string) {
+  const { rows } = await pool.query<{ id: string; providerId: string; accountId: string }>(
+    `SELECT id, "providerId", "accountId" FROM account WHERE "userId"=$1 ORDER BY "createdAt"`, [userId],
+  );
+  return rows.map((method) => method.providerId === "credential"
+    ? { id: method.id, provider: "email" }
+    : { id: method.id, provider: method.providerId, subject: method.accountId });
 }
 
 /** The handhelds the user wants, newest first, with how many people want each. */
@@ -155,7 +159,7 @@ export async function myGizlets(env: Env, pool: Pool, user: AccountUser) {
 export interface AccountData {
   openrouter: Date | null;
   user: AccountUser;
-  methods: { id: string; provider: string }[];
+  methods: Awaited<ReturnType<typeof signInMethods>>;
   wants: Awaited<ReturnType<typeof myWants>>;
   devices: Awaited<ReturnType<typeof myDevices>>;
   cloud: Awaited<ReturnType<typeof cloudSummary>>;

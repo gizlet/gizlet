@@ -11,6 +11,7 @@ export function mount(root, signal) {
   const params = new URLSearchParams(location.search);
   const callbackURL = `/login?${new URLSearchParams({ verified: "1", next })}`;
   if (params.get("error")) message(Object.hasOwn(t.errors ?? {}, params.get("error")) ? t.errors[params.get("error")] : t.errors?.INVALID_TOKEN);
+  else if (params.get("deleted") === "1") message(t.accountDeleted);
   else if (params.get("verified") === "1") {
     router.forget().then(() => router.navigate(next, { replace: true }));
     return;

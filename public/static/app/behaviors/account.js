@@ -14,6 +14,8 @@ export function mount(root, signal) {
   const acct = root.querySelector(".acct");
   const MIN = Number(acct.dataset.min);
   const HOST = acct.dataset.host;
+  let deletionProof = /^#security\/delete\/([A-Za-z0-9_-]{43})$/.exec(location.hash)?.[1];
+  if (deletionProof) history.replaceState(history.state, "", `${location.pathname}${location.search}#security`);
 
   // --- Tabs (tabs.js): the hash names the open one, so links and reloads keep it. Panels are
   // `panel-<tab>`, so the browser does not scroll to them. ---------------------------------------------
@@ -279,6 +281,55 @@ export function mount(root, signal) {
     passwordForm.reset();
     say(t.passwordChanged);
   });
+
+  const deletion = root.querySelector("#delete-account");
+  const verify = deletion.querySelector("#deletion-verify");
+  const confirm = deletion.querySelector("#deletion-confirm");
+  const permanently = deletion.querySelector("#delete-permanently");
+  const cancel = deletion.querySelector("#deletion-cancel");
+  const password = deletion.querySelector("#deletion-password");
+  function showConfirmation(proof) {
+    deletionProof = proof;
+    verify.hidden = true;
+    confirm.hidden = false;
+    deletion.open = true;
+    cancel.focus();
+  }
+  if (deletionProof) showConfirmation(deletionProof);
+  deletion.addEventListener("toggle", () => {
+    if (deletion.open) return;
+    deletionProof = undefined;
+    password?.reset();
+    verify.hidden = false;
+    confirm.hidden = true;
+  }, { signal });
+  cancel.addEventListener("click", () => {
+    deletion.open = false;
+    deletion.querySelector("summary").focus();
+  }, { signal });
+  onSubmit(password, async () => {
+    const { proof } = await api("POST", "/api/v1/me/deletion/verify", { accountId: password.dataset.account, password: password.elements.password.value });
+    password.reset();
+    if (deletion.open) showConfirmation(proof);
+  });
+  for (const button of deletion.querySelectorAll(".deletion-social")) {
+    button.addEventListener("click", () => busy(button, async () => {
+      const { url } = await api("POST", "/api/v1/me/deletion/verify", { accountId: button.dataset.account });
+      if (deletion.open) location.assign(url);
+    }), { signal });
+  }
+  permanently.addEventListener("click", () => busy(permanently, async () => {
+    try {
+      await api("POST", "/api/v1/me/deletion/confirm", { proof: deletionProof, confirm: true });
+    } catch (error) {
+      deletionProof = undefined;
+      confirm.hidden = true;
+      verify.hidden = false;
+      throw error;
+    }
+    await router.forget();
+    location.replace("/login?deleted=1");
+  }), { signal });
 
   const signout = document.querySelector("#signout");
   signout.addEventListener("click", () =>

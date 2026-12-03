@@ -250,7 +250,7 @@ export async function deleteProfile(pool: Pool, userId: string, id: string): Pro
 }
 
 /** Run `fn` in a transaction on one of the pool's connections; it is committed unless `fn` throws. */
-async function transaction<T>(pool: Pool, fn: (client: PoolClient) => Promise<T>): Promise<T> {
+export async function transaction<T>(pool: Pool, fn: (client: PoolClient) => Promise<T>): Promise<T> {
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
@@ -293,7 +293,7 @@ async function deleteKeys(bucket: R2Bucket, keys: string[]): Promise<void> {
   for (let i = 0; i < keys.length; i += 1000) await bucket.delete(keys.slice(i, i + 1000));
 }
 
-async function deletePrefix(bucket: R2Bucket, prefix: string): Promise<void> {
+export async function deletePrefix(bucket: R2Bucket, prefix: string): Promise<void> {
   // Each pass deletes the first page; what follows moves up, so list from the start again.
   for (;;) {
     const list = await bucket.list({ prefix });
