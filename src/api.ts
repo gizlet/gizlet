@@ -1813,7 +1813,7 @@ api.put("/api/v1/admin/seasons/:number", async (c) => {
 });
 
 /** Run Fame's part of the cron now: season 0's start, settling and purging seasons, and the log's retention. */
-api.post("/api/v1/admin/fame/maintain", (c) => withAuth(c, async ({ pool }) => c.json(await maintainFame(c.env, pool), 200, noStore)));
+api.post("/api/v1/admin/fame/maintain", (c) => withAuth(c, async ({ pool }) => c.json(await maintainFame(c.env, pool, authorCheck(c.env, pool)), 200, noStore)));
 
 /**
  * Set a short link by hand. Body: {"repo": "<GitHub repository address>"}. Any valid id, of any

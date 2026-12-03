@@ -281,52 +281,99 @@ async function rejudge(env: Env, rows: EventRow[], userFor: (e: EventRow) => str
 
 const windowStart = (now = Date.now()) => now - LOG_DAYS * DAY_MS;
 const PENDING = PENDING_OUTCOMES.map((o) => `'${o}'`).join(", ");
+/**
+ * Events judged again in one request, and in one cron run: each takes a few D1 queries, and a
+ * Worker invocation may make only so many. What is left waits in `fame_pending` for the cron.
+ */
+export const JUDGE_BUDGET = 100;
+export const CRON_JUDGE_BUDGET = 150;
+
+/** Judging again left to do: a gizlet listed, or a handheld signed in to an account. */
+type Work = { kind: "gizlet"; repo: string } | { kind: "device"; deviceId: string; userId: string };
+
+const workKey = (w: Work) => (w.kind === "gizlet" ? [w.kind, w.repo, ""] : [w.kind, w.deviceId, w.userId]);
+
+/**
+ * Judge again what `work` finds after event `from`, up to `budget` events, a page at a time by id.
+ * When it stops short, the cron carries on from where it stopped (`fame_pending`); when it is done,
+ * nothing waits. The events judged, and how many scored.
+ */
+async function judgeWork(env: Env, work: Work, from: number, budget: number, authorFor: AuthorCheck): Promise<{ judged: number; scored: number }> {
+  const now = Date.now();
+  const query =
+    work.kind === "gizlet"
+      ? env.DB.prepare(
+          `SELECT ${EVENT_COLUMNS} FROM fame_events e LEFT JOIN fame_verdicts v ON v.event_id = e.id
+            WHERE e.repo = ?1 AND e.created_at > ?2 AND e.id > ?3 AND coalesce(v.outcome, e.outcome) IN (${PENDING})
+              AND NOT (e.user_id IS NULL AND v.user_id IS NULL AND e.action = 'download')
+            ORDER BY e.id LIMIT ?4`,
+        )
+      : env.DB.prepare(
+          `SELECT ${EVENT_COLUMNS} FROM fame_events e LEFT JOIN fame_verdicts v ON v.event_id = e.id
+            WHERE e.device_id = ?1 AND e.user_id IS NULL AND v.user_id IS NULL AND e.created_at > ?2 AND e.id > ?3 ORDER BY e.id LIMIT ?4`,
+        );
+  const target = work.kind === "gizlet" ? work.repo : work.deviceId;
+  const judgeAgain = (rows: EventRow[]) =>
+    work.kind === "gizlet"
+      ? rejudge(env, rows, () => null, (e, userId) => authorFor({ id: userId, githubLogin: e.user_id === userId ? e.user_github : null }, e.repo))
+      : rejudge(env, rows, () => work.userId, (e) => authorFor({ id: work.userId }, e.repo));
+  let after = from;
+  let judged = 0;
+  let scored = 0;
+  let done = false;
+  while (!done && judged < budget) {
+    const size = Math.min(PAGE, budget - judged);
+    const { results } = await query.bind(target, windowStart(now), after, size).all<EventRow>();
+    scored += await judgeAgain(results);
+    judged += results.length;
+    if (results.length) after = results[results.length - 1]!.id;
+    done = results.length < size;
+  }
+  const [kind, key, userId] = workKey(work);
+  await (done
+    ? env.DB.prepare("DELETE FROM fame_pending WHERE kind = ? AND target = ? AND user_id = ?").bind(kind, key, userId)
+    : env.DB.prepare(
+        `INSERT INTO fame_pending (kind, target, user_id, after_id, created_at) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT (kind, target, user_id) DO UPDATE SET after_id = excluded.after_id`,
+      ).bind(kind, key, userId, after, now)
+  ).run();
+  return { judged, scored };
+}
+
 /** Events judged again a page at a time, by id. */
 const PAGE = 500;
 
-/** Judge again every event `select` finds after an id, a page at a time, to the end of the window. */
-async function rejudgeAll(bind: (after: number) => D1PreparedStatement, judgeAgain: (rows: EventRow[]) => Promise<number>): Promise<number> {
-  let scored = 0;
-  for (let after = 0; ; ) {
-    const { results } = await bind(after).all<EventRow>();
-    scored += await judgeAgain(results);
-    if (results.length < PAGE) return scored;
-    after = results[results.length - 1]!.id;
-  }
-}
-
 /**
- * A gizlet was listed: what was done on it in the last LOG_DAYS while it waited counts now. A
- * handheld's downloads before it signed in wait for that, not for the listing.
+ * A gizlet was listed: what was done on it in the last LOG_DAYS while it waited counts now, the
+ * first JUDGE_BUDGET events at once and the rest by the cron. A handheld's downloads before it
+ * signed in are judged when it signs in, not at the listing. How many scored now.
  */
 export async function rejudgeGizlet(env: Env, repo: string, authorFor: AuthorCheck): Promise<number> {
-  const query = env.DB.prepare(
-    `SELECT ${EVENT_COLUMNS} FROM fame_events e LEFT JOIN fame_verdicts v ON v.event_id = e.id
-      WHERE e.repo = ?1 AND e.created_at > ?2 AND e.id > ?3 AND coalesce(v.outcome, e.outcome) IN (${PENDING})
-        AND NOT (e.user_id IS NULL AND v.user_id IS NULL AND e.action = 'download' AND coalesce(v.outcome, e.outcome) = 'unclaimed')
-      ORDER BY e.id LIMIT ${PAGE}`,
-  );
-  const since = windowStart();
-  return rejudgeAll((after) => query.bind(repo, since, after), (rows) =>
-    rejudge(env, rows, () => null, (e, userId) => authorFor({ id: userId, githubLogin: e.user_id === userId ? e.user_github : null }, e.repo)),
-  );
+  return (await judgeWork(env, { kind: "gizlet", repo }, 0, JUDGE_BUDGET, authorFor)).scored;
 }
 
 /**
  * A handheld signed in to an account: its downloads of the last LOG_DAYS that nobody was credited
- * for are the account's now.
+ * for are the account's now, the first JUDGE_BUDGET at once and the rest by the cron. How many
+ * scored now.
  */
 export async function claimDevice(env: Env, deviceId: string, user: Someone, authorFor: AuthorCheck): Promise<number> {
-  const now = Date.now();
   await env.DB.prepare("INSERT INTO fame_devices (device_id, user_id, linked_at) VALUES (?, ?, ?) ON CONFLICT (device_id) DO UPDATE SET user_id = excluded.user_id, linked_at = excluded.linked_at")
-    .bind(deviceId, user.id, now)
+    .bind(deviceId, user.id, Date.now())
     .run();
-  const query = env.DB.prepare(
-    `SELECT ${EVENT_COLUMNS} FROM fame_events e LEFT JOIN fame_verdicts v ON v.event_id = e.id
-      WHERE e.device_id = ?1 AND e.user_id IS NULL AND v.user_id IS NULL AND e.created_at > ?2 AND e.id > ?3 ORDER BY e.id LIMIT ${PAGE}`,
-  );
-  const since = windowStart(now);
-  return rejudgeAll((after) => query.bind(deviceId, since, after), (rows) => rejudge(env, rows, () => user.id, (e) => authorFor(user, e.repo)));
+  return (await judgeWork(env, { kind: "device", deviceId, userId: user.id }, 0, JUDGE_BUDGET, (who, repo) => authorFor(who.id === user.id ? user : who, repo))).scored;
+}
+
+/** Carry on with judging again that requests left, up to CRON_JUDGE_BUDGET events, oldest first. */
+async function judgePending(env: Env, authorFor: AuthorCheck): Promise<number> {
+  const { results } = await env.DB.prepare("SELECT kind, target, user_id, after_id FROM fame_pending ORDER BY created_at LIMIT 20").all<{ kind: string; target: string; user_id: string; after_id: number }>();
+  let left = CRON_JUDGE_BUDGET;
+  for (const row of results) {
+    if (left <= 0) break;
+    const work: Work = row.kind === "gizlet" ? { kind: "gizlet", repo: row.target } : { kind: "device", deviceId: row.target, userId: row.user_id };
+    left -= (await judgeWork(env, work, row.after_id, left, authorFor)).judged;
+  }
+  return CRON_JUDGE_BUDGET - left;
 }
 
 /** The handheld's download, signed in: link it to the account first if it was not, which claims what it did before. */
@@ -617,13 +664,15 @@ export async function backfillSeasonZero(env: Env, pool: Pool | null): Promise<b
 }
 
 /**
- * The cron's part (every 10 minutes): start season 0, settle seasons that ended, delete the records
+ * The cron's part (every 10 minutes): start season 0, carry on judging again what requests left
+ * (with `authorFor`, which asks who develops a gizlet), settle seasons that ended, delete the records
  * of seasons settled GRACE_DAYS ago (but listings and awesome marks, which count once ever), and
  * forget events after LOG_DAYS.
  */
-export async function maintainFame(env: Env, pool: Pool | null): Promise<{ backfilled: boolean; settled: number[]; purged: number[]; forgot: number }> {
+export async function maintainFame(env: Env, pool: Pool | null, authorFor: AuthorCheck | null = null): Promise<{ backfilled: boolean; judged: number; settled: number[]; purged: number[]; forgot: number }> {
   const now = Date.now();
   const backfilled = await backfillSeasonZero(env, pool);
+  const judged = authorFor ? await judgePending(env, authorFor) : 0;
   const seasons = await listSeasons(env);
   const settled: number[] = [];
   // Accounts are in Postgres: settling needs it to credit gizlets' points to their developers.
@@ -649,7 +698,7 @@ export async function maintainFame(env: Env, pool: Pool | null): Promise<{ backf
     env.DB.prepare("DELETE FROM fame_authors WHERE checked_at <= ?").bind(now - 7 * DAY_MS),
     env.DB.prepare("UPDATE fame_cards SET rendering_at = NULL WHERE rendering_at <= ?").bind(now - 5 * 60 * 1000),
   ]);
-  return { backfilled, settled, purged, forgot: forgot?.meta.changes ?? 0 };
+  return { backfilled, judged, settled, purged, forgot: forgot?.meta.changes ?? 0 };
 }
 
 /**
@@ -685,11 +734,7 @@ export async function scheduleSeason(env: Env, number: number, startsAt: number,
  * gizlets stays theirs, so flames and developers' Fame do not change.
  */
 export async function forgetFameAccount(env: Pick<Env, "DB" | "BUCKET">, userId: string): Promise<void> {
-  const { results: pictures } = await env.DB.prepare(
-    "SELECT DISTINCT a.source, a.object FROM fame_avatars a JOIN fame_events e ON e.user_image = a.source WHERE e.user_id = ? AND a.object IS NOT NULL",
-  )
-    .bind(userId)
-    .all<{ source: string; object: string }>();
+  const { results: pictures } = await env.DB.prepare("SELECT DISTINCT object FROM fame_avatars WHERE user_id = ? AND object IS NOT NULL").bind(userId).all<{ object: string }>();
   await env.DB.batch([
     env.DB.prepare(
       `UPDATE fame_events SET user_id = NULL, device_id = NULL, user_name = NULL, user_image = NULL, user_github = NULL, user_handle = NULL
@@ -699,9 +744,10 @@ export async function forgetFameAccount(env: Pick<Env, "DB" | "BUCKET">, userId:
     env.DB.prepare("UPDATE fame_records SET user_id = NULL, user_points = 0 WHERE user_id = ?").bind(userId),
     env.DB.prepare("DELETE FROM fame_season_users WHERE user_id = ?").bind(userId),
     env.DB.prepare("DELETE FROM fame_devices WHERE user_id = ?").bind(userId),
+    env.DB.prepare("DELETE FROM fame_pending WHERE kind = 'device' AND user_id = ?").bind(userId),
     env.DB.prepare("DELETE FROM fame_authors WHERE user_id = ?").bind(userId),
     env.DB.prepare("DELETE FROM fame_cards WHERE user_id = ?").bind(userId),
-    env.DB.prepare("DELETE FROM fame_avatars WHERE source IN (SELECT value FROM json_each(?))").bind(JSON.stringify(pictures.map((p) => p.source))),
+    env.DB.prepare("DELETE FROM fame_avatars WHERE user_id = ?").bind(userId),
   ]);
   for (;;) {
     const list = await env.BUCKET.list({ prefix: `cards/${userId}/` });
@@ -709,7 +755,12 @@ export async function forgetFameAccount(env: Pick<Env, "DB" | "BUCKET">, userId:
     await env.BUCKET.delete(list.objects.map((o) => o.key));
     if (!list.truncated) break;
   }
-  if (pictures.length) await env.BUCKET.delete(pictures.map((p) => p.object));
+  // A copy is named by its bytes, so another account with the same picture may share it.
+  const { results: shared } = await env.DB.prepare("SELECT DISTINCT object FROM fame_avatars WHERE object IN (SELECT value FROM json_each(?))")
+    .bind(JSON.stringify(pictures.map((p) => p.object)))
+    .all<{ object: string }>();
+  const gone = pictures.map((p) => p.object).filter((o) => !shared.some((s) => s.object === o));
+  if (gone.length) await env.BUCKET.delete(gone);
 }
 
 // --- History ----------------------------------------------------------------------------------

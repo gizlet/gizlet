@@ -4,6 +4,7 @@ import { sweepCloud, withCloudPool } from "./cloud";
 import { dl } from "./dl";
 import type { Env, MirrorJob } from "./env";
 import { maintainFame } from "./fame";
+import { authorCheck } from "./fame-authors";
 import { mirrorRelease, requeueStuck } from "./mirror";
 import { refreshStale, retryDeletedFiles } from "./registry";
 import { site } from "./site";
@@ -84,7 +85,7 @@ export default {
     ctx.waitUntil(retryDeletedFiles(env));
     ctx.waitUntil(withCloudPool(env, (pool) => sweepCloud(env, pool)));
     ctx.waitUntil(withCloudPool(env, (pool) => retryAccountCleanup(env, pool)));
-    ctx.waitUntil(withCloudPool(env, async (pool) => void (await maintainFame(env, pool))).catch((e: unknown) => console.error("fame maintenance failed", e)));
+    ctx.waitUntil(withCloudPool(env, async (pool) => void (await maintainFame(env, pool, authorCheck(env, pool)))).catch((e: unknown) => console.error("fame maintenance failed", e)));
     if (event.cron === REFRESH_CRON) ctx.waitUntil(refreshStale(env));
   },
 } satisfies ExportedHandler<Env & { ASSETS: Fetcher }, MirrorJob>;

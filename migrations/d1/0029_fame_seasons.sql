@@ -138,11 +138,26 @@ CREATE TABLE fame_cards (
   PRIMARY KEY (user_id, season, side, frame)
 );
 
--- Account pictures copied into R2 for cards, by the address they came from.
+-- Account pictures copied into R2 for cards: each account's, by the address it came from, so a
+-- deleted account's copies go with it.
 CREATE TABLE fame_avatars (
-  source TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  source TEXT NOT NULL,
   object TEXT,
-  checked_at INTEGER NOT NULL
+  checked_at INTEGER NOT NULL,
+  PRIMARY KEY (user_id, source)
+);
+
+-- Judging again that a request did not finish, for the cron to carry on after event `after_id`: a
+-- gizlet listed (`target` its repository) or a handheld signed in (`target` the handheld, `user_id`
+-- its account).
+CREATE TABLE fame_pending (
+  kind TEXT NOT NULL,
+  target TEXT NOT NULL,
+  user_id TEXT NOT NULL DEFAULT '',
+  after_id INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (kind, target, user_id)
 );
 
 -- A gizlet's flame counts every season. Downloads from before seasons were counted only as a

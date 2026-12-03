@@ -8,9 +8,11 @@ import {
   accountHistory,
   backfillSeasonZero,
   claimDevice,
+  CRON_JUDGE_BUDGET,
   fameOfLogins,
   forgetFameAccount,
   gizletHistory,
+  JUDGE_BUDGET,
   listSeasons,
   listingState,
   maintainFame,
@@ -116,7 +118,8 @@ test("only listed gizlets earn; listing one judges again what waited, and a hand
   const outcomes = db.prepare("SELECT e.action, e.user_id, coalesce(v.outcome, e.outcome) AS outcome FROM fame_events e LEFT JOIN fame_verdicts v ON v.event_id = e.id ORDER BY e.id").all().map((r) => ({ ...r }));
   assert.deepEqual(outcomes, [
     { action: "like", user_id: "u1", outcome: "scored" },
-    { action: "download", user_id: null, outcome: "unclaimed" },
+    // Judged again when its handheld signs in, as it is below.
+    { action: "download", user_id: null, outcome: "not_listed" },
     { action: "like", user_id: "u4", outcome: "withdrawn" },
     { action: "like", user_id: "dev-account", outcome: "author" },
     { action: "list", user_id: null, outcome: "scored" },
@@ -304,13 +307,23 @@ test("listing a gizlet and signing a handheld in judge again everything that wai
   const before = await listingState(env, REPO);
   db.prepare("UPDATE gizlets SET visibility = 'listed' WHERE repo = ?").run(REPO);
   await noteListing(env, REPO, before, null, authors);
+  // The request judges its share; the cron, a share each run, the rest.
+  assert.equal(flame(db, REPO), 50 + 5 * JUDGE_BUDGET);
+  const pool = accounts([]);
+  const runs: number[] = [];
+  for (let judged = -1; judged !== 0; ) runs.push((judged = (await maintainFame(env, pool as never, authors)).judged));
+  assert.deepEqual(runs, [CRON_JUDGE_BUDGET, CRON_JUDGE_BUDGET, 520 - JUDGE_BUDGET - 2 * CRON_JUDGE_BUDGET, 0]);
   assert.equal(flame(db, REPO), 50 + 5 * 520);
 
   // One handheld's many downloads: claimed to the last one, scored once.
   for (let i = 0; i < 520; i++) await recordEvent(env, { action: "download", repo: OTHER, actor: null, deviceId: "handheld-busy-000001" });
   assert.equal(await claimDevice(env, "handheld-busy-000001", { id: "u7" }, authors), 1);
-  const waiting = db.prepare("SELECT count(*) AS n FROM fame_events e LEFT JOIN fame_verdicts v ON v.event_id = e.id WHERE e.device_id = 'handheld-busy-000001' AND v.user_id IS NULL").get() as { n: number };
-  assert.equal(waiting.n, 0);
+  const waiting = () => (db.prepare("SELECT count(*) AS n FROM fame_events e LEFT JOIN fame_verdicts v ON v.event_id = e.id WHERE e.device_id = 'handheld-busy-000001' AND v.user_id IS NULL").get() as { n: number }).n;
+  assert.equal(waiting(), 520 - JUDGE_BUDGET);
+  while ((await maintainFame(env, pool as never, authors)).judged) {}
+  assert.equal(waiting(), 0);
+  assert.equal((await seasonStats(env, await current(env), "u7", null)).fame, 1);
+  assert.equal((db.prepare("SELECT count(*) AS n FROM fame_pending").get() as { n: number }).n, 0);
 });
 
 test("a handheld's download counts for one account, even when two claim the handheld at once", async () => {
@@ -350,8 +363,11 @@ test("a deleted account is forgotten: its name and handhelds in the log, its own
   await recordEvent(env, { action: "like", repo: REPO, actor: { id: "gone", name: "Gone", image: "https://avatars.example/gone.png", github: "gone", handle: "gone" }, author: false });
   db.exec(`INSERT INTO fame_season_users VALUES (0, 'gone', 'gone', 6, 6, 0, 0, '{}', 1, 0, 0);
     INSERT INTO fame_cards (user_id, season, side, frame, version, object) VALUES ('gone', 0, 'front', 'card', 'v', 'cards/gone/s0/front-card-v.png');
-    INSERT INTO fame_avatars VALUES ('https://avatars.example/gone.png', 'avatars/0123456789abcdef.png', 0);`);
-  const objects = new Set(["cards/gone/s0/front-card-v.png", "avatars/0123456789abcdef.png", "cards/kept/s0/front-card-v.png"]);
+    INSERT INTO fame_avatars VALUES ('gone', 'https://avatars.example/gone.png', 'avatars/0123456789abcdef.png', 0),
+      ('gone', 'https://avatars.example/old.png', 'avatars/00000000000000aa.png', 0),
+      ('kept', 'https://avatars.example/kept.png', 'avatars/00000000000000aa.png', 0);`);
+  // Pictures copied for its card go with it, though nothing in the log names them; one another account shares stays.
+  const objects = new Set(["cards/gone/s0/front-card-v.png", "avatars/0123456789abcdef.png", "avatars/00000000000000aa.png", "cards/kept/s0/front-card-v.png"]);
   const bucket = {
     list: async ({ prefix }: { prefix: string }) => ({ objects: [...objects].filter((k) => k.startsWith(prefix)).map((key) => ({ key })), truncated: false }),
     delete: async (keys: string[]) => keys.forEach((k) => objects.delete(k)),
@@ -363,6 +379,6 @@ test("a deleted account is forgotten: its name and handhelds in the log, its own
   assert.equal(flame(db, REPO), before, "the gizlet keeps what the account gave it");
   assert.equal((db.prepare("SELECT count(*) AS n FROM fame_events WHERE user_id = 'gone' OR device_id IS NOT NULL OR user_name IS NOT NULL OR user_image IS NOT NULL").get() as { n: number }).n, 0);
   for (const table of ["fame_season_users", "fame_devices", "fame_cards"]) assert.equal((db.prepare(`SELECT count(*) AS n FROM ${table} WHERE user_id = 'gone'`).get() as { n: number }).n, 0, table);
-  assert.equal((db.prepare("SELECT count(*) AS n FROM fame_avatars").get() as { n: number }).n, 0);
-  assert.deepEqual([...objects], ["cards/kept/s0/front-card-v.png"]);
+  assert.equal((db.prepare("SELECT count(*) AS n FROM fame_avatars WHERE user_id = 'gone'").get() as { n: number }).n, 0);
+  assert.deepEqual([...objects].sort(), ["avatars/00000000000000aa.png", "cards/kept/s0/front-card-v.png"]);
 });
