@@ -46,6 +46,12 @@ const byLogin =
     Boolean(user.githubLogin && owners[repo]?.toLowerCase() === user.githubLogin.toLowerCase());
 const authors = byLogin({ [REPO]: "dev", [OTHER]: "team" });
 
+/** As if season 0 ended, and the next began, `ms` earlier: settling waits half an hour after a season ends. */
+const endedAgo = (db: DatabaseSync, ms: number) => {
+  db.prepare("UPDATE seasons SET ends_at = ends_at - ? WHERE number = 0").run(ms);
+  db.prepare("UPDATE seasons SET started_at = started_at - ? WHERE number = 1").run(ms);
+};
+
 const flame = (db: DatabaseSync, repo: string) => (db.prepare("SELECT flame FROM gizlets WHERE repo = ?").get(repo) as { flame: number }).flame;
 const records = (db: DatabaseSync) => db.prepare("SELECT key, user_points, gizlet_points FROM fame_records ORDER BY key").all().map((r) => ({ ...r }));
 
@@ -206,6 +212,8 @@ test("a new season counts again; a settled season keeps its totals, flames add e
   assert.equal((await seasonStats(env, s1!, "u1", null)).fame, 1);
   assert.equal((await seasonStats(env, s1!, "dev-account", "dev")).tier, 0);
 
+  assert.deepEqual((await maintainFame(env, pool as never)).settled, [], "a season settles half an hour after it ends");
+  endedAgo(db, 31 * 60 * 1000);
   const done = await maintainFame(env, pool as never);
   assert.deepEqual(done.settled, [0]);
   const settled = (await listSeasons(env))[0]!;
@@ -259,6 +267,7 @@ test("every season's ranking leaves out a gizlet taken down after its season set
   await recordEvent(env, { action: "like", repo: REPO, actor: actor("u1"), author: false });
   assert.equal(await scheduleSeason(env, 1, Date.now() + 50, null), "ok");
   await new Promise((resolve) => setTimeout(resolve, 80));
+  endedAgo(db, 31 * 60 * 1000);
   assert.deepEqual((await maintainFame(env, pool as never)).settled, [0]);
   assert.equal((await fameOfLogins(env, pool as never, ["dev"], "total")).get("dev"), 105);
   db.prepare("UPDATE gizlets SET visibility = 'blocked' WHERE repo = ?").run(REPO);
@@ -302,6 +311,23 @@ test("listing a gizlet and signing a handheld in judge again everything that wai
   assert.equal(await claimDevice(env, "handheld-busy-000001", { id: "u7" }, authors), 1);
   const waiting = db.prepare("SELECT count(*) AS n FROM fame_events e LEFT JOIN fame_verdicts v ON v.event_id = e.id WHERE e.device_id = 'handheld-busy-000001' AND v.user_id IS NULL").get() as { n: number };
   assert.equal(waiting.n, 0);
+});
+
+test("a handheld's download counts for one account, even when two claim the handheld at once", async () => {
+  const db = migrated();
+  addGizlet(db, REPO, "dev", "listed");
+  const env = setUp(db);
+  await recordEvent(env, { action: "download", repo: REPO, actor: null, deviceId: "handheld-shared-0001" });
+  const claims = await Promise.all([claimDevice(env, "handheld-shared-0001", { id: "u1" }, authors), claimDevice(env, "handheld-shared-0001", { id: "u2" }, authors)]);
+  assert.deepEqual(claims.sort(), [0, 1]);
+  const s0 = await current(env);
+  const fame = (await seasonStats(env, s0, "u1", null)).fame + (await seasonStats(env, s0, "u2", null)).fame;
+  assert.equal(fame, 1);
+  assert.equal(flame(db, REPO), 1);
+  const owner = db.prepare("SELECT v.user_id FROM fame_verdicts v").all().map((r) => (r as { user_id: string }).user_id);
+  assert.equal(owner.length, 1);
+  const credited = db.prepare("SELECT user_id FROM fame_records WHERE kind = 'download'").all().map((r) => (r as { user_id: string }).user_id);
+  assert.deepEqual(credited, owner);
 });
 
 test("the log keeps 30 days", async () => {

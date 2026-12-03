@@ -112,6 +112,11 @@ export const DAY_MS = 24 * 60 * 60 * 1000;
 export const LOG_DAYS = 30;
 /** How long a settled season keeps its score records. */
 export const GRACE_DAYS = 30;
+/**
+ * How long after a season ends its totals are settled: a request or cron run that scored in it just
+ * before it ended has written its records by then (Workers stop requests and cron runs well before).
+ */
+export const SETTLE_AFTER_MS = 30 * 60 * 1000;
 /** Days the ring of a season without an end shows: season 0's last 30 days. */
 export const RING_DAYS = 30;
 

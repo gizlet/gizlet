@@ -21,19 +21,20 @@ const hex = (b: ArrayBuffer) => [...new Uint8Array(b)].map((x) => x.toString(16)
 const sha256 = async (s: string | ArrayBuffer) => hex(await crypto.subtle.digest("SHA-256", typeof s === "string" ? new TextEncoder().encode(s) : s));
 
 const MAX_AVATAR_BYTES = 4 * 1024 * 1024;
-const AVATAR_RETRY_MS = DAY_MS;
+/** How long a copy of a picture stands before it is read again, or a failed read is tried again. */
+const AVATAR_RECHECK_MS = DAY_MS;
 
 /**
  * The account's picture as the card draws it: copied into R2 as a 320×320 PNG named by its hash,
- * so the canvas can read it from Gizlet and the PNG never depends on another site. Null without one,
- * or when it cannot be read (tried again a day later).
+ * so the canvas can read it from Gizlet and the PNG never depends on another site. Read again a day
+ * after it was copied, since a picture can change at the same address (GitHub's do); the last copy
+ * stays while the source cannot be read. Null without one, or when it was never read.
  */
 export async function cardAvatar(env: Env, source: string | null): Promise<string | null> {
   if (!source) return null;
   const known = await env.DB.prepare("SELECT object, checked_at FROM fame_avatars WHERE source = ?").bind(source).first<{ object: string | null; checked_at: number }>();
   const url = (object: string) => `${env.DL_ORIGIN}/${object}`;
-  if (known?.object) return url(known.object);
-  if (known && Date.now() - known.checked_at < AVATAR_RETRY_MS) return null;
+  if (known && Date.now() - known.checked_at < AVATAR_RECHECK_MS) return known.object ? url(known.object) : null;
   let object: string | null = null;
   try {
     const address = new URL(source);
@@ -53,6 +54,7 @@ export async function cardAvatar(env: Env, source: string | null): Promise<strin
   } catch (e) {
     console.error("card avatar copy failed", e);
   }
+  object ??= known?.object ?? null;
   await env.DB.prepare("INSERT INTO fame_avatars (source, object, checked_at) VALUES (?, ?, ?) ON CONFLICT (source) DO UPDATE SET object = excluded.object, checked_at = excluded.checked_at")
     .bind(source, object, Date.now())
     .run();

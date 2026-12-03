@@ -23,6 +23,7 @@ import {
   dayOf,
   FAME_POINTS,
   GRACE_DAYS,
+  SETTLE_AFTER_MS,
   judge,
   LOG_DAYS,
   parseThresholds,
@@ -121,13 +122,19 @@ const gizletState = (env: Env, repo: string) => env.DB.prepare("SELECT repo, own
 const creditDay = (season: SeasonRow, at: number, now: number) => dayOf(at >= season.started_at ? at : now);
 
 /** The statement writing a record for `kind`, for the event inserted just before it (or `eventId`), unless its key has one. */
-function recordStatement(env: Env, season: SeasonRow, kind: ScoredKind, g: GizletState, userId: string | null, eventId: number | null, day: string, now: number) {
+/**
+ * The record an event earns. `judgedFor` (an event judged again) writes it only while the event's
+ * verdict is still for `userId`, in the same batch: two judging it at once cannot both score it.
+ */
+function recordStatement(env: Env, season: SeasonRow, kind: ScoredKind, g: GizletState, userId: string | null, eventId: number | null, day: string, now: number, judgedFor: number | null = null) {
   const points = FAME_POINTS[kind];
   const once = kind === "list" || kind === "awesome";
   return env.DB.prepare(
     `INSERT INTO fame_records (key, season, kind, repo, owner, user_id, user_points, gizlet_points, event_id, day, created_at)
-     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, coalesce(?9, last_insert_rowid()), ?10, ?11) ON CONFLICT (key) DO NOTHING`,
-  ).bind(recordKey(season.number, kind, g.repo, userId), season.number, kind, g.repo, g.owner.toLowerCase(), once ? null : userId, once ? 0 : points.user, points.gizlet, eventId, day, now);
+     SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, coalesce(?9, last_insert_rowid()), ?10, ?11
+      WHERE ?12 IS NULL OR EXISTS (SELECT 1 FROM fame_verdicts WHERE event_id = ?12 AND user_id IS ?13)
+     ON CONFLICT (key) DO NOTHING`,
+  ).bind(recordKey(season.number, kind, g.repo, userId), season.number, kind, g.repo, g.owner.toLowerCase(), once ? null : userId, once ? 0 : points.user, points.gizlet, eventId, day, now, judgedFor, userId);
 }
 
 /**
@@ -259,13 +266,14 @@ async function rejudge(env: Env, rows: EventRow[], userFor: (e: EventRow) => str
       `INSERT INTO fame_verdicts (event_id, user_id, author, outcome, judged_at)
        VALUES (?1, ?2, ?3, CASE WHEN ?4 = 'scored' AND EXISTS (SELECT 1 FROM fame_records WHERE key = ?5) THEN 'repeat' ELSE ?4 END, ?6)
        ON CONFLICT (event_id) DO UPDATE SET user_id = excluded.user_id, author = excluded.author, outcome = excluded.outcome, judged_at = excluded.judged_at
+         WHERE fame_verdicts.user_id IS NULL OR fame_verdicts.user_id = excluded.user_id
        RETURNING outcome`,
     ).bind(e.id, userId, author === null ? null : author ? 1 : 0, verdict.outcome, key, now);
     if (!verdict.kind) {
       await writeVerdict.run();
       continue;
     }
-    const [written] = await env.DB.batch<{ outcome: Outcome }>([writeVerdict, recordStatement(env, season, verdict.kind, g, userId, e.id, creditDay(season, e.created_at, now), now), recountFlame(env, g.repo)]);
+    const [written] = await env.DB.batch<{ outcome: Outcome }>([writeVerdict, recordStatement(env, season, verdict.kind, g, userId, e.id, creditDay(season, e.created_at, now), now, e.id), recountFlame(env, g.repo)]);
     if (written?.results[0]?.outcome === "scored") scored++;
   }
   return scored;
@@ -620,7 +628,7 @@ export async function maintainFame(env: Env, pool: Pool | null): Promise<{ backf
   const settled: number[] = [];
   // Accounts are in Postgres: settling needs it to credit gizlets' points to their developers.
   for (const s of pool ? seasons : []) {
-    if (s.settled_at === null && s.ends_at !== null && s.ends_at <= now && (s.number !== 0 || s.backfilled_at !== null || backfilled)) {
+    if (s.settled_at === null && s.ends_at !== null && s.ends_at <= now - SETTLE_AFTER_MS && (s.number !== 0 || s.backfilled_at !== null || backfilled)) {
       await settleSeason(env, pool!, s);
       settled.push(s.number);
     }
