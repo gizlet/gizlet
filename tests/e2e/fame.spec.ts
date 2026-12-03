@@ -118,11 +118,18 @@ test("curators mark a gizlet awesome; its page shows it", async ({ page, problem
   const granted = await page.request.put(`/api/v1/admin/users/${me.user.id}/roles/curator`, { headers: { authorization: "Bearer dev-admin" } });
   expect(granted.ok()).toBe(true);
   // The role shows on the page loaded after it; going to the same address with a hash would only scroll.
+  // The Apps tab loads its list with the page, and the search loads it again: press the button only
+  // once the search has answered, or its list replaces the row it was pressed in.
+  const listed = page.waitForResponse((res) => res.url().includes("/api/v1/me/apps?"));
   await page.reload();
   await ready(page, "account");
+  await listed;
   await page.click("#tab-apps");
+  const searched = page.waitForResponse((res) => res.url().includes("/api/v1/me/apps?") && res.url().includes("q=hello-gizlet"));
   await page.locator("#apps-q").fill("hello-gizlet");
   await page.locator('#apps-find button[type="submit"]').click();
+  await searched;
+  await expect(page.locator("#apps-list > li:not([data-repo*='hello-gizlet'])")).toHaveCount(0);
   const row = page.locator('.apps-row[data-repo="github.com/fixture-org/hello-gizlet"]');
   await row.locator(".apps-awesome").click();
   await expect(row.locator(".apps-awesome")).toHaveAttribute("aria-pressed", "true");
