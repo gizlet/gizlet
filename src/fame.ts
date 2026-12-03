@@ -170,6 +170,12 @@ export async function recordEvent(env: Env, e: NewEvent): Promise<Outcome | null
     key,
   );
   if (!verdict.kind) {
+    // A handheld's download without its session, from a handheld that signed in already (logged as
+    // it signed in, say): the cron claims it for that account, as signing in claims those before.
+    if (e.action === "download" && !actor && e.deviceId) {
+      const [written] = await env.DB.batch<{ outcome: Outcome }>([insert, queueClaim(env, e.deviceId, now)]);
+      return written?.results[0]?.outcome ?? verdict.outcome;
+    }
     const row = await insert.first<{ outcome: Outcome }>();
     return row?.outcome ?? verdict.outcome;
   }
@@ -180,6 +186,14 @@ export async function recordEvent(env: Env, e: NewEvent): Promise<Outcome | null
   ]);
   return written?.results[0]?.outcome ?? verdict.outcome;
 }
+
+/** Ask the cron to claim a handheld's unclaimed downloads for the account it signed in to, if it did. */
+const queueClaim = (env: Env, deviceId: string, now: number) =>
+  env.DB.prepare(
+    `INSERT INTO fame_pending (kind, target, user_id, after_id, created_at)
+     SELECT 'device', device_id, user_id, 0, ?2 FROM fame_devices WHERE device_id = ?1
+     ON CONFLICT (kind, target, user_id) DO UPDATE SET created_at = max(fame_pending.created_at, excluded.created_at)`,
+  ).bind(deviceId, now);
 
 /** Log an event without holding up the answer to the request. */
 export function logEvent(env: Env, ctx: { waitUntil(p: Promise<unknown>): void }, e: NewEvent): void {
@@ -317,6 +331,17 @@ async function judgeWork(env: Env, work: Work, from: number, budget: number, aut
     work.kind === "gizlet"
       ? rejudge(env, rows, () => null, (e, userId) => authorFor({ id: userId, githubLogin: e.user_id === userId ? e.user_github : null }, e.repo))
       : rejudge(env, rows, () => work.userId, (e) => authorFor({ id: work.userId }, e.repo));
+  const [kind, key, userId] = workKey(work);
+  const save = (after: number) =>
+    env.DB.prepare(
+      `INSERT INTO fame_pending (kind, target, user_id, after_id, created_at) VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT (kind, target, user_id) DO UPDATE SET after_id = excluded.after_id`,
+    )
+      .bind(kind, key, userId, after, now)
+      .run();
+  // Kept before anything is judged, and moved on after each page: work cut short by a failure is
+  // carried on by the cron from the last page done. Judging an event twice changes nothing.
+  await save(from);
   let after = from;
   let judged = 0;
   let scored = 0;
@@ -328,15 +353,10 @@ async function judgeWork(env: Env, work: Work, from: number, budget: number, aut
     judged += results.length;
     if (results.length) after = results[results.length - 1]!.id;
     done = results.length < size;
+    if (!done) await save(after);
   }
-  const [kind, key, userId] = workKey(work);
-  await (done
-    ? env.DB.prepare("DELETE FROM fame_pending WHERE kind = ? AND target = ? AND user_id = ?").bind(kind, key, userId)
-    : env.DB.prepare(
-        `INSERT INTO fame_pending (kind, target, user_id, after_id, created_at) VALUES (?, ?, ?, ?, ?)
-         ON CONFLICT (kind, target, user_id) DO UPDATE SET after_id = excluded.after_id`,
-      ).bind(kind, key, userId, after, now)
-  ).run();
+  // Done, unless a download asked for this claim again meanwhile (queueClaim): the cron carries on then.
+  if (done) await env.DB.prepare("DELETE FROM fame_pending WHERE kind = ? AND target = ? AND user_id = ? AND created_at <= ?").bind(kind, key, userId, now).run();
   return { judged, scored };
 }
 

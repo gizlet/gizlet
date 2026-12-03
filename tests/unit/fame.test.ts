@@ -343,6 +343,32 @@ test("a handheld's download counts for one account, even when two claim the hand
   assert.deepEqual(credited, owner);
 });
 
+test("judging again that fails part-way is carried on by the cron, and a handheld's downloads logged after it signed in are claimed too", async () => {
+  const db = migrated();
+  addGizlet(db, REPO, "dev", "listed");
+  const env = setUp(db);
+  const pool = accounts([]);
+  await recordEvent(env, { action: "download", repo: REPO, actor: null, deviceId: "handheld-flaky-00001" });
+  const failing: AuthorCheck = async () => {
+    throw new Error("D1 went away");
+  };
+  await assert.rejects(claimDevice(env, "handheld-flaky-00001", { id: "u8" }, failing), /D1 went away/);
+  assert.equal((db.prepare("SELECT count(*) AS n FROM fame_pending").get() as { n: number }).n, 1, "the claim waits for the cron");
+  assert.equal((await maintainFame(env, pool as never, authors)).judged, 1);
+  const s0 = await current(env);
+  assert.equal((await seasonStats(env, s0, "u8", null)).fame, 1);
+  assert.equal((db.prepare("SELECT count(*) AS n FROM fame_pending").get() as { n: number }).n, 0);
+
+  // Signed in already, the handheld's download arrives without its session (logged late): the cron claims it.
+  addGizlet(db, OTHER, "team", "listed");
+  await recordEvent(env, { action: "download", repo: OTHER, actor: null, deviceId: "handheld-flaky-00001" });
+  assert.equal((db.prepare("SELECT count(*) AS n FROM fame_pending").get() as { n: number }).n, 1);
+  await maintainFame(env, pool as never, authors);
+  assert.equal((await seasonStats(env, s0, "u8", null)).fame, 2);
+  assert.equal((await seasonStats(env, s0, "u8", null)).collected, 2);
+  assert.equal((db.prepare("SELECT count(*) AS n FROM fame_pending").get() as { n: number }).n, 0);
+});
+
 test("the log keeps 30 days", async () => {
   const db = migrated();
   addGizlet(db, REPO, "dev", "listed");

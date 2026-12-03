@@ -58,6 +58,10 @@ export async function cardAvatar(env: Env, userId: string, source: string | null
   await env.DB.prepare("INSERT INTO fame_avatars (user_id, source, object, checked_at) VALUES (?, ?, ?, ?) ON CONFLICT (user_id, source) DO UPDATE SET object = excluded.object, checked_at = excluded.checked_at")
     .bind(userId, source, object, Date.now())
     .run();
+  // The picture changed: its old copy goes, unless another account has the same picture.
+  if (known?.object && known.object !== object && !(await env.DB.prepare("SELECT 1 FROM fame_avatars WHERE object = ? LIMIT 1").bind(known.object).first())) {
+    await env.BUCKET.delete(known.object);
+  }
   return object ? url(object) : null;
 }
 
