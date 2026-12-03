@@ -1,8 +1,8 @@
 // One supported handheld, gizlet.io/install/<id>: what it is and how to flash Gizlet OS to its card.
 // Data: src/site.ts (handheldData, from src/devices.ts).
-import { html, raw } from "../html.js";
+import { html } from "../html.js";
 import { rich } from "../text.js";
-import { bootScreen, copyButton, handheld, icon } from "../ui.js";
+import { bootScreen, handheld, icon } from "../ui.js";
 
 export const wide = true;
 
@@ -12,14 +12,6 @@ export function render(d, ctx) {
   const t = ctx.t.devices;
   const release = d.release;
   const keys = Object.keys(d.specs);
-  const sh = release && `curl -fsSL ${release.shell} | bash -s -- --board ${d.board} --release ${release.base}`;
-  const ps1 = release && `& ([scriptblock]::Create((irm ${release.powershell}))) -Board ${d.board} -Release ${release.base}`;
-  const cmd = (label, prompt, line) => html`<div class="cmd">
-        <div class="cmd-head"><span>${label}</span>${copyButton(line, t.copy, t.copied)}</div>
-        <pre><code><span class="p" aria-hidden="true">${prompt}</span>${line}</code></pre>
-      </div>`;
-  const step = (n, s, extra = "", cls = "") =>
-    html`<li${cls ? raw(` class="${cls}"`) : ""}><span class="num">${n}</span><div><h3>${s.title}</h3><p>${rich(s.text)}</p>${extra}</div></li>`;
   return html`<section class="band device-band">
   <div class="wrap device-hero">
     <div class="copy">
@@ -27,7 +19,7 @@ export function render(d, ctx) {
       <p class="kicker">${d.maker}</p>
       <h1 class="display">${d.name}</h1>
       <p class="lede">${t.detailLede}</p>
-      <div class="btns"><a class="btn sun" href="#flash">${t.flash}</a></div>
+      <div class="btns"><a class="btn sun" href="/install#desktop">${t.desktopTitle}</a></div>
     </div>
     <div class="device-art">${handheld(bootScreen, d.body, "big")}</div>
   </div>
@@ -39,14 +31,10 @@ export function render(d, ctx) {
 
 <section id="flash" class="flash-guide">
   <h2 class="section-title">${t.flashTitle}</h2>
-  ${release && sh && ps1 ? html`
-  <p>${t.release} <b>${release.tag}</b></p>
+  ${release ? html`<p>${t.release} <b>${release.tag}</b></p>` : ""}
   <p class="lede">${t.flashLede}</p>
   <ol class="flash-steps">
-    ${step(1, t.steps[0])}
-    ${step(2, t.steps[1], html`<div class="cmds">${cmd(t.macLinux, "$", sh)}${cmd(t.windows, ">", ps1)}</div>`, "run")}
-    ${step(3, t.steps[2])}
-    ${step(4, t.steps[3])}
+    ${t.steps.map((step, index) => html`<li><span class="num">${index + 1}</span><div><h3>${step.title}</h3><p>${rich(step.text)}</p></div></li>`)}
   </ol>
   <div class="flash-aside">
     <div>
@@ -59,13 +47,12 @@ export function render(d, ctx) {
       <p>${t.updateText}</p>
     </div>
   </div>
-  <details class="manual">
+  ${release ? html`<details class="manual">
     <summary>${icon("caret-down")} ${t.manual}</summary>
     <p>${t.manualText}</p>
     <div class="images"><div class="image"><div><b>${d.name}</b><code>${release.filename}</code></div><a class="btn small" href="${release.image}">${t.download}</a></div></div>
     <p class="note"><a href="${release.checksum}">${t.checksums}</a></p>
-  </details>
-  ` : html`<p role="status">${t.releaseUnavailable}</p>`}
+  </details>` : html`<p role="status">${t.releaseUnavailable}</p>`}
 </section>
 </div>`;
 }

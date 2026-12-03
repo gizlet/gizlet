@@ -17,7 +17,7 @@ import { getProfile, KEEP_REVISIONS, listRevisions, readRevision } from "./cloud
 import { dlUrl, isRemoved } from "./db";
 import type { Env } from "./env";
 import { findHandheld, handheldData, installData, portProgress, wantCounts } from "./devices";
-import { availableR36sRelease, latestOsTag } from "./os-release";
+import { availableR36sRelease } from "./os-release";
 import { MAX_THEMES, patternRule, THEME_FILE, THEME_VERSION, themeCss } from "./theme";
 import { DEFAULT_LOCALE, LOCALES, matchLocale, MESSAGES, requestLocale, type Locale } from "./i18n";
 import { ensureGizlet } from "./registry";
@@ -177,16 +177,6 @@ site.get("/install/:id", async (c) => {
   const data = handheldData(handheld.id, await installRelease(c));
   if (!data) return notFound(c);
   return respond(c, "handheld", data);
-});
-
-/** The writer for a supported handheld: `curl -fsSL gizlet.io/flash/r36s | bash`, or `/flash/r36s.ps1` for Windows. */
-site.get("/flash/:name", async (c) => {
-  const match = /^([a-z0-9-]+?)(\.sh|\.ps1)?$/.exec(c.req.param("name"));
-  if (!match || findHandheld(match[1]!)?.status !== "supported") return c.text("no such handheld\n", 404);
-  const script = match[2] === ".ps1" ? "flash.ps1" : "flash.sh";
-  const tag = await latestOsTag(c.env.BUCKET);
-  if (!tag) return c.notFound();
-  return c.redirect(`${c.env.DL_ORIGIN}/releases/${tag}/${script}`, 302);
 });
 
 site.get("/login", (c) => respond(c, "login", { github: Boolean(c.env.GITHUB_CLIENT_ID), x: Boolean(c.env.X_CLIENT_ID && c.env.X_CLIENT_SECRET), discord: Boolean(c.env.DISCORD_CLIENT_ID && c.env.DISCORD_CLIENT_SECRET) }));

@@ -80,7 +80,7 @@ export function render(d, ctx) {
 </section>
 
 <div class="wrap devices">
-<h2 class="section-title">${t.desktopTitle}</h2>
+<h2 id="desktop" class="section-title">${t.desktopTitle}</h2>
 <div class="platforms">
   <div class="platform mac" id="macos">
     ${icon("laptop")}

@@ -43,12 +43,9 @@ export async function latestR36sRelease(bucket: R2Bucket, origin: string) {
   const base = `${origin}/releases/${tag}`;
   return {
     tag,
-    base,
     image: `${base}/${image.path}`,
     filename: image.path.split("/").pop()!,
     checksum: `${base}/${image.checksum}`,
-    shell: `${base}/flash.sh`,
-    powershell: `${base}/flash.ps1`,
   };
 }
 
