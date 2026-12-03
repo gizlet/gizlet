@@ -43,6 +43,17 @@ export function render(d, { t: all, lang }) {
   const x = d.methods.find((m) => m.provider === "twitter");
   const discord = d.methods.find((m) => m.provider === "discord");
   const hasPassword = d.methods.some((m) => m.provider === "email");
+  const linked = {
+    github: ["GitHub", mine.github_login, d.githubEnabled],
+    twitter: ["X", user.x_login, d.xEnabled],
+    discord: ["Discord", user.discord_username, d.discordEnabled],
+  };
+  const socialMethods = d.methods.filter((method) => linked[method.provider]);
+  const socialLabel = (method) => {
+    const [network, handle] = linked[method.provider];
+    const unique = socialMethods.filter((other) => other.provider === method.provider).length === 1;
+    return unique && handle ? `${network} · @${handle}` : `${network} · ${method.subject}`;
+  };
   const linkButton = (label, cls = "btn cobalt") =>
     d.githubEnabled ? html`<button type="button" class="${cls} link-github">${label}</button>` : html`<p class="note">${t.githubOff}</p>`;
   const nameOf = (g) => localized(g.names, g.name, lang);
@@ -193,6 +204,27 @@ ${!mine.github_login
     <h2>${t.signOut}</h2>
     <p class="note">${t.signOutText}</p>
     <button type="button" class="secondary" id="signout">${t.signOut}</button>
+  </section>
+  <section class="acct-card deletion-card">
+    <details id="delete-account"><summary>${t.deletion.title}</summary>
+      <p><b>${user.name}</b> · ${user.email}</p>
+      ${socialMethods.length ? html`<ul>${socialMethods.map((method) => html`<li>${socialLabel(method)}</li>`)}</ul>` : html`<p class="note">${t.deletion.noSocial}</p>`}
+      <p>${t.deletion.impact}</p><p>${t.deletion.reuse}</p>
+      <div id="deletion-verify">
+        <p>${t.deletion.verify}</p>
+        ${d.methods.map((method) => method.provider === "email"
+          ? html`<form class="acct-form" id="deletion-password" data-account="${method.id}" method="post">
+            <label>${t.currentPassword}<input type="password" name="password" autocomplete="current-password" required></label>
+            <button type="submit" class="secondary">${t.deletion.verifyPassword}</button></form>`
+          : linked[method.provider]?.[2]
+            ? html`<button type="button" class="secondary deletion-social" data-account="${method.id}" data-provider="${method.provider}">${t.deletion.verifyWith(socialLabel(method))}</button>` : "")}
+      </div>
+      <div id="deletion-confirm" hidden>
+        <p>${t.deletion.confirm(user.email)}</p>
+        <button type="button" class="danger" id="delete-permanently">${t.deletion.permanent}</button>
+      </div>
+      <button type="button" class="link" id="deletion-cancel">${t.deletion.cancel}</button>
+    </details>
   </section>
 </div>`;
 

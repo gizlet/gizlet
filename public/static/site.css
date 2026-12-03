@@ -681,6 +681,11 @@ button:disabled { opacity: .6; cursor: progress; }
 .acct-card > button { justify-self: start; }
 .acct-form { display: grid; gap: 12px; }
 .acct-form button { justify-self: start; }
+.deletion-card summary { cursor: pointer; font-weight: 700; color: #a02c21; }
+.deletion-card details[open] > * + * { margin-top: 12px; }
+.deletion-card p { overflow-wrap: anywhere; }
+.deletion-card button.danger { background: #a02c21; color: white; }
+.deletion-card .deletion-social { margin: 4px 4px 4px 0; }
 .acct-picture { display: flex; align-items: center; gap: 14px; padding-top: 16px; border-top: 1px solid var(--line); }
 .acct-picture p { font-size: 14.5px; color: var(--dim); }
 .acct-email { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; overflow-wrap: anywhere; }

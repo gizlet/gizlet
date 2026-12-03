@@ -165,6 +165,14 @@ Gizlet OS queries `sites.gizlet.io` for its DNS TXT table of country codes and m
 
 `/status` redirects to [Gizlet Status](https://status.gizlet.io), which runs independently and shows regional checks of the latest OS release API on `gizlet.io` and `gizlet.cc`.
 
+## Deleting an account
+
+In **Account → Security → Delete account**, check the email and linked identities, then verify with the current password or one of the linked GitHub, X or Discord accounts. A separate confirmation permanently deletes the account. The OAuth callback uses the provider's registered callback address and compares the verified provider ID with the selected login method. Only the originating session can use the ten-minute confirmation.
+
+Deletion immediately releases the email and social identities, signs out browsers and devices, and invalidates password reset links. The address can be verified for a new registration or an existing account's email change. A new registration gets a fresh ID and ordinary permissions. To resolve a duplicate GitHub login, delete the duplicate while signed in to it, sign in to the account you want to keep, then link GitHub from Security.
+
+Apply `migrations/pg/0008_account_deletion.sql` before deploying. The transaction removes account access and queues cleanup by the old user ID. The Worker removes private cloud objects, likes, ratings, comments and wanted handhelds. The scheduled cleanup retries interrupted work and makes a final pass for in-flight writes. Replies by other users, shared blog posts and repository links keep their place.
+
 ## AI for apps
 
 In **Account → Profile → OpenRouter**, connect your OpenRouter account and approve Gizlet. Requests use your OpenRouter credits. **Unlink** deletes the stored key and blocks new AI calls from all of your Gizlet sessions. You can also revoke the issued key in OpenRouter.

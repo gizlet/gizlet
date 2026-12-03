@@ -87,6 +87,7 @@ const USERS = {
   "fixture-maintainer": { id: 7002, name: "Mae Tainer", email: "mae@fixture.test", orgs: ["fixture-org"], perm: (key) => (key === "fixture-org/hello-gizlet" ? "maintain" : "push") },
   "fixture-viewer": { id: 7003, name: "Vi Ewer", email: "vi@fixture.test", orgs: ["fixture-org"], perm: () => "pull" },
   "fixture-loner": { id: 7004, name: "Lone Wolf", email: "lone@fixture.test", orgs: [], perm: () => null },
+  "fixture-duplicate": { id: 7006, name: "Same Name", email: "duplicate@fixture.test", orgs: [], perm: () => null },
   // Develops fan-favourite and the private secret-gizlet (13-community: developers' comments are marked as theirs).
   "fan-dev": { id: 7005, name: "Fan Dev", email: "fan-dev@fixture.test", orgs: ["fixture-org"], perm: (key) => (key === "fixture-org/fan-favourite" || key === "fixture-org/secret-gizlet" ? "admin" : "pull") },
 };

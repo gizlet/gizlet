@@ -1,4 +1,5 @@
 import { api } from "./api";
+import { retryAccountCleanup } from "./account-deletion";
 import { sweepCloud, withCloudPool } from "./cloud";
 import { dl } from "./dl";
 import type { Env, MirrorJob } from "./env";
@@ -80,6 +81,7 @@ export default {
     ctx.waitUntil(requeueStuck(env));
     ctx.waitUntil(retryDeletedFiles(env));
     ctx.waitUntil(withCloudPool(env, (pool) => sweepCloud(env, pool)));
+    ctx.waitUntil(withCloudPool(env, (pool) => retryAccountCleanup(env, pool)));
     if (event.cron === REFRESH_CRON) ctx.waitUntil(refreshStale(env));
   },
 } satisfies ExportedHandler<Env & { ASSETS: Fetcher }, MirrorJob>;

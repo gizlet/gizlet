@@ -50,7 +50,11 @@ export function ratingAverage(count: number, sum: number): number | null {
 export async function rescore(env: Env, repo: string): Promise<void> {
   const g = await env.DB.prepare("SELECT downloads FROM gizlets WHERE repo = ?").bind(repo).first<{ downloads: number }>();
   if (!g) return;
-  await env.DB.prepare(
+  await rescoreStatement(env, repo, g.downloads).run();
+}
+
+export function rescoreStatement(env: Env, repo: string, downloads: number) {
+  return env.DB.prepare(
     `UPDATE gizlets SET rating_count = x.n, rating_sum = x.s, score = ${SCORE_SQL},
        -- In the order of MARKS.
        marks = CASE WHEN x.awesome AND x.scanned THEN '["awesome","scanned"]' WHEN x.awesome THEN '["awesome"]'
@@ -66,7 +70,5 @@ export async function rescore(env: Env, repo: string): Promise<void> {
            FROM gizlets g LEFT JOIN releases r ON r.repo = g.repo AND r.tag = g.latest_tag AND r.status = 'ready'
           WHERE g.repo = ?1) AS x
      WHERE gizlets.repo = x.repo`,
-  )
-    .bind(repo, downloadPoints(g.downloads))
-    .run();
+  ).bind(repo, downloadPoints(downloads));
 }
