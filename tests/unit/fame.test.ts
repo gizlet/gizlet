@@ -15,6 +15,7 @@ import {
   listingState,
   maintainFame,
   noteListing,
+  publicActivity,
   recordEvent,
   scheduleSeason,
   seasonAt,
@@ -221,6 +222,58 @@ test("a new season counts again; a settled season keeps its totals, flames add e
   );
   assert.equal((await seasonStats(env, (await listSeasons(env))[0]!, "u1", null)).fame, 1, "the totals stay");
   assert.equal(await recordEvent(env, { action: "list", repo: REPO, actor: null }), "repeat", "a gizlet lists once, ever");
+});
+
+test("an awesome mark taken back before the listing counts nothing; one still there counts when listed", async () => {
+  const db = migrated();
+  addGizlet(db, REPO, "dev", "published");
+  addGizlet(db, OTHER, "team", "published");
+  const env = setUp(db);
+  assert.equal(await recordEvent(env, { action: "awesome", repo: REPO, actor: null }), "not_listed");
+  assert.equal(await recordEvent(env, { action: "unawesome", repo: REPO, actor: null }), "no_points");
+  db.exec(`INSERT INTO marks VALUES ('${OTHER}', 'awesome', NULL, 1)`);
+  assert.equal(await recordEvent(env, { action: "awesome", repo: OTHER, actor: actor("curator") }), "not_listed");
+  for (const repo of [REPO, OTHER]) {
+    const before = await listingState(env, repo);
+    db.prepare("UPDATE gizlets SET visibility = 'listed' WHERE repo = ?").run(repo);
+    await noteListing(env, repo, before, null, authors);
+  }
+  assert.equal(flame(db, REPO), 50);
+  assert.equal(flame(db, OTHER), 150);
+});
+
+test("every season's ranking leaves out a gizlet taken down after its season settled", async () => {
+  const db = migrated();
+  const KEPT = "github.com/dev/kept";
+  addGizlet(db, REPO, "dev", "listed");
+  addGizlet(db, KEPT, "dev", "listed");
+  const env = setUp(db);
+  const pool = accounts([{ id: "u1", login: null }, { id: "dev-account", login: "dev" }]);
+  await maintainFame(env, pool as never);
+  for (const repo of [REPO, KEPT]) await recordEvent(env, { action: "list", repo, actor: null });
+  await recordEvent(env, { action: "like", repo: REPO, actor: actor("u1"), author: false });
+  assert.equal(await scheduleSeason(env, 1, Date.now() + 50, null), "ok");
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  assert.deepEqual((await maintainFame(env, pool as never)).settled, [0]);
+  assert.equal((await fameOfLogins(env, pool as never, ["dev"], "total")).get("dev"), 105);
+  db.prepare("UPDATE gizlets SET visibility = 'blocked' WHERE repo = ?").run(REPO);
+  assert.equal((await fameOfLogins(env, pool as never, ["dev"], "total")).get("dev"), 50);
+});
+
+test("a person's page shows activity only on gizlets a developer's page would show", async () => {
+  const db = migrated();
+  const SECRET = "github.com/dev/secret";
+  const HIDDEN = "github.com/dev/hidden";
+  for (const repo of [REPO, SECRET, HIDDEN]) {
+    addGizlet(db, repo, "dev", "listed");
+    db.prepare("INSERT INTO releases (repo, tag, version, status, spec_json, published_at, updated_at) VALUES (?, 'v1', '1.0.0', 'ready', '{}', 0, 0)").run(repo);
+    db.prepare("UPDATE gizlets SET latest_tag = 'v1' WHERE repo = ?").run(repo);
+  }
+  db.prepare("UPDATE gizlets SET private = 1 WHERE repo = ?").run(SECRET);
+  db.prepare("UPDATE gizlets SET publish = 0 WHERE repo = ?").run(HIDDEN);
+  const env = setUp(db);
+  for (const repo of [REPO, SECRET, HIDDEN]) await recordEvent(env, { action: "like", repo, actor: actor("u1"), author: false });
+  assert.deepEqual((await publicActivity(env, "u1", null)).map((a) => a.repo), [REPO]);
 });
 
 test("the log keeps 30 days", async () => {

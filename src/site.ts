@@ -14,6 +14,7 @@ import { accountData, accountPageData, type AccountUser } from "./account";
 import { siteHosts, withAuth } from "./api";
 import { blogFeed, blogIndexData, blogPostData } from "./blog-page";
 import { CARD_FRAMES, cardData, cardImage, cardJson, cardUrl, parseCardQuery, RenderUnavailable } from "./card";
+import { CardBusy } from "./card-image";
 import { getProfile, KEEP_REVISIONS, listRevisions, readRevision } from "./cloud";
 import { dlUrl, isRemoved } from "./db";
 import type { Env } from "./env";
@@ -303,6 +304,7 @@ site.get("/:at{@[A-Za-z0-9][A-Za-z0-9-]{0,38}}", async (c) => {
           console.error("card render failed", e.message);
           return c.text("the card could not be drawn; try again soon\n", 503, { "retry-after": "60" });
         }
+        if (e instanceof CardBusy) return c.text("the card is being drawn; try again in a moment\n", 503, { "retry-after": "5" });
         throw e;
       }
     }

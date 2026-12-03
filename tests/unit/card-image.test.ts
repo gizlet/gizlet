@@ -2,7 +2,7 @@
 // minutes, a past season's only when it changes; a failed drawing falls back to the last one.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { cardImage, REDRAW_MS } from "../../src/card-image.ts";
+import { CardBusy, cardImage, REDRAW_MS } from "../../src/card-image.ts";
 import { d1, migrated } from "./d1-sqlite.ts";
 
 function bucket() {
@@ -62,4 +62,25 @@ test("the current season's card is drawn again at most every 10 minutes, and a p
   await assert.rejects(cardImage(env, { ...face, side: "back" }, { version: "ccc", current: true }, failing, t0), /no browser/);
   // The failed attempt does not hold the face: the next one draws.
   assert.equal(await text(await cardImage(env, face, { version: "ccc", current: true }, draw("ccc"), t0 + REDRAW_MS * 5 + 1)), "ccc");
+});
+
+test("a face is drawn once however many ask for it at first: the others wait for that drawing, or say it is being drawn", async () => {
+  const env = { DB: d1(migrated()), BUCKET: bucket() } as never as Parameters<typeof cardImage>[0];
+  const face = { userId: "u2", season: 0, side: "front" as const, frame: "og" as const };
+  const card = { version: "v1", current: true };
+  let draws = 0;
+  let finish!: () => void;
+  const slow = async () => {
+    draws++;
+    await new Promise<void>((resolve) => (finish = resolve));
+    return new TextEncoder().encode("drawn").buffer as ArrayBuffer;
+  };
+  const t0 = Date.now();
+  const first = cardImage(env, face, card, slow, t0);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  const others = Array.from({ length: 7 }, () => cardImage(env, face, card, slow, t0, 5_000));
+  await assert.rejects(cardImage(env, face, card, slow, t0, 50), CardBusy);
+  finish();
+  for (const image of [await first, ...(await Promise.all(others))]) assert.equal(await text(image), "drawn");
+  assert.equal(draws, 1);
 });

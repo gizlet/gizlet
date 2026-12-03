@@ -107,6 +107,11 @@ const FLAME = `fame_base
  */
 const STILL_SHOWN = "EXISTS (SELECT 1 FROM gizlets shown WHERE shown.repo = fame_records.repo AND shown.visibility NOT IN ('unpublished', 'blocked'))";
 
+/** The gizlets `g` a developer's page shows (developerListed in src/db.ts): public, not opted out or taken down, with a ready release. */
+const ON_PAGES = (g: string) =>
+  `${g}.visibility NOT IN ('unpublished', 'blocked') AND ${g}.publish = 1 AND ${g}.private = 0 AND ${g}.latest_tag IS NOT NULL
+   AND EXISTS (SELECT 1 FROM releases lr WHERE lr.repo = ${g}.repo AND lr.tag = ${g}.latest_tag AND lr.status = 'ready')`;
+
 const recountFlame = (env: Env, repo: string) => env.DB.prepare(`UPDATE gizlets SET flame = ${FLAME} WHERE repo = ?`).bind(repo);
 
 type GizletState = Pick<GizletRow, "repo" | "owner" | "visibility" | "publish">;
@@ -212,8 +217,11 @@ const parseDetail = (s: string): Record<string, unknown> => {
   }
 };
 
-/** Whether the like, comment or rating an event made is still there. */
-async function stillThere(env: Env, e: EventRow, userId: string): Promise<boolean> {
+/** Whether the like, comment, rating or awesome mark an event made is still there. */
+async function stillThere(env: Env, e: EventRow, userId: string | null): Promise<boolean> {
+  // Staff mark a gizlet, whoever did: the mark itself must still be on it.
+  if (e.action === "awesome") return Boolean(await env.DB.prepare("SELECT 1 FROM marks WHERE repo = ? AND mark = 'awesome'").bind(e.repo).first());
+  if (userId === null) return true;
   if (e.action === "like") return Boolean(await env.DB.prepare("SELECT 1 FROM likes WHERE repo = ? AND user_id = ?").bind(e.repo, userId).first());
   if (e.action === "rate") return Boolean(await env.DB.prepare("SELECT 1 FROM ratings WHERE repo = ? AND user_id = ?").bind(e.repo, userId).first());
   if (e.action === "comment") {
@@ -243,7 +251,7 @@ async function rejudge(env: Env, rows: EventRow[], userFor: (e: EventRow) => str
     const author = userId === null ? null : known !== null ? known === 1 : await authorFor(e, userId);
     const detail = parseDetail(e.detail);
     let verdict = judge({ action: e.action, listed: isListed(g), userId, author, reply: e.action === "comment" && detail.parent_id != null });
-    if (verdict.kind && userId && !(await stillThere(env, e, userId))) verdict = { outcome: "withdrawn" };
+    if (verdict.kind && !(await stillThere(env, e, userId))) verdict = { outcome: "withdrawn" };
     const before = e.v_outcome ?? e.outcome;
     if (!verdict.kind && verdict.outcome === before && (e.v_user_id ?? e.user_id) === userId) continue;
     const key = verdict.kind ? recordKey(season.number, verdict.kind, g.repo, userId) : "";
@@ -424,7 +432,12 @@ export async function fameOfLogins(env: Env, pool: Pool | null, logins: string[]
   ];
   if (scope === "total") {
     statements.push(
-      env.DB.prepare("SELECT owner AS k, sum(fame) AS p FROM fame_season_gizlets sg JOIN seasons s ON s.number = sg.season WHERE s.settled_at IS NOT NULL AND owner IN (SELECT value FROM json_each(?1)) GROUP BY owner").bind(loginsJson),
+      env.DB.prepare(
+        `SELECT sg.owner AS k, sum(sg.fame) AS p FROM fame_season_gizlets sg JOIN seasons s ON s.number = sg.season
+          WHERE s.settled_at IS NOT NULL AND sg.owner IN (SELECT value FROM json_each(?1))
+            AND EXISTS (SELECT 1 FROM gizlets shown WHERE shown.repo = sg.repo AND shown.visibility NOT IN ('unpublished', 'blocked'))
+          GROUP BY sg.owner`,
+      ).bind(loginsJson),
       env.DB.prepare("SELECT user_id AS k, sum(own) AS p FROM fame_season_users WHERE user_id IN (SELECT value FROM json_each(?1)) GROUP BY user_id").bind(userIds),
     );
   }
@@ -775,7 +788,8 @@ export async function accountHistory(env: Env, userId: string, before: number | 
 
 /**
  * What a card's page shows of the account's recent activity: its likes, top-level comments and
- * ratings (without stars), and its gizlets' listings and awesome marks, newest first.
+ * ratings (without stars), and its gizlets' listings and awesome marks, newest first. Only on gizlets
+ * a developer's page shows (public, not opted out or taken down), so the page names no other.
  */
 export async function publicActivity(env: Env, userId: string, login: string | null, limit = 20) {
   const { results } = await env.DB.prepare(
@@ -783,7 +797,7 @@ export async function publicActivity(env: Env, userId: string, login: string | n
        FROM fame_events e
        LEFT JOIN fame_records r ON r.event_id = e.id
        JOIN gizlets g ON g.repo = e.repo
-      WHERE e.created_at > ?1 AND g.visibility NOT IN ('unpublished', 'blocked')
+      WHERE e.created_at > ?1 AND ${ON_PAGES("g")}
         AND ((e.user_id = ?2 AND e.action IN ('like', 'comment', 'rate'))
           OR (?3 IS NOT NULL AND lower(g.owner) = ?3 AND e.action IN ('list', 'awesome')))
       ORDER BY e.id DESC LIMIT ?4`,

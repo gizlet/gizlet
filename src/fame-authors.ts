@@ -37,14 +37,15 @@ const AUTHOR_CHECK_MS = DAY_MS;
 
 /**
  * Whether the account develops the gizlet: its owner by the linked GitHub login at once, else
- * GitHub's answer, kept for a day (`fresh` asks again, as marking a comment does). An account without
- * GitHub linked develops nothing, but that is not kept: linking may change it. Without a database
- * connection, only what is known already.
+ * GitHub's answer, kept for a day. `fresh` asks GitHub again and trusts only its answer, as marking a
+ * comment as the developer's does: a login can be released and registered by someone else. An
+ * account without GitHub linked develops nothing, but that is not kept: linking may change it.
+ * Without a database connection, only what is known already.
  */
 export async function authorOf(env: Env, pool: Pool | null, user: Someone, repo: string, { fresh = false } = {}): Promise<boolean> {
   const g = await env.DB.prepare("SELECT owner, name_repo, repo, repository_id, private FROM gizlets WHERE repo = ?").bind(repo).first<GizletRef>();
   if (!g) return false;
-  if (user.githubLogin && user.githubLogin.toLowerCase() === g.owner.toLowerCase()) return true;
+  if (!fresh && user.githubLogin && user.githubLogin.toLowerCase() === g.owner.toLowerCase()) return true;
   const now = Date.now();
   const known = await env.DB.prepare("SELECT developer, checked_at FROM fame_authors WHERE repo = ? AND user_id = ?").bind(repo, user.id).first<{ developer: number; checked_at: number }>();
   if (known && ((!fresh && now - known.checked_at < AUTHOR_CHECK_MS) || !pool)) return known.developer === 1;

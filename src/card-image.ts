@@ -13,6 +13,12 @@ export type CardFrame = keyof typeof CARD_FRAMES;
 /** How long the current season's card is shown as it was drawn before it is drawn again. */
 export const REDRAW_MS = 10 * 60 * 1000;
 
+/** How long a request waits for another one's first drawing of a face before it gives up. */
+export const WAIT_MS = 15_000;
+
+/** Another request is drawing this face for the first time, and did not finish while this one waited. */
+export class CardBusy extends Error {}
+
 /** What of the Worker's environment the cache uses. */
 export interface CardEnv {
   DB: D1Database;
@@ -50,9 +56,10 @@ export interface CardImage {
 
 /**
  * A face of a card as a PNG: the one drawn for this version, else, for the current season within
- * REDRAW_MS of the last drawing, that one, else a new drawing of the page at `captureUrl`.
+ * REDRAW_MS of the last drawing, that one, else a new drawing of the page at `captureUrl`. One request
+ * at a time draws a face; the others answer the last drawing, or wait up to `wait` ms for the first.
  */
-export async function cardImage(env: CardEnv, face: CardFace, card: CardVersion, draw: () => Promise<ArrayBuffer>, now = Date.now()): Promise<CardImage> {
+export async function cardImage(env: CardEnv, face: CardFace, card: CardVersion, draw: () => Promise<ArrayBuffer>, now = Date.now(), wait = WAIT_MS): Promise<CardImage> {
   const { userId, side, frame } = face;
   const where = [userId, face.season, side, frame] as const;
   const row = await env.DB.prepare("SELECT version, object, rendered_at, rendering_at FROM fame_cards WHERE user_id = ? AND season = ? AND side = ? AND frame = ?").bind(...where).first<CardRow>();
@@ -81,6 +88,14 @@ export async function cardImage(env: CardEnv, face: CardFace, card: CardVersion,
   if (!lease) {
     const last = await stored(row);
     if (last) return last;
+    // The face's first drawing is under way: answer it once it is there rather than draw it again.
+    const select = env.DB.prepare("SELECT version, object, rendered_at, rendering_at FROM fame_cards WHERE user_id = ? AND season = ? AND side = ? AND frame = ?").bind(...where);
+    for (const until = Date.now() + wait; Date.now() < until; ) {
+      await new Promise((resolve) => setTimeout(resolve, Math.min(500, wait)));
+      const drawn = await stored(await select.first<CardRow>());
+      if (drawn) return drawn;
+    }
+    throw new CardBusy("the card is being drawn");
   }
   try {
     const png = await draw();
