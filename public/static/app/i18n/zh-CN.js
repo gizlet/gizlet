@@ -704,6 +704,8 @@ export default {
       rateLimited: "评论太频繁了，请过几分钟再试。",
       threadFull: "这条评论的回复已满，请发一条新评论。",
       rateStar: { one: "1 星", other: "{n} 星" },
+      ratings: { one: "1 人评分", other: "{n} 人评分" },
+      noRatings: "还没有评分",
       rated: "你打了 {n} 星。",
       unrated: "已取消评分。",
       signInRate: "想给 {name} 打星？请先登录",

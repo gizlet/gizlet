@@ -704,6 +704,8 @@ export default {
       rateLimited: "留言太頻繁了，請過幾分鐘再試。",
       threadFull: "這則留言的回覆已滿，請另外留言。",
       rateStar: { one: "1 星", other: "{n} 星" },
+      ratings: { one: "1 人評分", other: "{n} 人評分" },
+      noRatings: "還沒有評分",
       rated: "你評了 {n} 星。",
       unrated: "已取消評分。",
       signInRate: "想為 {name} 評分？請先登入",

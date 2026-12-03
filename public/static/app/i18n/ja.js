@@ -704,6 +704,8 @@ export default {
       rateLimited: "コメントが多すぎます。数分後にもう一度お試しください。",
       threadFull: "このコメントへの返信は上限に達しました。新しいコメントとして投稿してください。",
       rateStar: { one: "星 1", other: "星 {n}" },
+      ratings: { one: "評価 1 件", other: "評価 {n} 件" },
+      noRatings: "まだ評価がありません",
       rated: "星 {n} で評価しました。",
       unrated: "評価を取り消しました。",
       signInRate: "{name} を評価しますか？まずログインしてください",

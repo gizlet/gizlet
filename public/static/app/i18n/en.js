@@ -707,6 +707,8 @@ export default {
       rateLimited: "You are commenting a lot. Try again in a few minutes.",
       threadFull: "This comment has all the replies it can take. Start a new comment instead.",
       rateStar: { one: "1 star", other: "{n} stars" },
+      ratings: { one: "1 rating", other: "{n} ratings" },
+      noRatings: "No ratings yet",
       rated: "You gave it {n} of 5 stars.",
       unrated: "Your rating is removed.",
       signInRate: "Rate {name}? Sign in first",

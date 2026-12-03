@@ -27,6 +27,9 @@ test("rating and liking listed gizlets earns Fame, which the account's Fame tab 
   await stars.nth(3).click();
   await expect(stars.nth(3)).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator(".toast.community")).toContainText("4");
+  // The average beside the stars counts the rating at once.
+  await expect(page.locator(".rating .rating-avg small")).not.toHaveText("No ratings yet");
+  await expect(page.locator(".rating .rating-avg b")).toBeVisible();
   await expect(stars.nth(2)).toHaveClass(/\bon\b/);
   await expect(stars.nth(4)).not.toHaveClass(/\bon\b/);
 

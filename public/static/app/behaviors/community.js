@@ -29,13 +29,16 @@ function session() {
   return me;
 }
 
-let rated;
-/** The signed-in user's ratings by repository; asked once a page, only where there are stars. */
-function ratings() {
-  rated ??= api("/api/v1/me/ratings")
-    .then(async (res) => (res.ok ? new Map((await res.json()).ratings.map((r) => [r.repo, r.stars])) : null))
-    .catch(() => null);
-  return rated;
+/**
+ * The signed-in user's rating of the widget's gizlet, and its average, as they are now: the stars
+ * and the average shown. Signed out, nothing changes.
+ */
+async function loadRating(widget) {
+  const res = await api(`/api/v1/me/ratings/${widget.dataset.rate}`).catch(() => null);
+  if (!res?.ok) return;
+  const data = await res.json();
+  paintStars(widget, data.stars ?? 0);
+  paintAverage(widget, data.rating);
 }
 
 let toastTimer;
@@ -118,10 +121,23 @@ function paintStars(widget, stars) {
   }
 }
 
+/** The gizlet's average and how many rated it, as ../community.js renders them. */
+function paintAverage(widget, rating) {
+  const shown = widget.querySelector(".rating-avg");
+  if (!shown || !rating) return;
+  const parts = [];
+  if (rating.average) {
+    const star = glyph("star");
+    star.setAttribute("aria-hidden", "true");
+    parts.push(el("b", "", rating.average.toFixed(1)), star);
+  }
+  parts.push(el("small", "", rating.count ? plural(t.ratings, rating.count) : t.noRatings));
+  shown.replaceChildren(...parts);
+}
+
 /** Press a star: rate the gizlet that many, or take the rating back when it is the one given. */
 async function rate(widget, button) {
-  const signed = await ratings();
-  if (!signed) return askToSignIn(fmt(t.signInRate, { name: widget.dataset.name }));
+  if (!(await session()).signedIn) return askToSignIn(fmt(t.signInRate, { name: widget.dataset.name }));
   const repo = widget.dataset.rate;
   const stars = Number(button.dataset.stars);
   const clear = Number(widget.dataset.mine ?? 0) === stars;
@@ -129,7 +145,7 @@ async function rate(widget, button) {
   try {
     const res = await api(`/api/v1/me/ratings/${repo}`, clear ? { method: "DELETE" } : { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ stars }) });
     if (res.status === 401) {
-      rated = undefined;
+      me = undefined;
       return askToSignIn(fmt(t.signInRate, { name: widget.dataset.name }));
     }
     if (res.status === 403) {
@@ -137,9 +153,10 @@ async function rate(widget, button) {
       return toast(data?.error?.code === "own_gizlet" ? t.ownGizlet : t.gone);
     }
     if (!res.ok) return toast(fmt(t.failed, { status: res.status }));
-    if (clear) signed.delete(repo);
-    else signed.set(repo, stars);
     paintStars(widget, clear ? 0 : stars);
+    // Rated: the answer has the new average; taken back (204), it is asked for.
+    if (clear) void loadRating(widget);
+    else paintAverage(widget, (await res.json().catch(() => null))?.rating);
     toast(clear ? t.unrated : fmt(t.rated, { n: stars }));
     play(clear ? "unlike" : "like");
   } catch {
@@ -368,8 +385,9 @@ export function setUp(root) {
   const stars = root.querySelectorAll(".rating[data-rate]");
   for (const widget of stars) for (const b of widget.querySelectorAll("button.star")) b.addEventListener("click", () => rate(widget, b));
   if (stars.length) {
-    ratings().then((mine) => {
-      for (const widget of stars) paintStars(widget, mine?.get(widget.dataset.rate) ?? 0);
+    // Each gizlet's own rating, however many the account gave: signed out, the stars stay empty.
+    session().then((s) => {
+      if (s.signedIn) for (const widget of stars) void loadRating(widget);
     });
   }
 }
@@ -377,7 +395,6 @@ export function setUp(root) {
 /** A page with likes or comments is on screen: who is signed in is asked again, once. */
 export function mount(root, signal) {
   me = undefined;
-  rated = undefined;
   const dialog = root.querySelector("#community-signin");
   dialog?.addEventListener("click", (e) => {
     if (e.target === e.currentTarget) e.currentTarget.close();
