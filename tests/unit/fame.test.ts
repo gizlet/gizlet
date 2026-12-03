@@ -80,8 +80,10 @@ test("season 0 starts with what was there: listings, awesome marks, likes, top-l
   assert.equal(flame(db, REPO), 40);
   const pool = accounts([{ id: "u1", login: null }, { id: "u2", login: "fan" }, { id: "udev", login: "dev" }]);
   assert.equal(await backfillSeasonZero(env, null), false, "it waits for the accounts' database");
-  assert.equal(await backfillSeasonZero(env, pool as never), true);
-  assert.equal(await backfillSeasonZero(env, pool as never), false, "once");
+  // u2's GitHub login is not the owner's: whether u2 maintains the repository is asked first.
+  assert.equal(await backfillSeasonZero(env, pool as never), false, "it waits to ask who develops it");
+  assert.equal(await backfillSeasonZero(env, pool as never, authors), true);
+  assert.equal(await backfillSeasonZero(env, pool as never, authors), false, "once");
   assert.deepEqual(records(db), [
     { key: `${REPO}:awesome`, user_points: 0, gizlet_points: 100 },
     { key: `${REPO}:list`, user_points: 0, gizlet_points: 50 },
@@ -411,6 +413,47 @@ test("deleting an account leaves another account's events on a handheld they bot
   assert.equal((db.prepare("SELECT count(*) AS n FROM fame_events WHERE user_id IS NULL AND device_id IS NOT NULL").get() as { n: number }).n, 0);
   assert.equal((db.prepare("SELECT count(*) AS n FROM fame_pending").get() as { n: number }).n, 0);
   assert.deepEqual((await accountHistory(env, "a", null)).events.map((e) => [e.action, e.outcome]), [["download", "scored"]]);
+});
+
+test("season 0's start leaves out what a repository's maintainers did, as live scoring does", async () => {
+  const migration = MIGRATIONS.find((f) => f.startsWith("0029_fame_seasons"))!;
+  const db = migrated(migration);
+  addGizlet(db, OTHER, "team", "listed");
+  db.exec(`INSERT INTO likes VALUES ('${OTHER}', 'maint', 1), ('${OTHER}', 'fan', 1);
+    INSERT INTO ratings VALUES ('${OTHER}', 'maint', 5, 1, 1);`);
+  for (const f of MIGRATIONS.filter((f) => f >= migration)) applyMigration(db, f);
+  const env = setUp(db);
+  const pool = accounts([{ id: "maint", login: "maint-login" }, { id: "fan", login: "fan-login" }]);
+  const asked: string[] = [];
+  // The organization's repository: maint maintains it, as GitHub answers; the fan does not.
+  const github: AuthorCheck = async (user, repo) => {
+    asked.push(user.id);
+    return repo === OTHER && user.id === "maint";
+  };
+  assert.equal(await backfillSeasonZero(env, pool as never, github), true);
+  assert.deepEqual(asked.sort(), ["fan", "maint"], "each account asked once");
+  assert.deepEqual(
+    records(db).map((r) => (r as { key: string }).key),
+    [`${OTHER}:list`, `s0:fan:${OTHER}:like`],
+  );
+  assert.equal((db.prepare("SELECT count(*) AS n FROM fame_pending").get() as { n: number }).n, 0);
+});
+
+test("a deleted account's handheld downloads are not claimed again by the next account on it", async () => {
+  const db = migrated();
+  addGizlet(db, REPO, "dev", "listed");
+  const env = setUp(db);
+  await recordEvent(env, { action: "download", repo: REPO, actor: null, deviceId: "handheld-passed-0001" });
+  assert.equal(await claimDevice(env, "handheld-passed-0001", { id: "first" }, authors), 1);
+  // The handheld passes to another account, then the first account is deleted.
+  assert.equal(await claimDevice(env, "handheld-passed-0001", { id: "second" }, authors), 0);
+  const bucket = { list: async () => ({ objects: [], truncated: false }), delete: async () => {} };
+  await forgetFameAccount({ DB: d1(db), BUCKET: bucket } as never, "first");
+  assert.equal(await claimDevice(env, "handheld-passed-0001", { id: "second" }, authors), 0);
+  db.exec("DELETE FROM fame_devices");
+  assert.equal(await claimDevice(env, "handheld-passed-0001", { id: "second" }, authors), 0);
+  assert.equal(flame(db, REPO), 1);
+  assert.equal((await seasonStats(env, await current(env), "second", null)).fame, 0);
 });
 
 test("the log keeps 30 days", async () => {

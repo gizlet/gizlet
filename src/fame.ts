@@ -405,7 +405,7 @@ export async function claimDevice(env: Env, deviceId: string, user: Someone, aut
 
 /** Carry on with judging again that requests left, up to CRON_JUDGE_BUDGET events, oldest first. */
 async function judgePending(env: Env, authorFor: AuthorCheck): Promise<number> {
-  const { results } = await env.DB.prepare("SELECT kind, target, user_id, after_id FROM fame_pending ORDER BY created_at LIMIT 20").all<{ kind: string; target: string; user_id: string; after_id: number }>();
+  const { results } = await env.DB.prepare("SELECT kind, target, user_id, after_id FROM fame_pending WHERE kind IN ('gizlet', 'device') ORDER BY created_at LIMIT 20").all<{ kind: string; target: string; user_id: string; after_id: number }>();
   let left = CRON_JUDGE_BUDGET;
   for (const row of results) {
     if (left <= 0) break;
@@ -654,7 +654,10 @@ interface BackfillRow {
  * developers (by their linked GitHub login, and comments by their developer mark). Downloads from
  * before have nobody to credit; they stay in the flames only (`fame_base`).
  */
-export async function backfillSeasonZero(env: Env, pool: Pool | null): Promise<boolean> {
+/** Accounts asked whether they develop a gizlet in one run of season 0's start: a few queries each. */
+const BACKFILL_AUTHOR_CHECKS = 40;
+
+export async function backfillSeasonZero(env: Env, pool: Pool | null, authorFor: AuthorCheck | null = null): Promise<boolean> {
   const s0 = await env.DB.prepare("SELECT * FROM seasons WHERE number = 0").first<SeasonRow>();
   // Accounts are in Postgres: without it, wait for a run that has it.
   if (!s0 || s0.backfilled_at !== null || !pool) return false;
@@ -677,11 +680,38 @@ export async function backfillSeasonZero(env: Env, pool: Pool | null): Promise<b
     const { rows } = await pool.query<{ id: string; login: string | null }>(`SELECT id, lower("githubLogin") AS login FROM "user" WHERE id = ANY($1::text[])`, [userIds.slice(i, i + 500)]);
     for (const r of rows) if (r.login) logins.set(r.id, r.login);
   }
+  // Who develops a gizlet scores nothing on it, as live: its owner by the linked login, and its
+  // repository's admins and maintainers as GitHub answers (authorFor), asked a few each run and kept
+  // in fame_pending ('author') until the start is done, so a run cut short carries on.
+  const pair = (repo: string, userId: string) => `${repo}\n${userId}`;
+  const suspects = new Map<string, { repo: string; userId: string; login: string }>();
+  for (const r of [...likes!.results, ...comments!.results, ...ratings!.results]) {
+    const login = r.user_id ? logins.get(r.user_id) : undefined;
+    if (login && login !== r.owner.toLowerCase()) suspects.set(pair(r.repo, r.user_id!), { repo: r.repo, userId: r.user_id!, login });
+  }
+  const { results: asked } = await env.DB.prepare("SELECT target, user_id, after_id FROM fame_pending WHERE kind = 'author'").all<{ target: string; user_id: string; after_id: number }>();
+  const developers = new Set(asked.filter((a) => a.after_id === 1).map((a) => pair(a.target, a.user_id)));
+  const answered = new Set(asked.map((a) => pair(a.target, a.user_id)));
+  const unasked = [...suspects].filter(([key]) => !answered.has(key));
+  if (unasked.length) {
+    if (!authorFor) return false;
+    for (const [key, s] of unasked.slice(0, BACKFILL_AUTHOR_CHECKS)) {
+      const developer = await authorFor({ id: s.userId, githubLogin: s.login }, s.repo);
+      await env.DB.prepare(
+        `INSERT INTO fame_pending (kind, target, user_id, after_id, created_at) VALUES ('author', ?, ?, ?, ?)
+         ON CONFLICT (kind, target, user_id) DO UPDATE SET after_id = excluded.after_id`,
+      )
+        .bind(s.repo, s.userId, developer ? 1 : 0, Date.now())
+        .run();
+      if (developer) developers.add(key);
+    }
+    if (unasked.length > BACKFILL_AUTHOR_CHECKS) return false;
+  }
   const now = Date.now();
   const rows: unknown[][] = [];
   const add = (kind: ScoredKind, found: BackfillRow[]) => {
     for (const r of found) {
-      if (r.user_id && logins.get(r.user_id) === r.owner.toLowerCase()) continue;
+      if (r.user_id && (logins.get(r.user_id) === r.owner.toLowerCase() || developers.has(pair(r.repo, r.user_id)))) continue;
       rows.push(recordValues(s0, kind, r, r.user_id ?? null, null, dayOf(Math.min(r.at, now)), now));
     }
   };
@@ -695,6 +725,7 @@ export async function backfillSeasonZero(env: Env, pool: Pool | null): Promise<b
     ...insertRows(env, "INSERT INTO fame_records (key, season, kind, repo, owner, user_id, user_points, gizlet_points, event_id, day, created_at)", rows, "ON CONFLICT (key) DO NOTHING"),
     env.DB.prepare(`UPDATE gizlets SET flame = ${FLAME}`),
     env.DB.prepare("UPDATE seasons SET backfilled_at = ? WHERE number = 0").bind(now),
+    env.DB.prepare("DELETE FROM fame_pending WHERE kind = 'author'"),
   ]);
   return true;
 }
@@ -707,7 +738,7 @@ export async function backfillSeasonZero(env: Env, pool: Pool | null): Promise<b
  */
 export async function maintainFame(env: Env, pool: Pool | null, authorFor: AuthorCheck | null = null): Promise<{ backfilled: boolean; judged: number; settled: number[]; purged: number[]; forgot: number }> {
   const now = Date.now();
-  const backfilled = await backfillSeasonZero(env, pool);
+  const backfilled = await backfillSeasonZero(env, pool, authorFor);
   const judged = authorFor ? await judgePending(env, authorFor) : 0;
   const seasons = await listSeasons(env);
   const settled: number[] = [];
@@ -783,6 +814,8 @@ export async function forgetFameAccount(env: Pick<Env, "DB" | "BUCKET">, userId:
         WHERE user_id IS NULL AND device_id IN (SELECT device_id FROM fame_devices WHERE user_id = ?1)
           AND NOT EXISTS (SELECT 1 FROM fame_verdicts v WHERE v.event_id = fame_events.id AND v.user_id IS NOT NULL AND v.user_id <> ?1)`,
     ).bind(userId),
+    // Downloads it was credited with leave their handheld first, so nobody claims them again.
+    env.DB.prepare("UPDATE fame_events SET device_id = NULL WHERE id IN (SELECT event_id FROM fame_verdicts WHERE user_id = ?)").bind(userId),
     env.DB.prepare("UPDATE fame_verdicts SET user_id = NULL WHERE user_id = ?").bind(userId),
     env.DB.prepare("UPDATE fame_records SET user_id = NULL, user_points = 0 WHERE user_id = ?").bind(userId),
     env.DB.prepare("DELETE FROM fame_season_users WHERE user_id = ?").bind(userId),

@@ -150,7 +150,8 @@ CREATE TABLE fame_avatars (
 
 -- Judging again that a request did not finish, for the cron to carry on after event `after_id`: a
 -- gizlet listed (`target` its repository) or a handheld signed in (`target` the handheld, `user_id`
--- its account).
+-- its account). While season 0 starts, 'author' rows keep whether an account (`user_id`) develops
+-- a gizlet (`target`; `after_id` 1 if so), as GitHub answered.
 CREATE TABLE fame_pending (
   kind TEXT NOT NULL,
   target TEXT NOT NULL,
