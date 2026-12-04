@@ -267,9 +267,22 @@ img.pic { object-fit: cover; background: #f4f5f7; }
 .rig::after { content: ""; position: absolute; left: 12%; right: 12%; bottom: 34px; height: 36px; background: radial-gradient(closest-side, #0a1580aa, transparent); z-index: 0; }
 .rig .handheld { z-index: 1; transform: rotate(3deg); }
 .rig-cart { --cart-tilt: -5deg; position: absolute; top: 0; left: 50%; z-index: 0; width: 150px; margin-left: -70px; padding: 24px 12px 90px; transform: rotate(var(--cart-tilt)); }
-a.rig-cart { transition: top .18s, box-shadow .18s; }
-a.rig-cart:hover { top: -10px; transform: rotate(var(--cart-tilt)); }
-.rig-cart .grip[data-peetty="perch"] { top: -11px; left: 20%; right: 20%; height: 16px; transform: rotate(calc(0deg - var(--cart-tilt))); border: 2px solid var(--ink); border-radius: 4px; background-color: color-mix(in srgb, var(--c), #fff 32%); }
+a.rig-cart:hover { transform: rotate(var(--cart-tilt)); }
+/* The home page's cartridge (views/home.js) hangs from .foothold, Peetty's perch: an unpainted level box as wide as the
+   cartridge's raised grip, whose top centre is the top of the grip's middle, which the cartridge tilts about. So the grip
+   tilts with the cartridge, and her feet meet it in the middle. Peetty gives up a perch whose box changes size at all, as a
+   box turned back level inside a turned one does by a hair as it moves; the foothold is only ever moved. It holds the
+   cartridge, so the ground under her feet is hers, and the whole cartridge is still its link. */
+.rig .foothold { position: absolute; top: -8.5px; left: 50%; z-index: 0; width: 88px; height: 16px; margin-left: -50px; transition: margin-top .18s; }
+/* Off the middle her feet would sink into the higher side of the grip or stand clear of the lower, 1px for every 11px. Two
+   unseen stops she keeps her whole body clear of (data-peetty="avoid"), 64px either side of the middle at shin height, keep
+   her feet within 17px of it, and so within 1.5px of the grip's edge. */
+.foothold .stop { position: absolute; bottom: calc(100% + 20px); width: 4px; height: 20px; pointer-events: none; }
+.foothold .stop:first-child { right: calc(50% + 64px); }
+.foothold .stop:nth-child(2) { left: calc(50% + 64px); }
+.foothold:has(> a.rig-cart):hover { margin-top: -10px; }
+.foothold > .rig-cart { top: 9px; margin-left: -75px; transform-origin: 50% -9px; }
+.foothold .grip { top: -11px; left: 20%; right: 20%; height: 16px; border: 2px solid var(--ink); border-radius: 4px; background-color: color-mix(in srgb, var(--c), #fff 32%); }
 @media (prefers-reduced-motion: no-preference) {
   .stage .rig { margin-top: 96px; }
 }

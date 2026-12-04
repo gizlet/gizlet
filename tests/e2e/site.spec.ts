@@ -11,7 +11,7 @@ const SNAIL = "/github.com/fixture-org/rocket-snail";
 test.beforeAll(async ({ baseURL }) => waitForSamples(baseURL!));
 
 for (const width of [1440, 390]) {
-  test(`Peetty lands on the visible cartridge grip at ${width}px`, async ({ page }) => {
+  test(`Peetty lands on the tilted cartridge grip at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
     await page.addInitScript(() => localStorage.setItem("gizlet-peetty-character", "elsie"));
     let release!: () => void;
@@ -22,21 +22,50 @@ for (const width of [1440, 390]) {
     await cart.evaluate((node) => node.scrollIntoView({ block: "center" }));
     release();
 
+    // The grip tilts with the cartridge. Peetty's perch is the level foothold the cartridge hangs from, as
+    // wide as the grip, with its top centre on the top of the grip's middle.
+    const foothold = page.locator(".stage .foothold");
     const grip = cart.locator(".grip");
-    const onGrip = () => grip.evaluate((rim) => {
+    const state = () => foothold.evaluate((box: HTMLElement) => {
+      const shell = box.querySelector(".rig-cart")!, rim = shell.querySelector<HTMLElement>(".grip")!;
+      const { a: cos, b: sin } = new DOMMatrix(getComputedStyle(shell).transform);
+      const g = rim.getBoundingClientRect(), f = box.getBoundingClientRect(), half = rim.offsetHeight / 2;
+      // The top of the grip's middle: up from its centre by half its height, turned with the cartridge.
+      const top = { x: g.left + g.width / 2 + sin * half, y: g.top + g.height / 2 - cos * half };
       const svg = document.querySelector("peetty-companion")?.shadowRoot?.querySelector<SVGSVGElement>(".pet svg");
-      if (!svg) return false;
-      const feet = getComputedStyle(svg).transformOrigin.split(" ").map(parseFloat);
-      const figure = svg.getBoundingClientRect();
-      const footX = figure.left + feet[0]!;
-      const footY = figure.top + feet[1]!;
-      const top = rim.getBoundingClientRect().top;
-      return Math.abs(footY - top) < 1 && document.elementsFromPoint(footX, top + 1).includes(rim);
+      let feet: { x: number; y: number } | null = null;
+      if (svg) {
+        const origin = getComputedStyle(svg).transformOrigin.split(" ").map(parseFloat), figure = svg.getBoundingClientRect();
+        feet = { x: figure.left + origin[0]!, y: figure.top + origin[1]! };
+      }
+      return {
+        tilt: Math.abs(Math.asin(sin) * 180 / Math.PI),
+        off: Math.hypot(top.x - (f.left + f.width / 2), top.y - f.top),
+        level: f.height === box.offsetHeight,
+        width: Math.abs(f.width - rim.offsetWidth),
+        // Her feet: how far from the foothold's top, and from the grip's tilted top edge under them.
+        aboveFoothold: feet ? Math.abs(feet.y - f.top) : Infinity,
+        aboveEdge: feet ? Math.abs(feet.y - (top.y + (feet.x - top.x) * sin / cos)) : Infinity,
+      };
     });
+    const fits = async () => {
+      const { tilt, off, level, width } = await state();
+      expect(tilt).toBeGreaterThan(4);
+      expect(off).toBeLessThan(0.5);
+      expect(level).toBe(true);
+      expect(width).toBeLessThan(1);
+    };
+    await fits();
+    // Her feet are on the foothold, near its middle, where the grip's edge is within 1.5px of them.
+    const onGrip = async () => {
+      const { aboveFoothold, aboveEdge } = await state();
+      return aboveFoothold < 1 && aboveEdge <= 1.5;
+    };
     await expect.poll(onGrip).toBe(true);
     const before = (await grip.boundingBox())!.y;
     await cart.hover({ position: { x: 70, y: 38 } });
     await expect.poll(async () => (await grip.boundingBox())!.y).toBeLessThan(before - 9);
+    await fits();
     await expect.poll(onGrip).toBe(true);
   });
 }
