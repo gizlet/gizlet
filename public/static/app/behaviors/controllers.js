@@ -17,6 +17,8 @@ export async function mount(root, signal) {
   const dead = root.querySelector("#ctl-dead");
 
   let { mapping, signedIn } = await loadMapping();
+  // Left while the mapping loaded: start nothing, or its key handlers would outlive the page.
+  if (signal.aborted) return;
   let file = toFile(mapping ? parseConfig(mapping) : defaultConfig());
   const defaults = JSON.stringify(toFile(defaultConfig()));
   where.textContent = signedIn ? p.account : p.local;

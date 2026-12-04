@@ -258,6 +258,7 @@ function gzl(spec, pkg, { problem, files = {}, manifest: fields } = {}) {
     pkg.target === "wasm32-unknown-emscripten"
       ? { name: pkg.entry, data: Buffer.from('<!doctype html><title>web game</title><script type="module">document.title = "running";</script>'), mode: 0o100644, deflate: true }
       : { name: pkg.entry, data: executable(exeTarget), mode: problem === "setuid" ? 0o104755 : 0o100755, deflate: true },
+    ...(pkg.target === "wasm32-unknown-emscripten" ? [{ name: "art/badge.svg", data: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>document.cookie = "x=1"</script></svg>'), mode: 0o100644 }] : []),
     { name: "icon.png", data: files.icon ?? PNG, mode: 0o100644 },
     { name: "assets/", data: Buffer.alloc(0), mode: 0o040755 },
     { name: "assets/level.txt", data: Buffer.from("level 1\n"), mode: 0o100644 },

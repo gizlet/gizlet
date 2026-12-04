@@ -42,6 +42,7 @@ body { display: grid; place-items: center; }
 .screen iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; display: block; }
 /* Pointer events land on the page, so the focus, and with it the keys, never goes into the frame. */
 .cover { position: absolute; inset: 0; }
+#status[hidden] { display: none; }
 #status { position: absolute; inset: 0; margin: 0; display: grid; place-items: center; color: var(--dim); font-size: 14px; }
 
 .pads { display: flex; justify-content: space-between; margin-top: 18px; }

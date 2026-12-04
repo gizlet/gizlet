@@ -54,6 +54,20 @@ HTTP 200
 header "Content-Type" == "text/plain; charset=utf-8"
 body == "level 1\n"
 
+# Any file a browser can open as a document is sandboxed too, such as an SVG with a script.
+GET {{base}}/github.com/fixture-org/web-game/v1.0.0/art/badge.svg
+X-Forwarded-Host: gameplay.mirror.test
+HTTP 200
+[Asserts]
+header "Content-Type" == "image/svg+xml"
+header "Content-Security-Policy" startsWith "sandbox allow-scripts allow-pointer-lock;"
+
+GET {{base}}/github.com/fixture-org/web-game/v1.0.0/assets/level.txt
+X-Forwarded-Host: gameplay.mirror.test
+HTTP 200
+[Asserts]
+header "Content-Security-Policy" startsWith "sandbox "
+
 # The package's own records, other files, and other gizlets' packages are not served.
 GET {{base}}/github.com/fixture-org/web-game/v1.0.0/manifest.json
 X-Forwarded-Host: gameplay.mirror.test
@@ -94,7 +108,7 @@ header "Access-Control-Allow-Origin" == "*"
 header "Content-Type" contains "text/javascript"
 body contains "export * from"
 
-GET {{base}}/sdk/input/1.2.0/index.js
+GET {{base}}/sdk/input/1.2.1/index.js
 HTTP 200
 [Asserts]
 header "Cache-Control" contains "immutable"

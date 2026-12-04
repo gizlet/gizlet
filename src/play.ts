@@ -138,9 +138,9 @@ export async function gameplay(request: Request, env: Env & { ASSETS: Fetcher })
     // The tag's bytes can change only when it is indexed again, which a short lifetime covers.
     "cache-control": "public, max-age=300",
   });
-  if (type.startsWith("text/html")) {
-    Object.assign(out, { "content-security-policy": pageCsp(gameplayOrigin(request, env) ?? url.origin) });
-  }
+  // Every response, not only pages: an SVG, XML or any other file a browser can open as a document
+  // must never run with this host's origin either.
+  Object.assign(out, { "content-security-policy": pageCsp(gameplayOrigin(request, env) ?? url.origin) });
   if (request.headers.get("if-none-match") === etag) return new Response(null, { status: 304, headers: out });
   if (request.method === "HEAD") return new Response(null, { headers: out });
   return new Response(await entryStream(env, row.object, entry), { headers: out });
