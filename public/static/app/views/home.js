@@ -66,7 +66,7 @@ export function render(d, { t, lang }) {
       <div class="btns"><a class="btn sun" href="/explore">${t.home.browse}${icon("play")}</a><a class="btn ghost" href="#make">${t.home.make}</a></div>
     </div>
     <div class="rig">
-      <span class="foothold" data-peetty="perch">${star
+      <span class="foothold" data-peetty="perch"><span class="stop" data-peetty="avoid"></span><span class="stop" data-peetty="avoid"></span>${star
         ? html`<a class="rig-cart cart ${shell(star)}${patternClasses(star)}" href="/${star.repo}" tabindex="-1" aria-hidden="true"><span class="grip"></span><span class="label">${art(star)}</span></a>`
         : html`<span class="rig-cart cart s1" aria-hidden="true"><span class="grip"></span><span class="label"><span class="pic p1"></span></span></span>`}</span>
       ${handheld(screen, "body-sun", "big")}
