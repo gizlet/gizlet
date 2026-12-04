@@ -2,6 +2,7 @@ import { createCipheriv, createDecipheriv, createHash, hkdfSync, randomBytes } f
 import { Buffer } from "node:buffer";
 import type { Pool } from "pg";
 import type { Env } from "./env";
+import { TEST_MODEL, testModelEntry, type ModelType } from "./ai-test";
 
 function encryptionKey(env: Env) {
   return Buffer.from(hkdfSync("sha256", env.BETTER_AUTH_SECRET, "gizlet/openrouter", "api-key.v1", 32));
@@ -92,10 +93,18 @@ export async function inference(env: Env, request: Request, key: string) {
     const failed = responses.find((response) => !response.ok);
     if (failed) return upstreamError(failed);
     const catalogs = await Promise.all(responses.map((response) => response.json<{ data: CatalogModel[] }>()));
-    const models = new Map<string, { id: string; object: string; created: number; owned_by: string }>();
-    for (const catalog of catalogs) for (const model of catalog.data) {
-      models.set(model.id, { id: model.id, object: "model", created: model.created ?? 0, owned_by: model.id.split("/")[0]! });
-    }
+    // Each catalog's models serve one kind of request; a model listed in several serves each.
+    const kinds: ModelType[] = ["chat", "speech", "transcription"];
+    const models = new Map<string, { id: string; object: string; created: number; owned_by: string; types: ModelType[] }>();
+    catalogs.forEach((catalog, index) => {
+      for (const model of catalog.data) {
+        const entry = models.get(model.id) ?? { id: model.id, object: "model", created: 0, owned_by: model.id.split("/")[0]!, types: [] };
+        entry.created ||= model.created ?? 0;
+        if (!entry.types.includes(kinds[index]!)) entry.types.push(kinds[index]!);
+        models.set(model.id, entry);
+      }
+    });
+    models.set(TEST_MODEL, testModelEntry());
     return Response.json({ object: "list", data: [...models.values()] }, { headers: { "cache-control": "no-store" } });
   }
   if (path === "/audio/voices") {

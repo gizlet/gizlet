@@ -11,9 +11,11 @@
  * Changing the address mails a link to the new one, and the change happens once it is opened.
  *
  * Sessions a console got through the device flow carry its client id, so the account page can
- * list the devices signed in and sign each out.
+ * list the devices signed in and sign each out. They do not expire with time: a console stays
+ * signed in until it signs out, the account page signs it out, or the account is deleted.
  */
 import { betterAuth, type BetterAuthOptions } from "better-auth";
+import { createAuthMiddleware } from "better-auth/api";
 import { bearer } from "better-auth/plugins/bearer";
 import { deviceAuthorization } from "better-auth/plugins/device-authorization";
 import { Pool } from "pg";
@@ -55,6 +57,11 @@ export const DEVICE_CLIENTS = ["gizlet-os", "gizlet-cli"];
 
 /** A handheld's own id (X-Gizlet-Device), which its downloads carry before and after it signs in. */
 export const DEVICE_ID = /^[A-Za-z0-9_-]{16,64}$/;
+
+/** How long a device flow session lasts: in effect, until it is signed out. */
+const DEVICE_SESSION_MS = 100 * 365 * 24 * 60 * 60 * 1000;
+/** How stale a console session's "last active" time may get before reading the session moves it. */
+const LAST_ACTIVE_STEP_MS = 24 * 60 * 60 * 1000;
 
 /**
  * Whether account emails can go out: through Cloudflare Email Sending, or into the log on local
@@ -337,11 +344,25 @@ export function authOptions(env: AuthEnv, pool: Pool, request?: Request): Better
             const clientId = ctx?.path === "/device/token" ? (ctx.body as { client_id?: unknown } | undefined)?.client_id : undefined;
             if (typeof clientId === "string" && DEVICE_CLIENTS.includes(clientId)) {
               const device = ctx?.headers?.get("x-gizlet-device")?.trim();
-              return { data: { ...session, clientId, ...(device && DEVICE_ID.test(device) ? { deviceId: device } : {}) } };
+              // A console stays signed in until it signs out, the account page signs it out or the
+              // account is deleted. So far off, Better Auth's refresh (due 6 days before the end) never comes.
+              const expiresAt = new Date(Date.now() + DEVICE_SESSION_MS);
+              return { data: { ...session, clientId, expiresAt, ...(device && DEVICE_ID.test(device) ? { deviceId: device } : {}) } };
             }
           },
         },
       },
+    },
+    hooks: {
+      // A console's session is never refreshed, which is what moved updatedAt (the account page's
+      // "last active"); move it here instead, at most once a day, whenever the session is read.
+      after: createAuthMiddleware(async (ctx) => {
+        if (ctx.path !== "/get-session") return;
+        const session = (ctx.context.returned as { session?: { id?: string; clientId?: string | null; updatedAt?: Date | string } } | null)?.session;
+        if (!session?.id || !session.clientId || !DEVICE_CLIENTS.includes(session.clientId)) return;
+        if (Date.now() - new Date(session.updatedAt ?? 0).valueOf() < LAST_ACTIVE_STEP_MS) return;
+        await pool.query(`UPDATE session SET "updatedAt" = now() WHERE id = $1`, [session.id]).catch(() => {});
+      }),
     },
     rateLimit: { enabled: true, storage: "database" },
     advanced: {

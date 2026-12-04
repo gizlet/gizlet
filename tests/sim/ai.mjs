@@ -3,6 +3,60 @@ import { setTimeout as delay } from "node:timers/promises";
 import OpenAI, { toFile } from "openai";
 import pg from "pg";
 
+const TEST_REPLY = "Hello from Gizlet. The AI gateway works.";
+const DAY = 24 * 60 * 60 * 1000;
+
+/** gizlet/test answers every endpoint with fixed content for a signed-in account, before it connects a provider. */
+async function verifyTestModel({ base, client }) {
+  const messages = [{ role: "user", content: "Hi" }];
+  const stranger = new OpenAI({ apiKey: "not-a-session", baseURL: `${base}/api/v1`, maxRetries: 0 });
+  await assert.rejects(stranger.chat.completions.create({ model: "gizlet/test", messages }), { status: 401 });
+  const reply = await client.chat.completions.create({ model: "gizlet/test", messages });
+  assert.equal(reply.choices[0].message.content, TEST_REPLY);
+  const started = Date.now();
+  const arrivals = [];
+  let streamed = "";
+  for await (const chunk of await client.chat.completions.create({ model: "gizlet/test", messages, stream: true })) {
+    arrivals.push(Date.now() - started);
+    streamed += chunk.choices[0]?.delta?.content ?? "";
+  }
+  assert.equal(streamed, TEST_REPLY);
+  assert.ok(arrivals.length >= 5, `${arrivals.length} chunks`);
+  assert.ok(arrivals.at(-1) - arrivals[0] >= 200, `chunks arrived over ${arrivals.at(-1) - arrivals[0]} ms`);
+  await assert.rejects(client.chat.completions.create({ model: "gizlet/test", messages: [] }), { status: 400 });
+  const voices = await client.get("/audio/voices", { query: { model: "gizlet/test" } });
+  assert.deepEqual(voices.data, [{ id: "gizlet" }]);
+  const speech = await client.audio.speech.create({ model: "gizlet/test", input: "Hi", voice: "gizlet", response_format: "wav" });
+  const chime = Buffer.from(await speech.arrayBuffer());
+  assert.equal(chime.toString("ascii", 8, 12), "WAVE");
+  assert.equal(chime.readUInt32LE(40), chime.length - 44);
+  assert.ok(chime.length > 10_000);
+  await assert.rejects(client.audio.speech.create({ model: "gizlet/test", input: "", voice: "gizlet" }), { status: 400 });
+  const file = await toFile(chime, "chime.wav", { type: "audio/wav" });
+  assert.equal((await client.audio.transcriptions.create({ file, model: "gizlet/test" })).text, "Hello from Gizlet.");
+}
+
+/** A console's session lasts until it is signed out, and reading it moves its "last active" time once a day. */
+async function verifyDeviceSession({ database, userId, device, call, client }) {
+  const { rows: consoles } = await database.query(`SELECT id, "expiresAt" FROM session WHERE "userId" = $1 AND "clientId" = 'gizlet-os'`, [userId]);
+  assert.equal(consoles.length, 1);
+  const [session] = consoles;
+  assert.ok(session.expiresAt.valueOf() > Date.now() + 50 * 365 * DAY, `console session ends ${session.expiresAt.toISOString()}`);
+  const { rows: browsers } = await database.query(`SELECT "expiresAt" FROM session WHERE "userId" = $1 AND "clientId" IS NULL`, [userId]);
+  assert.ok(browsers.length && browsers.every((row) => row.expiresAt.valueOf() < Date.now() + 8 * DAY), "browser sessions keep their week");
+  const staleThenRead = async (read) => {
+    await database.query(`UPDATE session SET "updatedAt" = now() - interval '3 days' WHERE id = $1`, [session.id]);
+    await read();
+    const { rows: [after] } = await database.query(`SELECT "updatedAt", "expiresAt" FROM session WHERE id = $1`, [session.id]);
+    assert.ok(Date.now() - after.updatedAt.valueOf() < 60_000, `last active ${after.updatedAt.toISOString()}`);
+    assert.equal(after.expiresAt.valueOf(), session.expiresAt.valueOf());
+  };
+  await staleThenRead(async () => assert.equal((await call("GET", "/api/v1/auth/get-session", { token: device })).status, 200));
+  await staleThenRead(() => client.chat.completions.create({ model: "gizlet/test", messages: [{ role: "user", content: "Hi" }] }));
+  const devices = await (await call("GET", "/api/v1/me/devices", { token: device })).json();
+  assert.equal(new Date(devices.devices[0].last_active_at).toDateString(), new Date().toDateString());
+}
+
 export async function verifyAi({ base, site, web, device, call }) {
   const path = "/api/v1/me/openrouter";
   const mirror = { "x-forwarded-host": "mirror.test" };
@@ -18,6 +72,7 @@ export async function verifyAi({ base, site, web, device, call }) {
   };
   assert.equal((await call("GET", "/api/v1/models")).status, 401);
   await assert.rejects(client.models.list(), { status: 403 });
+  await verifyTestModel({ base, client });
   const callback = await startLink(web);
   const finish = (token, headers) => call("GET", callback, { token, headers });
   assert.match((await finish(device, mirror)).headers.get("location"), /error=/);
@@ -35,12 +90,18 @@ export async function verifyAi({ base, site, web, device, call }) {
     assert.ok(!Buffer.from(rows[0].encrypted_key, "base64url").includes(Buffer.from("fixture-or-")));
     assert.equal(rows[0].verifier, null);
     assert.equal(rows[0].attempt, null);
+    await verifyDeviceSession({ database, userId: user.id, device, call, client });
   } finally {
     await database.end();
   }
 
   const models = await client.models.list();
-  assert.deepEqual(models.data.map((model) => model.id), ["fixture/chat", "fixture/tts", "fixture/asr"]);
+  assert.deepEqual(models.data.map(({ id, types }) => ({ id, types })), [
+    { id: "fixture/chat", types: ["chat", "transcription"] },
+    { id: "fixture/tts", types: ["speech"] },
+    { id: "fixture/asr", types: ["transcription"] },
+    { id: "gizlet/test", types: ["chat", "speech", "transcription"] },
+  ]);
   const chat = await client.chat.completions.create({ model: "fixture/chat", messages: [{ role: "user", content: "Hello" }], stream: true });
   let text = "";
   for await (const chunk of chat) text += chunk.choices[0].delta.content;

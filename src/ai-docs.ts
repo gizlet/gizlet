@@ -9,17 +9,18 @@ const errors = Object.fromEntries(Object.entries({
   "429": "Rate limit reached.", "502": "Upstream unavailable.",
 }).map(([status, description]) => [status, response(description, json(object({ error: object({ message: text, code: text }) })))]));
 const body = (content: Record<string, unknown>) => ({ required: true, content });
-const model = { type: "string", description: "An OpenRouter model ID from GET /models." };
+const model = { type: "string", description: "A model ID from GET /models whose types include this endpoint's kind, or gizlet/test for fixed test responses." };
+const types = { type: "array", items: { type: "string", enum: ["chat", "speech", "transcription"] }, description: "What the model serves: chat completions, speech, transcription." };
 
 export const aiSpec = {
   openapi: "3.0.3",
-  info: { title: "Gizlet AI", version: "1", description: "Connect OpenRouter on your Gizlet account page. Use your Gizlet access token to send requests billed to your connected account. Try it out sends real requests." },
+  info: { title: "Gizlet AI", version: "1", description: "Connect OpenRouter on your Gizlet account page. Use your Gizlet access token to send requests billed to your connected account. Try it out sends real requests. The model gizlet/test answers every endpoint with fixed content, free and without OpenRouter." },
   servers: [{ url: "/api/v1" }],
   security: [{ gizletToken: [] }],
   components: { securitySchemes: { gizletToken: { type: "http", scheme: "bearer", description: "A Gizlet session access token from the device authorization flow." } } },
   paths: {
     "/models": { get: { operationId: "listModels", summary: "List chat and audio models", responses: {
-      "200": response("Model catalog", json(object({ object: text, data: array(object({ id: text, owned_by: text, object: text, created: { type: "integer" } })) }))), ...errors,
+      "200": response("Model catalog", json(object({ object: text, data: array(object({ id: text, owned_by: text, object: text, created: { type: "integer" }, types })) }))), ...errors,
     } } },
     "/chat/completions": { post: { operationId: "createChatCompletion", summary: "Chat or stream a response", requestBody: body(json(object({
       model, messages: array(object({ role: text, content: text }, ["role", "content"])), stream: { type: "boolean", default: false },

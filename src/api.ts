@@ -5,6 +5,7 @@ import { createAuth, DEVICE_ID, devGithubUrl, devOutbox, linkOrigin, siteDomains
 import { cleanDeletedAccount, deleteVerifiedAccount, deletionStatePrefix, finishDeletionOAuth, startDeletionCheck } from "./account-deletion";
 import { accountKey, connectionDate, finishConnection, inference, startConnection } from "./openrouter";
 import { aiDocs, aiSpec } from "./ai-docs";
+import { asksForTestModel, testInference } from "./ai-test";
 import {
   createPost,
   deletePost,
@@ -779,6 +780,8 @@ const aiRequest = async (c: C): Promise<Response> => {
   return withAuth(c, async ({ auth, pool }) => {
     const identity = await auth.api.getSession({ headers: new Headers({ authorization: bearer }) });
     if (!identity) return apiError(c, 401, "unauthorized", "Invalid Gizlet token.");
+    // The test model needs only a signed-in account: no provider, no credits (src/ai-test.ts).
+    if (await asksForTestModel(c.req.raw)) return testInference(c.req.raw);
     const key = await accountKey(c.env, pool, identity.user.id);
     if (!key) return apiError(c, 403, "openrouter_unlinked", "Connect OpenRouter in your Gizlet account.");
     return inference(c.env, c.req.raw, key).catch(() => apiError(c, 502, "upstream_error", "OpenRouter is unavailable."));
