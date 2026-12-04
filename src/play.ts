@@ -135,8 +135,9 @@ export async function gameplay(request: Request, env: Env & { ASSETS: Fetcher })
     "content-type": type,
     "content-length": String(entry.size),
     etag,
-    // The tag's bytes can change only when it is indexed again, which a short lifetime covers.
-    "cache-control": "public, max-age=300",
+    // Kept, but asked about each time (a 304 when unchanged), so a gizlet blocked or a release
+    // failed stops playing at once rather than from caches.
+    "cache-control": "no-cache",
   });
   // Every response, not only pages: an SVG, XML or any other file a browser can open as a document
   // must never run with this host's origin either.

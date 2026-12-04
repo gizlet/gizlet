@@ -43,6 +43,7 @@ HTTP 200
 [Asserts]
 header "Content-Type" == "text/html; charset=utf-8"
 header "Access-Control-Allow-Origin" == "*"
+header "Cache-Control" == "no-cache"
 header "Content-Security-Policy" startsWith "sandbox allow-scripts allow-pointer-lock; default-src https://gameplay.mirror.test data: blob:;"
 header "Content-Security-Policy" not contains "gizlet.io"
 body contains "<title>web game</title>"
