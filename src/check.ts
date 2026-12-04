@@ -514,6 +514,11 @@ export async function checkPackage(env: Env, key: string, file: string, size: nu
     if (!/\.html?$/i.test(entry)) fail(`entry ${JSON.stringify(entry.slice(0, 120))} is not an HTML page, which a ${WEB_TARGET} package starts from`);
     if (!exe) fail(`has no entry file ${JSON.stringify(entry.slice(0, 120))}`);
     if (size > MAX_WEB_PACKAGE) fail("is larger than 512 MiB, the limit for a web package");
+    // The player serves files as they unpack (src/play.ts), and no more than this: a package that
+    // passes must play.
+    let unpacked = 0;
+    for (const e of names.values()) unpacked += e.size;
+    if (unpacked > MAX_WEB_PACKAGE) fail("unpacks to more than 512 MiB, the limit for a web package");
     return { errors, warnings };
   }
   if (!exe) fail(`has no entry file ${JSON.stringify(entry.slice(0, 120))}`);
