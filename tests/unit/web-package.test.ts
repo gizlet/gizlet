@@ -64,6 +64,20 @@ test("a web package must start from an HTML page that it contains", async () => 
   assert.match(missing.errors.join(), /has no entry file "index.html"/);
 });
 
+test("a web package may not unpack to more than 512 MiB", async () => {
+  const bytes = zip({ "manifest.json": manifest("index.html"), "index.html": "<!doctype html>", "game.data": "small" }, true);
+  // Declare game.data as 600 MiB in the central directory, as a compressible asset would be.
+  const view = new DataView(bytes.buffer);
+  const name = new TextEncoder().encode("game.data");
+  for (let p = 0; p + 46 <= bytes.length; p++) {
+    if (view.getUint32(p, true) !== 0x02014b50) continue;
+    const n = view.getUint16(p + 28, true);
+    if (n === name.length && bytes.subarray(p + 46, p + 46 + n).every((b, i) => b === name[i])) view.setUint32(p + 24, 600 * 1024 * 1024, true);
+  }
+  const big = await checkPackage(bucketEnv({ k: bytes }), "k", "web.gzl", bytes.length, expected);
+  assert.match(big.errors.join(), /unpacks to more than 512 MiB/);
+});
+
 test("only apps have web packages", async () => {
   const service = await check({ "manifest.json": manifest("index.html", "service"), "index.html": "x" }, { ...expected, kind: "service" });
   assert.match(service.errors.join(), /only apps can/);
