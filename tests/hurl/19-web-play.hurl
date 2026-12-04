@@ -94,7 +94,7 @@ header "Access-Control-Allow-Origin" == "*"
 header "Content-Type" contains "text/javascript"
 body contains "export * from"
 
-GET {{base}}/sdk/input/1.1.0/index.js
+GET {{base}}/sdk/input/1.2.0/index.js
 HTTP 200
 [Asserts]
 header "Cache-Control" contains "immutable"
