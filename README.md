@@ -63,7 +63,7 @@ One Cloudflare Worker serves every host:
 | `GET /api/v1/me` | The signed-in user (with `link_min_length` and `roles`: any of `admin`, `editor`, `curator`), sign-in methods and their account ids (`accounts`, for `unlink-account`) |
 | `GET /api/v1/me/gizlets` | The gizlets in the repositories of the user's GitHub account and organizations, any visibility, each with `checks` (`ready`, `checking`, `failed`, `none`), `release`, `link` and `can_link`; `github` is `ok`, `relink` (GitHub no longer takes the token) or `unavailable` |
 | `PUT`/`DELETE /api/v1/me/gizlets/github.com/{owner}/{repo}/link` | Set (body `{"id"}`) or remove a gizlet's short link: `400 bad_link`, `reserved` or `too_short` (with `min_length`), `403 github_not_linked`, `forbidden` or `github_relink`, `409 taken` |
-| `GET /api/v1/me/devices`; `DELETE /api/v1/me/devices/{id}` | Consoles signed in through the device flow; sign one out |
+| `GET /api/v1/me/devices`; `DELETE /api/v1/me/devices/{id}` | Consoles signed in through the device flow; sign one out. A console's session does not expire with time: it ends when the console signs out, it is signed out here, or the account is deleted. `last_active_at` moves at most once a day as the console uses its session |
 | `GET /api/v1/me/cloud` | The account's cloud storage: `quota_bytes`, `used_bytes` (history included), `max_file_bytes`, `max_profiles`, `keep_revisions` and its `profiles`, each with `id`, `name`, `revision` (0 before the first commit), `files` and `bytes` of the newest revision, `stored_bytes`, `synced_at`, `device` and `client_id` of the newest commit |
 | `POST /api/v1/me/cloud/profiles`; `GET`/`PATCH`/`DELETE /api/v1/me/cloud/profiles/{id}` | Create (`application/json` body `{"name"}`, 1 to 24 characters as the launcher names profiles; `409 too_many`), read with its `revisions`, rename, or delete a cloud profile with its files. Another account's profile is `404` |
 | `POST /api/v1/me/cloud/profiles/{id}/blobs/missing` | Body `{"sha256": [...]}` (at most 1000): the ones the profile lacks, as `missing` |
@@ -197,11 +197,13 @@ Use the OpenAI SDK with the current official site's `/api/v1` as its base URL an
 
 | Method and path under `/api/v1` | Result |
 | --- | --- |
-| `GET /models` | Chat and audio catalog IDs |
+| `GET /models` | Chat and audio catalog IDs, each with `types`: `chat`, `speech` and/or `transcription`, from the OpenRouter catalogs that list it |
 | `POST /chat/completions` | A completion, or SSE with `stream: true` |
 | `GET /audio/voices?model=author/slug` | Voice IDs advertised by that speech model |
 | `POST /audio/speech` | Audio bytes for the given `model`, `voice` and `input` |
 | `POST /audio/transcriptions` | A transcript from a multipart `file` and `model` |
+
+The model `gizlet/test` (`src/ai-test.ts`) answers every endpoint above with fixed content for any signed-in account, without OpenRouter or credits: a fixed reply (streamed in several chunks a moment apart with `stream: true`), the voice `gizlet`, a short WAV chime whatever format is asked and a fixed transcript. `GET /models` lists it. Gizlet OS's Settings test uses it, and developers can build against it.
 
 The Worker binds each ten-minute PKCE attempt to the initiating account, session and official mirror. Key exchange runs on the Worker. Postgres stores the resulting key encrypted with AES-256-GCM, with the user ID authenticated and an HKDF key derived from `BETTER_AUTH_SECRET`. A change to that secret requires migrating the encrypted keys or asking users to reconnect. Apply `migrations/pg/0007_openrouter.sql` with the normal Postgres migrations before deploying this Worker.
 

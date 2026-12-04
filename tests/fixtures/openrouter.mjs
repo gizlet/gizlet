@@ -47,7 +47,8 @@ export async function fixtureOpenRouter(req, url, send, json) {
   if (!account) return json(401, {});
   if (path === "/api/v1/models/user") return json(200, { data: [{ id: "fixture/chat" }] });
   if (path === "/api/v1/audio/speech/models") return json(200, { data: [{ id: "fixture/tts" }] });
-  if (path === "/api/v1/audio/transcriptions/models") return json(200, { data: [{ id: "fixture/asr" }] });
+  // fixture/chat is listed twice, so the catalog shows one model with both types.
+  if (path === "/api/v1/audio/transcriptions/models") return json(200, { data: [{ id: "fixture/asr" }, { id: "fixture/chat" }] });
   if (path === "/api/v1/audio/speech/models/fixture/tts") return json(200, { output_modalities: [{ supported_parameters: { voice: { values: ["alba"] } } }] });
   if (path === "/api/v1/chat/completions") {
     const chat = JSON.parse(payload);
