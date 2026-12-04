@@ -1,4 +1,5 @@
 /** Indexing releases into the registry, and deciding what is listed. */
+import { WEB_TARGET } from "./check";
 import { isRemoved, notRemoved, parse, pickInstall, type GizletRow, type ReleaseRow, type Visibility } from "./db";
 import type { Env, Waiter } from "./env";
 import { listingState, noteListing, type Actor } from "./fame";
@@ -184,7 +185,8 @@ async function copyLatest(env: Env, repo: string): Promise<{ written: boolean; n
         JSON.stringify(tiers),
         idx.version,
         publish ? 1 : 0,
-        latest.status === "ready" && idx.web_play ? 1 : 0,
+        // Playable online: the shown release is ready, with a web package or a GitHub Pages game.
+        latest.status === "ready" && (idx.web_play || targets.includes(WEB_TARGET)) ? 1 : 0,
         latest.tag,
         latest.published_at,
         latest.tag,

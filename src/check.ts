@@ -247,7 +247,28 @@ export async function entryStream(env: Env, key: string, e: Entry): Promise<Read
   if (e.compressed === 0) return new Blob([]).stream();
   const obj = await env.BUCKET.get(key, { range: { offset: start, length: e.compressed } });
   if (!obj) throw new Error(`${key} is not in R2`);
-  return e.method === 0 ? obj.body : obj.body.pipeThrough(new DecompressionStream("deflate-raw"));
+  const body = e.method === 0 ? obj.body : obj.body.pipeThrough(new DecompressionStream("deflate-raw"));
+  return body.pipeThrough(atMost(e.size));
+}
+
+/**
+ * Passes on at most `size` bytes and fails past them. An entry's size is the publisher's word: a
+ * deflated entry that inflates to more than it declares is cut off, not streamed on.
+ */
+function atMost(size: number): TransformStream<Uint8Array, Uint8Array> {
+  let left = size;
+  return new TransformStream({
+    transform(chunk, out) {
+      if (chunk.length > left) {
+        if (left > 0) out.enqueue(chunk.subarray(0, left));
+        left = 0;
+        out.error(new Error("the entry is larger than its declared size"));
+        return;
+      }
+      left -= chunk.length;
+      out.enqueue(chunk);
+    },
+  });
 }
 
 /** The target of packages the gizlet.io player runs in a browser. */

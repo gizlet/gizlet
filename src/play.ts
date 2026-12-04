@@ -8,7 +8,7 @@
  * site's cookies or storage, or act as the player. Every response allows any origin, since the
  * frame's origin is opaque. The service worker leaves these paths alone (public/static/app/sw.js).
  */
-import { entryStream, readDirectory, WEB_TARGET, type Entry } from "./check";
+import { entryStream, MAX_WEB_PACKAGE, readDirectory, WEB_TARGET, type Entry } from "./check";
 import { isRemoved } from "./db";
 import type { Env } from "./env";
 import { repoRef } from "./repo";
@@ -69,6 +69,8 @@ const directories = new Map<string, { entries: Map<string, Entry>; cost: number 
 export const DIRECTORY_BUDGET = 16 * 1024 * 1024;
 const ENTRY_COST = 160;
 let directoriesCost = 0;
+/** Directories being read, so requests that miss the same one at once share a read. */
+const reading = new Map<string, Promise<Map<string, Entry>>>();
 
 export function directoryCost(entries: Iterable<Entry>): number {
   let cost = 0;
@@ -84,12 +86,21 @@ async function directory(env: Env, key: string, size: number): Promise<Map<strin
     directories.set(key, cached);
     return cached.entries;
   }
+  let read = reading.get(key);
+  if (!read) {
+    read = readAndKeep(env, key, size).finally(() => reading.delete(key));
+    reading.set(key, read);
+  }
+  return read;
+}
+
+async function readAndKeep(env: Env, key: string, size: number): Promise<Map<string, Entry>> {
   const list = await readDirectory(env, key, size);
   const entries = new Map(list.map((e) => [e.name, e]));
   const cost = directoryCost(list);
-  if (cost <= DIRECTORY_BUDGET) {
-    while (directoriesCost + cost > DIRECTORY_BUDGET) {
-      const [oldest, held] = directories.entries().next().value!;
+  if (cost <= DIRECTORY_BUDGET && !directories.has(key)) {
+    for (const [oldest, held] of directories) {
+      if (directoriesCost + cost <= DIRECTORY_BUDGET) break;
       directories.delete(oldest);
       directoriesCost -= held.cost;
     }
@@ -152,6 +163,8 @@ export async function playFile(request: Request, env: Env): Promise<Response> {
   const entry = (await directory(env, row.object, row.size)).get(path);
   // The package's own records are not part of the game.
   if (!entry || path === "manifest.json" || path === "CHECKSUMS") return text(404, "Not found");
+  // No file of a web package is larger than the package may be (src/check.ts entryStream holds it to this).
+  if (entry.size > MAX_WEB_PACKAGE) return text(404, "Not found");
   const etag = `"${row.sha256 ?? row.object}-${entry.offset}"`;
   const type = webContentType(path);
   const out = headers({

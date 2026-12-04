@@ -72,6 +72,7 @@ export interface GizletRow {
   visibility_locked: number;
   /** 0 when the shown or the newest release's gizlet.toml says `publish = false`: out of every list. */
   publish: number;
+  /** The shown release is ready and playable online: a web package, or gizlet.toml's `web_play` (src/registry.ts). */
   web_play: number;
   /** 1 for a private repository, read through the GitHub App. */
   private: number;
@@ -179,11 +180,14 @@ export function summary(env: Env, g: GizletRow) {
     icon_url: g.icon && g.latest_tag ? dlUrl(env, g.repo, g.latest_tag, g.icon) : null,
     cover_url: g.cover && g.latest_tag ? dlUrl(env, g.repo, g.latest_tag, g.cover) : null,
     pattern_url: g.pattern && g.latest_tag ? dlUrl(env, g.repo, g.latest_tag, g.pattern) : null,
-    /** The web player (/play/...) when the shown release has a web package, else the GitHub Pages game `web_play` names. */
-    play_url: !g.private && g.latest_tag
+    /**
+     * Once the shown release is ready (`web_play`, src/registry.ts): the web player (/play/...) when it
+     * has a web package, else the GitHub Pages game its gizlet.toml's `web_play` names.
+     */
+    play_url: !g.private && g.latest_tag && g.web_play
       ? parse<string[]>(g.targets, []).includes(WEB_TARGET)
         ? `/play/${g.repo}`
-        : g.web_play ? `https://${g.owner.toLowerCase()}.github.io/${encodeURIComponent(g.name_repo)}/` : null
+        : `https://${g.owner.toLowerCase()}.github.io/${encodeURIComponent(g.name_repo)}/`
       : null,
     /** The icon and cover as handhelds draw them: PNG, 128×128 and 640×360. */
     device_icon_url: g.icon && g.latest_tag ? deviceArtUrl(env, g.repo, g.latest_tag, "icon.png") : null,

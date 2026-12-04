@@ -80,3 +80,14 @@ test("entryStream gives a file's contents, stored or deflated", async () => {
     assert.equal(await new Response(await entryStream(env, "k", empty)).text(), "");
   }
 });
+
+test("entryStream stops at the size an entry declares", async () => {
+  for (const deflate of [false, true]) {
+    const bytes = zip({ "bomb.txt": "x".repeat(64 * 1024) }, deflate);
+    const env = bucketEnv({ k: bytes });
+    const bomb = (await readDirectory(env, "k", bytes.length)).find((e) => e.name === "bomb.txt")!;
+    // A publisher's archive that declares one byte for it.
+    const lying = { ...bomb, size: 1 };
+    await assert.rejects(new Response(await entryStream(env, "k", lying)).arrayBuffer());
+  }
+});
