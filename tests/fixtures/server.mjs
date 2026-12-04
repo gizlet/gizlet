@@ -35,6 +35,9 @@ import { exportJWK, jwtVerify, SignJWT } from "jose";
 import { parse as parseToml } from "smol-toml";
 import { fixtureOpenRouter } from "./openrouter.mjs";
 
+// The web game's page (tests/e2e/player.spec.ts): it posts what gizlet-input gives it to the player.
+const WEB_GAME = "<!doctype html><meta charset=\"utf-8\"><title>web game</title>\n<script type=\"module\">\n  import { guest } from \"/sdk/input/1.js\";\n  const input = guest();\n  await input.ready;\n  // A game asks for the focus on its first screen; the player keeps it.\n  document.body.tabIndex = 0;\n  document.body.focus();\n  const seen = { bits: 0, presses: 0, restored: input.storage.getItem(\"best\"), storage: \"unknown\" };\n  try { localStorage.getItem(\"x\"); seen.storage = \"available\"; } catch { seen.storage = \"blocked\"; }\n  input.storage.setItem(\"best\", String(Number(seen.restored ?? 0) + 1));\n  (function frame() {\n    const s = input.poll();\n    seen.bits = s.bits;\n    seen.presses |= s.pressBits;\n    parent.postMessage({ test: seen }, \"*\");\n    requestAnimationFrame(frame);\n  })();\n</script>";
+
 const port = Number(process.argv[2] ?? 18788);
 let issuer;
 const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
@@ -255,7 +258,10 @@ function gzl(spec, pkg, { problem, files = {}, manifest: fields } = {}) {
   const other = executable("x86_64-unknown-linux-gnu");
   const entries = [
     { name: "manifest.json", data: Buffer.from(JSON.stringify(manifest, null, 2)), mode: 0o100644, deflate: true },
-    { name: pkg.entry, data: executable(exeTarget), mode: problem === "setuid" ? 0o104755 : 0o100755, deflate: true },
+    pkg.target === "wasm32-unknown-emscripten"
+      ? { name: pkg.entry, data: Buffer.from(WEB_GAME), mode: 0o100644, deflate: true }
+      : { name: pkg.entry, data: executable(exeTarget), mode: problem === "setuid" ? 0o104755 : 0o100755, deflate: true },
+    ...(pkg.target === "wasm32-unknown-emscripten" ? [{ name: "art/badge.svg", data: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>document.cookie = "x=1"</script></svg>'), mode: 0o100644 }] : []),
     { name: "icon.png", data: files.icon ?? PNG, mode: 0o100644 },
     { name: "assets/", data: Buffer.alloc(0), mode: 0o040755 },
     { name: "assets/level.txt", data: Buffer.from("level 1\n"), mode: 0o100644 },
@@ -322,7 +328,7 @@ function addRelease(repo, version, { kind, category = kind === "service" ? undef
       ["aarch64-unknown-linux-gnu", "lite"],
       ["aarch64-apple-darwin", "lite"],
       ["aarch64-apple-darwin", "full"],
-    ]).map(([target, tier]) => ({ target, tier, entry: "game" })),
+    ]).map(([target, tier]) => ({ target, tier, entry: target === "wasm32-unknown-emscripten" ? "index.html" : "game" })),
   };
   files.set("gizlet.toml", Buffer.from(gizletToml(spec, literal)));
   const assets = new Map();
@@ -357,6 +363,8 @@ for (const name of readdirSync(REPOS)) addRepoDir(name);
 addRelease("fixture-org/hello-gizlet", "0.1.0");
 addRelease("fixture-org/hello-gizlet", "0.2.0", { extra: ["unsafe.gzl"] });
 addRelease("fixture-dev/contribution-a", "1.0.0");
+// A game with a web package, which the player at /play/... runs (src/play.ts).
+addRelease("fixture-org/web-game", "1.0.0", { targets: [["aarch64-unknown-linux-gnu", "lite"], ["wasm32-unknown-emscripten", "full"]] });
 addRelease("fixture-dev/contribution-b", "1.0.0");
 addRelease("fixture-dev/contribution-opt-out", "1.0.0", { publish: false });
 addRelease("fixture-dev/contribution-private", "1.0.0");

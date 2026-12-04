@@ -6,6 +6,8 @@ import type { Env, MirrorJob } from "./env";
 import { maintainFame } from "./fame";
 import { authorCheck } from "./fame-authors";
 import { mirrorRelease, requeueStuck } from "./mirror";
+import { isPlayFile, playFile } from "./play";
+import { sdkAsset } from "./sdk";
 import { refreshStale, retryDeletedFiles } from "./registry";
 import { site } from "./site";
 import { siteVersion } from "./version";
@@ -25,6 +27,10 @@ export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (url.hostname === "www.gizlet.io") return Response.redirect(`${env.SITE_ORIGIN}${url.pathname}${url.search}`, 301);
+    // Web packages' files for the player's game frame, sandboxed (src/play.ts).
+    if (isPlayFile(url.pathname)) return playFile(request, env);
+    // The input module games and the player load, from any origin (src/sdk.ts).
+    if (url.pathname.startsWith("/sdk/")) return sdkAsset(request, env);
     if (url.pathname === "/api/v1" || url.pathname.startsWith("/api/v1/")) return api.fetch(request, env, ctx);
     if (url.pathname.startsWith("/assets/")) {
       url.pathname = url.pathname.slice("/assets".length);

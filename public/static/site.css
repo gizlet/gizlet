@@ -1412,3 +1412,23 @@ body.card-capture canvas.capture { position: fixed; top: 0; left: 0; display: bl
   .fame-outcome { grid-row: 2; }
 }
 @media (prefers-reduced-motion: reduce) { .fame-card { cursor: pointer; } }
+
+/* The controls page (views/controllers.js). */
+.acct-card + .acct-card { margin-top: 18px; }
+.ctl-lights { display: flex; flex-wrap: wrap; gap: 6px; }
+.ctl-light { min-width: 44px; padding: 6px 10px; border-radius: 9px; border: 1px solid var(--line); text-align: center; font: 700 13px var(--sans); transition: background .06s; }
+.ctl-light.on { background: var(--sun); border-color: var(--ink); }
+.ctl-keys { display: grid; gap: 2px; }
+.ctl-key-row { display: grid; grid-template-columns: minmax(7em, 11em) minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.ctl-key-row:last-child { border-bottom: 0; }
+.ctl-name { font-weight: 700; }
+.ctl-chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.ctl-chips .note { margin: 0; }
+.ctl-chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); font: 600 13px var(--sans); cursor: pointer; }
+.ctl-chip kbd { font: 700 13px var(--mono); }
+.ctl-chip:hover { border-color: var(--ink); }
+.ctl-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.ctl-row output { font: 600 14px var(--mono); min-width: 3em; }
+.ctl-dead { display: grid; gap: 10px; }
+.ctl-actions { margin-top: 22px; display: flex; align-items: center; gap: 14px; }
+@media (max-width: 560px) { .ctl-key-row { grid-template-columns: minmax(0, 1fr) auto; } .ctl-chips { grid-column: 1 / -1; grid-row: 2; } }

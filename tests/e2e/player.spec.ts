@@ -1,0 +1,124 @@
+// The web player (/play/..., src/player-page.ts, public/static/app/player.js) and the controls page
+// (/controllers). The fixture's web game (tests/fixtures/server.mjs) is served by the Worker like any
+// game, sandboxed (src/play.ts, tests/hurl/19-web-play.hurl), and posts what it receives to the page.
+import { expect, test, waitForSamples } from "./helpers";
+import type { Page } from "@playwright/test";
+
+const PLAY = "/play/github.com/fixture-org/web-game";
+const A = 1 << 4;
+const B = 1 << 5;
+const SAVES = "gizlet.saves.v1.github.com/fixture-org/web-game";
+
+
+async function listen(page: Page) {
+  await page.addInitScript(() => {
+    window.addEventListener("message", (event) => {
+      if ((event.data as { test?: unknown })?.test) (window as unknown as { seen: unknown }).seen = (event.data as { test: unknown }).test;
+    });
+  });
+}
+
+const seen = (page: Page) => page.evaluate(() => (window as unknown as { seen?: { bits: number; presses: number; restored: string | null; storage: string } }).seen);
+
+test.beforeAll(async ({ baseURL }) => {
+  await waitForSamples(baseURL!);
+  // Index the sample with a web package and wait until its release is ready.
+  const deadline = Date.now() + 60_000;
+  while (Date.now() < deadline) {
+    const res = await fetch(`${baseURL}/api/v1/gizlets/github.com/fixture-org/web-game`).catch(() => null);
+    const g = res?.ok ? ((await res.json()) as { play_url?: string | null }) : null;
+    if (g?.play_url === PLAY) return;
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  throw new Error("the web-game sample has no player");
+});
+
+test("the gizlet page's Play online opens the player", async ({ page }) => {
+  await page.goto("/github.com/fixture-org/web-game");
+  await expect(page.locator("a.gz-play")).toHaveAttribute("href", PLAY);
+});
+
+test("the player runs the game in a sandboxed frame and keeps the keys", async ({ page }) => {
+  await listen(page);
+  await page.goto(PLAY);
+  const frame = page.locator("iframe#game");
+  await expect(frame).toHaveAttribute("src", `${PLAY}/v1.0.0/index.html`);
+  await expect(frame).toHaveAttribute("sandbox", "allow-scripts allow-pointer-lock");
+  await expect.poll(() => seen(page)).toBeTruthy();
+  expect((await seen(page))!.storage).toBe("blocked");
+  // The game asked for the focus; the page has it back, so its keys reach the player.
+  await expect.poll(() => page.evaluate(() => document.activeElement?.id !== "game" && document.hasFocus())).toBe(true);
+
+  await page.keyboard.down("KeyK");
+  await expect.poll(async () => (await seen(page))!.bits & A).toBe(A);
+  await page.keyboard.up("KeyK");
+  await expect.poll(async () => (await seen(page))!.bits).toBe(0);
+
+  // Escape is the browser's: it presses nothing.
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(150);
+  expect((await seen(page))!.bits).toBe(0);
+
+  // The case's buttons are Gizlet buttons.
+  const box = (await page.locator('[data-button="b"]').boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await expect.poll(async () => (await seen(page))!.bits & B).toBe(B);
+  await page.mouse.up();
+  await expect.poll(async () => (await seen(page))!.bits).toBe(0);
+
+  // Key labels follow the mapping.
+  await page.locator("#keys").click();
+  await expect(page.locator('[data-button="a"] kbd')).toBeVisible();
+  await expect(page.locator('[data-button="select"] kbd')).toHaveText("O");
+});
+
+test("the player keeps the game's saves for it", async ({ page, baseURL }) => {
+  await listen(page);
+  await page.goto(PLAY);
+  await expect.poll(() => seen(page)).toBeTruthy();
+  expect((await seen(page))!.restored).toBeNull();
+  await expect.poll(() => page.evaluate((k) => localStorage.getItem(k), SAVES)).toBe(JSON.stringify({ best: "1" }));
+  await page.reload();
+  await expect.poll(async () => (await seen(page))?.restored).toBe("1");
+  // The service worker keeps pages for offline use, never a game's files: a blocked gizlet stops at once.
+  const kept = await page.evaluate(async () => {
+    const urls: string[] = [];
+    for (const name of await caches.keys()) for (const req of await (await caches.open(name)).keys()) urls.push(new URL(req.url).pathname);
+    return urls;
+  });
+  expect(kept.filter((p) => p.startsWith("/play/github.com/fixture-org/web-game/"))).toEqual([]);
+});
+
+test("a mapping saved signed out applies in the player", async ({ page, baseURL }) => {
+  await listen(page);
+  await page.addInitScript(() => localStorage.setItem("gizlet.input.v1", JSON.stringify({ version: 1, keyboard: { a: ["Space", "Enter"], b: ["Backspace", "KeyJ", "KeyK"] } })));
+  await page.goto(PLAY);
+  await expect.poll(() => seen(page)).toBeTruthy();
+  await page.keyboard.down("KeyK");
+  await expect.poll(async () => (await seen(page))!.bits & (A | B)).toBe(B);
+  await page.keyboard.up("KeyK");
+});
+
+test("the controls page binds keys, refuses reserved ones and keeps the mapping", async ({ page }) => {
+  await page.goto("/controllers");
+  const select = page.locator(".ctl-key-row").filter({ has: page.locator(".ctl-name", { hasText: /^Select$/ }) });
+  await expect(select.locator(".ctl-chip kbd")).toHaveText(["O"]);
+  await select.locator(".ctl-add").click();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#ctl-status")).toContainText("Escape");
+  await expect(select.locator(".ctl-chip kbd")).toHaveText(["O"]);
+  await select.locator(".ctl-add").click();
+  await page.keyboard.press("KeyL");
+  await expect(select.locator(".ctl-chip kbd")).toHaveText(["O", "L"]);
+  await expect(page.locator("#ctl-status")).toHaveText("Saved");
+  const stored = await page.evaluate(() => JSON.parse(localStorage.getItem("gizlet.input.v1") ?? "null"));
+  expect(stored.keyboard.select).toEqual(["KeyO", "KeyL"]);
+  // The test lights the buttons the keys press.
+  await page.keyboard.down("KeyL");
+  await expect(page.locator(".ctl-light.on")).toHaveText(["Select"]);
+  await page.keyboard.up("KeyL");
+  await page.locator("#ctl-restore").click();
+  await expect(select.locator(".ctl-chip kbd")).toHaveText(["O"]);
+  await expect.poll(() => page.evaluate(() => localStorage.getItem("gizlet.input.v1"))).toBeNull();
+});

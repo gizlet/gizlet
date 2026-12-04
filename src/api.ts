@@ -2,6 +2,7 @@ import { Hono, type Context } from "hono";
 import { cors } from "hono/cors";
 import { githubAccount, myDevices, myGizlets, myWants, signInMethods, signOutDevice, type AccountUser } from "./account";
 import { createAuth, DEVICE_ID, devGithubUrl, devOutbox, linkOrigin, siteDomains } from "./auth";
+import { normalizeMapping } from "./input-mapping";
 import { cleanDeletedAccount, deleteVerifiedAccount, deletionStatePrefix, finishDeletionOAuth, startDeletionCheck } from "./account-deletion";
 import { accountKey, connectionDate, finishConnection, inference, startConnection } from "./openrouter";
 import { aiDocs, aiSpec } from "./ai-docs";
@@ -223,6 +224,7 @@ api.get("/api/v1", (c) =>
       "PUT|DELETE /api/v1/me/ratings/github.com/{owner}/{repo}",
       "GET /api/v1/me/wants",
       "PUT|DELETE /api/v1/me/wants/{handheld}",
+      "GET|PUT|DELETE /api/v1/me/input",
       "GET /api/v1/me/likes",
       "PUT|DELETE /api/v1/me/likes/github.com/{owner}/{repo}",
       "GET /api/v1/gizlets/github.com/{owner}/{repo}/comments?cursor=",
@@ -1380,6 +1382,57 @@ api.delete("/api/v1/me/comments/:id", (c) =>
     if (!deleted) return apiError(c, 404, "not_found", "no such comment of yours");
     logEvent(c.env, c.executionCtx, { action: "uncomment", repo: deleted.repo, actor: actorOf(u), detail: { comment_id: id, parent_id: deleted.parent_id } });
     return c.body(null, 204);
+  }),
+);
+
+// --- Input: the account's keyboard and controller mapping -----------------------------------------
+
+const MAX_INPUT_BYTES = 16 * 1024;
+
+/** The account's mapping (device-input's input.json), or null for Gizlet's defaults. */
+api.get("/api/v1/me/input", (c) =>
+  signedIn(c, async (u) => {
+    const row = await c.env.DB.prepare("SELECT mapping, updated_at FROM input_mappings WHERE user_id = ?").bind(u.id).first<{ mapping: string; updated_at: number }>();
+    return c.json({ mapping: row ? JSON.parse(row.mapping) : null, updated_at: row ? new Date(row.updated_at).toISOString() : null }, 200, noStore);
+  }),
+);
+
+/**
+ * Save the mapping: `{ "mapping": <input.json> }`. It is stored as device-input reads it: every
+ * target listed, reserved keys dropped, dead zones clamped. A mapping equal to the defaults is
+ * removed, as the Launchers do.
+ */
+api.put("/api/v1/me/input", (c) =>
+  signedIn(c, async (u) => {
+    const body = await c.req.text();
+    if (body.length > MAX_INPUT_BYTES) return apiError(c, 413, "too_large", "a mapping is at most 16 KiB");
+    let mapping: unknown;
+    try {
+      mapping = (JSON.parse(body) as { mapping?: unknown }).mapping;
+    } catch {
+      return apiError(c, 400, "bad_json", "send {\"mapping\": {\"version\": 1, ...}}");
+    }
+    if (typeof mapping !== "object" || mapping === null || Array.isArray(mapping) || (mapping as { version?: unknown }).version !== 1) {
+      return apiError(c, 400, "bad_mapping", "mapping must be an input.json object with \"version\": 1");
+    }
+    const normalized = normalizeMapping(mapping);
+    if (normalized === null) {
+      await c.env.DB.prepare("DELETE FROM input_mappings WHERE user_id = ?").bind(u.id).run();
+      return c.json({ mapping: null, updated_at: null }, 200, noStore);
+    }
+    const now = Date.now();
+    await c.env.DB.prepare(
+      "INSERT INTO input_mappings (user_id, mapping, updated_at) VALUES (?, ?, ?) ON CONFLICT (user_id) DO UPDATE SET mapping = excluded.mapping, updated_at = excluded.updated_at",
+    ).bind(u.id, JSON.stringify(normalized), now).run();
+    return c.json({ mapping: normalized, updated_at: new Date(now).toISOString() }, 200, noStore);
+  }),
+);
+
+/** Back to Gizlet's defaults. */
+api.delete("/api/v1/me/input", (c) =>
+  signedIn(c, async (u) => {
+    await c.env.DB.prepare("DELETE FROM input_mappings WHERE user_id = ?").bind(u.id).run();
+    return c.json({ mapping: null, updated_at: null }, 200, noStore);
   }),
 );
 
