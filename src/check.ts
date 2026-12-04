@@ -56,7 +56,7 @@ const ELF_MACHINE: Record<string, number> = {
   loongarch64: 258,
 };
 
-interface Entry {
+export interface Entry {
   name: string;
   /** The name exactly as stored in the central directory. */
   raw: Uint8Array;
@@ -156,7 +156,7 @@ async function range(env: Env, key: string, offset: number, length: number): Pro
 
 const view = (b: Uint8Array) => new DataView(b.buffer, b.byteOffset, b.byteLength);
 
-async function readDirectory(env: Env, key: string, size: number): Promise<Entry[]> {
+export async function readDirectory(env: Env, key: string, size: number): Promise<Entry[]> {
   const tailLength = Math.min(size, 22 + 0xffff);
   const tail = await range(env, key, size - tailLength, tailLength);
   const t = view(tail);
@@ -232,6 +232,28 @@ async function inflateHead(data: Uint8Array, max: number): Promise<Uint8Array> {
   }
   return out;
 }
+
+/** Where an entry's stored bytes start in the archive. */
+async function dataStart(env: Env, key: string, e: Entry): Promise<number> {
+  const local = await range(env, key, e.offset, 30);
+  const l = view(local);
+  if (local.length < 30 || l.getUint32(0, true) !== LOCAL) throw new Bad(`has a damaged entry for ${e.name}`);
+  return e.offset + 30 + l.getUint16(26, true) + l.getUint16(28, true);
+}
+
+/** An entry's whole contents as a stream, inflated when it is deflated. */
+export async function entryStream(env: Env, key: string, e: Entry): Promise<ReadableStream<Uint8Array>> {
+  const start = await dataStart(env, key, e);
+  if (e.compressed === 0) return new Blob([]).stream();
+  const obj = await env.BUCKET.get(key, { range: { offset: start, length: e.compressed } });
+  if (!obj) throw new Error(`${key} is not in R2`);
+  return e.method === 0 ? obj.body : obj.body.pipeThrough(new DecompressionStream("deflate-raw"));
+}
+
+/** The target of packages the gizlet.io player runs in a browser. */
+export const WEB_TARGET = "wasm32-unknown-emscripten";
+/** A web package is downloaded file by file as it plays, so it may not be as large as others. */
+export const MAX_WEB_PACKAGE = 512 * 1024 * 1024;
 
 /** The first `max` bytes of an entry's contents. */
 async function readHead(env: Env, key: string, e: Entry, max: number): Promise<Uint8Array> {
@@ -465,6 +487,14 @@ export async function checkPackage(env: Env, key: string, file: string, size: nu
   if (errors.length) return { errors, warnings };
   const entry = expected.entry;
   const exe = names.get(entry);
+  if (expected.target === WEB_TARGET) {
+    // A page the player opens in a sandboxed frame: no executable to check.
+    if (expected.kind !== "app") fail(`targets ${WEB_TARGET}, which only apps can`);
+    if (!/\.html?$/i.test(entry)) fail(`entry ${JSON.stringify(entry.slice(0, 120))} is not an HTML page, which a ${WEB_TARGET} package starts from`);
+    if (!exe) fail(`has no entry file ${JSON.stringify(entry.slice(0, 120))}`);
+    if (size > MAX_WEB_PACKAGE) fail("is larger than 512 MiB, the limit for a web package");
+    return { errors, warnings };
+  }
   if (!exe) fail(`has no entry file ${JSON.stringify(entry.slice(0, 120))}`);
   else {
     try {

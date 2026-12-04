@@ -255,7 +255,9 @@ function gzl(spec, pkg, { problem, files = {}, manifest: fields } = {}) {
   const other = executable("x86_64-unknown-linux-gnu");
   const entries = [
     { name: "manifest.json", data: Buffer.from(JSON.stringify(manifest, null, 2)), mode: 0o100644, deflate: true },
-    { name: pkg.entry, data: executable(exeTarget), mode: problem === "setuid" ? 0o104755 : 0o100755, deflate: true },
+    pkg.target === "wasm32-unknown-emscripten"
+      ? { name: pkg.entry, data: Buffer.from('<!doctype html><title>web game</title><script type="module">document.title = "running";</script>'), mode: 0o100644, deflate: true }
+      : { name: pkg.entry, data: executable(exeTarget), mode: problem === "setuid" ? 0o104755 : 0o100755, deflate: true },
     { name: "icon.png", data: files.icon ?? PNG, mode: 0o100644 },
     { name: "assets/", data: Buffer.alloc(0), mode: 0o040755 },
     { name: "assets/level.txt", data: Buffer.from("level 1\n"), mode: 0o100644 },
@@ -322,7 +324,7 @@ function addRelease(repo, version, { kind, category = kind === "service" ? undef
       ["aarch64-unknown-linux-gnu", "lite"],
       ["aarch64-apple-darwin", "lite"],
       ["aarch64-apple-darwin", "full"],
-    ]).map(([target, tier]) => ({ target, tier, entry: "game" })),
+    ]).map(([target, tier]) => ({ target, tier, entry: target === "wasm32-unknown-emscripten" ? "index.html" : "game" })),
   };
   files.set("gizlet.toml", Buffer.from(gizletToml(spec, literal)));
   const assets = new Map();
@@ -357,6 +359,8 @@ for (const name of readdirSync(REPOS)) addRepoDir(name);
 addRelease("fixture-org/hello-gizlet", "0.1.0");
 addRelease("fixture-org/hello-gizlet", "0.2.0", { extra: ["unsafe.gzl"] });
 addRelease("fixture-dev/contribution-a", "1.0.0");
+// A game with a web package, which the player at /play/... runs (src/play.ts).
+addRelease("fixture-org/web-game", "1.0.0", { targets: [["aarch64-unknown-linux-gnu", "lite"], ["wasm32-unknown-emscripten", "full"]] });
 addRelease("fixture-dev/contribution-b", "1.0.0");
 addRelease("fixture-dev/contribution-opt-out", "1.0.0", { publish: false });
 addRelease("fixture-dev/contribution-private", "1.0.0");

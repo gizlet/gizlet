@@ -5,6 +5,7 @@ import { deviceArtUrl } from "./device-art";
 import { parseFeaturedConfig } from "./featured-config";
 import { compareVersions, storedClassification, tierRunsOn, type Control, type Kind, type Tier } from "./schema";
 import { ratingAverage } from "./score";
+import { WEB_TARGET } from "./check";
 
 /**
  * Where a gizlet is shown. `published`: its page is on the web, Explore shows it, people like it and
@@ -178,7 +179,12 @@ export function summary(env: Env, g: GizletRow) {
     icon_url: g.icon && g.latest_tag ? dlUrl(env, g.repo, g.latest_tag, g.icon) : null,
     cover_url: g.cover && g.latest_tag ? dlUrl(env, g.repo, g.latest_tag, g.cover) : null,
     pattern_url: g.pattern && g.latest_tag ? dlUrl(env, g.repo, g.latest_tag, g.pattern) : null,
-    play_url: g.web_play && !g.private && g.latest_tag ? `https://${g.owner.toLowerCase()}.github.io/${encodeURIComponent(g.name_repo)}/` : null,
+    /** The web player (/play/...) when the shown release has a web package, else the GitHub Pages game `web_play` names. */
+    play_url: !g.private && g.latest_tag
+      ? parse<string[]>(g.targets, []).includes(WEB_TARGET)
+        ? `/play/${g.repo}`
+        : g.web_play ? `https://${g.owner.toLowerCase()}.github.io/${encodeURIComponent(g.name_repo)}/` : null
+      : null,
     /** The icon and cover as handhelds draw them: PNG, 128×128 and 640×360. */
     device_icon_url: g.icon && g.latest_tag ? deviceArtUrl(env, g.repo, g.latest_tag, "icon.png") : null,
     device_cover_url: g.cover && g.latest_tag ? deviceArtUrl(env, g.repo, g.latest_tag, "cover.png") : null,

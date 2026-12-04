@@ -18,6 +18,8 @@ export function render(d, { t }) {
       const r = t.community.removed;
       return html`<h1>${r.title}</h1><p>${d.blocked ? r.blocked : r.unpublished}</p>`;
     }
+    case "noWeb":
+      return html`<h1>${t.player.noWeb}</h1>`;
     default:
       return html`<h1>${s.notFound}</h1>`;
   }

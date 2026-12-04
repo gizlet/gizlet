@@ -77,7 +77,7 @@ entry = "bin/rocket-snail"
 | `[about]` | no | Per language tag, the repository path of a Markdown file: the long description on the store page |
 | `[[controls]]` | no | Up to 12: `button` (`dpad`, `a`, `b`, `x`, `y`, `l`, `r`, `start`, `select`), `action` (at most 60 characters) and `actions` per language |
 | `[[packages]]` | yes | 1 to 32 packages, below |
-| `web_play` | no | A public app can set `true` to add **Play online** to its cartridge. The button opens the repository's GitHub Pages game (`https://OWNER.github.io/REPO/`) in a separate window. |
+| `web_play` | no | A public app without a web package can set `true` to add **Play online** to its cartridge, opening the repository's GitHub Pages game (`https://OWNER.github.io/REPO/`) in a separate window. An app whose release has a [web package](#web-packages) gets **Play online** for the gizlet.io player instead, and needs no `web_play`. |
 
 Unknown keys are refused, so a misspelt field is an error rather than silently ignored.
 
@@ -123,7 +123,7 @@ entry = "bin/rocket-snail"
 | --- | --- |
 | `target` | A target triple: `aarch64-unknown-linux-gnu`, `aarch64-unknown-linux-musl`, `x86_64-unknown-linux-gnu`, `aarch64-apple-darwin`, ... |
 | `tier` | `lite` (runs on every device) or `full` (needs a full-tier device) |
-| `entry` | A canonical relative path to the executable or, on macOS and Windows, a hosted game module ending in `.wasm` |
+| `entry` | A canonical relative path to the executable; on macOS and Windows, a hosted game module ending in `.wasm`; for `wasm32-unknown-emscripten`, the HTML page the web player opens |
 | `settings` | Services: the path inside the package of the service's settings program, its own full-screen interface for signing in and changing its configuration, which the launcher opens like an app. Gizlet OS v0.4.30 and newer require one: they refuse to install a service without it and show an installed one as needing an update. Earlier releases ignore it. What it gets and how it runs are in [Settings](https://github.com/gizlet/os/blob/main/launcher/README.md#settings). Apps have none |
 
 Each `target` and `tier` pair appears once. Its package is the release asset named
@@ -133,6 +133,23 @@ Each `target` and `tier` pair appears once. Its package is the release asset nam
 ```
 
 for example `io.gizlet.rocket-snail-0.1.0-aarch64-unknown-linux-gnu-lite.gzl`. The registry finds packages by that name, so it needs no GitHub API. It learns their size and sha256 while it mirrors them; a release becomes installable once every package is mirrored and checked.
+
+### Web packages
+
+An app can add a package for the browser:
+
+```toml
+[[packages]]
+target = "wasm32-unknown-emscripten"
+tier = "full"
+entry = "index.html"
+```
+
+It holds the page `entry` names and every file the page loads, with `manifest.json` and `CHECKSUMS` like any package, at most 512 MiB. When the shown release has one, **Play online** opens `gizlet.io/play/github.com/<owner>/<repo>`: a handheld case around the game, whose files `gameplay.gizlet.io` (or `gameplay.<mirror>` behind a mirror) serves out of the mirrored package.
+
+- The game runs in a frame sandboxed without `allow-same-origin`: it has no cookies, `localStorage` or IndexedDB of its own, and its page may load only its own package's files, `data:` and `blob:` URLs, and gizlet-input from `/sdk/input/1.js` on the same host.
+- It reads the controls through gizlet-input, [gizlet/device-input](https://github.com/gizlet/device-input)'s web module: `guest().poll()` gives the Gizlet buttons, sticks and triggers, mapped by the player's settings at `gizlet.io/controllers`. The player page keeps the focus and reads the keyboard, controllers and on-screen buttons; a game never reads keys itself.
+- It keeps saves through `guest().storage`, which the player stores for it; wait for `guest().ready` before reading them.
 
 ## manifest.json
 

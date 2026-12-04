@@ -28,6 +28,10 @@ import { currentLink, LINK_MAX, LINK_MIN, resolveLink, shortLinkIn } from "./lin
 import { cardPageData, developerData, exploreData, gizletData, homeData, sheetData } from "./pages";
 import { parseRepoAddress, repoRef } from "./repo";
 import { siteVersion } from "./version";
+import { WEB_TARGET } from "./check";
+import { playerPage } from "./player-page";
+import type { Control } from "./schema";
+import { localized } from "../public/static/app/text.js";
 import { documentHtml, staticRoot } from "../public/static/app/layout.js";
 import { VIEWS } from "../public/static/app/views/index.js";
 import { capture as cardCapture } from "../public/static/app/views/card.js";
@@ -80,7 +84,8 @@ site.use("*", async (c, next) => {
   await next();
   const type = c.res.headers.get("content-type") ?? "";
   if (type.startsWith("text/html")) {
-    c.res.headers.set("content-security-policy", csp);
+    // A page may set its own, such as the player's, which frames a game.
+    if (!c.res.headers.has("content-security-policy")) c.res.headers.set("content-security-policy", csp);
     c.res.headers.set("x-content-type-options", "nosniff");
     c.res.headers.set("referrer-policy", "strict-origin-when-cross-origin");
     c.res.headers.set("content-language", lang);
@@ -221,6 +226,37 @@ site.get("/account/cloud/:id", async (c) => {
   c.header("cache-control", "private, no-store");
   return respond(c, "cloud", data);
 });
+
+/**
+ * The web player: the gizlet's web package (`wasm32-unknown-emscripten`) of its shown release, in a
+ * case of its own (src/player-page.ts); the game's files come from gameplay.<host> (src/play.ts),
+ * which the page names from the host it was opened on, so the CSP lets it frame any https page.
+ */
+site.get("/play/github.com/:owner/:repo", async (c) => {
+  const r = repoRef(c.req.param("owner"), c.req.param("repo"));
+  if (!r) return respond(c, "message", { kind: "notRepo" }, 404);
+  const g = await ensureGizlet(c.env, r, c.executionCtx);
+  if (!g) return respond(c, "message", { kind: "noIndex", key: r.key }, 404);
+  if (isRemoved(g.visibility)) return respond(c, "message", { kind: "removed", blocked: g.visibility === "blocked" }, 403);
+  const pkg = g.latest_tag && !g.private
+    ? await c.env.DB.prepare(
+        `SELECT p.entry FROM releases r JOIN packages p ON p.repo = r.repo AND p.tag = r.tag AND p.revision = r.revision AND p.target = ?
+          WHERE r.repo = ? AND r.tag = ? AND r.status = 'ready' AND p.object IS NOT NULL ORDER BY p.tier = 'full' DESC LIMIT 1`,
+      ).bind(WEB_TARGET, g.repo, g.latest_tag).first<{ entry: string }>()
+    : null;
+  if (!pkg) return respond(c, "message", { kind: "noWeb" }, 404);
+  const lang = langOf(c);
+  const controls = (JSON.parse(g.controls || "[]") as Control[]).map((ctl) => ({ button: ctl.button, action: String(localized(ctl.actions, ctl.action, lang)) }));
+  c.header("cache-control", "private, max-age=60");
+  c.header("content-security-policy", csp.replace("default-src 'self';", `default-src 'self'; frame-src https:${c.env.DEV_HOST_OVERRIDE === "1" ? " http:" : ""};`));
+  return c.html(playerPage({
+    repo: g.repo, name: g.name, tag: g.latest_tag!, entry: pkg.entry, color: g.color,
+    icon_url: g.icon ? dlUrl(c.env, g.repo, g.latest_tag!, g.icon) : null, controls,
+  }, lang, MESSAGES[lang].player, siteVersion(c.env)));
+});
+
+/** Which keys are each Gizlet button in games on the web: the account's, or this browser's. */
+site.get("/controllers", (c) => respond(c, "controllers", {}));
 
 /**
  * Share page: github.com/<owner>/<repo>. Opening it on a device installs the gizlet. With
