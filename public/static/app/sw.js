@@ -20,7 +20,8 @@ const ART = "gizlet-art-v1";
 const LIMITS = { [STATIC]: 120, [PAGES]: 60, [DATA]: 200, [ART]: 400 };
 const SHELL = "/_shell";
 /** Requests that are not the site's pages: downloads, the API, redirects elsewhere. */
-const NOT_PAGES = /^\/(?:assets|api|static|_[a-z]|status(?:$|[/?])|flash\/|blog\/feed\.xml|sw\.js|favicon\.ico)/;
+// Games' files (/play/github.com/<owner>/<repo>/<tag>/...) are never kept: a blocked gizlet stops at once.
+const NOT_PAGES = /^\/(?:assets|api|static|_[a-z]|status(?:$|[/?])|flash\/|blog\/feed\.xml|sw\.js|favicon\.ico|play\/github\.com\/[^/]+\/[^/]+\/[^/]+\/)/;
 
 /** The scripts pages load and render with (public/static/app); the empty page names the rest. */
 const APP_FILES = [

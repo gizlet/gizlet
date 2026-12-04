@@ -1,5 +1,5 @@
 # The web player: a gizlet with a web package (wasm32-unknown-emscripten) plays at /play/...; its
-# files come from gameplay.<host>, sandboxed; the input module is at /sdk/input/; and each account
+# files come from the same host under /play/.../<tag>/, sandboxed; the input module is at /sdk/input/; and each account
 # keeps its key mapping at /api/v1/me/input.
 GET {{base}}/api/v1/gizlets/github.com/fixture-org/web-game
 HTTP 200
@@ -26,7 +26,7 @@ GET {{base}}/play/github.com/fixture-org/web-game
 HTTP 200
 [Asserts]
 header "Content-Type" contains "text/html"
-header "Content-Security-Policy" contains "frame-src https:"
+header "Content-Security-Policy" contains "frame-src 'self'"
 header "Content-Security-Policy" contains "frame-ancestors 'none'"
 body contains "data-entry=\"index.html\""
 body contains "sandbox=\"allow-scripts allow-pointer-lock\""
@@ -37,70 +37,63 @@ GET {{base}}/play/github.com/fixture-org/hello-gizlet
 HTTP 404
 
 # The game's files, unpacked from the mirrored package, from any origin and never with this host's origin.
-GET {{base}}/github.com/fixture-org/web-game/v1.0.0/index.html
-X-Forwarded-Host: gameplay.mirror.test
+GET {{base}}/play/github.com/fixture-org/web-game/v1.0.0/index.html
+X-Forwarded-Host: mirror.test
 HTTP 200
 [Asserts]
 header "Content-Type" == "text/html; charset=utf-8"
 header "Access-Control-Allow-Origin" == "*"
 header "Cache-Control" == "no-cache"
-header "Content-Security-Policy" startsWith "sandbox allow-scripts allow-pointer-lock; default-src https://gameplay.mirror.test data: blob:;"
+header "Content-Security-Policy" startsWith "sandbox allow-scripts allow-pointer-lock; default-src https://mirror.test data: blob:;"
 header "Content-Security-Policy" not contains "gizlet.io"
 body contains "<title>web game</title>"
 
-GET {{base}}/github.com/fixture-org/web-game/v1.0.0/assets/level.txt
-X-Forwarded-Host: gameplay.mirror.test
+GET {{base}}/play/github.com/fixture-org/web-game/v1.0.0/assets/level.txt
+X-Forwarded-Host: mirror.test
 HTTP 200
 [Asserts]
 header "Content-Type" == "text/plain; charset=utf-8"
 body == "level 1\n"
 
 # Any file a browser can open as a document is sandboxed too, such as an SVG with a script.
-GET {{base}}/github.com/fixture-org/web-game/v1.0.0/art/badge.svg
-X-Forwarded-Host: gameplay.mirror.test
+GET {{base}}/play/github.com/fixture-org/web-game/v1.0.0/art/badge.svg
+X-Forwarded-Host: mirror.test
 HTTP 200
 [Asserts]
 header "Content-Type" == "image/svg+xml"
 header "Content-Security-Policy" startsWith "sandbox allow-scripts allow-pointer-lock;"
 
-GET {{base}}/github.com/fixture-org/web-game/v1.0.0/assets/level.txt
-X-Forwarded-Host: gameplay.mirror.test
+GET {{base}}/play/github.com/fixture-org/web-game/v1.0.0/assets/level.txt
+X-Forwarded-Host: mirror.test
 HTTP 200
 [Asserts]
 header "Content-Security-Policy" startsWith "sandbox "
 
 # The package's own records, other files, and other gizlets' packages are not served.
-GET {{base}}/github.com/fixture-org/web-game/v1.0.0/manifest.json
-X-Forwarded-Host: gameplay.mirror.test
+GET {{base}}/play/github.com/fixture-org/web-game/v1.0.0/manifest.json
+X-Forwarded-Host: mirror.test
 HTTP 404
 
-GET {{base}}/github.com/fixture-org/web-game/v1.0.0/missing.js
-X-Forwarded-Host: gameplay.mirror.test
+GET {{base}}/play/github.com/fixture-org/web-game/v1.0.0/missing.js
+X-Forwarded-Host: mirror.test
 HTTP 404
 
-GET {{base}}/github.com/fixture-org/hello-gizlet/v0.2.0/game
-X-Forwarded-Host: gameplay.mirror.test
+GET {{base}}/play/github.com/fixture-org/hello-gizlet/v0.2.0/game
+X-Forwarded-Host: mirror.test
 HTTP 404
 
-# gizlet-input on the gameplay host, so games load it from the mirror they are played on.
-GET {{base}}/sdk/input/1.js
-X-Forwarded-Host: gameplay.mirror.test
+# Straight to the site, the files name the site's own origin; a forwarded host that is not a listed
+# mirror changes nothing.
+GET {{base}}/play/github.com/fixture-org/web-game/v1.0.0/index.html
+X-Forwarded-Host: evil.example
 HTTP 200
 [Asserts]
-header "Access-Control-Allow-Origin" == "*"
-body contains "export * from"
+header "Content-Security-Policy" startsWith "sandbox allow-scripts allow-pointer-lock; default-src http://"
+header "Content-Security-Policy" not contains "evil.example"
 
-# Nothing else of the site is on the gameplay host.
-GET {{base}}/api/v1/me
-X-Forwarded-Host: gameplay.mirror.test
+# The player page is not a file: the tag and file are what make one.
+GET {{base}}/play/github.com/fixture-org/web-game/v1.0.0
 HTTP 404
-
-# A forwarded gameplay host that is not a listed mirror is the site.
-GET {{base}}/github.com/fixture-org/web-game/v1.0.0/index.html
-X-Forwarded-Host: gameplay.evil.example
-HTTP 404
-[Asserts]
-header "Content-Security-Policy" not contains "sandbox allow-scripts"
 
 GET {{base}}/sdk/input/1.js
 HTTP 200

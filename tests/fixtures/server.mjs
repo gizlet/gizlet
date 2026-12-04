@@ -35,6 +35,9 @@ import { exportJWK, jwtVerify, SignJWT } from "jose";
 import { parse as parseToml } from "smol-toml";
 import { fixtureOpenRouter } from "./openrouter.mjs";
 
+// The web game's page (tests/e2e/player.spec.ts): it posts what gizlet-input gives it to the player.
+const WEB_GAME = "<!doctype html><meta charset=\"utf-8\"><title>web game</title>\n<script type=\"module\">\n  import { guest } from \"/sdk/input/1.js\";\n  const input = guest();\n  await input.ready;\n  // A game asks for the focus on its first screen; the player keeps it.\n  document.body.tabIndex = 0;\n  document.body.focus();\n  const seen = { bits: 0, presses: 0, restored: input.storage.getItem(\"best\"), storage: \"unknown\" };\n  try { localStorage.getItem(\"x\"); seen.storage = \"available\"; } catch { seen.storage = \"blocked\"; }\n  input.storage.setItem(\"best\", String(Number(seen.restored ?? 0) + 1));\n  (function frame() {\n    const s = input.poll();\n    seen.bits = s.bits;\n    seen.presses |= s.pressBits;\n    parent.postMessage({ test: seen }, \"*\");\n    requestAnimationFrame(frame);\n  })();\n</script>";
+
 const port = Number(process.argv[2] ?? 18788);
 let issuer;
 const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
@@ -256,7 +259,7 @@ function gzl(spec, pkg, { problem, files = {}, manifest: fields } = {}) {
   const entries = [
     { name: "manifest.json", data: Buffer.from(JSON.stringify(manifest, null, 2)), mode: 0o100644, deflate: true },
     pkg.target === "wasm32-unknown-emscripten"
-      ? { name: pkg.entry, data: Buffer.from('<!doctype html><title>web game</title><script type="module">document.title = "running";</script>'), mode: 0o100644, deflate: true }
+      ? { name: pkg.entry, data: Buffer.from(WEB_GAME), mode: 0o100644, deflate: true }
       : { name: pkg.entry, data: executable(exeTarget), mode: problem === "setuid" ? 0o104755 : 0o100755, deflate: true },
     ...(pkg.target === "wasm32-unknown-emscripten" ? [{ name: "art/badge.svg", data: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>document.cookie = "x=1"</script></svg>'), mode: 0o100644 }] : []),
     { name: "icon.png", data: files.icon ?? PNG, mode: 0o100644 },

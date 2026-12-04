@@ -1,7 +1,6 @@
 // The web player (/play/..., src/player-page.ts, public/static/app/player.js) and the controls page
-// (/controllers). The local Worker serves one host only, so the game frame's host, gameplay.localhost,
-// is answered here: a stand-in game with the gameplay host's CSP (src/play.ts, tested in
-// tests/hurl/19-web-play.hurl), and /sdk/ from the site. The stand-in reports what it receives.
+// (/controllers). The fixture's web game (tests/fixtures/server.mjs) is served by the Worker like any
+// game, sandboxed (src/play.ts, tests/hurl/19-web-play.hurl), and posts what it receives to the page.
 import { expect, test, waitForSamples } from "./helpers";
 import type { Page } from "@playwright/test";
 
@@ -10,43 +9,8 @@ const A = 1 << 4;
 const B = 1 << 5;
 const SAVES = "gizlet.saves.v1.github.com/fixture-org/web-game";
 
-const GAME = `<!doctype html><meta charset="utf-8"><title>stand-in</title>
-<script type="module">
-  import { guest } from "/sdk/input/1.js";
-  const input = guest();
-  await input.ready;
-  // A game asks for the focus on its first screen; the player keeps it.
-  document.body.tabIndex = 0;
-  document.body.focus();
-  const seen = { bits: 0, presses: 0, restored: input.storage.getItem("best"), storage: "unknown" };
-  try { localStorage.getItem("x"); seen.storage = "available"; } catch { seen.storage = "blocked"; }
-  input.storage.setItem("best", String(Number(seen.restored ?? 0) + 1));
-  (function frame() {
-    const s = input.poll();
-    seen.bits = s.bits;
-    seen.presses |= s.pressBits;
-    parent.postMessage({ test: seen }, "*");
-    requestAnimationFrame(frame);
-  })();
-</script>`;
 
-async function standIn(page: Page, baseURL: string) {
-  await page.route(/^http:\/\/gameplay\.localhost(:\d+)?\//, async (route) => {
-    const url = new URL(route.request().url());
-    if (url.pathname.startsWith("/sdk/")) {
-      const res = await route.fetch({ url: `${baseURL}${url.pathname}` });
-      return route.fulfill({ response: res });
-    }
-    const self = url.origin;
-    return route.fulfill({
-      body: GAME,
-      contentType: "text/html",
-      headers: {
-        "access-control-allow-origin": "*",
-        "content-security-policy": `sandbox allow-scripts allow-pointer-lock; default-src ${self} data: blob:; script-src ${self} blob: 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval'; style-src ${self} 'unsafe-inline'`,
-      },
-    });
-  });
+async function listen(page: Page) {
   await page.addInitScript(() => {
     window.addEventListener("message", (event) => {
       if ((event.data as { test?: unknown })?.test) (window as unknown as { seen: unknown }).seen = (event.data as { test: unknown }).test;
@@ -74,12 +38,11 @@ test("the gizlet page's Play online opens the player", async ({ page }) => {
   await expect(page.locator("a.gz-play")).toHaveAttribute("href", PLAY);
 });
 
-test("the player runs the game in a sandboxed frame on the gameplay host and keeps the keys", async ({ page, baseURL }) => {
-  await standIn(page, baseURL!);
-  const port = new URL(baseURL!).port;
+test("the player runs the game in a sandboxed frame and keeps the keys", async ({ page }) => {
+  await listen(page);
   await page.goto(PLAY);
   const frame = page.locator("iframe#game");
-  await expect(frame).toHaveAttribute("src", `http://gameplay.localhost:${port}/github.com/fixture-org/web-game/v1.0.0/index.html`);
+  await expect(frame).toHaveAttribute("src", `${PLAY}/v1.0.0/index.html`);
   await expect(frame).toHaveAttribute("sandbox", "allow-scripts allow-pointer-lock");
   await expect.poll(() => seen(page)).toBeTruthy();
   expect((await seen(page))!.storage).toBe("blocked");
@@ -111,17 +74,24 @@ test("the player runs the game in a sandboxed frame on the gameplay host and kee
 });
 
 test("the player keeps the game's saves for it", async ({ page, baseURL }) => {
-  await standIn(page, baseURL!);
+  await listen(page);
   await page.goto(PLAY);
   await expect.poll(() => seen(page)).toBeTruthy();
   expect((await seen(page))!.restored).toBeNull();
   await expect.poll(() => page.evaluate((k) => localStorage.getItem(k), SAVES)).toBe(JSON.stringify({ best: "1" }));
   await page.reload();
   await expect.poll(async () => (await seen(page))?.restored).toBe("1");
+  // The service worker keeps pages for offline use, never a game's files: a blocked gizlet stops at once.
+  const kept = await page.evaluate(async () => {
+    const urls: string[] = [];
+    for (const name of await caches.keys()) for (const req of await (await caches.open(name)).keys()) urls.push(new URL(req.url).pathname);
+    return urls;
+  });
+  expect(kept.filter((p) => p.startsWith("/play/github.com/fixture-org/web-game/"))).toEqual([]);
 });
 
 test("a mapping saved signed out applies in the player", async ({ page, baseURL }) => {
-  await standIn(page, baseURL!);
+  await listen(page);
   await page.addInitScript(() => localStorage.setItem("gizlet.input.v1", JSON.stringify({ version: 1, keyboard: { a: ["Space", "Enter"], b: ["Backspace", "KeyJ", "KeyK"] } })));
   await page.goto(PLAY);
   await expect.poll(() => seen(page)).toBeTruthy();

@@ -1,19 +1,23 @@
 /**
- * gameplay.gizlet.io (and gameplay.<mirror>): the files of web packages (`wasm32-unknown-emscripten`), unpacked from the
- * mirrored `.gzl` in R2 as they are asked for, for the game frame of the player at /play/... The
- * frame is sandboxed without `allow-same-origin`, and every page here also carries a CSP `sandbox`,
- * so a game never runs with this host's origin: sign-in cookies, which gizlet.io shares with its
- * subdomains, are out of its reach even when a page is opened on its own. Every response allows any
- * origin, since the frame's origin is opaque.
+ * /play/github.com/<owner>/<repo>/<tag>/<file>: the files of web packages (`wasm32-unknown-emscripten`),
+ * unpacked from the mirrored `.gzl` in R2 as they are asked for, for the game frame of the player at
+ * /play/github.com/<owner>/<repo>. They are on the site's own host, so on a mirror they come through
+ * the mirror like any page. The sandbox isolates them, not the host: the frame is sandboxed without
+ * `allow-same-origin`, and every response here also carries a CSP `sandbox`, so a game never runs
+ * with the site's origin, even when one of its files is opened on its own. It cannot read the
+ * site's cookies or storage, or act as the player. Every response allows any origin, since the
+ * frame's origin is opaque. The service worker leaves these paths alone (public/static/app/sw.js).
  */
 import { entryStream, readDirectory, WEB_TARGET, type Entry } from "./check";
 import { isRemoved } from "./db";
 import type { Env } from "./env";
 import { repoRef } from "./repo";
-import { sdkAsset } from "./sdk";
 import { siteDomains } from "./auth";
 
-const PATH = /^\/github\.com\/([^/]+)\/([^/]+)\/([A-Za-z0-9._+-]{1,100})\/(.*)$/;
+const PATH = /^\/play\/github\.com\/([^/]+)\/([^/]+)\/([A-Za-z0-9._+-]{1,100})\/(.*)$/;
+
+/** Whether a path is a web package's file (the player page itself is /play/github.com/<owner>/<repo>). */
+export const isPlayFile = (pathname: string) => PATH.test(pathname);
 
 const TYPES: Record<string, string> = {
   html: "text/html; charset=utf-8",
@@ -49,22 +53,49 @@ export function webContentType(file: string): string {
 
 /**
  * A page is sandboxed whatever frames it: scripts run, but with no origin of their own. It loads
- * only its own package's files and gizlet-input from this host's /sdk/input/: nothing from elsewhere.
+ * only files from this host (its own package's, gizlet-input at /sdk/input/), data: and blob:.
  * `self` is this host's origin; 'self' would not match it, since the page's origin is opaque.
  */
 export const pageCsp = (self: string) =>
   `sandbox allow-scripts allow-pointer-lock; default-src ${self} data: blob:; script-src ${self} blob: 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval'; style-src ${self} 'unsafe-inline'; base-uri 'none'; form-action 'none'`;
 
-/** The central directories of packages read lately, by R2 key, in this isolate. */
-const directories = new Map<string, Map<string, Entry>>();
-const MAX_DIRECTORIES = 32;
+/**
+ * The central directories of packages read lately, by R2 key, in this isolate, kept under a budget
+ * of their estimated memory (names plus a fixed cost per entry): an isolate has 128 MiB, and one
+ * package's directory may list 20,000 files. The oldest go first; a directory larger than the whole
+ * budget is used but not kept.
+ */
+const directories = new Map<string, { entries: Map<string, Entry>; cost: number }>();
+export const DIRECTORY_BUDGET = 16 * 1024 * 1024;
+const ENTRY_COST = 160;
+let directoriesCost = 0;
+
+export function directoryCost(entries: Iterable<Entry>): number {
+  let cost = 0;
+  for (const e of entries) cost += ENTRY_COST + 2 * e.name.length;
+  return cost;
+}
 
 async function directory(env: Env, key: string, size: number): Promise<Map<string, Entry>> {
   const cached = directories.get(key);
-  if (cached) return cached;
-  const entries = new Map((await readDirectory(env, key, size)).map((e) => [e.name, e]));
-  if (directories.size >= MAX_DIRECTORIES) directories.delete(directories.keys().next().value!);
-  directories.set(key, entries);
+  if (cached) {
+    // Most recently used last.
+    directories.delete(key);
+    directories.set(key, cached);
+    return cached.entries;
+  }
+  const list = await readDirectory(env, key, size);
+  const entries = new Map(list.map((e) => [e.name, e]));
+  const cost = directoryCost(list);
+  if (cost <= DIRECTORY_BUDGET) {
+    while (directoriesCost + cost > DIRECTORY_BUDGET) {
+      const [oldest, held] = directories.entries().next().value!;
+      directories.delete(oldest);
+      directoriesCost -= held.cost;
+    }
+    directories.set(key, { entries, cost });
+    directoriesCost += cost;
+  }
   return entries;
 }
 
@@ -77,30 +108,22 @@ const headers = (extra: Record<string, string> = {}) => ({
 const text = (status: number, body: string) => new Response(body, { status, headers: headers({ "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" }) });
 
 /**
- * Whether a request is for the gameplay host: gameplay.gizlet.io itself, or gameplay.<mirror> for a
- * mirror listed in SITE_DOMAINS, which its proxy names in X-Forwarded-Host (src/auth.ts linkOrigin).
+ * The origin the browser sees: a mirror's listed in SITE_DOMAINS, which its proxy names in
+ * X-Forwarded-Host, else this Worker's own.
  */
-export function isGameplayRequest(request: Request, env: Pick<Env, "SITE_ORIGIN" | "SITE_DOMAINS">): boolean {
-  return gameplayOrigin(request, env) !== null;
-}
-
-/** The gameplay origin a request came in on: a listed mirror's, else this Worker's own, else null. */
-function gameplayOrigin(request: Request, env: Pick<Env, "SITE_ORIGIN" | "SITE_DOMAINS">): string | null {
+function browserOrigin(request: Request, env: Pick<Env, "SITE_DOMAINS">): string {
   const forwarded = request.headers.get("x-forwarded-host")?.split(",")[0]?.trim().toLowerCase();
-  if (forwarded && siteDomains(env).some((d) => forwarded === `gameplay.${d}`)) return `https://${forwarded}`;
-  const url = new URL(request.url);
-  return url.hostname === `gameplay.${new URL(env.SITE_ORIGIN).hostname}` ? url.origin : null;
+  if (forwarded && siteDomains(env).includes(forwarded)) return `https://${forwarded}`;
+  return new URL(request.url).origin;
 }
 
-/** GET /github.com/<owner>/<repo>/<tag>/<path> on the gameplay host. */
-export async function gameplay(request: Request, env: Env & { ASSETS: Fetcher }): Promise<Response> {
+/** GET /play/github.com/<owner>/<repo>/<tag>/<path>. */
+export async function playFile(request: Request, env: Env): Promise<Response> {
   if (request.method === "OPTIONS") {
     return new Response(null, { status: 204, headers: headers({ "access-control-allow-methods": "GET, HEAD", "access-control-max-age": "86400" }) });
   }
   if (request.method !== "GET" && request.method !== "HEAD") return text(405, "Method not allowed");
   const url = new URL(request.url);
-  // gizlet-input, which games load from the host they are served by: this one, or a mirror's.
-  if (url.pathname.startsWith("/sdk/")) return sdkAsset(request, env);
   const m = PATH.exec(url.pathname);
   if (!m) return text(404, "Not found");
   let path: string;
@@ -141,7 +164,7 @@ export async function gameplay(request: Request, env: Env & { ASSETS: Fetcher })
   });
   // Every response, not only pages: an SVG, XML or any other file a browser can open as a document
   // must never run with this host's origin either.
-  Object.assign(out, { "content-security-policy": pageCsp(gameplayOrigin(request, env) ?? url.origin) });
+  Object.assign(out, { "content-security-policy": pageCsp(browserOrigin(request, env)) });
   if (request.headers.get("if-none-match") === etag) return new Response(null, { status: 304, headers: out });
   if (request.method === "HEAD") return new Response(null, { headers: out });
   return new Response(await entryStream(env, row.object, entry), { headers: out });

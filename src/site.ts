@@ -229,8 +229,8 @@ site.get("/account/cloud/:id", async (c) => {
 
 /**
  * The web player: the gizlet's web package (`wasm32-unknown-emscripten`) of its shown release, in a
- * case of its own (src/player-page.ts); the game's files come from gameplay.<host> (src/play.ts),
- * which the page names from the host it was opened on, so the CSP lets it frame any https page.
+ * case of its own (src/player-page.ts); the game's files come from this host under
+ * /play/github.com/<owner>/<repo>/<tag>/ (src/play.ts), in a sandboxed frame.
  */
 site.get("/play/github.com/:owner/:repo", async (c) => {
   const r = repoRef(c.req.param("owner"), c.req.param("repo"));
@@ -248,7 +248,7 @@ site.get("/play/github.com/:owner/:repo", async (c) => {
   const lang = langOf(c);
   const controls = (JSON.parse(g.controls || "[]") as Control[]).map((ctl) => ({ button: ctl.button, action: String(localized(ctl.actions, ctl.action, lang)) }));
   c.header("cache-control", "private, max-age=60");
-  c.header("content-security-policy", csp.replace("default-src 'self';", `default-src 'self'; frame-src https:${c.env.DEV_HOST_OVERRIDE === "1" ? " http:" : ""};`));
+  c.header("content-security-policy", csp.replace("default-src 'self';", `default-src 'self'; frame-src 'self';`));
   return c.html(playerPage({
     repo: g.repo, name: g.name, tag: g.latest_tag!, entry: pkg.entry, color: g.color,
     icon_url: g.icon ? dlUrl(c.env, g.repo, g.latest_tag!, g.icon) : null, controls,

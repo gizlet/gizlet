@@ -145,9 +145,9 @@ tier = "full"
 entry = "index.html"
 ```
 
-It holds the page `entry` names and every file the page loads, with `manifest.json` and `CHECKSUMS` like any package, at most 512 MiB. When the shown release has one, **Play online** opens `gizlet.io/play/github.com/<owner>/<repo>`: a handheld case around the game, whose files `gameplay.gizlet.io` (or `gameplay.<mirror>` behind a mirror) serves out of the mirrored package.
+It holds the page `entry` names and every file the page loads, with `manifest.json` and `CHECKSUMS` like any package, at most 512 MiB. When the shown release has one, **Play online** opens `gizlet.io/play/github.com/<owner>/<repo>`: a handheld case around the game, whose files the same host serves out of the mirrored package under `/play/github.com/<owner>/<repo>/<tag>/`. Refer to the package's own files with relative paths; the one root path a page uses is `/sdk/input/1.js`.
 
-- The game runs in a frame sandboxed without `allow-same-origin`: it has no cookies, `localStorage` or IndexedDB of its own, and its page may load only its own package's files, `data:` and `blob:` URLs, and gizlet-input from `/sdk/input/1.js` on the same host.
+- The game runs in a frame sandboxed without `allow-same-origin`: it has no cookies, `localStorage` or IndexedDB of its own, and its page may load only files from the site's host (its own package's, and gizlet-input from `/sdk/input/1.js`), `data:` and `blob:` URLs.
 - It reads the controls through gizlet-input, [gizlet/device-input](https://github.com/gizlet/device-input)'s web module: `guest().poll()` gives the Gizlet buttons, sticks and triggers, mapped by the player's settings at `gizlet.io/controllers`. The player page keeps the focus and reads the keyboard, controllers and on-screen buttons; a game never reads keys itself.
 - It keeps saves through `guest().storage`, which the player stores for it; wait for `guest().ready` before reading them.
 

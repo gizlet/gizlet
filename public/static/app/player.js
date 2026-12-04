@@ -1,6 +1,6 @@
 // The web player (/play/github.com/<owner>/<repo>, src/player-page.ts): a handheld case around a
-// game frame. The game runs from gameplay.<this host> in a frame sandboxed without
-// allow-same-origin, so it cannot reach this page's cookies or storage. This page keeps the focus and
+// game frame. The game's files are on this host, under /play/github.com/<owner>/<repo>/<tag>/, in a
+// frame sandboxed without allow-same-origin, so it cannot reach this page's cookies or storage. This page keeps the focus and
 // reads the keyboard, controllers and on-screen buttons through gizlet-input with the player's
 // mapping, and keeps the game's saves for it.
 import { connectFrame } from "/sdk/input/1.js";
@@ -13,10 +13,9 @@ if (root.dataset.color) root.style.setProperty("--accent", root.dataset.color);
 const iframe = document.getElementById("game");
 const status = document.getElementById("status");
 
-// The game's files come from the host next to the one serving this page, which follows a mirror.
-const site = location.host.replace(/^www\./, "");
+// The game's files come from this host, so on a mirror they come through the mirror.
 const path = [repo, tag, ...entry.split("/")].map(encodeURIComponent).join("/").replaceAll("%2F", "/");
-const src = `${location.protocol}//gameplay.${site}/${path}`;
+const src = `/play/${path}`;
 
 const SAVES = `gizlet.saves.v1.${repo}`;
 const storage = {
