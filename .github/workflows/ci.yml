@@ -187,8 +187,11 @@ jobs:
         run: pnpm minify
       - name: Migrate D1
         run: pnpm exec wrangler d1 migrations apply gizlet --remote
+      # Node gives each of Neon's addresses 250 ms by default, then tries the next one. From the
+      # self-hosted runners the IPv4 handshake takes 320-450 ms and IPv6 is unreachable, so every
+      # address fails; 2 s lets the IPv4 connection finish.
       - name: Migrate Postgres
-        run: node scripts/pg.ts migrate
+        run: node --network-family-autoselection-attempt-timeout=2000 scripts/pg.ts migrate
       # Secrets go up with the new version, so the first deploy needs no existing Worker.
       # SITE_DOMAINS (the domains links in our emails may use) is a repository variable, so
       # adding a domain needs no pull request: set it, then run this workflow on main.
