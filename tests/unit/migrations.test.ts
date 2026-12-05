@@ -286,6 +286,46 @@ test("0029_fame_seasons starts season 0 and keeps the downloads counted before a
   assert.deepEqual({ ...db.prepare("SELECT downloads, fame_base, flame FROM gizlets").get() }, { downloads: 42, fame_base: 42, flame: 42 });
 });
 
+test("0032_zhizi_os names Gizlet OS 质子 OS in the Chinese posts only, keeping editors' drafts and tags", async () => {
+  const migration = "0032_zhizi_os.sql";
+  const db = before(migration);
+  try {
+    const revision = (slug: string) => db.prepare("SELECT revision FROM blog_posts WHERE slug = ?").get(slug)!.revision;
+    const revisions = { os: revision("gizlet-os"), fame: revision("earn-fame") };
+    const tags = db.prepare("SELECT tags, published_tags FROM blog_posts WHERE slug = 'gizlet-os'").get();
+    db.prepare("UPDATE blog_posts SET body = '一份草稿：在 Gizlet OS 上运行。' WHERE slug = 'flash-gizlet-os-r36s'").run();
+    apply(db, migration);
+    const env = { DB: { prepare: (sql: string) => ({ bind: (...values: string[]) => ({ first: async () => db.prepare(sql).get(...values) ?? null }) }) } };
+
+    for (const [locale, name, title, device] of [
+      ["zh-CN", "质子 OS", "质子 OS：装进口袋的掌机 Linux", "arm64 的质子 OS 设备"],
+      ["zh-TW", "質子 OS", "質子 OS：裝進口袋的掌機 Linux", "arm64 的質子 OS 裝置"],
+    ] as const) {
+      const os = await publishedPost(env as never, "gizlet-os", locale);
+      assert.equal(os?.locale, locale);
+      assert.equal(os.title, title);
+      assert.ok(os.summary.startsWith(`${name}（Gizlet OS）`), os.summary);
+      assert.ok(os.body.includes(device), "the space before the name goes after a Chinese character");
+      assert.doesNotMatch(os.body, /Gizlet OS/);
+      const guide = await publishedPost(env as never, "flash-gizlet-os-r36s", locale);
+      assert.ok(guide?.body.includes(`原${locale === "zh-CN" ? "来" : "來"}的${name} 卡`), guide?.body);
+    }
+    for (const locale of ["en", "ja"] as const) {
+      const os = await publishedPost(env as never, "gizlet-os", locale);
+      assert.equal(os?.locale, locale);
+      assert.match(os.title, /^Gizlet OS/);
+      assert.doesNotMatch(os.title + os.summary + os.body, /质子|質子/);
+    }
+
+    assert.equal(db.prepare("SELECT body FROM blog_posts WHERE slug = 'flash-gizlet-os-r36s'").get()!.body, "一份草稿：在质子 OS 上运行。");
+    assert.deepEqual({ ...db.prepare("SELECT tags, published_tags FROM blog_posts WHERE slug = 'gizlet-os'").get() }, { ...tags });
+    assert.equal(revision("gizlet-os"), revisions.os + 1, "an editor with the old draft open is told it is stale");
+    assert.equal(revision("earn-fame"), revisions.fame, "a post without Gizlet OS in Chinese keeps its revision");
+  } finally {
+    db.close();
+  }
+});
+
 test("0030_fame_seasons_guide rewrites the seeded Fame guide in every language and leaves an edited one alone", async () => {
   const migration = "0030_fame_seasons_guide.sql";
   const db = before(migration);
