@@ -13,7 +13,6 @@ export interface PlayerData {
   tag: string;
   entry: string;
   icon_url: string | null;
-  color: string | null;
   /** What the game does with each button, from its gizlet.toml, in the page's language. */
   controls: { button: string; action: string }[];
 }
@@ -27,7 +26,7 @@ interface Strings {
   page: string;
 }
 
-const btn = (name: string, label: string, cls = "") => html`<button type="button" class="${`pad-btn ${cls}`.trim()}" data-button="${name}" aria-label="${label}"><span>${label}</span></button>`;
+const btn = (name: string, label: string, cls = "") => html`<button type="button" class="${`pad-btn ${cls}`.trim()}" data-button="${name}" aria-label="${label}"><span class="glyph">${label}</span></button>`;
 
 export function playerPage(d: PlayerData, lang: string, t: Strings, version: string): string {
   const root = staticRoot(version);
@@ -42,7 +41,7 @@ export function playerPage(d: PlayerData, lang: string, t: Strings, version: str
 <link rel="stylesheet" href="${root}/app/player.css">
 </head>
 <body>
-<main class="case" data-repo="${d.repo}" data-tag="${d.tag}" data-entry="${d.entry}" data-color="${d.color && /^#[0-9a-fA-F]{6}$/.test(d.color) ? d.color : ""}">
+<main class="case" data-repo="${d.repo}" data-tag="${d.tag}" data-entry="${d.entry}">
   <header class="bar">
     <a class="title" href="/${d.repo}" target="_blank" rel="noopener" title="${t.page}">${d.icon_url ? html`<img src="${d.icon_url}" alt="" width="24" height="24">` : ""}<span>${d.name}</span></a>
     <div class="tools">
@@ -51,11 +50,11 @@ export function playerPage(d: PlayerData, lang: string, t: Strings, version: str
       <button type="button" id="fullscreen" title="${t.fullscreen}"><span aria-hidden="true">⛶</span><span class="label">${t.fullscreen}</span></button>
     </div>
   </header>
-  <section class="screen">
+  <div class="bezel"><section class="screen">
     <iframe id="game" title="${d.name}" sandbox="allow-scripts allow-pointer-lock" allow="autoplay" tabindex="-1"></iframe>
     <div class="cover" aria-hidden="true"></div>
     <p id="status" role="status">${t.loading}</p>
-  </section>
+  </section></div>
   <div class="pads">
     <div class="grip left">
       <div class="shoulders">${btn("l1", "L1", "shoulder")}${btn("l2", "L2", "shoulder")}</div>

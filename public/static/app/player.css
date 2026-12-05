@@ -1,80 +1,114 @@
-/* The web player (src/player-page.ts): a handheld case that fills its window, scaled as one piece. */
+/* The web player (src/player-page.ts): a handheld case that fills its window, scaled as one piece. It
+   wears the Gizlet handheld of the skill's web page template (gizlet/skill assets/handheld.css): a warm
+   shell, a dark bezel, chunky keys and the four-colour face buttons. */
 :root {
-  color-scheme: dark;
-  --accent: #ffd23a;
-  --shell: #1d1f26;
-  --shell-hi: #2a2d36;
-  --btn: #3a3e4a;
-  --ink: #eef0f4;
-  --dim: #9aa1b0;
-  font-family: "Schibsted Grotesk", system-ui, -apple-system, "Segoe UI", "PingFang SC", "Hiragino Sans", sans-serif;
+  color-scheme: light;
+  --ink: #32252a;
+  --muted: #6b5548;
+  --pill: #7c6657;
+  --pill-ink: #fff4de;
+  --dark: #292326;
+  --cream: #fff0d6;
+  font-family: system-ui, -apple-system, "Segoe UI", "PingFang SC", "Hiragino Sans", sans-serif;
+  color: var(--ink);
 }
 * { box-sizing: border-box; }
-html, body { margin: 0; height: 100%; overflow: hidden; background: radial-gradient(120% 90% at 50% 0%, #2b2f3a 0%, #0c0d11 70%); color: var(--ink); overscroll-behavior: none; }
-body { display: grid; place-items: center; }
+html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: none; }
+html { background: #050506; }
+body { background: radial-gradient(ellipse at 50% 43%, #303033 0%, #1b1b1e 44%, #0d0d0f 72%, #050506 100%); }
 
 .case {
-  width: 540px; padding: 14px 16px 18px; border-radius: 34px;
-  background: linear-gradient(170deg, var(--shell-hi), var(--shell) 55%, #15161b);
-  box-shadow: 0 30px 60px -20px #000c, inset 0 1px 0 #ffffff12;
-  transform: scale(var(--scale, 1)); transform-origin: center;
+  width: 560px; padding: 16px 16px 22px; border-radius: 32px 32px 48px 48px;
+  background: linear-gradient(155deg, #f8e1bc 0%, #ebc99d 55%, #d6ac7e 100%);
+  box-shadow: inset 0 2px #ffefd1, inset 0 -3px #ae8461, 0 5px 8px #0009, 0 18px 38px #000b, 0 32px 72px #0008;
+  /* Its centre on the window's, whatever its size, then scaled about it to fit (player.js). */
+  position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%) scale(var(--scale, 1)); transform-origin: center;
   user-select: none; -webkit-user-select: none; touch-action: none;
 }
-.case:fullscreen { width: 100vw; height: 100vh; max-width: none; border-radius: 0; transform: none; display: flex; flex-direction: column; justify-content: center; }
-.case:fullscreen .screen { width: min(100%, calc((100vh - 220px) * 16 / 9)); margin-inline: auto; }
+/* Wide: full screen on a landscape display (player.js). The grips go beside a larger screen, as on a
+   landscape handheld; the case is still scaled as one piece, so nothing collapses on a short display. */
+.case.wide {
+  width: auto; display: grid; align-items: center; column-gap: 28px; border-radius: 40px;
+  grid-template: "bar bar bar" auto "left screen right" auto "legend legend legend" auto / 254px 960px 254px;
+}
+.wide .bar { grid-area: bar; }
+.wide .bezel { grid-area: screen; }
+.wide .pads { display: contents; }
+.wide .grip.left { grid-area: left; }
+.wide .grip.right { grid-area: right; }
+.wide .legend { grid-area: legend; }
 
-.bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
-.title { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--ink); text-decoration: none; font-weight: 700; font-size: 15px; }
-.title img { border-radius: 6px; }
+.bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 0 4px 12px; }
+.title { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--ink); text-decoration: none; font-weight: 800; font-size: 16px; }
+.title img { border-radius: 6px; box-shadow: 0 1px #ffefd1, 0 0 0 1px #0000001f; }
 .title span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .title:hover span { text-decoration: underline; text-underline-offset: 3px; }
 .tools { display: flex; gap: 6px; flex: none; }
 .tools button, .tools a {
-  all: unset; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; padding: 5px 10px;
-  border-radius: 99px; background: #ffffff14; color: var(--dim); font-size: 12px; font-weight: 600;
+  all: unset; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; padding: 5px 11px;
+  border-radius: 99px; background: #292326df; color: var(--cream); font-size: 12px; font-weight: 700;
+  box-shadow: inset 0 0 0 1px #86766a, 0 2px #ae8461;
 }
-.tools button:hover, .tools a:hover, .tools [aria-pressed="true"] { background: var(--accent); color: #101114; }
-.tools button:focus-visible, .tools a:focus-visible, .pad-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.tools button:hover, .tools a:hover { background: var(--dark); }
+.tools [aria-pressed="true"], .tools [aria-pressed="true"]:hover { background: #f2d8a9; color: #352a22; box-shadow: inset 0 0 0 1px #86766a, inset 0 2px 3px #0000001f; }
+.tools button:focus-visible, .tools a:focus-visible, .pad-btn:focus-visible { outline: 3px solid #4bb3b6; outline-offset: 2px; }
 .tools .label { display: none; }
 @media (min-width: 700px) { .tools .label { display: inline; } }
 
-.screen { position: relative; aspect-ratio: 16 / 9; border-radius: 10px; overflow: hidden; background: #000; box-shadow: 0 0 0 6px #0b0c0f, inset 0 0 0 1px #ffffff10; }
+.bezel { padding: 8px; border: 2px solid #2d2428; border-radius: 16px; background: #302b2d; box-shadow: inset 0 2px #584c4c, 0 2px #fff1d6; }
+.screen { position: relative; aspect-ratio: 16 / 9; border-radius: 5px; overflow: hidden; background: #181519; }
 .screen iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; display: block; }
 /* Pointer events land on the page, so the focus, and with it the keys, never goes into the frame. */
 .cover { position: absolute; inset: 0; }
 #status[hidden] { display: none; }
-#status { position: absolute; inset: 0; margin: 0; display: grid; place-items: center; color: var(--dim); font-size: 14px; }
+#status { position: absolute; inset: 0; margin: 0; display: grid; place-items: center; color: #fff4df; background: #211b23; font-size: 14px; }
 
-.pads { display: flex; justify-content: space-between; margin-top: 18px; }
-.grip { display: flex; flex-direction: column; align-items: center; gap: 12px; width: 46%; }
-.shoulders { display: flex; gap: 8px; width: 100%; }
-.grip.right .shoulders { justify-content: flex-end; }
+/* The gaps leave room for each button's keys (.keys below), so showing them moves nothing. */
+.pads { display: flex; justify-content: space-between; gap: 24px; margin-top: 30px; }
+.grip { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 26px; min-width: 0; }
+.shoulders { display: flex; gap: 10px; }
 .pad-btn {
-  all: unset; box-sizing: border-box; cursor: pointer; display: grid; place-items: center; position: relative;
-  background: var(--btn); color: var(--ink); font: 700 14px/1 inherit; box-shadow: inset 0 -3px 0 #0007, 0 1px 0 #ffffff10;
-  -webkit-tap-highlight-color: transparent; transition: transform .05s, filter .05s;
+  appearance: none; margin: 0; padding: 0; border: 1px solid #362a2b; color: inherit;
+  font-family: inherit; font-size: 21px; font-weight: 800; line-height: 1;
+  cursor: pointer; display: grid; place-items: center; position: relative; min-width: 0; min-height: 0;
+  box-shadow: inset 0 2px #ffffff48, 0 2px #33292d;
+  -webkit-tap-highlight-color: transparent; transition: transform .05s, box-shadow .05s;
 }
-.pad-btn.down { transform: translateY(2px); filter: brightness(1.35); box-shadow: inset 0 -1px 0 #0007; }
-.pad-btn kbd { display: none; position: absolute; bottom: -18px; font: 700 10px/1 ui-monospace, monospace; color: var(--accent); white-space: nowrap; }
-.show-keys .pad-btn kbd { display: block; }
-.shoulder { width: 64px; height: 26px; border-radius: 9px; font-size: 12px; }
-.shoulder kbd { bottom: auto; top: -15px; }
-.dpad { display: grid; grid-template: repeat(3, 44px) / repeat(3, 44px); }
-.dpad .up { grid-area: 1 / 2; border-radius: 8px 8px 0 0; }
-.dpad .left { grid-area: 2 / 1; border-radius: 8px 0 0 8px; }
-.dpad .right { grid-area: 2 / 3; border-radius: 0 8px 8px 0; }
-.dpad .down { grid-area: 3 / 2; border-radius: 0 0 8px 8px; }
-.dpad::after { content: ""; grid-area: 2 / 2; background: var(--btn); }
-.dpad .pad-btn span { font-size: 12px; color: var(--dim); }
-.face { display: grid; grid-template: repeat(3, 42px) / repeat(3, 42px); }
-.face .pad-btn { width: 46px; height: 46px; border-radius: 50%; margin: -2px; font-size: 16px; }
-.face .x { grid-area: 1 / 2; }
-.face .y { grid-area: 2 / 1; }
-.face .a { grid-area: 2 / 3; background: var(--accent); color: #101114; }
-.face .b { grid-area: 3 / 2; }
-.system { height: 20px; padding: 0 14px; border-radius: 99px; font-size: 10px; letter-spacing: .04em; color: var(--dim); }
+.pad-btn.pressed { transform: translateY(2px); box-shadow: inset 0 2px 4px #2118205c; }
+.shoulder, .system { border-radius: 20px; background: var(--pill); color: var(--pill-ink); box-shadow: inset 0 1px #ffffff45, 0 2px #46362e; }
+.shoulder.pressed, .system.pressed { box-shadow: inset 0 2px 4px #2118205c; }
+.shoulder { width: 84px; height: 34px; font-size: 15px; }
+.system { width: 80px; height: 32px; font-size: 12px; letter-spacing: .07em; text-transform: uppercase; }
 
-.legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 26px 4px 0; padding: 0; list-style: none; font-size: 12px; color: var(--dim); }
-.legend b { display: inline-block; min-width: 18px; margin-right: 6px; padding: 1px 5px; border-radius: 5px; background: #ffffff14; color: var(--ink); text-align: center; font-weight: 700; }
+.dpad, .face { display: grid; width: 156px; aspect-ratio: 1; grid-template: repeat(3, minmax(0, 1fr)) / repeat(3, minmax(0, 1fr)); }
+.dpad { background: radial-gradient(circle, #39333b 20%, transparent 21%); }
+.dpad .pad-btn { border-radius: 6px; background: #49434a; color: #f4dbaf; }
+.face .pad-btn { border-radius: 50%; color: #321e25; }
+.dpad .up, .face .x { grid-area: 1 / 2; }
+.dpad .left, .face .y { grid-area: 2 / 1; }
+.dpad .right, .face .a { grid-area: 2 / 3; }
+.dpad .down, .face .b { grid-area: 3 / 2; }
+.dpad .glyph { font-size: 17px; }
+.face .x { background: #efc75f; }
+.face .y { background: #83c0bc; }
+.face .a { background: #e97469; }
+.face .b { background: #e5a36c; }
+
+/* A button's keys sit on its open side: above the shoulders, ▲ and X; below ▼, B, Select and Start;
+   left of ◀ and Y; right of ▶ and A. Never over another button. */
+.keys { display: none; position: absolute; gap: 3px; }
+.show-keys .keys { display: flex; }
+.keys kbd {
+  min-width: 17px; padding: 2px 4px; border-radius: 4px; background: var(--dark); color: var(--cream);
+  box-shadow: 0 1px #ffefd1; font: 700 11px/1.2 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  letter-spacing: 0; text-transform: none; text-align: center; white-space: nowrap;
+}
+.shoulder .keys, .dpad .up .keys, .face .x .keys { bottom: calc(100% + 5px); left: 50%; transform: translateX(-50%); }
+.system .keys, .dpad .down .keys, .face .b .keys { top: calc(100% + 5px); left: 50%; transform: translateX(-50%); }
+.dpad .left .keys, .face .y .keys { right: calc(100% + 6px); top: 50%; transform: translateY(-50%); flex-direction: column; align-items: flex-end; }
+.dpad .right .keys, .face .a .keys { left: calc(100% + 6px); top: 50%; transform: translateY(-50%); flex-direction: column; align-items: flex-start; }
+
+.legend { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 16px; margin: 30px 6px 0; padding: 0; list-style: none; font-size: 13px; color: var(--muted); }
+.legend b { display: inline-block; min-width: 20px; margin-right: 6px; padding: 2px 6px; border-radius: 6px; background: var(--pill); color: var(--pill-ink); text-align: center; font-weight: 800; box-shadow: 0 1px #46362e; }
 
 @media (prefers-reduced-motion: reduce) { .pad-btn { transition: none; } }

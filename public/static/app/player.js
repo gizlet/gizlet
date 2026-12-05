@@ -8,8 +8,6 @@ import { keyCap, loadMapping } from "./input-mapping.js";
 
 const root = document.querySelector(".case");
 const { repo, tag, entry } = root.dataset;
-// The gizlet's own colour on its A button (CSSOM: the page's CSP allows no inline styles).
-if (root.dataset.color) root.style.setProperty("--accent", root.dataset.color);
 const iframe = document.getElementById("game");
 const status = document.getElementById("status");
 
@@ -54,15 +52,31 @@ function keepFocus() {
 }
 window.addEventListener("blur", keepFocus);
 
+// A button's keys, one cap each, on the side of the button that has room (player.css). A long list
+// shows its first three and how many more.
+const MAX_CAPS = 3;
+function keyLabel(codes) {
+  const label = document.createElement("span");
+  label.className = "keys";
+  label.setAttribute("aria-hidden", "true");
+  const caps = codes.map(keyCap);
+  const shown = caps.length > MAX_CAPS ? [...caps.slice(0, MAX_CAPS - 1), `+${caps.length - MAX_CAPS + 1}`] : caps;
+  for (const cap of shown) {
+    const kbd = document.createElement("kbd");
+    kbd.textContent = cap;
+    label.append(kbd);
+  }
+  return label;
+}
+
 // On-screen buttons: each pointer presses the button it went down on until it lifts.
 for (const button of document.querySelectorAll("[data-button]")) {
   const name = button.dataset.button;
-  const keys = host.keysFor(name).map(keyCap);
-  const label = document.createElement("kbd");
-  label.textContent = keys.join(" ");
-  label.setAttribute("aria-hidden", "true");
-  if (keys.length) button.setAttribute("aria-keyshortcuts", host.keysFor(name).join(" "));
-  button.append(label);
+  const codes = host.keysFor(name);
+  if (codes.length) {
+    button.setAttribute("aria-keyshortcuts", codes.join(" "));
+    button.append(keyLabel(codes));
+  }
   button.addEventListener("pointerdown", (event) => {
     if (event.button !== 0) return;
     event.preventDefault();
@@ -71,12 +85,12 @@ for (const button of document.querySelectorAll("[data-button]")) {
     } catch {
       // A pointer the browser no longer tracks: the press still counts until it lifts.
     }
-    button.classList.add("down");
+    button.classList.add("pressed");
     host.press(`pointer-${event.pointerId}`, name);
   });
   for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
     button.addEventListener(type, (event) => {
-      button.classList.remove("down");
+      button.classList.remove("pressed");
       host.release(`pointer-${event.pointerId}`);
     });
   }
@@ -92,13 +106,22 @@ const fullscreen = document.getElementById("fullscreen");
 if (!document.fullscreenEnabled) fullscreen.hidden = true;
 fullscreen.addEventListener("click", () => {
   if (document.fullscreenElement) document.exitFullscreen();
-  else root.requestFullscreen().catch(() => {});
+  else document.documentElement.requestFullscreen().catch(() => {});
 });
 
-// The case fills the window at any size, scaled as one piece.
+// The case fills the window at any size, scaled as one piece. Full screen on a landscape display, it
+// takes its wide arrangement (player.css), which leaves the game more of the screen.
+function arrange() {
+  root.classList.toggle("wide", !!document.fullscreenElement && window.innerWidth > window.innerHeight * 1.2);
+}
+document.addEventListener("fullscreenchange", arrange);
+window.addEventListener("resize", arrange);
 function fit() {
   const scale = Math.min(window.innerWidth / root.offsetWidth, window.innerHeight / root.offsetHeight);
   root.style.setProperty("--scale", String(Math.max(0.2, scale)));
 }
-new ResizeObserver(fit).observe(document.body);
+// The body follows the window; the case changes size with its arrangement.
+const fitter = new ResizeObserver(fit);
+fitter.observe(document.body);
+fitter.observe(root);
 fit();
