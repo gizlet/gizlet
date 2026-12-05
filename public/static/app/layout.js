@@ -148,13 +148,27 @@ const jsonBlock = (id, value) => raw(`<script type="application/json" id="${id}"
 export const scriptMessages = (t) => html`${jsonBlock("i18n", t.js)}\n${jsonBlock("community-i18n", t.community.js)}`;
 
 /**
- * The blog's RSS feed in a page's head: a view's `feed` is true for all posts, or gives its own
- * feed's address from its data (a section's).
+ * A page's own alternate links, which the router replaces when it changes pages in place
+ * (`syncAlternates`): the blog's RSS feed, where a view's `feed` is true for all posts or gives its
+ * own feed's address from its data (a section's); and a view's `markdown`, the page as Markdown.
  */
-function feedLink(view, data, t) {
-  if (!view.feed) return "";
-  const href = typeof view.feed === "function" ? view.feed(data) : "/blog/feed.xml";
-  return html`<link rel="alternate" type="application/rss+xml" title="${t.blog.index.feedTitle}" href="${href}">\n`;
+export function alternates(view, data, t) {
+  const links = [];
+  if (view.feed) links.push({ type: "application/rss+xml", title: t.blog.index.feedTitle, href: typeof view.feed === "function" ? view.feed(data) : "/blog/feed.xml" });
+  if (view.markdown) links.push({ type: "text/markdown", href: view.markdown(data) });
+  return links;
+}
+
+/** The types of the links `alternates` makes, which another page's links replace. */
+const ALTERNATE_TYPES = ["application/rss+xml", "text/markdown"];
+
+const alternateLink = (l) => html`<link rel="alternate" type="${l.type}"${l.title ? html` title="${l.title}"` : ""} href="${l.href}">\n`;
+
+/** In the browser: the head's alternate links made those of the page now shown. */
+export function syncAlternates(view, data, t) {
+  for (const old of document.head.querySelectorAll(ALTERNATE_TYPES.map((type) => `link[rel="alternate"][type="${type}"]`).join(","))) old.remove();
+  const after = document.head.querySelector("title");
+  after.insertAdjacentHTML("afterend", alternates(view, data, t).map(alternateLink).join(""));
 }
 
 /** Where this deploy's scripts and stylesheet are: cached for good, since every deploy has its own. */
@@ -182,7 +196,7 @@ ${view.meta?.(data, ctx) ?? ""}
 <link rel="icon" href="/favicon.ico" sizes="48x48">
 <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
-${feedLink(view, data, t)}${lang !== "ja" ? raw('<link rel="preload" href="/static/fonts/schibsted-grotesk-latin.woff2" as="font" type="font/woff2" crossorigin>') : ""}
+${alternates(view, data, t).map(alternateLink)}${lang !== "ja" ? raw('<link rel="preload" href="/static/fonts/schibsted-grotesk-latin.woff2" as="font" type="font/woff2" crossorigin>') : ""}
 ${LOCALES.map((l) => html`<link rel="alternate" hreflang="${l}" href="${here}?lang=${l}">\n`)}<link rel="alternate" hreflang="x-default" href="${here}">
 <link rel="stylesheet" href="${root}/site.css">
 <link rel="preload" href="/static/fonts/phosphor-fill.2d65c9d0657e.woff2" as="font" type="font/woff2" crossorigin>

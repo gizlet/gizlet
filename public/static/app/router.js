@@ -321,6 +321,7 @@ async function show(url, page, how, n) {
     else if (how.history !== "none") history.replaceState({ scroll: 0, at }, "", url);
     here = location.pathname + location.search;
     document.title = view.title(page.data, strings, page.lang);
+    layout.syncAlternates(view, page.data, strings);
     if (langChanged) {
       document.documentElement.lang = page.lang;
       document.querySelector("#i18n").textContent = JSON.stringify(strings.js);

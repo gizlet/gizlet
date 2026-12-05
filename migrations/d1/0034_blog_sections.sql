@@ -20,3 +20,9 @@ UPDATE blog_posts SET published_category = CASE
     ELSE 'news'
   END
   WHERE published_category IS NOT NULL;
+
+-- A section's name is its page's address now (/blog/<category>), so a post may not have it: any post
+-- drafted or published at one moves to <name>-<id>, which no other post can have taken, being one
+-- that the post's own id makes unique and that editors could only have chosen by hand.
+UPDATE blog_posts SET slug = slug || '-' || id WHERE slug IN ('news', 'users', 'developers', 'agents');
+UPDATE blog_posts SET published_slug = published_slug || '-' || id WHERE published_slug IN ('news', 'users', 'developers', 'agents');

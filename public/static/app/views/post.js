@@ -13,8 +13,8 @@ export const wide = true;
 /** Its section's RSS feed in the page's head (layout.js). */
 export const feed = (d) => `/blog/feed.xml?category=${d.category}`;
 
-/** The post as Markdown, for agents that find the page. */
-export const meta = (d) => html`<link rel="alternate" type="text/markdown" href="/blog/${d.slug}.md">`;
+/** The post as Markdown, for agents that find the page (layout.js `alternates`). */
+export const markdown = (d) => `/blog/${d.slug}.md`;
 
 const DAY = 24 * 60 * 60 * 1000;
 

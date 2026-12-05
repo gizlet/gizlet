@@ -77,10 +77,22 @@ test("an editor writes, previews and publishes a post, which readers find in pla
   await expect(page.locator("main h1")).toHaveText("Written in the browser");
   await expect(page.locator(".blog-body h3")).toHaveText("Hello");
   await expect(page.locator(".blog-md")).toHaveAttribute("href", `/blog/${slug}.md`);
-  // Back to its section, in place.
+  // Opened in place, the page's own alternate links in the head are its own, not the overview's.
+  const feedLink = page.locator('head link[rel="alternate"][type="application/rss+xml"]');
+  const markdownLink = page.locator('head link[rel="alternate"][type="text/markdown"]');
+  await expect(feedLink).toHaveAttribute("href", "/blog/feed.xml?category=news");
+  await expect(markdownLink).toHaveAttribute("href", `/blog/${slug}.md`);
+  // Back to its section, in place: its feed, and no post's Markdown.
   await page.click(".blog-back");
   await ready(page, "blog-section");
   await expect(page).toHaveURL(/\/blog\/news$/);
+  await expect(feedLink).toHaveAttribute("href", "/blog/feed.xml?category=news");
+  await expect(markdownLink).toHaveCount(0);
+  await page.locator(".blog-tabs").getByRole("link", { name: "Overview" }).click();
+  await ready(page, "blog");
+  await expect(feedLink).toHaveAttribute("href", "/blog/feed.xml");
+  await page.locator(".blog-tabs").getByRole("link", { name: "News & releases" }).click();
+  await ready(page, "blog-section");
   await expect(page.locator(".blog-list.timeline li").first().locator("h2 a")).toHaveText("Written in the browser");
 
   // The server's page and the browser's render of its data are the same.

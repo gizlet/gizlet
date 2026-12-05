@@ -86,7 +86,7 @@ test("the Fame guide migration leaves an existing draft or publication untouched
   }
 });
 
-test("every post moves into one of the blog's four sections, by its address first and then by its old category", () => {
+test("every post moves into one of the blog's four sections, by its address first and then by its old category, and off a section's address", () => {
   const migration = "0034_blog_sections.sql";
   const db = before(migration);
   try {
@@ -100,7 +100,13 @@ test("every post moves into one of the blog's four sections, by its address firs
     add.run("launch", "Hardware", null, null);
     // Published under an old address: the published copy goes by that one.
     add.run("renamed-draft", "Field notes", "gizlet-os-old", "Field notes");
+    // At a section's address, drafted and published: both move aside, keeping the post's own.
+    add.run("users", "Guides", "users", "Guides");
+    add.run("agents", "Hardware", null, null);
     apply(db, migration);
+    const moved = db.prepare("SELECT id, slug, published_slug FROM blog_posts WHERE slug LIKE 'users-%' OR slug LIKE 'agents-%' ORDER BY slug").all();
+    assert.deepEqual(moved.map((r) => [r.slug, r.published_slug]), [[`agents-${moved[0]!.id}`, null], [`users-${moved[1]!.id}`, `users-${moved[1]!.id}`]]);
+    db.exec("DELETE FROM blog_posts WHERE slug LIKE 'users-%' OR slug LIKE 'agents-%'");
     const rows = Object.fromEntries(db.prepare("SELECT slug, category, published_category FROM blog_posts").all().map((r) => [r.slug, [r.category, r.published_category]]));
     assert.deepEqual(rows, {
       "flash-gizlet-os-r36s": ["users", "users"],
