@@ -27,7 +27,7 @@ interface Strings {
   page: string;
 }
 
-const btn = (name: string, label: string, cls = "") => html`<button type="button" class="${`pad-btn ${cls}`.trim()}" data-button="${name}" aria-label="${label}"><span>${label}</span></button>`;
+const btn = (name: string, label: string, cls = "") => html`<button type="button" class="${`pad-btn ${cls}`.trim()}" data-button="${name}" aria-label="${label}"><span class="glyph">${label}</span></button>`;
 
 export function playerPage(d: PlayerData, lang: string, t: Strings, version: string): string {
   const root = staticRoot(version);

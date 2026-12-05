@@ -54,15 +54,31 @@ function keepFocus() {
 }
 window.addEventListener("blur", keepFocus);
 
+// A button's keys, one cap each, on the side of the button that has room (player.css). A long list
+// shows its first three and how many more.
+const MAX_CAPS = 3;
+function keyLabel(codes) {
+  const label = document.createElement("span");
+  label.className = "keys";
+  label.setAttribute("aria-hidden", "true");
+  const caps = codes.map(keyCap);
+  const shown = caps.length > MAX_CAPS ? [...caps.slice(0, MAX_CAPS - 1), `+${caps.length - MAX_CAPS + 1}`] : caps;
+  for (const cap of shown) {
+    const kbd = document.createElement("kbd");
+    kbd.textContent = cap;
+    label.append(kbd);
+  }
+  return label;
+}
+
 // On-screen buttons: each pointer presses the button it went down on until it lifts.
 for (const button of document.querySelectorAll("[data-button]")) {
   const name = button.dataset.button;
-  const keys = host.keysFor(name).map(keyCap);
-  const label = document.createElement("kbd");
-  label.textContent = keys.join(" ");
-  label.setAttribute("aria-hidden", "true");
-  if (keys.length) button.setAttribute("aria-keyshortcuts", host.keysFor(name).join(" "));
-  button.append(label);
+  const codes = host.keysFor(name);
+  if (codes.length) {
+    button.setAttribute("aria-keyshortcuts", codes.join(" "));
+    button.append(keyLabel(codes));
+  }
   button.addEventListener("pointerdown", (event) => {
     if (event.button !== 0) return;
     event.preventDefault();
@@ -71,12 +87,12 @@ for (const button of document.querySelectorAll("[data-button]")) {
     } catch {
       // A pointer the browser no longer tracks: the press still counts until it lifts.
     }
-    button.classList.add("down");
+    button.classList.add("pressed");
     host.press(`pointer-${event.pointerId}`, name);
   });
   for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
     button.addEventListener(type, (event) => {
-      button.classList.remove("down");
+      button.classList.remove("pressed");
       host.release(`pointer-${event.pointerId}`);
     });
   }
