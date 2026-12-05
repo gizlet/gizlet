@@ -20,7 +20,7 @@ import { dlUrl, isRemoved } from "./db";
 import type { Env } from "./env";
 import { findHandheld, handheldData, installData, portProgress, wantCounts } from "./devices";
 import { findHandle } from "./handles";
-import { availableR36sRelease } from "./os-release";
+import { availableR36Release } from "./os-release";
 import { MAX_THEMES, patternRule, THEME_FILE, THEME_VERSION, themeCss } from "./theme";
 import { DEFAULT_LOCALE, LOCALES, matchLocale, MESSAGES, requestLocale, type Locale } from "./i18n";
 import { ensureGizlet } from "./registry";
@@ -167,7 +167,7 @@ site.get("/blog/:slug{[a-z0-9-]{1,80}}", async (c) => {
   return respond(c, "post", data);
 });
 
-const installRelease = (c: C) => availableR36sRelease(c.env.BUCKET, c.env.DL_ORIGIN);
+const installRelease = (c: C) => availableR36Release(c.env.BUCKET, c.env.DL_ORIGIN);
 
 site.get("/install", async (c) => {
   const query = { q: c.req.query("q"), status: c.req.query("status"), page: c.req.query("page") };

@@ -348,3 +348,22 @@ test("0030_fame_seasons_guide rewrites the seeded Fame guide in every language a
   const kept = edited.prepare("SELECT title, published_body, translation_key FROM blog_posts WHERE slug = 'earn-fame'").get()!;
   assert.deepEqual({ ...kept }, { title: "Earn Fame and join the contributor leaderboard", published_body: "Our own words", translation_key: "earn-fame-v1" });
 });
+
+test("0033_r36max2_supported moves the R36MAX2's wants to its new id once per account and drops its port state", () => {
+  const migration = "0033_r36max2_supported.sql";
+  const db = before(migration);
+  const want = db.prepare("INSERT INTO wants (handheld, user_id, created_at) VALUES (?, ?, ?)");
+  want.run("wiki:R36MAX_2", "a", 1);
+  want.run("wiki:R36MAX_2", "b", 2);
+  want.run("r36max2", "b", 3);
+  want.run("wiki:R36MAX", "a", 4);
+  db.prepare("INSERT INTO handheld_ports (handheld, progress, estimated_release_date) VALUES (?, 'developing', '2026-12-31')").run("wiki:R36MAX_2");
+  db.prepare("INSERT INTO handheld_ports (handheld, progress) VALUES (?, 'voting')").run("wiki:R36MAX");
+  apply(db, migration);
+  assert.deepEqual(db.prepare("SELECT handheld, user_id, created_at FROM wants ORDER BY handheld, user_id").all().map((row) => ({ ...row })), [
+    { handheld: "r36max2", user_id: "a", created_at: 1 },
+    { handheld: "r36max2", user_id: "b", created_at: 3 },
+    { handheld: "wiki:R36MAX", user_id: "a", created_at: 4 },
+  ]);
+  assert.deepEqual(db.prepare("SELECT handheld FROM handheld_ports").all().map((row) => row.handheld), ["wiki:R36MAX"]);
+});

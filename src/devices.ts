@@ -5,7 +5,7 @@
  */
 import type { Env } from "./env";
 import catalogData from "./handheld-catalog.json";
-import type { R36sRelease } from "./os-release";
+import type { R36Release } from "./os-release";
 
 export type Status = "supported" | "wanted";
 type PortProgress = "developing" | "voting" | "unpicked";
@@ -37,10 +37,17 @@ interface Supported extends Handheld {
   /** Body colour of the drawing: a class in site.css. */
   body: string;
   specs: { soc: string; cpu: string; gpu: string; ram: string; screen: string; storage: string };
+  /** The screens the current image drives: keys of `devices.panels` in public/static/app/i18n. */
   panels: string[];
-  board: string;
+  /** The release manifest's boards (src/os-release.ts) whose card image boots it. */
+  boards: string[];
 }
 
+/**
+ * The handhelds a released Gizlet OS image boots. Since 0.4.50 the R36S V30 and the R36MAX2 share the
+ * R36 family's image, which picks each one's device tree at boot; it no longer drives the R36S's
+ * original ST7703 screen.
+ */
 export const SUPPORTED: Supported[] = [
   {
     id: "r36s",
@@ -58,8 +65,27 @@ export const SUPPORTED: Supported[] = [
       screen: '3.5", 640×480 IPS',
       storage: "microSD (TF1)",
     },
-    panels: ["original", "v30p4"],
-    board: "gameconsole.r36s",
+    panels: ["v30p4"],
+    boards: ["gameconsole.r36", "gameconsole.r36s"],
+  },
+  {
+    id: "r36max2",
+    name: "R36MAX2",
+    maker: "Game Console",
+    soc: "Rockchip RK3326",
+    screen: '4.5", 1024×768',
+    status: "supported",
+    body: "body-sky",
+    specs: {
+      soc: "Rockchip RK3326",
+      cpu: "4× Cortex-A35, 1.5 GHz",
+      gpu: "Mali-G31 MP2",
+      ram: "1 GB",
+      screen: '4.5", 1024×768 IPS',
+      storage: "microSD (TF1)",
+    },
+    panels: ["max2"],
+    boards: ["gameconsole.r36"],
   },
 ];
 
@@ -115,7 +141,14 @@ export function handheldJson(entry: CatalogEntry, wants: number, ports: Readonly
   return { id, name, maker, soc, screen, status: handheldStatus(id, ports), wants };
 }
 
-export const handheldImage = (entry: CatalogEntry, release: R36sRelease | null) => entry.id === "r36s" ? release?.image ?? null : null;
+/** Whether any of these needs the latest R36 release (src/os-release.ts) for its download. */
+export const needsR36Release = (entries: readonly CatalogEntry[]) => entries.some((entry) => SUPPORTED.some((s) => s.id === entry.id));
+
+/** The card image a handheld downloads: the release's, if that boots it. */
+export function handheldImage(entry: CatalogEntry, release: R36Release | null) {
+  const supported = SUPPORTED.find((s) => s.id === entry.id);
+  return release && supported?.boards.includes(release.board) ? release.image : null;
+}
 
 const haystack = (h: CatalogEntry) => [h.name, h.maker, h.soc, h.id, references.get(h.id)?.name].filter(Boolean).join(" ").toLowerCase();
 
@@ -153,12 +186,12 @@ export async function installData(
   query: { q?: string; status?: string; page?: string },
   wants: ReadonlyMap<string, number>,
   ports: ReadonlyMap<string, Port>,
-  loadRelease: () => Promise<R36sRelease | null>,
+  loadRelease: () => Promise<R36Release | null>,
 ) {
   const view = deviceView(query.status) ?? "released";
   const isCatalog = view === "unpicked";
   const { q, matches, rows: candidates, page, pages } = listHandhelds(view, query, wants, ports, !isCatalog);
-  const release = candidates.some((entry) => entry.id === "r36s") ? await loadRelease() : null;
+  const release = needsR36Release(candidates) ? await loadRelease() : null;
   const rows = view === "released" ? candidates.filter((entry) => handheldImage(entry, release)) : candidates;
   return {
     view,
@@ -189,7 +222,7 @@ export async function installData(
 }
 
 /** One supported handheld's page (public/static/app/views/handheld.js); null for any other. */
-export function handheldData(id: string, release: R36sRelease | null) {
+export function handheldData(id: string, release: R36Release | null) {
   const d = SUPPORTED.find((s) => s.id === id);
   if (!d) return null;
   return {
@@ -199,7 +232,7 @@ export function handheldData(id: string, release: R36sRelease | null) {
     body: d.body,
     specs: d.specs,
     panels: d.panels,
-    board: d.board,
-    release,
+    boards: d.boards,
+    release: handheldImage(d, release) ? release : null,
   };
 }

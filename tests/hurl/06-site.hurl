@@ -273,10 +273,12 @@ header "content-type" == "image/webp"
 GET {{base}}/install?lang=en
 HTTP 200
 [Asserts]
-xpath "count(//ul[@class='hh-list']/li[@data-search])" == 1
+xpath "count(//ul[@class='hh-list']/li[@data-search])" == 2
 xpath "string(//a[@href='/install/r36s'])" contains "R36S"
+xpath "string(//a[@href='/install/r36max2'])" == "R36MAX2"
 xpath "count(//button[@class='want' and @data-device])" == 0
-xpath "string(//li[@class='is-released']//a[contains(@href,'.img.gz')]/@href)" == "https://gizlet.io/assets/releases/v0.2.10/boards/gameconsole/r36s/gizlet-os-r36s.img.gz"
+xpath "count(//li[@class='is-released']//a[@href='/install/r36max2']/ancestor::li//a[@href='https://handhelds.wiki/R36MAX_2'])" == 1
+xpath "count(//li[@class='is-released']//a[@href='https://gizlet.io/assets/releases/v0.2.10/boards/gameconsole/r36/gizlet-os-r36.img.gz'])" == 2
 xpath "count(//div[@id='handheld-results']//table)" == 0
 xpath "count(//section[@class='catalog-credits']//li)" == 4
 xpath "string(//section[@id='handhelds']//nav[contains(@class,'chips')]/a[1])" == "Released"
@@ -295,7 +297,7 @@ xpath "count(//button[@class='want' and @data-device])" == 14
 GET {{base}}/install?status=supported&lang=en
 HTTP 200
 [Asserts]
-xpath "count(//li[@data-search])" == 1
+xpath "count(//li[@data-search])" == 2
 
 GET {{base}}/install?status=catalog&lang=en
 HTTP 200
