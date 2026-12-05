@@ -147,6 +147,16 @@ const jsonBlock = (id, value) => raw(`<script type="application/json" id="${id}"
 /** The page scripts' strings, as JSON data blocks they read (not run, so the CSP allows them). */
 export const scriptMessages = (t) => html`${jsonBlock("i18n", t.js)}\n${jsonBlock("community-i18n", t.community.js)}`;
 
+/**
+ * The blog's RSS feed in a page's head: a view's `feed` is true for all posts, or gives its own
+ * feed's address from its data (a section's).
+ */
+function feedLink(view, data, t) {
+  if (!view.feed) return "";
+  const href = typeof view.feed === "function" ? view.feed(data) : "/blog/feed.xml";
+  return html`<link rel="alternate" type="application/rss+xml" title="${t.blog.index.feedTitle}" href="${href}">\n`;
+}
+
 /** Where this deploy's scripts and stylesheet are: cached for good, since every deploy has its own. */
 export const staticRoot = (version) => `/static/v-${version}`;
 
@@ -172,10 +182,10 @@ ${view.meta?.(data, ctx) ?? ""}
 <link rel="icon" href="/favicon.ico" sizes="48x48">
 <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
-${view.feed ? html`<link rel="alternate" type="application/rss+xml" title="${t.blog.index.feedTitle}" href="/blog/feed.xml">\n` : ""}${lang !== "ja" ? raw('<link rel="preload" href="/static/fonts/schibsted-grotesk-latin.woff2" as="font" type="font/woff2" crossorigin>') : ""}
+${feedLink(view, data, t)}${lang !== "ja" ? raw('<link rel="preload" href="/static/fonts/schibsted-grotesk-latin.woff2" as="font" type="font/woff2" crossorigin>') : ""}
 ${LOCALES.map((l) => html`<link rel="alternate" hreflang="${l}" href="${here}?lang=${l}">\n`)}<link rel="alternate" hreflang="x-default" href="${here}">
 <link rel="stylesheet" href="${root}/site.css">
-<link rel="preload" href="/static/fonts/phosphor-fill.7d161b25e685.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/static/fonts/phosphor-fill.2d65c9d0657e.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/static/fonts/phosphor-regular.f71bff2f4274.woff2" as="font" type="font/woff2" crossorigin>
 ${styles.map((s) => html`<link rel="stylesheet" href="${s}" data-page>\n`)}${scriptMessages(t)}
 <script type="module" src="${root}/app/main.js"></script>

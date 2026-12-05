@@ -353,21 +353,26 @@ export default {
   },
   /** The blog (views/blog.js, views/post.js) and the account page's Blog editor and Users tabs (behaviors/blog-admin.js). */
   blog: {
-    topics: {
-      category: "カテゴリー", tag: "タグ", uncategorized: "未分類", allCategories: "すべてのカテゴリー", allTags: "すべてのタグ",
-      apply: "絞り込む", clear: "絞り込みを解除", noMatches: "条件に一致する記事はありません。",
-    },
+    topics: { tag: "タグ", all: "すべて", noMatches: "このタグの記事はここにはありません。" },
     index: {
       title: "ブログ",
-      lede: "Gizlet の最新情報：リリース、対応携帯機、そして開発の裏側。",
+      lede: "Gizlet のニュース、リリース、ガイド。ユーザー、開発者、そして AI エージェントに向けて。",
+      overview: "概要", more: "すべて", count: (n) => `すべて（${n} 件）`, sectionNone: "このセクションにはまだ記事がありません。",
+      feedOf: (name) => `${name}の RSS`, llms: "エージェント向けの llms.txt", subscribe: "このセクションを購読（RSS）", tagged: "すべてのセクションから、このタグの記事。",
       none: "まだ記事はありません。最初の記事をお楽しみに。",
       newer: "新しい記事",
       older: "以前の記事",
       feed: "RSS フィード",
       feedTitle: "Gizlet ブログ",
     },
+    sections: {
+      news: { name: "ニュースとリリース", description: "リリース、新機能、新しく対応した携帯機を新しい順に。" },
+      users: { name: "ユーザー向け", description: "デスクトップアプリのインストール、システムカードの作成、Gizlet OS の使い方。" },
+      developers: { name: "開発者向け", description: "ゲームやアプリを作り、Gizlet に公開して Fame を獲得する。" },
+      agents: { name: "エージェント向け", description: "AI コーディングエージェント向けのナレッジベース。人も読めて、どの記事も Markdown で取得できます。" },
+    },
     post: {
-      back: "すべての記事",
+      markdown: "Markdown", markdownTitle: "この記事の Markdown（AI エージェント向け）",
       updated: (date) => `${date} 更新`,
       toc: "目次",
     },
@@ -377,6 +382,7 @@ export default {
     },
     js: {
       newPost: "新しい記事",
+      category: "セクション",
       sourceLanguage: "原文の言語", editLanguage: "編集する言語", tags: "タグ", tagsHint: "複数のタグはコンマで区切ってください",
       edit: "編集",
       title: "タイトル",
@@ -416,6 +422,7 @@ export default {
         bad_slug: "アドレスには小文字、数字、単一のハイフンを使ってください。",
         bad_value: "強調表示された項目を確認してください。",
         no_title: "タイトルを入力してください。",
+        no_category: "セクションを選んでください。",
         too_long: "長すぎます。",
         slug_taken: "このアドレスは別の記事が使っています。",
         too_large: "画像が 20 MB を超えています。",

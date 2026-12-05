@@ -8,6 +8,8 @@ import { LOCALES, LOCALE_NAMES } from "../locales.js";
 import { bytes, day, fmt, localized, moment, rich } from "../text.js";
 import { gizletStyles, patternClasses } from "../theme.js";
 import { art, copyButton, count, dropdown, empty, ghostCart, handheld, icon, pill, shell, tablist } from "../ui.js";
+import { CATEGORIES } from "../blog-categories.js";
+import { chip } from "./blog.js";
 import { amount, madeBy } from "./cloud.js";
 
 export const wide = true;
@@ -312,11 +314,11 @@ function blogPanel(all, host) {
   <form id="blog-editor" class="acct-card blog-editor" method="post" hidden novalidate>
     <div class="blog-editor-head"><span class="pill" id="blog-state"></span><a id="blog-view" target="_blank" hidden>${t.view} ${icon("arrow-square-out")}</a><button type="button" class="link" id="blog-close">${t.close}</button></div>
     <label>${t.slug} <span class="addr field blog-slug"><span class="prefix">${host}/blog/</span><input name="slug" maxlength="80" autocomplete="off" autocapitalize="off" spellcheck="false" required></span><small class="note" id="blog-slug-hint"></small></label>
-    <div class="blog-fields">
-      <label>${b.topics.category}<input name="category" maxlength="80" placeholder="${b.topics.uncategorized}" list="blog-categories"></label>
-      <label>${t.tags}<input name="tags" placeholder="${t.tagsHint}"></label>
-      <datalist id="blog-categories"></datalist>
-    </div>
+    <fieldset class="blog-categories" id="blog-categories">
+      <legend>${t.category} <span class="req" aria-hidden="true">*</span></legend>
+      ${CATEGORIES.map((c) => html`<label class="cat-${c}"><input type="radio" name="category" value="${c}" required>${chip(c, "small")}${b.sections[c].name}</label>`)}
+    </fieldset>
+    <label>${t.tags}<input name="tags" placeholder="${t.tagsHint}"></label>
     <div class="blog-fields blog-languages">
       ${[["source_locale", t.sourceLanguage], ["edition", t.editLanguage]].map(([name, label]) => html`
         <div class="blog-language"><label for="blog-${name}">${label}</label>

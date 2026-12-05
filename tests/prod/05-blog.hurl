@@ -1,0 +1,42 @@
+# The blog's four sections (src/blog-page.ts), its Markdown for agents and /llms.txt, read-only.
+GET https://gizlet.io/blog?lang=en
+HTTP 200
+[Asserts]
+xpath "count(//nav[@class='blog-tabs']/a)" == 5
+xpath "string(//nav[@class='blog-tabs']/a[@aria-current='page']/@href)" == "/blog"
+xpath "count(//section[contains(@class, 'blog-shelf')])" == 3
+
+GET https://gizlet.io/blog/agents?lang=en
+HTTP 200
+[Asserts]
+xpath "string(//title)" == "For agents · Blog · Gizlet"
+xpath "count(//li[@class='blog-item']//h2/a[@href='/blog/skill-for-agents'])" == 1
+
+GET https://gizlet.io/blog/users?lang=en
+HTTP 200
+[Asserts]
+xpath "count(//li[@class='blog-item']//h2/a[@href='/blog/gizlet-os'])" == 1
+
+GET https://gizlet.io/blog/skill-for-agents.md?lang=en
+HTTP 200
+[Asserts]
+header "content-type" == "text/markdown; charset=utf-8"
+body startsWith "---\ntitle: "
+body contains "\ncategory: agents\n"
+body contains "\nurl: https://gizlet.io/blog/skill-for-agents\n---\n"
+
+GET https://gizlet.io/llms.txt
+HTTP 200
+[Asserts]
+header "content-type" == "text/plain; charset=utf-8"
+body contains "## For agents"
+body contains "(https://gizlet.io/blog/skill-for-agents.md)"
+
+GET https://gizlet.io/blog/feed.xml?category=developers
+HTTP 200
+[Asserts]
+xpath "count(//item[category != 'developers'])" == 0
+
+GET https://gizlet.io/blog?category=Guides
+HTTP 301
+Location: /blog

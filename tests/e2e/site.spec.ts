@@ -196,10 +196,22 @@ test("controls sound once something is pressed, until the footer turns the sound
   expect(problems).toEqual([]);
 });
 
-test("drop-downs sound as the keyboard opens, moves through, closes and chooses in them", async ({ page, problems }) => {
-  const notes = await countNotes(page);
+/**
+ * Two drop-downs at the top of the page, as a page script might add them: every <select> gets the
+ * site's drop-down wherever it is (components.js), so these tests need no page that has two.
+ */
+async function twoDropDowns(page: Page) {
   await page.goto("/blog");
   await ready(page, "blog");
+  await page.locator("main").evaluate((main) => main.insertAdjacentHTML("afterbegin", `<form class="wrap">
+    ${["first", "second"].map((name) => `<select name="${name}" aria-label="${name}"><option value="a">A</option><option value="b">B</option><option value="c">C</option></select>`).join("")}
+  </form>`));
+  await expect(page.locator(".pick-button")).toHaveCount(2);
+}
+
+test("drop-downs sound as the keyboard opens, moves through, closes and chooses in them", async ({ page, problems }) => {
+  const notes = await countNotes(page);
+  await twoDropDowns(page);
   await page.mouse.click(5, 400);
   const button = page.locator(".pick-button").first();
   await button.focus();
@@ -214,8 +226,7 @@ test("drop-downs sound as the keyboard opens, moves through, closes and chooses 
 
 test("a press that also closes an open drop-down sounds as it does alone", async ({ page, problems }) => {
   const notes = await countNotes(page);
-  await page.goto("/blog");
-  await ready(page, "blog");
+  await twoDropDowns(page);
   await page.mouse.click(5, 400);
   const [first, second] = [0, 1].map((i) => page.locator(".pick-button").nth(i));
   /** The notes pressing the second drop-down's button plays, once the pointer is on it. */

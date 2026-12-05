@@ -36,7 +36,7 @@ const BEHAVIORS = {
   post: ["blog-toc", "code-copy"],
 };
 /** Paths that are not pages of this site: downloads, the API, files, redirects elsewhere. */
-const NOT_PAGES = /^\/(?:assets|api|static|sdk\/|play\/|_[a-z]|status(?:$|[/?])|flash\/|blog\/feed\.xml|sw\.js|favicon\.ico)/;
+const NOT_PAGES = /^\/(?:assets|api|static|sdk\/|play\/|_[a-z]|status(?:$|[/?])|flash\/|blog\/feed\.xml|blog\/[a-z0-9-]+\.md$|llms\.txt$|sw\.js|favicon\.ico)/;
 /** Kept data newer than this is shown without asking again; older data is shown and then refreshed. */
 const FRESH_MS = 15_000;
 const LOAD_TIMEOUT_MS = 30_000;

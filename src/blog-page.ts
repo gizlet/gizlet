@@ -1,34 +1,53 @@
 /**
- * gizlet.io/blog's data: a page of published posts (public/static/app/views/blog.js) and one post
- * with its Markdown rendered (views/post.js); and the RSS feed at /blog/feed.xml. Posts are read
- * from D1 on every request, so publishing and withdrawing show at once (src/blog.ts).
+ * gizlet.io/blog's data: the overview of its four sections (public/static/app/views/blog.js), a
+ * section's posts a page at a time, or every section's posts with a tag (views/blog-section.js), and
+ * one post with its Markdown rendered (views/post.js); the RSS feeds at /blog/feed.xml, a post as
+ * Markdown at /blog/<slug>.md and the index of them for agents at /llms.txt. Posts are read from D1
+ * on every request, so publishing and withdrawing show at once (src/blog.ts).
  */
-import { postUrl, publishedFacets, publishedPost, publishedPosts, type PublishedPost } from "./blog";
+import { postUrl, publishedOverview, publishedPost, publishedPosts, publishedTags, type Category, type PublishedPost } from "./blog";
 import type { Env } from "./env";
 import { DEFAULT_LOCALE, MESSAGES, type Locale } from "./i18n";
 import { renderBlogPost, renderMarkdown } from "./markdown";
 
 export const BLOG_PAGE_SIZE = 10;
 
+/** How many of each section's newest posts the overview shows: the news first, then three guides. */
+const OVERVIEW: Record<Category, number> = { news: 4, users: 5, developers: 5, agents: 5 };
+
+/** How many news posts /llms.txt lists; the other sections are listed whole. */
+const LLMS_NEWS = 10;
+
 const iso = (ms: number) => new Date(ms).toISOString();
 
-/** /blog?page=<n>, counting from 1; null past the last page. */
-export async function blogIndexData(env: Env, page: number, lang: Locale, category = "", tag = "") {
-  const [rows, facets] = await Promise.all([
+/** /blog: each section with its newest posts and how many it has. */
+export async function blogOverviewData(env: Env, lang: Locale) {
+  const sections = await publishedOverview(env, lang, OVERVIEW);
+  return { sections: sections.map(({ category, count, posts }) => ({ category, count, posts: posts.map(postSummary) })) };
+}
+
+/**
+ * /blog/<category>?tag=&page=, counting pages from 1; with no category, /blog?tag=: every section's
+ * posts with the tag. Null past the last page.
+ */
+export async function blogSectionData(env: Env, category: Category | "", page: number, lang: Locale, tag = "") {
+  const [rows, tags] = await Promise.all([
     publishedPosts(env, { limit: BLOG_PAGE_SIZE + 1, offset: (page - 1) * BLOG_PAGE_SIZE, locale: lang, category, tag }),
-    publishedFacets(env),
+    publishedTags(env, category),
   ]);
   if (page > 1 && !rows.length) return null;
   return {
-    page,
-    category, tag, ...facets,
+    category, tag, tags, page,
     more: rows.length > BLOG_PAGE_SIZE,
     posts: rows.slice(0, BLOG_PAGE_SIZE).map(postSummary),
   };
 }
 
 function postSummary(post: PublishedPost) {
-  return { slug: post.slug, title: post.title, summary: post.summary, locale: post.locale, category: post.category, tags: JSON.parse(post.tags) as string[], published_at: iso(post.published_at) };
+  return {
+    slug: post.slug, title: post.title, summary: post.summary, locale: post.locale, category: post.category,
+    tags: JSON.parse(post.tags) as string[], published_at: iso(post.published_at), revised_at: iso(post.revised_at),
+  };
 }
 
 /**
@@ -39,26 +58,78 @@ export async function blogPostData(env: Env, slug: string, lang: Locale) {
   const p = await publishedPost(env, slug, lang);
   if (!p) return null;
   const { html, headings } = renderBlogPost(p.body);
-  return { ...postSummary(p), revised_at: iso(p.revised_at), html, headings };
+  return { ...postSummary(p), html, headings };
 }
 
 const xml = (s: string) => s.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
 
-/** /blog/feed.xml: the newest posts as RSS 2.0, in full, with links made absolute. */
-export async function blogFeed(env: Env): Promise<string> {
-  const t = MESSAGES[DEFAULT_LOCALE].blog.index;
-  const posts = await publishedPosts(env, { limit: 20, withBody: true });
-  const home = `${env.SITE_ORIGIN}/blog`;
+/** Links and images to this site's paths, made absolute for readers elsewhere. */
+const absoluteLinks = (markdown: string, origin: string) => markdown.replace(/\]\(\/(?!\/)/g, `](${origin}/`);
+
+/** /blog/feed.xml: the newest posts, or a section's (`?category=`), as RSS 2.0, in full, with links made absolute. */
+export async function blogFeed(env: Env, category: Category | "" = ""): Promise<string> {
+  const t = MESSAGES[DEFAULT_LOCALE].blog;
+  const posts = await publishedPosts(env, { limit: 20, withBody: true, category });
+  const home = `${env.SITE_ORIGIN}/blog${category ? `/${category}` : ""}`;
+  const self = `${env.SITE_ORIGIN}/blog/feed.xml${category ? `?category=${category}` : ""}`;
+  const title = category ? `${t.index.feedTitle} · ${t.sections[category].name}` : t.index.feedTitle;
+  const description = category ? t.sections[category].description : t.index.lede;
   const item = (p: PublishedPost) => {
     const url = postUrl(env, p.slug);
     const content = renderMarkdown(p.body, { blog: true }).replace(/(src|href)="\//g, `$1="${env.SITE_ORIGIN}/`);
-    return `<item><title>${xml(p.title)}</title><link>${xml(url)}</link><guid isPermaLink="true">${xml(url)}</guid><pubDate>${new Date(p.published_at).toUTCString()}</pubDate>${p.summary ? `<description>${xml(p.summary)}</description>` : ""}<content:encoded>${xml(content)}</content:encoded></item>`;
+    return `<item><title>${xml(p.title)}</title><link>${xml(url)}</link><guid isPermaLink="true">${xml(url)}</guid><pubDate>${new Date(p.published_at).toUTCString()}</pubDate><category>${xml(p.category)}</category>${p.summary ? `<description>${xml(p.summary)}</description>` : ""}<content:encoded>${xml(content)}</content:encoded></item>`;
   };
   return `<?xml version="1.0" encoding="utf-8"?>
 <rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel>
-<title>${xml(t.feedTitle)}</title><link>${xml(home)}</link><description>${xml(t.lede)}</description>
-<atom:link href="${xml(`${home}/feed.xml`)}" rel="self" type="application/rss+xml"/>
+<title>${xml(title)}</title><link>${xml(home)}</link><description>${xml(description)}</description>
+<atom:link href="${xml(self)}" rel="self" type="application/rss+xml"/>
 ${posts.map(item).join("\n")}
 </channel></rss>
+`;
+}
+
+/** A day as YYYY-MM-DD, in UTC. */
+const date = (ms: number) => iso(ms).slice(0, 10);
+
+/**
+ * /blog/<slug>.md: a published post as Markdown, in the language its page would be, for agents. YAML
+ * front matter (JSON strings and arrays are YAML too) and then the body as written, with links to
+ * this site's paths made absolute; or null.
+ */
+export async function blogMarkdown(env: Env, slug: string, lang: Locale): Promise<string | null> {
+  const p = await publishedPost(env, slug, lang);
+  if (!p) return null;
+  const front = [
+    `title: ${JSON.stringify(p.title)}`,
+    `summary: ${JSON.stringify(p.summary)}`,
+    `category: ${p.category}`,
+    `tags: ${JSON.stringify(JSON.parse(p.tags))}`,
+    `language: ${p.locale}`,
+    `published: ${date(p.published_at)}`,
+    `updated: ${date(p.revised_at)}`,
+    `url: ${postUrl(env, p.slug)}`,
+  ];
+  return `---\n${front.join("\n")}\n---\n\n${absoluteLinks(p.body, env.SITE_ORIGIN).trim()}\n`;
+}
+
+/** The order /llms.txt lists the sections in: what agents need most first. */
+const LLMS_ORDER: Category[] = ["agents", "developers", "users", "news"];
+
+/** /llms.txt: every post as a link to its Markdown, by section, in English or else the original. */
+export async function llmsTxt(env: Env): Promise<string> {
+  const t = MESSAGES.en.blog;
+  const lists = await Promise.all(LLMS_ORDER.map((category) =>
+    publishedPosts(env, { limit: category === "news" ? LLMS_NEWS : 1000, locale: "en", category })));
+  const line = (p: PublishedPost) => `- [${p.title.replace(/[[\]]/g, "\\$&")}](${postUrl(env, p.slug)}.md)${p.summary ? `: ${p.summary.replace(/\s+/g, " ")}` : ""}`;
+  const sections = LLMS_ORDER.map((category, i) => {
+    const posts = lists[i]!;
+    const note = category === "news" ? `\n\nThe newest ${LLMS_NEWS}; all of them are at ${env.SITE_ORIGIN}/blog/news.` : "";
+    return `## ${t.sections[category].name}\n\n${t.sections[category].description}${note}\n\n${posts.length ? posts.map(line).join("\n") : "Nothing here yet."}`;
+  });
+  return `# Gizlet
+
+> Games and apps for retro handhelds, published from GitHub to the Gizlet Store, with Gizlet OS and desktop launchers. Every link below is a post on the Gizlet blog as Markdown; each post's page is the same address without .md.
+
+${sections.join("\n\n")}
 `;
 }

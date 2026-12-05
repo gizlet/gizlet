@@ -12,7 +12,8 @@ import { Hono, type Context } from "hono";
 import type { ContentfulStatusCode, RedirectStatusCode } from "hono/utils/http-status";
 import { accountData, accountPageData, type AccountUser } from "./account";
 import { siteHosts, withAuth } from "./api";
-import { blogFeed, blogIndexData, blogPostData } from "./blog-page";
+import { CATEGORIES, isCategory, postUrl, type Category } from "./blog";
+import { blogFeed, blogMarkdown, blogOverviewData, blogPostData, blogSectionData, llmsTxt } from "./blog-page";
 import { CARD_FRAMES, cardData, cardImage, cardJson, cardUrl, parseCardQuery, RenderUnavailable } from "./card";
 import { CardBusy } from "./card-image";
 import { getProfile, KEEP_REVISIONS, listRevisions, readRevision } from "./cloud";
@@ -150,16 +151,66 @@ site.get("/devices/:id", (c) => go(c, `/install/${encodeURIComponent(c.req.param
 
 site.get("/os", (c) => go(c, `/blog/gizlet-os${new URL(c.req.url).search}`, 301));
 
-/** The blog (src/blog-page.ts): published posts, read from D1 on every request, so publishing shows at once. */
-site.get("/blog", async (c) => {
+/** `?page=`, counting from 1; 0 when it is not a page number. */
+function pageOf(c: C) {
   const n = c.req.query("page");
-  const page = n === undefined ? 1 : /^[1-9]\d{0,5}$/.test(n) ? Number(n) : 0;
-  const data = page ? await blogIndexData(c.env, page, langOf(c), c.req.query("category"), c.req.query("tag")) : null;
+  return n === undefined ? 1 : /^[1-9]\d{0,5}$/.test(n) ? Number(n) : 0;
+}
+
+/** /blog with what remains of its query, where only `tag` and `page` mean anything. */
+function blogQuery(c: C, path: string) {
+  const query = new URLSearchParams();
+  for (const name of ["tag", "page", "lang"]) {
+    const value = c.req.query(name);
+    if (value) query.set(name, value);
+  }
+  return query.size ? `${path}?${query}` : path;
+}
+
+/**
+ * The blog (src/blog-page.ts), read from D1 on every request, so publishing shows at once: the
+ * overview of its sections, or with `?tag=` every section's posts with the tag. `?category=` was its
+ * filter before the sections; it goes to the section's own page.
+ */
+site.get("/blog", async (c) => {
+  const category = c.req.query("category");
+  if (category !== undefined) return go(c, blogQuery(c, isCategory(category) ? `/blog/${category}` : "/blog"), 301);
+  const page = pageOf(c);
+  const tag = c.req.query("tag") ?? "";
+  if (!tag) return page === 1 ? respond(c, "blog", await blogOverviewData(c.env, langOf(c))) : notFound(c);
+  const data = page ? await blogSectionData(c.env, "", page, langOf(c), tag) : null;
   if (!data) return notFound(c);
-  return respond(c, "blog", data);
+  return respond(c, "blog-section", data);
 });
 
-site.get("/blog/feed.xml", async (c) => c.body(await blogFeed(c.env), 200, { "content-type": "application/rss+xml; charset=utf-8", "cache-control": "public, max-age=300" }));
+/** All posts, or a section's with `?category=`. */
+site.get("/blog/feed.xml", async (c) => {
+  const asked = c.req.query("category") ?? "";
+  const category = isCategory(asked) ? asked : "";
+  if (asked && !category) return notFound(c);
+  return c.body(await blogFeed(c.env, category), 200, { "content-type": "application/rss+xml; charset=utf-8", "cache-control": "public, max-age=300" });
+});
+
+/** A section: its posts, newest first, a page at a time, optionally with a tag. */
+site.get(`/blog/:category{${CATEGORIES.join("|")}}`, async (c) => {
+  const category = c.req.param("category") as Category;
+  const page = pageOf(c);
+  const data = page ? await blogSectionData(c.env, category, page, langOf(c), c.req.query("tag") ?? "") : null;
+  if (!data) return notFound(c);
+  return respond(c, "blog-section", data);
+});
+
+/** A post as Markdown, for agents: in the language its page would be. */
+site.get("/blog/:file{[a-z0-9-]{1,80}\\.md}", async (c) => {
+  const slug = c.req.param("file").slice(0, -3);
+  const markdown = await blogMarkdown(c.env, slug, langOf(c));
+  const headers = { "content-type": "text/markdown; charset=utf-8", vary: "Accept-Language, Cookie", "x-content-type-options": "nosniff" };
+  if (!markdown) return c.body("Not found\n", 404, headers);
+  return c.body(markdown, 200, { ...headers, link: `<${postUrl(c.env, slug)}>; rel="canonical"` });
+});
+
+/** The blog for agents: every post as a link to its Markdown, by section. */
+site.get("/llms.txt", async (c) => c.body(await llmsTxt(c.env), 200, { "content-type": "text/plain; charset=utf-8", "cache-control": "public, max-age=300", "x-content-type-options": "nosniff" }));
 
 site.get("/blog/:slug{[a-z0-9-]{1,80}}", async (c) => {
   const data = await blogPostData(c.env, c.req.param("slug"), langOf(c));

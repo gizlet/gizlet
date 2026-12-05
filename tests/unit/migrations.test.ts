@@ -86,6 +86,39 @@ test("the Fame guide migration leaves an existing draft or publication untouched
   }
 });
 
+test("every post moves into one of the blog's four sections, by its address first and then by its old category", () => {
+  const migration = "0034_blog_sections.sql";
+  const db = before(migration);
+  try {
+    const add = db.prepare(`INSERT INTO blog_posts (slug, title, body, category, published_slug, published_title, published_body, published_category, created_by, updated_by, created_at, updated_at)
+      VALUES (?, 't', 'b', ?, ?, 't', 'b', ?, 'editor', 'editor', 1, 1)`);
+    // The two posts made in the editor on gizlet.io, published; and drafts named only by their old category.
+    add.run("skill-for-agents", "Guides", "skill-for-agents", "Guides");
+    add.run("your-first-gizlet-in-one-sentence", "Guides", "your-first-gizlet-in-one-sentence", "Guides");
+    add.run("dev-notes", "开发", null, null);
+    add.run("howto", "Guides", null, null);
+    add.run("launch", "Hardware", null, null);
+    // Published under an old address: the published copy goes by that one.
+    add.run("renamed-draft", "Field notes", "gizlet-os-old", "Field notes");
+    apply(db, migration);
+    const rows = Object.fromEntries(db.prepare("SELECT slug, category, published_category FROM blog_posts").all().map((r) => [r.slug, [r.category, r.published_category]]));
+    assert.deepEqual(rows, {
+      "flash-gizlet-os-r36s": ["users", "users"],
+      "gizlet-os": ["users", "users"],
+      "publish-a-playable-gizlet": ["developers", "developers"],
+      "earn-fame": ["developers", "developers"],
+      "skill-for-agents": ["agents", "agents"],
+      "your-first-gizlet-in-one-sentence": ["developers", "developers"],
+      "dev-notes": ["developers", null],
+      howto: ["users", null],
+      launch: ["news", null],
+      "renamed-draft": ["news", "news"],
+    });
+  } finally {
+    db.close();
+  }
+});
+
 test("a deletion removes only the selected Store entry and prevents a late index from restoring it", () => {
   const migration = "0021_deleted_gizlets.sql";
   const db = before(migration);
