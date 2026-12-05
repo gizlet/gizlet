@@ -361,14 +361,20 @@ export interface ListQuery {
    * for its developer's page.
    */
   scope?: "device" | "web" | "developer";
-  /**
-   * Only gizlets with a ready stable release, as the API lists for clients that name no channel.
-   * The site lists gizlets with only development releases too: their page says so.
-   */
-  stableOnly?: boolean;
+  /** The API's channel (listChannel); unset on the site, which lists every gizlet by its shown release. */
+  channel?: Channel;
   limit: number;
   offset: number;
 }
+
+/**
+ * How the API lists for a channel. `stable` (for clients that name none): only gizlets with a ready
+ * stable release. `dev`: those with only development releases too, and a device's target and tier
+ * also match the packages of the gizlet's ready development release, which `dev` installs when it
+ * is newer. The site sets none: it lists every gizlet by its shown release, and the page of one with
+ * only development releases says so.
+ */
+export const listChannel = (channel: Channel | null): Channel => channel ?? "stable";
 
 export type ListSort = "updated" | "score" | "rating" | "downloads" | "likes" | "comments";
 export const LIST_SORTS: readonly ListSort[] = ["updated", "score", "rating", "downloads", "likes", "comments"];
@@ -382,33 +388,36 @@ const ORDER: Record<ListSort, string> = {
   comments: "comment_count DESC, like_count DESC, updated_at DESC, repo",
 };
 
+/** SQL: on `stable`, the release in `lr` is stable; otherwise nothing. */
+const onChannel = (lr: string, channel?: Channel) => (channel === "stable" ? ` AND ${stableVersionSql(`${lr}.version`)}` : "");
+
 /**
- * The shown release is ready; with `stableOnly`, also stable. The shown release is stable whenever
- * the gizlet has a ready stable release (src/registry.ts), so `stableOnly` keeps out exactly the
- * gizlets with only development releases, as the API does for clients that name no channel.
+ * The shown release is ready; on `stable`, also stable. The shown release is stable whenever the
+ * gizlet has a ready stable release (src/registry.ts), so `stable` keeps out exactly the gizlets
+ * with only development releases.
  */
-const readyRelease = (table: string, stableOnly = false) =>
-  `EXISTS (SELECT 1 FROM releases lr WHERE lr.repo = ${table}.repo AND lr.tag = ${table}.latest_tag AND lr.status = 'ready'${stableOnly ? ` AND ${stableVersionSql("lr.version")}` : ""})`;
+const readyRelease = (table: string, channel?: Channel) =>
+  `EXISTS (SELECT 1 FROM releases lr WHERE lr.repo = ${table}.repo AND lr.tag = ${table}.latest_tag AND lr.status = 'ready'${onChannel("lr", channel)})`;
 
 /**
  * What handhelds browse (search, the Store's featured lists) of the gizlets table `g`: approved
  * gizlets whose shown release passed its checks. An approval outlives releases, so a gizlet whose
  * only ready release is being indexed again drops out of the lists until it is ready again.
  */
-export const publicListed = (table: string, stableOnly = false) => `${table}.visibility = 'listed' AND ${table}.publish = 1 AND ${readyRelease(table, stableOnly)}`;
+export const publicListed = (table: string, channel?: Channel) => `${table}.visibility = 'listed' AND ${table}.publish = 1 AND ${readyRelease(table, channel)}`;
 
 /**
  * What Explore on the web shows of the gizlets table `g`: listed gizlets, and published ones of
  * public repositories whose shown release passed its checks with no warnings (it has an icon and a
  * description). Their likes and comments are how editors find the ones to list.
  */
-export const webListed = (g: string, stableOnly = false) =>
+export const webListed = (g: string, channel?: Channel) =>
   `(${g}.visibility = 'listed' OR (${g}.visibility = 'published' AND ${g}.private = 0)) AND ${g}.publish = 1 AND ${g}.latest_tag IS NOT NULL
-   AND EXISTS (SELECT 1 FROM releases lr WHERE lr.repo = ${g}.repo AND lr.tag = ${g}.latest_tag AND lr.status = 'ready' AND (${g}.visibility = 'listed' OR lr.warnings = '[]')${stableOnly ? ` AND ${stableVersionSql("lr.version")}` : ""})`;
+   AND EXISTS (SELECT 1 FROM releases lr WHERE lr.repo = ${g}.repo AND lr.tag = ${g}.latest_tag AND lr.status = 'ready' AND (${g}.visibility = 'listed' OR lr.warnings = '[]')${onChannel("lr", channel)})`;
 
 /** A developer's gizlets on their page: not taken down, of a public repository, with a ready release. */
-const developerListed = (g: string, stableOnly = false) =>
-  `${notRemoved(g)} AND ${g}.publish = 1 AND ${g}.private = 0 AND ${g}.latest_tag IS NOT NULL AND ${readyRelease(g, stableOnly)}`;
+const developerListed = (g: string, channel?: Channel) =>
+  `${notRemoved(g)} AND ${g}.publish = 1 AND ${g}.private = 0 AND ${g}.latest_tag IS NOT NULL AND ${readyRelease(g, channel)}`;
 
 const SCOPES = { device: publicListed, web: webListed, developer: developerListed };
 
@@ -426,8 +435,11 @@ export interface DeviceFilter {
   tier?: string;
 }
 
-/** SQL conditions on the gizlets table `g` for a DeviceFilter; `bind` returns a parameter's placeholder. */
-function deviceConditions(g: string, f: DeviceFilter, bind: (v: unknown) => string): string[] {
+/**
+ * SQL conditions on the gizlets table `g` for a DeviceFilter; `bind` returns a parameter's
+ * placeholder. On `dev` (listChannel), the packages of the gizlet's ready development release fit too.
+ */
+function deviceConditions(g: string, f: DeviceFilter, bind: (v: unknown) => string, channel?: Channel): string[] {
   const where: string[] = [];
   if (f.kind) where.push(`${g}.kind = ${bind(f.kind)}`);
   // One package of the shown release must fit both: its target, and a tier that runs here (a lite device runs only lite).
@@ -436,9 +448,10 @@ function deviceConditions(g: string, f: DeviceFilter, bind: (v: unknown) => stri
     ...(f.tier === "lite" ? ["dp.tier = 'lite'"] : []),
   ];
   if (fits.length) {
+    const releases = channel === "dev" ? `(dp.tag = ${g}.latest_tag OR (dr.status = 'ready' AND NOT ${stableVersionSql("dr.version")}))` : `dp.tag = ${g}.latest_tag`;
     where.push(
       `EXISTS (SELECT 1 FROM packages dp JOIN releases dr ON dr.repo = dp.repo AND dr.tag = dp.tag AND dr.revision = dp.revision
-        WHERE dp.repo = ${g}.repo AND dp.tag = ${g}.latest_tag AND ${fits.join(" AND ")})`,
+        WHERE dp.repo = ${g}.repo AND ${releases} AND ${fits.join(" AND ")})`,
     );
   }
   return where;
@@ -453,11 +466,11 @@ function binder(binds: unknown[]) {
 
 /** Search: listed gizlets, or with `scope` `web` what Explore shows. */
 export async function listGizlets(env: Env, query: ListQuery): Promise<GizletRow[]> {
-  const where = [SCOPES[query.scope ?? "device"]("gizlets", query.stableOnly)];
+  const where = [SCOPES[query.scope ?? "device"]("gizlets", query.channel)];
   const binds: unknown[] = [];
   const bind = binder(binds);
   if (query.q) where.push(searchCondition(query.q, bind));
-  where.push(...deviceConditions("gizlets", query, bind));
+  where.push(...deviceConditions("gizlets", query, bind, query.channel));
   if (query.category === "learning") where.push(genreCondition(LEARNING, bind));
   else if (query.category) where.push(appCategoryCondition(query.category, bind));
   if (query.owner) where.push(`owner = ${bind(query.owner)} COLLATE NOCASE`);
@@ -484,14 +497,14 @@ export async function exploreFacets(env: Env, query: { q?: string; picks?: boole
 
 /**
  * Home lists: hand-picked collections plus automatic sections, all of listed gizlets; a device passes
- * what it can install, and with `stableOnly` only gizlets with a ready stable release are in them.
+ * what it can install, and the API its channel (listChannel).
  */
-export async function featured(env: Env, filter: DeviceFilter = {}, { stableOnly = false }: { stableOnly?: boolean } = {}) {
+export async function featured(env: Env, filter: DeviceFilter = {}, channel?: Channel) {
   const collections = getFeaturedCollections(env.FEATURED_JSON);
   const repos = [...new Set(collections.flatMap((collection) => collection.repos))];
   const statement = (sql: (listed: string) => string, ...first: unknown[]) => {
     const binds = [...first];
-    const listed = [publicListed("g", stableOnly), ...deviceConditions("g", filter, binder(binds))].join(" AND ");
+    const listed = [publicListed("g", channel), ...deviceConditions("g", filter, binder(binds), channel)].join(" AND ");
     return env.DB.prepare(sql(listed)).bind(...binds);
   };
   const [{ results: items = [] } = {}, { results: recent = [] } = {}, { results: popular = [] } = {}] = await env.DB.batch<GizletRow>([

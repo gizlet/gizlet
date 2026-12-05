@@ -65,7 +65,7 @@ import {
 import { authorCheck, authorOf } from "./fame-authors";
 import { parseThresholds, TIERS } from "./fame-rules";
 import { ensureHandle, findHandle, githubVerified, setHandle, userById, type HandleProblem } from "./handles";
-import { featured, getGizlet, gizletDetail, isRemoved, LIST_SORTS, shownReason, shownVisibility, listGizlets, listReleases, packageJson, pickInstall, releaseChannels, releaseJson, rowClassification, summary, VISIBILITIES, type Channels, type GizletRow, type ListSort, type PackageRow, type ReleaseRow, type Visibility } from "./db";
+import { featured, getGizlet, gizletDetail, isRemoved, LIST_SORTS, listChannel, shownReason, shownVisibility, listGizlets, listReleases, packageJson, pickInstall, releaseChannels, releaseJson, rowClassification, summary, VISIBILITIES, type Channels, type GizletRow, type ListSort, type PackageRow, type ReleaseRow, type Visibility } from "./db";
 import { developerFor, developerJson } from "./developers";
 import { myContributions, socialContributors, type RankingScope } from "./contributors";
 import { deviceView, findCatalogHandheld, findHandheld, handheldImage, handheldJson, listHandhelds, portProgress, wantCounts } from "./devices";
@@ -312,7 +312,7 @@ api.get("/api/v1/featured", async (c) => {
   if ("error" in filter) return filter.error;
   const channel = channelQuery(c);
   if (channel instanceof Response) return channel;
-  const lists = await featured(c.env, filter, { stableOnly: channel !== "dev" });
+  const lists = await featured(c.env, filter, listChannel(channel));
   if (channel !== "dev") return c.json(lists);
   const add = await addChannels(c.env, [...lists.hero, ...lists.sections.flatMap((s) => s.gizlets)]);
   return c.json({ hero: lists.hero.map(add), sections: lists.sections.map((s) => ({ ...s, gizlets: s.gizlets.map(add) })) });
@@ -338,7 +338,7 @@ api.get("/api/v1/gizlets", async (c) => {
   const limit = Math.min(Math.max(Number.parseInt(c.req.query("limit") ?? "24", 10) || 24, 1), 100);
   const offset = Math.max(Number.parseInt(c.req.query("cursor") ?? "0", 10) || 0, 0);
   const genres = tag ? GENRES.filter((genre) => genre.tags.includes(tag)) : undefined;
-  const rows = await listGizlets(c.env, { q, kind, category, target, tier, mark, sort, scope, genres, stableOnly: channel !== "dev", limit: limit + 1, offset });
+  const rows = await listGizlets(c.env, { q, kind, category, target, tier, mark, sort, scope, genres, channel: listChannel(channel), limit: limit + 1, offset });
   const cards = rows.slice(0, limit).map((g) => summary(c.env, g));
   return c.json({ gizlets: channel === "dev" ? cards.map(await addChannels(c.env, cards)) : cards, next_cursor: rows.length > limit ? String(offset + limit) : null });
 });

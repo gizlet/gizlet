@@ -334,6 +334,33 @@ jsonpath "$.sections[0].gizlets[0].channels" exists
 GET {{base}}/api/v1/gizlets?channel=nightly
 HTTP 400
 
+# A device's target and tier match the shown release's packages, and on dev those of the
+# development release too: only it builds for x86-64, which installs from it on dev.
+GET {{base}}/api/v1/gizlets?q=two-channels&target=x86_64-unknown-linux-gnu&tier=full
+HTTP 200
+[Asserts]
+jsonpath "$.gizlets" count == 0
+
+GET {{base}}/api/v1/gizlets?q=two-channels&target=x86_64-unknown-linux-gnu&tier=full&channel=dev
+HTTP 200
+[Asserts]
+jsonpath "$.gizlets" count == 1
+
+GET {{base}}/api/v1/gizlets?q=two-channels&target=aarch64-unknown-linux-gnu&tier=lite&channel=dev
+HTTP 200
+[Asserts]
+jsonpath "$.gizlets" count == 1
+
+GET {{base}}/api/v1/featured?target=x86_64-unknown-linux-gnu&tier=full
+HTTP 200
+[Asserts]
+jsonpath "$..repo" not includes "github.com/fixture-org/two-channels"
+
+GET {{base}}/api/v1/featured?target=x86_64-unknown-linux-gnu&tier=full&channel=dev
+HTTP 200
+[Asserts]
+jsonpath "$..repo" includes "github.com/fixture-org/two-channels"
+
 # --- A newer development release ------------------------------------------------------------------
 POST {{fixture}}/_fixture/release?repo=fixture-org/two-channels&version=0.4.2&prerelease=dev.18
 HTTP 201

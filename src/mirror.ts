@@ -371,9 +371,11 @@ async function settle(env: Env, job: MirrorJob, status: "ready" | "failed"): Pro
 
 /**
  * A gizlet keeps one development release: once one is ready, every older one that is decided
- * (ready or failed) leaves the registry, and its files leave R2, so it is no longer offered or
- * served. One still being mirrored or checked is left until it is decided, when this runs again.
- * Stable releases are never removed. GitHub's copies are deleted by the publishing workflow.
+ * (ready or failed) leaves R2 and then the registry, so it is no longer offered or served. Its files
+ * go first: if deleting them fails, the release is still there for the retry (or the next
+ * development release) to find. Downloads of it meanwhile go to GitHub, as for any release not in
+ * R2. One still being mirrored or checked is left until it is decided, when this runs again. Stable
+ * releases are never removed. GitHub's copies are deleted by the publishing workflow.
  */
 export async function removeSupersededDev(env: Env, repo: string): Promise<void> {
   const { results } = await env.DB.prepare("SELECT tag, version, revision, status, published_at FROM releases WHERE repo = ?")
@@ -384,12 +386,12 @@ export async function removeSupersededDev(env: Env, repo: string): Promise<void>
   if (!keep) return;
   for (const r of dev) {
     if (r === keep || (r.status !== "ready" && r.status !== "failed") || compareVersions(r.version, keep.version) > 0) continue;
+    await deletePrefix(env, `${repo}/${r.tag}/`);
     // Only the revision that was decided: a tag published again meanwhile is being indexed anew.
-    const [removed] = (await env.DB.batch([
+    await env.DB.batch([
       env.DB.prepare("DELETE FROM releases WHERE repo = ? AND tag = ? AND revision = ? AND status IN ('ready', 'failed')").bind(repo, r.tag, r.revision),
       env.DB.prepare("DELETE FROM packages WHERE repo = ?1 AND tag = ?2 AND NOT EXISTS (SELECT 1 FROM releases WHERE repo = ?1 AND tag = ?2)").bind(repo, r.tag),
-    ])) as D1Result[];
-    if (removed!.meta.changes) await deletePrefix(env, `${repo}/${r.tag}/`);
+    ]);
   }
 }
 
