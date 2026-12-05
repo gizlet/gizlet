@@ -76,13 +76,59 @@ export async function myWants(env: Env, userId: string) {
 
 const iso = (d: Date | string) => new Date(d).toISOString();
 
+type DeviceRow = {
+  id: string;
+  clientId: string;
+  userAgent: string | null;
+  deviceName: string | null;
+  deviceModel: string | null;
+  osVersion: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+};
+
+const DEVICE_COLUMNS = `id, "clientId", "userAgent", "deviceName", "deviceModel", "osVersion", "createdAt", "updatedAt"`;
+
+/** A signed-in device as the API shows it; name, model and os_version are null until it reports them. */
+function deviceJson(s: DeviceRow) {
+  return {
+    id: s.id,
+    client_id: s.clientId,
+    name: s.deviceName ?? null,
+    model: s.deviceModel ?? null,
+    os_version: s.osVersion ?? null,
+    user_agent: s.userAgent || null,
+    signed_in_at: iso(s.createdAt),
+    last_active_at: iso(s.updatedAt),
+  };
+}
+
 /** Consoles and tools signed in through the device flow (their sessions carry a client id). */
 export async function myDevices(pool: Pool, userId: string) {
-  const { rows } = await pool.query<{ id: string; clientId: string; userAgent: string | null; createdAt: Date; updatedAt: Date }>(
-    `SELECT id, "clientId", "userAgent", "createdAt", "updatedAt" FROM session WHERE "userId" = $1 AND "clientId" IS NOT NULL AND "expiresAt" > now() ORDER BY "updatedAt" DESC`,
+  const { rows } = await pool.query<DeviceRow>(
+    `SELECT ${DEVICE_COLUMNS} FROM session WHERE "userId" = $1 AND "clientId" IS NOT NULL AND "expiresAt" > now() ORDER BY "updatedAt" DESC`,
     [userId],
   );
-  return rows.map((s) => ({ id: s.id, client_id: s.clientId, user_agent: s.userAgent || null, signed_in_at: iso(s.createdAt), last_active_at: iso(s.updatedAt) }));
+  return rows.map(deviceJson);
+}
+
+/** What a device says of itself, each one line or null. */
+export type DeviceInfo = { name: string | null; model: string | null; osVersion: string | null };
+
+/**
+ * Record what the device signed in with this session says of itself, replacing what it said before,
+ * and return it as listed. The row is written only when something changed, and `updatedAt` (its
+ * "last active") is left alone. Null when the session is not a device's.
+ */
+export async function setDeviceInfo(pool: Pool, sessionId: string, info: DeviceInfo) {
+  await pool.query(
+    `UPDATE session SET "deviceName" = $2, "deviceModel" = $3, "osVersion" = $4
+      WHERE id = $1 AND "clientId" IS NOT NULL
+        AND ("deviceName", "deviceModel", "osVersion") IS DISTINCT FROM ($2::text, $3::text, $4::text)`,
+    [sessionId, info.name, info.model, info.osVersion],
+  );
+  const { rows } = await pool.query<DeviceRow>(`SELECT ${DEVICE_COLUMNS} FROM session WHERE id = $1 AND "clientId" IS NOT NULL`, [sessionId]);
+  return rows[0] ? deviceJson(rows[0]) : null;
 }
 
 /** Sign out one of the user's devices; false when it is not theirs or not a device. */

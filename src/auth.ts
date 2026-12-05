@@ -330,6 +330,11 @@ export function authOptions(env: AuthEnv, pool: Pool, request?: Request): Better
         clientId: { type: "string", required: false, input: false },
         // The handheld's own id (X-Gizlet-Device) when it signed in; its downloads before go to the account (src/fame.ts).
         deviceId: { type: "string", required: false, input: false },
+        // What a console says of itself (PUT /api/v1/me/device, src/api.ts): its name (the
+        // handheld's hostname), model and system version, for the account's list of devices.
+        deviceName: { type: "string", required: false, input: false },
+        deviceModel: { type: "string", required: false, input: false },
+        osVersion: { type: "string", required: false, input: false },
       },
     },
     databaseHooks: {
