@@ -231,6 +231,13 @@ export default {
     shortLink: "短連結",
     tier: { lite: "Lite", full: "Full" },
     buttons: { dpad: "方向鍵", start: "Start", select: "Select" },
+    dev: {
+      label: "開發版",
+      newer: (v) => `開發版 ${v}`,
+      newerText: "比穩定版新。在 Gizlet 裝置上把這個 gizlet 的更新通道設為開發版，就能安裝它。",
+      only: "只有開發版",
+      onlyText: "還沒有穩定版：Gizlet 裝置安裝的是它最新的開發版。",
+    },
   },
   login: { title: "登入", email: "電子郵件", password: "密碼", name: "名稱", submit: "登入", toggle: "改為建立帳號", github: "使用 GitHub 繼續", x: "使用已連結的 X 登入", discord: "使用已連結的 Discord 登入" },
   device: { title: "連接裝置", text: "輸入掌機上顯示的代碼。", code: "代碼", allow: "允許", deny: "拒絕" },

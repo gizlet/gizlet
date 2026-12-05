@@ -6,7 +6,7 @@
 import { canonicalCategory, findGenre, genrePlace, GENRES, LEARNING, type Genre } from "./categories";
 import type { CardData } from "./card";
 import { listComments } from "./community";
-import { exploreFacets, featured, gizletDetail, listGizlets, parse, summary, type GizletRow, type ListSort } from "./db";
+import { exploreFacets, featured, getPackages, gizletDetail, listGizlets, packageJson, parse, summary, type GizletRow, type ListSort } from "./db";
 import { webArtUrl } from "./device-art";
 import { developerFor, developerJson, gizletLinks, mergeLinks } from "./developers";
 import type { Env, Waiter } from "./env";
@@ -15,7 +15,7 @@ import type { Locale } from "./i18n";
 import { artKey } from "./mirror";
 import { renderMarkdown } from "./markdown";
 import { AWAITING_APPROVAL } from "./registry";
-import { BUTTONS, CATEGORIES, KINDS, type Category, type Control, type Kind } from "./schema";
+import { BUTTONS, CATEGORIES, channelOf, KINDS, type Category, type Control, type Kind } from "./schema";
 import { localized } from "../public/static/app/text.js";
 import { SORTS } from "../public/static/app/views/explore.js";
 
@@ -142,6 +142,8 @@ function gizletBasics(env: Env, g: GizletRow, d: Detail) {
     /** Marks shown on its page: awesome (set by curators), scanned. */
     marks: d.marks,
     rating: d.rating,
+    /** It has no stable release, so what the page shows is a development release. */
+    dev_only: !d.channels.stable && !!d.version && channelOf(d.version) === "dev",
     // Thumbnails sized for the page; the full picture opens when one is pressed.
     screenshots: d.screenshots.map((full, i) => ({ full, src: tag ? webArtUrl(env, g.repo, tag, `screenshot-${i + 1}.webp`) : full })),
   };
@@ -156,12 +158,15 @@ export async function sheetData(env: Env, g: GizletRow, ctx: Waiter) {
 /** A gizlet's page. `short` is its short link id (src/links.ts), if it has one. */
 export async function gizletData(env: Env, g: GizletRow, lang: Locale, short: string | null, ctx: Waiter) {
   const d = await gizletDetail(env, g);
-  const [who, thread, mine, about, history] = await Promise.all([
+  // The page shows the stable release; a development release newer than it gets a row of its own.
+  const dev = d.channels.stable && d.channels.dev ? d.channels.dev : null;
+  const [who, thread, mine, about, history, devPackages] = await Promise.all([
     around(env, g, d, ctx),
     listComments(env, g.repo, null),
     listGizlets(env, { owner: g.owner, scope: "web", sort: "likes", limit: 5, offset: 0 }),
     aboutHtml(env, g, lang),
     gizletHistory(env, g.repo),
+    dev ? getPackages(env, g.repo, dev.tag) : Promise.resolve([]),
   ]);
   return {
     ...gizletBasics(env, g, d),
@@ -174,6 +179,9 @@ export async function gizletData(env: Env, g: GizletRow, lang: Locale, short: st
     why: g.visibility_reason && g.visibility_reason !== AWAITING_APPROVAL ? g.visibility_reason : null,
     controls: d.controls.slice().sort((a: Control, b: Control) => BUTTONS.indexOf(a.button) - BUTTONS.indexOf(b.button)),
     packages: d.packages.map((p) => ({ target: p.target, tier: p.tier, url: p.url, size: p.size })),
+    dev: dev
+      ? { version: dev.version, tag: dev.tag, packages: devPackages.map((p) => ({ target: p.target, tier: p.tier, url: packageJson(env, p).url, size: p.size })) }
+      : null,
     about,
     thread,
     // Other gizlets by the same developer that Explore shows.

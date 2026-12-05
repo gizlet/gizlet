@@ -5,8 +5,8 @@
 #
 # GitHub is the test fixture server (tests/fixtures/server.mjs) and Postgres is in-memory
 # PGlite, so nothing touches the network and every start is fresh. A few fixture gizlets are
-# published on start, among them tests/fixtures/repos/rocket-snail and a service, and approved for
-# listing; the admin token is `dev-admin`.
+# published on start, among them tests/fixtures/repos/rocket-snail, a service, and two-channels and
+# dev-only for release channels, and approved for listing; the admin token is `dev-admin`.
 # Linking GitHub on /account goes to the fixture's GitHub, which lets you pick a fixture user;
 # fixture-dev administers every fixture-org repository.
 set -euo pipefail
@@ -99,12 +99,23 @@ publish() {
   token=$(curl -fsS "$FIXTURE/token?repo=$1&ref=refs/tags/$2" | node -e 'console.log(JSON.parse(require("node:fs").readFileSync(0)).value)')
   curl -fsS -o /dev/null -X POST -H "authorization: Bearer $token" "$API/api/v1/publish" -d '{}'
 }
+# A development release, as CI publishes one from main on every push: its tag in the body.
+publish_dev() {
+  local token
+  token=$(curl -fsS "$FIXTURE/token?repo=$1&ref=refs/heads/main" | node -e 'console.log(JSON.parse(require("node:fs").readFileSync(0)).value)')
+  curl -fsS -o /dev/null -X POST -H "authorization: Bearer $token" "$API/api/v1/publish" -d "{\"tag\": \"$2\"}"
+}
 publish fixture-org/rocket-snail v0.1.0
 publish fixture-org/hello-gizlet v0.1.0
 publish fixture-org/hello-gizlet v0.2.0
+# Release channels: two-channels has a stable release and a newer development release, dev-only
+# only a development release, so handhelds that name no channel do not list it.
+publish fixture-org/two-channels v0.4.1
+publish_dev fixture-org/two-channels v0.4.2-dev.17
+publish_dev fixture-org/dev-only v0.1.0-dev.3
 for repo in on-demand voting-demo symlink clock-service v2-app web-game; do curl -fsS -o /dev/null "$API/api/v1/gizlets/github.com/fixture-org/$repo" || true; done
 # Listing takes an editor's approval; on-demand and voting-demo stay published, on the web only.
-for repo in rocket-snail hello-gizlet clock-service v2-app; do
+for repo in rocket-snail hello-gizlet clock-service v2-app two-channels dev-only; do
   curl -fsS -o /dev/null -X POST -H 'authorization: Bearer dev-admin' \
     "$API/api/v1/admin/gizlets/github.com/fixture-org/$repo/visibility" -d '{"visibility": "listed"}' || true
 done

@@ -231,6 +231,13 @@ export default {
     shortLink: "短链接",
     tier: { lite: "Lite", full: "Full" },
     buttons: { dpad: "方向键", start: "Start", select: "Select" },
+    dev: {
+      label: "开发版",
+      newer: (v) => `开发版 ${v}`,
+      newerText: "比稳定版新。在 Gizlet 设备上把这个 gizlet 的更新通道设为开发版，就能安装它。",
+      only: "只有开发版",
+      onlyText: "还没有稳定版：Gizlet 设备安装的是它最新的开发版。",
+    },
   },
   login: { title: "登录", email: "邮箱", password: "密码", name: "昵称", submit: "登录", toggle: "改为创建账号", github: "使用 GitHub 继续", x: "使用已关联的 X 登录", discord: "使用已关联的 Discord 登录" },
   device: { title: "连接设备", text: "输入掌机上显示的代码。", code: "代码", allow: "允许", deny: "拒绝" },

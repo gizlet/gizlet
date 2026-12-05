@@ -10,11 +10,11 @@ import { authorCheck, authorOf } from "./fame-authors";
 import { BLOG_IMAGE_NAME, blogImageKey } from "./blog-images";
 import { assetUrl, rawUrl, readCapped, reader } from "./github";
 import { artKey, contentType, indexedFiles, MAX_ART_BYTES } from "./mirror";
-import { OS_FILE, OS_TAG } from "./os-release";
+import { OS_DEV_TAG, OS_FILE, OS_TAG } from "./os-release";
 import { latestMacosRelease, MACOS_FILE, MACOS_LATEST, macosKey } from "./macos-release";
-import { ensureGizlet, pickInstallRecovering } from "./registry";
+import { channelState, ensureGizlet, pickInstallRecovering } from "./registry";
 import { repoRef } from "./repo";
-import { isAssetName, isRepoPath, TARGET, type GizletToml, type Tier } from "./schema";
+import { CHANNELS, isAssetName, isRepoPath, TARGET, type Channel, type GizletToml, type Tier } from "./schema";
 
 type App = { Bindings: Env };
 export const dl = new Hono<App>();
@@ -116,7 +116,7 @@ async function fromR2(c: Context<App>, key: string, file: string, cacheControl: 
 dl.on(["GET", "HEAD"], "/releases/:tag/:file{.+}", async (c) => {
   const tag = c.req.param("tag");
   const file = c.req.param("file");
-  if (!OS_TAG.test(tag) || !OS_FILE.test(file)) return c.text("Not found", 404);
+  if (!(OS_TAG.test(tag) || OS_DEV_TAG.test(tag)) || !OS_FILE.test(file)) return c.text("Not found", 404);
   const prefix = `releases/${tag}/`;
   if (file !== "manifest.json" && !(await c.env.BUCKET.head(`${prefix}manifest.json`))) {
     return c.text("Not found", 404);
@@ -195,21 +195,28 @@ dl.get("/windows/latest/:arch", async (c) => {
   return c.redirect(`${c.env.SITE_ORIGIN}/assets/windows/releases/${tag}/${path}`, 302);
 });
 
-/** Redirect to the newest compatible package, given ?target= (and ?tier=) or X-Gizlet-Target. */
+/**
+ * Redirect to the newest compatible package, given ?target= (and ?tier=) or X-Gizlet-Target, on
+ * ?channel= (`stable` by default, or `dev`).
+ */
 dl.get("/github.com/:owner/:repo", async (c) => {
   const r = repoRef(c.req.param("owner"), c.req.param("repo"));
   if (!r) return c.text("Not a GitHub repository", 400);
   const target = c.req.query("target") ?? c.req.header("x-gizlet-target");
   const tier = (c.req.query("tier") ?? c.req.header("x-gizlet-tier") ?? "full") as Tier;
+  const channel = (c.req.query("channel") || "stable") as Channel;
   if (!target) return c.redirect(`${c.env.SITE_ORIGIN}/${r.key}`, 302);
   if (!TARGET.test(target) || (tier !== "lite" && tier !== "full")) return c.text("target or tier is invalid", 400);
+  if (!CHANNELS.includes(channel)) return c.text("channel must be stable or dev", 400);
   const g = await ensureGizlet(c.env, r, c.executionCtx);
   if (!g) return c.text(`${r.key} has no Gizlet release`, 404);
   if (isRemoved(g.visibility)) return c.text(`${r.key} is ${g.visibility}`, 403);
-  const pkg = await pickInstallRecovering(c.env, g, target, tier);
+  const pkg = await pickInstallRecovering(c.env, g, target, tier, channel);
   if (!pkg) {
-    const pending = await c.env.DB.prepare("SELECT 1 FROM releases WHERE repo = ? AND status IN ('pending', 'mirroring', 'checking')").bind(g.repo).first();
-    if (pending) return c.text(`${g.name} is still being checked; try again in a minute`, 409);
+    const on = await channelState(c.env, g.repo, channel);
+    if (on.pending) return c.text(`${g.name} is still being checked; try again in a minute`, 409);
+    // A gizlet with only development releases has nothing on the stable channel.
+    if (!on.ready) return c.text(`${r.key} has no ${channel === "stable" ? "stable " : ""}Gizlet release`, 404);
     return c.text(`${g.name} has no package for ${target} (${tier})`, 404);
   }
   return c.redirect(packageUrl(c.env, pkg), 302);

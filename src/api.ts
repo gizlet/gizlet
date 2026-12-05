@@ -65,7 +65,7 @@ import {
 import { authorCheck, authorOf } from "./fame-authors";
 import { parseThresholds, TIERS } from "./fame-rules";
 import { ensureHandle, findHandle, githubVerified, setHandle, userById, type HandleProblem } from "./handles";
-import { featured, getGizlet, gizletDetail, isRemoved, LIST_SORTS, shownReason, shownVisibility, listGizlets, listReleases, packageJson, pickInstall, releaseJson, rowClassification, summary, VISIBILITIES, type GizletRow, type ListSort, type PackageRow, type ReleaseRow, type Visibility } from "./db";
+import { featured, getGizlet, gizletDetail, isRemoved, LIST_SORTS, listChannel, shownReason, shownVisibility, listGizlets, listReleases, packageJson, pickInstall, releaseChannels, releaseJson, rowClassification, summary, VISIBILITIES, type Channels, type GizletRow, type ListSort, type PackageRow, type ReleaseRow, type Visibility } from "./db";
 import { developerFor, developerJson } from "./developers";
 import { myContributions, socialContributors, type RankingScope } from "./contributors";
 import { deviceView, findCatalogHandheld, findHandheld, handheldImage, handheldJson, listHandhelds, portProgress, wantCounts } from "./devices";
@@ -76,16 +76,16 @@ import { reportInfected } from "./mirror";
 import { availableR36sRelease } from "./os-release";
 import { AuthError, verifyActionsToken } from "./oidc";
 import { latestOsRelease } from "./os-release";
-import { deleteGizlet, ensureGizlet, indexRelease, isDeletedGizlet, pickInstallRecovering, setVisibility } from "./registry";
+import { channelState, deleteGizlet, ensureGizlet, indexRelease, isDeletedGizlet, pickInstallRecovering, setVisibility } from "./registry";
 import { renderMarkdown } from "./markdown";
 import { card } from "./pages";
 import { can, findStaffUser, GRANTABLE, isRole, rolesOf, setRole, staffMembers, type Ability, type Role } from "./roles";
 import { ADMIN_MARKS, MARKS, ratingAverage, rescore, type Mark } from "./score";
 import { parseRepoAddress, repoRef, type RepoRef } from "./repo";
 import { canonicalCategory, GENRES } from "./categories";
-import { CATEGORIES, compareVersions, IndexError, KINDS, type Category, type Kind, type Tier } from "./schema";
+import { CATEGORIES, channelOf, CHANNELS, compareVersions, IndexError, KINDS, type Category, type Channel, type Kind, type Tier } from "./schema";
 
-export const VERSION = "2.4.0";
+export const VERSION = "2.5.0";
 
 type App = { Bindings: Env };
 type C = Context<App>;
@@ -189,17 +189,17 @@ api.get("/api/v1", (c) =>
     version: VERSION,
     source: "https://github.com/gizlet/gizlet",
     endpoints: [
-      "GET /api/v1/featured",
-      "GET /api/v1/gizlets?q=&kind=&category=&tag=&target=&tier=&mark=&sort=&scope=&limit=&cursor=",
+      "GET /api/v1/featured?kind=&target=&tier=&channel=",
+      "GET /api/v1/gizlets?q=&kind=&category=&tag=&target=&tier=&mark=&sort=&scope=&channel=&limit=&cursor=",
       "GET /api/v1/gizlets/github.com/{owner}/{repo}",
       "GET /api/v1/gizlets/github.com/{owner}/{repo}/releases",
       "GET /api/v1/gizlets/github.com/{owner}/{repo}/releases/{tag}",
-      "GET /api/v1/gizlets/github.com/{owner}/{repo}/install?target=&tier=",
+      "GET /api/v1/gizlets/github.com/{owner}/{repo}/install?target=&tier=&channel=",
       "POST /api/v1/updates",
       "GET /api/v1/resolve?url=",
       "GET /api/v1/links/{id}",
       "GET /api/v1/handhelds?status=&q=&page=",
-      "GET /api/v1/os/releases/latest",
+      "GET /api/v1/os/releases/latest?channel=",
       "POST /api/v1/publish",
       "/api/v1/auth/* (Better Auth: sign-up/email, sign-in/email, sign-in/social, device/code, device/token, ...)",
       "GET /api/v1/me",
@@ -257,8 +257,22 @@ api.get("/api/v1/social/contributors/:platform", async (c) => {
   return c.json({ platform, scope, ...listing }, 200, { "cache-control": "no-store" });
 });
 
+/**
+ * `?channel=`: `stable` or `dev`; null when not given, which the API answers as `stable`, as it
+ * answered before channels. A Response when it is neither.
+ */
+function channelQuery(c: C): Channel | null | Response {
+  const channel = c.req.query("channel");
+  if (channel === undefined || channel === "") return null;
+  if (!CHANNELS.includes(channel as Channel)) return apiError(c, 400, "bad_request", `channel must be ${CHANNELS.join(" or ")}`);
+  return channel as Channel;
+}
+
+/** With `?channel=dev`, the newest launcher and runtime of every merge to main (no card image). */
 api.get("/api/v1/os/releases/latest", async (c) => {
-  const release = await latestOsRelease(c.env.BUCKET, c.env.DL_ORIGIN);
+  const channel = channelQuery(c);
+  if (channel instanceof Response) return channel;
+  const release = await latestOsRelease(c.env.BUCKET, c.env.DL_ORIGIN, channel ?? "stable");
   if (!release) return apiError(c, 404, "not_found", "no completed Gizlet OS release");
   return c.json(release, 200, { "cache-control": "public, max-age=60" });
 });
@@ -283,10 +297,25 @@ function deviceFilter(c: C): { kind?: Kind; target?: string; tier?: Tier } | { e
   return { kind, target, tier };
 }
 
+/** For cards as a client on the development channel sees them: adds to a card what its channels offer, read in one query. */
+async function addChannels(env: Env, cards: readonly { repo: string }[]) {
+  const channels = await releaseChannels(env, cards.map((g) => g.repo));
+  return <T extends { repo: string }>(g: T): T & { channels: Channels } => ({ ...g, channels: channels.get(g.repo)! });
+}
+
+/**
+ * Without `?channel=`, or with `stable`, only gizlets with a ready stable release are in the lists,
+ * as before channels; with `dev`, gizlets with only development releases too, each card with its `channels`.
+ */
 api.get("/api/v1/featured", async (c) => {
   const filter = deviceFilter(c);
   if ("error" in filter) return filter.error;
-  return c.json(await featured(c.env, filter));
+  const channel = channelQuery(c);
+  if (channel instanceof Response) return channel;
+  const lists = await featured(c.env, filter, listChannel(channel));
+  if (channel !== "dev") return c.json(lists);
+  const add = await addChannels(c.env, [...lists.hero, ...lists.sections.flatMap((s) => s.gizlets)]);
+  return c.json({ hero: lists.hero.map(add), sections: lists.sections.map((s) => ({ ...s, gizlets: s.gizlets.map(add) })) });
 });
 
 api.get("/api/v1/gizlets", async (c) => {
@@ -299,6 +328,8 @@ api.get("/api/v1/gizlets", async (c) => {
   const filter = deviceFilter(c);
   if ("error" in filter) return filter.error;
   const { kind, target, tier } = filter;
+  const channel = channelQuery(c);
+  if (channel instanceof Response) return channel;
   if (mark && !MARKS.includes(mark as Mark)) return apiError(c, 400, "bad_request", `mark must be ${MARKS.join(" or ")}`);
   if (!LIST_SORTS.includes(sort)) return apiError(c, 400, "bad_request", `sort must be ${LIST_SORTS.join(", ")}`);
   if (scope !== "device" && scope !== "web") return apiError(c, 400, "bad_request", "scope must be device or web");
@@ -307,8 +338,9 @@ api.get("/api/v1/gizlets", async (c) => {
   const limit = Math.min(Math.max(Number.parseInt(c.req.query("limit") ?? "24", 10) || 24, 1), 100);
   const offset = Math.max(Number.parseInt(c.req.query("cursor") ?? "0", 10) || 0, 0);
   const genres = tag ? GENRES.filter((genre) => genre.tags.includes(tag)) : undefined;
-  const rows = await listGizlets(c.env, { q, kind, category, target, tier, mark, sort, scope, genres, limit: limit + 1, offset });
-  return c.json({ gizlets: rows.slice(0, limit).map((g) => summary(c.env, g)), next_cursor: rows.length > limit ? String(offset + limit) : null });
+  const rows = await listGizlets(c.env, { q, kind, category, target, tier, mark, sort, scope, genres, channel: listChannel(channel), limit: limit + 1, offset });
+  const cards = rows.slice(0, limit).map((g) => summary(c.env, g));
+  return c.json({ gizlets: channel === "dev" ? cards.map(await addChannels(c.env, cards)) : cards, next_cursor: rows.length > limit ? String(offset + limit) : null });
 });
 
 /** Why a taken-down gizlet is not served: 403 `unpublished` or `blocked`. */
@@ -473,11 +505,18 @@ api.get(`${GIZLET}/releases/:tag`, async (c) => {
   }, 200, noStore);
 });
 
+/**
+ * The package to install: on `?channel=stable` (the default) the newest stable release's, on `dev`
+ * the highest release's by SemVer. A channel with no release is answered like a gizlet with none.
+ */
 api.get(`${GIZLET}/install`, async (c) => {
   const target = c.req.query("target") ?? "";
   const tier = (c.req.query("tier") ?? "lite") as Tier;
   if (!TARGET.test(target)) return apiError(c, 400, "bad_request", "target must be a target triple such as aarch64-unknown-linux-gnu");
   if (tier !== "lite" && tier !== "full") return apiError(c, 400, "bad_request", "tier must be lite or full");
+  const asked = channelQuery(c);
+  if (asked instanceof Response) return asked;
+  const channel = asked ?? "stable";
   const r = await gizletOr404(c);
   if ("error" in r) return r.error;
   // A device pins what it installs to GitHub's id for the repository: learn it now if the gizlet
@@ -492,10 +531,11 @@ api.get(`${GIZLET}/install`, async (c) => {
       await indexRelease(c.env, ref, shown, { repositoryId: id }).catch((e: unknown) => console.error("re-index under the repository id failed", ref.key, e));
     }
   }
-  const pkg = await pickInstallRecovering(c.env, r.gizlet, target, tier);
+  const pkg = await pickInstallRecovering(c.env, r.gizlet, target, tier, channel);
   if (!pkg) {
-    const pending = await c.env.DB.prepare("SELECT 1 FROM releases WHERE repo = ? AND status IN ('pending', 'mirroring', 'checking')").bind(r.gizlet.repo).first();
-    if (pending) return apiError(c, 409, "not_ready", `${r.gizlet.name} is still being checked; try again in a minute`);
+    const on = await channelState(c.env, r.gizlet.repo, channel);
+    if (on.pending) return apiError(c, 409, "not_ready", `${r.gizlet.name} is still being checked; try again in a minute`);
+    if (!on.ready) return apiError(c, 404, "not_found", `${r.gizlet.repo} has no ${channel === "stable" ? "stable release yet" : "release that passed its checks"}`);
     return apiError(c, 404, "no_compatible_package", `${r.gizlet.name} has no package for ${target} (${tier})`);
   }
   // The picked release's id and name: an older release can be the newest one for this target.
@@ -515,6 +555,11 @@ const MAX_UPDATES = 200;
  * again to update it), `repository_changed`, `no_package` (nothing for this target
  * and tier any more) or `id_changed`. Stale gizlets are refreshed in the background, as views
  * refresh them.
+ *
+ * An entry may name its `channel`. Without one it is answered from the stable channel, as before
+ * channels. With one, a newer release of the channel is an `update`; on `stable`, an installed
+ * development release is replaced by the stable release even when that is older (`downgrade:
+ * true`), and kept (`current`) while the gizlet has no stable release.
  */
 api.post("/api/v1/updates", async (c) => {
   const body = await c.req.json<{ target?: unknown; tier?: unknown; installed?: unknown }>().catch(() => null);
@@ -523,19 +568,20 @@ api.post("/api/v1/updates", async (c) => {
   if (typeof target !== "string" || !TARGET.test(target)) return apiError(c, 400, "bad_request", "target must be a target triple such as aarch64-unknown-linux-gnu");
   if (tier !== "lite" && tier !== "full") return apiError(c, 400, "bad_request", "tier must be lite or full");
   if (!Array.isArray(body?.installed) || body.installed.length > MAX_UPDATES) return apiError(c, 400, "bad_request", `installed must be a list of at most ${MAX_UPDATES} {repo, id, version}`);
-  const installed: { repo: string; repository_id: number | null; id: string; version: string }[] = [];
+  const installed: { repo: string; repository_id: number | null; id: string; version: string; channel: Channel | null }[] = [];
   for (const one of body.installed as unknown[]) {
-    const { repo, repository_id = null, id, version } = (one ?? {}) as Record<string, unknown>;
+    const { repo, repository_id = null, id, version, channel = null } = (one ?? {}) as Record<string, unknown>;
     if (typeof repo !== "string" || typeof id !== "string" || typeof version !== "string" || !id || !version) {
       return apiError(c, 400, "bad_request", "each installed gizlet needs repo, id and version");
     }
     if (repository_id !== null && !Number.isSafeInteger(repository_id)) return apiError(c, 400, "bad_request", "repository_id must be GitHub's repository id");
-    installed.push({ repo, repository_id: repository_id as number | null, id, version });
+    if (channel !== null && !CHANNELS.includes(channel as Channel)) return apiError(c, 400, "bad_request", `channel must be ${CHANNELS.join(" or ")}`);
+    installed.push({ repo, repository_id: repository_id as number | null, id, version, channel: channel as Channel | null });
   }
   const gizlets = [];
   for (const one of installed) {
     const r = parseRepoAddress(one.repo);
-    const base = { repo: r?.key ?? one.repo, repository_id: one.repository_id, id: one.id, installed: one.version };
+    const base = { repo: r?.key ?? one.repo, repository_id: one.repository_id, id: one.id, installed: one.version, ...(one.channel ? { channel: one.channel } : {}) };
     // Only gizlets the registry knows: a device installed each from one, so nothing is indexed here.
     const known = r ? await getGizlet(c.env, r.key) : null;
     if (known && isRemoved(known.visibility)) {
@@ -564,13 +610,22 @@ api.post("/api/v1/updates", async (c) => {
       continue;
     }
     // Checked again in the statement that picks the package, which a publish meanwhile cannot get between.
-    const pkg = await pickInstall(c.env, g.repo, target, tier, one.repository_id);
+    const channel = one.channel ?? "stable";
+    const pkg = await pickInstall(c.env, g.repo, target, tier, { repositoryId: one.repository_id, channel });
     const s = summary(c.env, g);
     const about = { name: s.name, names: s.names, category: s.category, color: s.color, visibility: s.visibility, device_icon_url: s.device_icon_url };
-    if (!pkg) gizlets.push({ ...base, ...about, status: "no_package" });
-    else if (pkg.app_id !== one.id) gizlets.push({ ...base, ...about, status: "id_changed", version: pkg.version });
+    const update = (p: NonNullable<typeof pkg>, extra: { downgrade?: true } = {}) =>
+      gizlets.push({ ...base, ...about, repository_id: p.repository_id, status: "update", version: p.version, tag: p.tag, kind: p.kind, package: packageJson(c.env, p), ...extra });
+    // A device that names a channel switched it on purpose: with nothing stable yet it keeps its
+    // development release, and back on stable it takes the stable release even when that is older.
+    const switchedToStable = one.channel === "stable" && channelOf(one.version) === "dev";
+    if (!pkg) {
+      if (one.channel === "stable" && !(await channelState(c.env, g.repo, "stable")).ready) gizlets.push({ ...base, ...about, status: "current", version: one.version });
+      else gizlets.push({ ...base, ...about, status: "no_package" });
+    } else if (pkg.app_id !== one.id) gizlets.push({ ...base, ...about, status: "id_changed", version: pkg.version });
+    else if (switchedToStable && pkg.version !== one.version) update(pkg, compareVersions(pkg.version, one.version) < 0 ? { downgrade: true } : {});
     else if (compareVersions(pkg.version, one.version) <= 0) gizlets.push({ ...base, ...about, status: "current", version: pkg.version });
-    else gizlets.push({ ...base, ...about, repository_id: pkg.repository_id, status: "update", version: pkg.version, tag: pkg.tag, kind: pkg.kind, package: packageJson(c.env, pkg) });
+    else update(pkg);
   }
   return c.json({ gizlets }, 200, { "cache-control": "no-store" });
 });
