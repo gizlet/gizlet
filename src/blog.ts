@@ -8,17 +8,24 @@
  * across drafts and published copies, checked in the same statement that writes them, so
  * publishing never takes another post's address.
  *
+ * Every post is in one of four sections, its `category` (public/static/app/blog-categories.js), read
+ * at /blog/<category>; so no post may take a section's name as its slug.
+ *
  * Editors and admins write and publish (src/roles.ts).
  */
 import type { Env } from "./env";
 import type { Locale } from "./i18n";
 import { LOCALES } from "../public/static/app/locales.js";
+import { CATEGORIES } from "../public/static/app/blog-categories.js";
+
+export { CATEGORIES };
+export type Category = (typeof CATEGORIES)[number];
+export const isCategory = (value: unknown): value is Category => typeof value === "string" && (CATEGORIES as readonly string[]).includes(value);
 
 // --- Posts ---------------------------------------------------------------------------------------
 
 export const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 export const POST_LIMITS = { slug: 80, title: 200, summary: 500, body: 200_000 } as const;
-const UNCATEGORIZED = "uncategorized";
 type Copy = { title: string; summary: string; body: string };
 type Translations = Partial<Record<Locale, Copy>>;
 
@@ -61,7 +68,7 @@ export interface PublishedPost {
   published_at: number;
   revised_at: number;
   locale: Locale;
-  category: string;
+  category: Category;
   tags: string;
 }
 
@@ -79,7 +86,8 @@ export interface PostInput extends Copy {
   slug: string;
   source_locale?: Locale;
   translations?: Translations;
-  category?: string;
+  /** Required for a new post; a save without it keeps the post's. */
+  category?: Category;
   tags?: string[];
 }
 
@@ -104,7 +112,8 @@ export function parsePostInput(b: unknown): PostInput | PostProblem {
   const o = (b && typeof b === "object" ? b : {}) as Record<string, unknown>;
   const slug = text(o.slug).trim().toLowerCase();
   if (slug.length > POST_LIMITS.slug) return { code: "too_long", field: "slug" };
-  if (!SLUG.test(slug)) return { code: "bad_slug", field: "slug" };
+  // A section's name is its page's address (/blog/<category>), not a post's.
+  if (!SLUG.test(slug) || isCategory(slug)) return { code: "bad_slug", field: "slug" };
   const original = parseCopy(o);
   if ("code" in original) return original;
   const input: PostInput = { slug, ...original };
@@ -124,9 +133,8 @@ export function parsePostInput(b: unknown): PostInput | PostProblem {
     }
   }
   if (o.category !== undefined) {
-    if (typeof o.category !== "string") return { code: "bad_value", field: "category" };
-    input.category = o.category.trim().normalize() || UNCATEGORIZED;
-    if (input.category.length > 80) return { code: "too_long", field: "category" };
+    if (!isCategory(o.category)) return { code: "bad_value", field: "category" };
+    input.category = o.category;
   }
   if (o.tags !== undefined) {
     if (!Array.isArray(o.tags) || o.tags.some((tag) => typeof tag !== "string" || /[,，\n\r]/u.test(tag))) return { code: "bad_value", field: "tags" };
@@ -178,15 +186,15 @@ function translationInserts(env: Env, input: PostInput, key: string | null) {
       .bind(locale, copy.title, copy.summary, copy.body, input.slug, key));
 }
 
-/** A new draft, unless another post has its slug. */
-export async function createPost(env: Env, input: PostInput, userId: string): Promise<PostWrite> {
+/** A new draft, in its section, unless another post has its slug. */
+export async function createPost(env: Env, input: PostInput & { category: Category }, userId: string): Promise<PostWrite> {
   const now = Date.now();
   const key = await translationKey(input.translations);
   const statement = env.DB.prepare(
     `INSERT INTO blog_posts (slug, title, summary, body, created_by, updated_by, created_at, updated_at, source_locale, category, tags, translation_key)
        SELECT ?1, ?2, ?3, ?4, ?5, ?5, ?6, ?6, ?8, ?9, ?10, ?11 WHERE ${SLUG_FREE} RETURNING *`,
   )
-    .bind(input.slug, input.title, input.summary, input.body, userId, now, 0, input.source_locale ?? "en", input.category ?? UNCATEGORIZED, JSON.stringify(input.tags ?? []), key ?? "");
+    .bind(input.slug, input.title, input.summary, input.body, userId, now, 0, input.source_locale ?? "en", input.category, JSON.stringify(input.tags ?? []), key ?? "");
   const post = await withTranslations(env, statement, draftTranslations(env, "slug", input.slug), translationInserts(env, input, key));
   return post ? { post } : { problem: "slug_taken" };
 }
@@ -273,8 +281,8 @@ const published = (withBody: boolean) => `SELECT published_slug AS slug, coalesc
   FROM blog_posts p LEFT JOIN blog_translations t ON t.post_id = p.id AND t.translation_key = p.published_translation_key AND t.locale = ?
   WHERE published_slug IS NOT NULL`;
 
-/** Published posts, newest first. */
-export async function publishedPosts(env: Env, options: { limit: number; offset?: number; locale?: Locale; category?: string; tag?: string; withBody?: boolean }): Promise<PublishedPost[]> {
+/** Published posts, newest first: all of them, or a section's, or those with a tag. */
+export async function publishedPosts(env: Env, options: { limit: number; offset?: number; locale?: Locale; category?: Category | ""; tag?: string; withBody?: boolean }): Promise<PublishedPost[]> {
   const { limit, offset = 0, locale = null, category, tag, withBody = false } = options;
   const filters = [];
   const values = [];
@@ -295,10 +303,20 @@ export async function publishedPost(env: Env, slug: string, locale: Locale): Pro
   return env.DB.prepare(`${published(true)} AND published_slug = ?`).bind(locale, slug).first<PublishedPost>();
 }
 
-export async function publishedFacets(env: Env) {
-  const [categories, tags] = await env.DB.batch<{ name: string }>([
-    env.DB.prepare("SELECT DISTINCT published_category AS name FROM blog_posts WHERE published_slug IS NOT NULL ORDER BY name"),
-    env.DB.prepare("SELECT DISTINCT value AS name FROM blog_posts, json_each(published_tags) WHERE published_slug IS NOT NULL ORDER BY name"),
-  ]);
-  return { categories: categories!.results.map((row) => row.name), tags: tags!.results.map((row) => row.name) };
+/** The tags of the published posts, or of a section's. */
+export async function publishedTags(env: Env, category: Category | "" = ""): Promise<string[]> {
+  const { results } = await env.DB.prepare(`SELECT DISTINCT value AS name FROM blog_posts, json_each(published_tags)
+    WHERE published_slug IS NOT NULL ${category ? "AND published_category = ?" : ""} ORDER BY name`)
+    .bind(...(category ? [category] : [])).all<{ name: string }>();
+  return results.map((row) => row.name);
+}
+
+/** Each section's newest published posts, as many as `sizes` asks, and how many it has in all. */
+export async function publishedOverview(env: Env, locale: Locale, sizes: Record<Category, number>) {
+  const newest = CATEGORIES.map((category) =>
+    env.DB.prepare(`${published(false)} AND published_category = ? ORDER BY published_at DESC, id DESC LIMIT ?`).bind(locale, category, sizes[category]));
+  const counts = env.DB.prepare("SELECT published_category AS category, count(*) AS n FROM blog_posts WHERE published_slug IS NOT NULL GROUP BY published_category");
+  const results = await env.DB.batch<unknown>([...newest, counts]);
+  const totals = new Map((results.at(-1)!.results as { category: string; n: number }[]).map((row) => [row.category, row.n]));
+  return CATEGORIES.map((category, i) => ({ category, count: totals.get(category) ?? 0, posts: results[i]!.results as PublishedPost[] }));
 }

@@ -353,21 +353,26 @@ export default {
   },
   /** The blog (views/blog.js, views/post.js) and the account page's Blog editor and Users tabs (behaviors/blog-admin.js). */
   blog: {
-    topics: {
-      category: "分類", tag: "標籤", uncategorized: "未分類", allCategories: "全部分類", allTags: "全部標籤",
-      apply: "篩選", clear: "清除篩選", noMatches: "沒有符合這些條件的文章。",
-    },
+    topics: { tag: "標籤", all: "全部", noMatches: "這裡沒有帶這個標籤的文章。" },
     index: {
       title: "Blog",
-      lede: "Gizlet 的最新動態：版本發布、掌機支援，以及背後的製作故事。",
+      lede: "Gizlet 的新聞、版本發布和指南：寫給使用者，寫給開發者，也寫給 AI agent。",
+      overview: "總覽", more: "全部", count: (n) => `全部 ${n} 篇`, sectionNone: "這個欄目還沒有文章。",
+      feedOf: (name) => `${name} RSS`, llms: "給 agent 的 llms.txt", subscribe: "訂閱這個欄目（RSS）", tagged: "所有欄目裡帶這個標籤的文章。",
       none: "這裡還沒有文章，第一篇馬上就來。",
       newer: "較新的文章",
       older: "較早的文章",
       feed: "RSS 訂閱",
       feedTitle: "Gizlet Blog",
     },
+    sections: {
+      news: { name: "新聞與發布", description: "版本發布、新功能和新支援的掌機，依日期排列。" },
+      users: { name: "寫給使用者", description: "安裝桌面程式、製作系統卡、用好質子 OS。" },
+      developers: { name: "寫給開發者", description: "做遊戲和應用程式，發布到 Gizlet，賺取 Fame。" },
+      agents: { name: "寫給 Agent", description: "寫給 AI 程式 agent 的知識庫，人也能讀；每篇都有 Markdown 原文。" },
+    },
     post: {
-      back: "全部文章",
+      markdown: "Markdown", markdownTitle: "這篇文章的 Markdown 原文，給 AI agent 讀",
       updated: (date) => `更新於 ${date}`,
       toc: "本文目錄",
     },
@@ -377,6 +382,7 @@ export default {
     },
     js: {
       newPost: "新增文章",
+      category: "分類",
       sourceLanguage: "原文語言", editLanguage: "目前編輯語言", tags: "標籤", tagsHint: "以逗號分隔多個標籤",
       edit: "編輯",
       title: "標題",
@@ -416,6 +422,7 @@ export default {
         bad_slug: "網址只能使用小寫字母、數字和單一連字號。",
         bad_value: "請檢查標示的欄位。",
         no_title: "請填寫標題。",
+        no_category: "請選擇分類。",
         too_long: "內容太長了。",
         slug_taken: "已有文章使用這個網址。",
         too_large: "圖片超過 20 MB。",

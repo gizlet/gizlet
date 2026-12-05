@@ -1,6 +1,6 @@
 // The account page's staff tabs: an admin writes on the Blog editor tab (behaviors/blog-admin.js),
-// and readers see what was published at /blog, in place, rendered the same by the server and the
-// browser; the Apps tab sets gizlets' visibility (behaviors/apps-admin.js).
+// and readers see what was published at /blog, in its section, in place, rendered the same by the
+// server and the browser; the Apps tab sets gizlets' visibility (behaviors/apps-admin.js).
 import type { Locator, Page } from "@playwright/test";
 import { expect, ready, test, waitForSamples } from "./helpers";
 
@@ -38,7 +38,7 @@ async function blogTab(page: Page) {
 
 /** A draft made through the API, as another editor might have. */
 async function draft(page: Page, slug: string, title: string) {
-  const res = await page.request.post("/api/v1/me/blog/posts", { data: { slug, title, body: `${title} body` } });
+  const res = await page.request.post("/api/v1/me/blog/posts", { data: { slug, title, category: "news", body: `${title} body` } });
   expect(res.status()).toBe(201);
   return ((await res.json()) as { id: number }).id;
 }
@@ -54,23 +54,52 @@ test("an editor writes, previews and publishes a post, which readers find in pla
   await page.fill("#blog-body", "## Hello\n\nSome **bold** text.");
   await page.click("#blog-show");
   await expect(page.locator("#blog-preview strong")).toHaveText("bold");
+  // A new post has no section until one is chosen, and is not saved without one.
+  await expect(page.locator('#blog-editor input[name="category"]:checked')).toHaveCount(0);
+  await page.click("#blog-publish");
+  await expect(page.locator("#blog-problem")).toHaveText("Choose a section for the post.");
+  await expect(page.locator("#blog-categories")).toHaveAttribute("aria-invalid", "true");
+  await page.getByRole("radio", { name: "News & releases" }).check();
   await page.click("#blog-publish");
   await expect(page.locator("#blog-state")).toHaveText("Published");
+  await expect(page.locator("#blog-problem")).toBeHidden();
   await expect(page.locator("#blog-view")).toHaveAttribute("href", new RegExp(`/blog/${slug}$`));
   await expect(page.locator("#blog-posts li", { hasText: "Written in the browser" })).toBeVisible();
+
+  await expect(page.locator("#blog-posts li", { hasText: "Written in the browser" }).locator("small")).toContainText("News & releases");
 
   await page.click('header nav a[href="/blog"]');
   await ready(page, "blog");
   await expect(page).toHaveTitle("Blog · Gizlet");
-  await page.click(`a[href="/blog/${slug}"]`);
+  await expect(page.locator(".blog-lead h3 a")).toHaveText("Written in the browser");
+  await page.click(`.blog-lead a[href="/blog/${slug}"]`);
   await ready(page, "post");
   await expect(page.locator("main h1")).toHaveText("Written in the browser");
   await expect(page.locator(".blog-body h3")).toHaveText("Hello");
+  await expect(page.locator(".blog-md")).toHaveAttribute("href", `/blog/${slug}.md`);
+  // Opened in place, the page's own alternate links in the head are its own, not the overview's.
+  const feedLink = page.locator('head link[rel="alternate"][type="application/rss+xml"]');
+  const markdownLink = page.locator('head link[rel="alternate"][type="text/markdown"]');
+  await expect(feedLink).toHaveAttribute("href", "/blog/feed.xml?category=news");
+  await expect(markdownLink).toHaveAttribute("href", `/blog/${slug}.md`);
+  // Back to its section, in place: its feed, and no post's Markdown.
+  await page.click(".blog-back");
+  await ready(page, "blog-section");
+  await expect(page).toHaveURL(/\/blog\/news$/);
+  await expect(feedLink).toHaveAttribute("href", "/blog/feed.xml?category=news");
+  await expect(markdownLink).toHaveCount(0);
+  await page.locator(".blog-tabs").getByRole("link", { name: "Overview" }).click();
+  await ready(page, "blog");
+  await expect(feedLink).toHaveAttribute("href", "/blog/feed.xml");
+  await page.locator(".blog-tabs").getByRole("link", { name: "News & releases" }).click();
+  await ready(page, "blog-section");
+  await expect(page.locator(".blog-list.timeline li").first().locator("h2 a")).toHaveText("Written in the browser");
 
   // The server's page and the browser's render of its data are the same.
-  for (const path of ["/blog", `/blog/${slug}`]) {
+  const views: Record<string, string> = { "/blog": "blog", "/blog/news": "blog-section", [`/blog/${slug}`]: "post" };
+  for (const [path, view] of Object.entries(views)) {
     await page.goto(path);
-    await ready(page, path === "/blog" ? "blog" : "post");
+    await ready(page, view);
     const [server, client] = await page.evaluate(async () => {
       const sent = new DOMParser().parseFromString(await (await fetch(location.href)).text(), "text/html");
       const root = new URL("./", (document.querySelector('script[type="module"]') as HTMLScriptElement).src).href;
@@ -95,6 +124,7 @@ test("an editor adds an image, and readers see it with the post's contents besid
   await page.click("#blog-new");
   await page.fill('#blog-editor input[name="title"]', "A long guide");
   await page.fill('#blog-editor input[name="slug"]', slug);
+  await page.getByRole("radio", { name: "For users" }).check();
   const filler = Array.from({ length: 12 }, (_, i) => `Paragraph ${i} of a long section.`).join("\n\n");
   await page.fill("#blog-body", `## First steps\n\n${filler}\n\n## 无线网络\n\n${filler}\n\n### Details\n\n${filler}\n\n## Next\n\nShort.\n\n## Last words\n\nShort.`);
   // The image goes in where the cursor is, on its own line.
@@ -135,8 +165,8 @@ test("an editor adds an image, and readers see it with the post's contents besid
 
   // Opened in place, the browser renders the list as the server does.
   const sent = await toc.evaluate((nav) => nav.outerHTML);
-  await page.goto("/blog");
-  await ready(page, "blog");
+  await page.goto("/blog/users");
+  await ready(page, "blog-section");
   await page.click(`a[href="/blog/${slug}"]`);
   await ready(page, "post");
   expect(await toc.evaluate((nav) => nav.outerHTML.replace(/ aria-current="true"/g, ""))).toBe(sent.replace(/ aria-current="true"/g, ""));
@@ -147,7 +177,7 @@ test("a post's code blocks wrap and copy whole", async ({ page, context, problem
   await blogTab(page);
   const slug = `code-${Date.now()}`;
   const line = "Read https://gizlet.io/blog/example and follow its instructions to build the game I describe next. ".repeat(4).trim();
-  const made = await page.request.post("/api/v1/me/blog/posts", { data: { slug, title: "Copy me", body: `Before.\n\n\`\`\`text\n${line}\n\`\`\`\n` } });
+  const made = await page.request.post("/api/v1/me/blog/posts", { data: { slug, title: "Copy me", category: "developers", body: `Before.\n\n\`\`\`text\n${line}\n\`\`\`\n` } });
   expect(made.status()).toBe(201);
   const { id } = (await made.json()) as { id: number };
   expect((await page.request.post(`/api/v1/me/blog/posts/${id}/publish`, { data: { revision: 1 } })).status()).toBe(200);
@@ -165,7 +195,7 @@ test("a post's code blocks wrap and copy whole", async ({ page, context, problem
   expect(problems).toEqual([]);
 });
 
-test("one address serves published translations and filters only published categories and tags", async ({ page, browser, problems }) => {
+test("one address serves published translations, in its published section, narrowed by published tags", async ({ page, browser, problems }) => {
   await blogTab(page);
   const slug = `translations-${Date.now()}`;
   const form = page.locator("#blog-editor");
@@ -183,8 +213,10 @@ test("one address serves published translations and filters only published categ
   await expect(edition.locator(".pick-value")).toHaveText("繁體中文");
   await write("繁體中文", "掌機日誌", "繁體摘要", "繁體內文");
   await form.locator('[name="slug"]').fill(slug);
-  await form.locator('[name="category"]').fill("Hardware");
-  await form.locator('[name="tags"]').fill("portable，firmware, portable");
+  await form.getByRole("radio", { name: "For users" }).check();
+  // Both kinds of comma separate tags; a repeated one counts once.
+  const portable = `portable-${Date.now()}`;
+  await form.locator('[name="tags"]').fill(`${portable}，firmware, ${portable}`);
   await write("English", "Handheld journal", "", "English body");
   await write("简体中文", "掌机日志", "简体摘要", "简体正文");
   await save.click();
@@ -194,6 +226,7 @@ test("one address serves published translations and filters only published categ
   await row.getByRole("button").click();
   await expect(original.locator(".pick-value")).toHaveText("繁體中文");
   await expect(edition.locator(".pick-value")).toHaveText("繁體中文");
+  await expect(form.getByRole("radio", { name: "For users" })).toBeChecked();
   await pick(edition, "English");
   await expect(form.locator('[name="body"]')).toHaveValue("English body");
   const reader = await browser.newPage({ locale: "en-US", serviceWorkers: "block" });
@@ -202,8 +235,8 @@ test("one address serves published translations and filters only published categ
     expect((await reader.goto(path))?.status()).toBe(404);
     await page.click("#blog-publish");
     await expect(page.locator("#blog-state")).toHaveText("Published");
-    await reader.goto("/blog");
-    await ready(reader, "blog");
+    await reader.goto("/blog/users");
+    await ready(reader, "blog-section");
     const headline = reader.locator(`h2 a[href="${path}"]`);
     const language = async (locale: string) => {
       await reader.locator(".langs summary").click();
@@ -214,64 +247,77 @@ test("one address serves published translations and filters only published categ
     await expect(headline.locator("xpath=ancestor::article").locator(".blog-summary")).toHaveCount(0);
     await language("zh-CN");
     await expect(headline).toHaveText("掌机日志");
+    await expect(reader.locator('.blog-tabs a[aria-current="page"]')).toHaveText("写给用户");
     await language("ja");
     await expect(headline).toHaveText("掌機日誌");
     await headline.click();
     await ready(reader, "post");
     await expect(reader.locator(".blog-body")).toHaveText("繁體內文");
     await expect(reader.locator(".blog-body")).toHaveAttribute("lang", "zh-TW");
+    await expect(reader.locator(".blog-back")).toHaveText("ユーザー向け");
     await language("zh-CN");
     await expect(reader.locator(".blog-body")).toHaveText("简体正文");
     expect(new URL(reader.url()).pathname).toBe(path);
+    // Another section and other tags, saved but not yet published: readers keep the published ones.
+    const travel = `travel-${Date.now()}`;
     await write("日本語", "携帯機日誌", "日本語の概要", "日本語の本文");
-    await form.locator('[name="category"]').fill("Field notes");
-    await form.locator('[name="tags"]').fill("travel, firmware");
+    await form.getByRole("radio", { name: "For developers" }).check();
+    await form.locator('[name="tags"]').fill(`${travel}, firmware`);
     await save.click();
     await expect(page.locator("#blog-state")).toHaveText("Unpublished changes");
     await language("ja");
     await expect(reader.locator(".blog-body")).toHaveText("繁體內文");
-    await reader.goto("/blog?lang=en");
-    const filters = reader.locator(".blog-filters");
-    await expect(filters.locator("option", { hasText: "Field notes" })).toHaveCount(0);
-    await expect(filters.locator("option", { hasText: "travel" })).toHaveCount(0);
-    const apply = async (category: string, tag: string) => {
-      // The filters are the site's own drop-downs too, with no call of their own (picker.js `watch`).
-      for (const [name, value] of [["category", category], ["tag", tag]]) {
-        const scope = filters.locator(".pick").filter({ has: reader.locator(`select[name="${name}"]`) });
-        await scope.locator(".pick-button").click();
-        await scope.locator(`[role="option"][data-value="${value}"]`).click();
-        await expect(scope.getByRole("listbox")).toBeHidden();
-      }
-      await filters.locator('button[type="submit"]').click();
-      await expect(reader).toHaveURL((url) => url.searchParams.get("category") === category && url.searchParams.get("tag") === tag);
-    };
-    await apply("Hardware", "portable");
+    await reader.goto("/blog/users?lang=en");
+    await ready(reader, "blog-section");
+    const tags = reader.locator(".blog-tags");
+    await expect(tags.getByRole("link", { name: `#${travel}` })).toHaveCount(0);
+    // A tag narrows the section down; the same tag again lets go of it.
+    await tags.getByRole("link", { name: `#${portable}` }).click();
+    await expect(reader).toHaveURL((url) => url.pathname === "/blog/users" && url.searchParams.get("tag") === portable);
+    await expect(tags.getByRole("link", { name: `#${portable}` })).toHaveAttribute("aria-current", "true");
+    await expect(reader.locator(".blog-list li")).toHaveCount(1);
     await expect(headline).toBeVisible();
     await page.click("#blog-publish");
     await expect(page.locator("#blog-state")).toHaveText("Published");
     await reader.reload();
     await expect(headline).toHaveCount(0);
-    await reader.getByRole("link", { name: "Clear filters" }).click();
-    await expect(filters.locator('[name="category"]')).toHaveValue("");
-    await apply("Field notes", "");
+    await expect(tags.getByRole("link", { name: `#${portable}` })).toHaveAttribute("aria-current", "true");
+    await tags.getByRole("link", { name: `#${portable}` }).click();
+    await expect(reader).toHaveURL((url) => url.pathname === "/blog/users" && !url.searchParams.has("tag"));
+    await expect(headline).toHaveCount(0);
+    // Now in its new section, with its new tags.
+    await reader.locator(".blog-tabs").getByRole("link", { name: "For developers" }).click();
+    await ready(reader, "blog-section");
     await expect(headline).toBeVisible();
-    await apply("", "travel");
+    await tags.getByRole("link", { name: `#${travel}` }).click();
+    await expect(reader.locator(".blog-list li")).toHaveCount(1);
     await expect(headline).toBeVisible();
+    await tags.getByRole("link", { name: "All", exact: true }).click();
+    await expect(reader).toHaveURL((url) => url.pathname === "/blog/developers" && !url.searchParams.has("tag"));
+    // A post in another section with one of its tags: a section shows only its own; the tag alone, both.
     const other = await page.request.post("/api/v1/me/blog/posts", { data: {
-      slug: `${slug}-other`, title: "Other journal", category: "Software", tags: ["firmware"],
+      slug: `${slug}-other`, title: "Other journal", category: "news", tags: [travel],
     } });
     expect(other.status()).toBe(201);
     const otherPost = await other.json();
     expect((await page.request.post(`/api/v1/me/blog/posts/${otherPost.id}/publish`, { data: { revision: otherPost.revision } })).ok()).toBe(true);
-    await apply("Field notes", "firmware");
-    await expect(headline).toBeVisible();
+    await reader.goto(`/blog/developers?tag=${travel}`);
+    await ready(reader, "blog-section");
     await expect(reader.locator(".blog-list li")).toHaveCount(1);
-    await apply("Software", "travel");
-    await expect(reader.locator(".blog-list li")).toHaveCount(0);
-    await apply("Field notes", "firmware");
+    await expect(headline).toBeVisible();
+    await reader.goto(`/blog?tag=${travel}`);
+    await ready(reader, "blog-section");
+    await expect(reader.locator("main h1")).toHaveText(`#${travel}`);
+    await expect(reader.locator(".blog-list li")).toHaveCount(2);
+    await expect(headline.locator("xpath=ancestor::article").locator(".blog-cat")).toHaveText("For developers");
+    await reader.goto(`/blog/news?tag=${travel}`);
+    await expect(reader.locator(".blog-list li")).toHaveCount(1);
+    await expect(headline).toHaveCount(0);
+    await reader.goto(`/blog/developers?tag=${travel}`);
+    await ready(reader, "blog-section");
     await language("ja");
     await expect(headline).toHaveText("携帯機日誌");
-    expect(new URL(reader.url()).searchParams.get("tag")).toBe("firmware");
+    expect(new URL(reader.url()).searchParams.get("tag")).toBe(travel);
     await headline.click();
     await expect(reader.locator(".blog-body")).toHaveText("日本語の本文");
     await language("zh-TW");
@@ -289,6 +335,56 @@ test("one address serves published translations and filters only published categ
   } finally {
     await reader.close();
   }
+  expect(problems).toEqual([]);
+});
+
+test("the sections are tabs over the band, laid out for a phone too", async ({ page, problems }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.goto("/blog?lang=en");
+  await ready(page, "blog");
+  const tabs = page.locator(".blog-tabs");
+  await expect(tabs.getByRole("link")).toHaveText(["Overview", "News & releases", "For users", "For developers", "For agents"]);
+  await expect(tabs.locator('[aria-current="page"]')).toHaveText("Overview");
+  // Too wide for a phone: they scroll sideways, and the page itself does not.
+  expect(await tabs.evaluate((nav) => nav.scrollWidth > nav.clientWidth)).toBe(true);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  // The three guides stack.
+  const shelves = page.locator(".blog-shelf");
+  await expect(shelves).toHaveCount(3);
+  const boxes = await Promise.all([0, 1, 2].map(async (i) => (await shelves.nth(i).boundingBox())!));
+  expect(new Set(boxes.map((b) => Math.round(b.x))).size).toBe(1);
+  expect(boxes[1]!.y).toBeGreaterThan(boxes[0]!.y + boxes[0]!.height - 1);
+  await expect(page.locator('head link[type="application/rss+xml"]')).toHaveAttribute("href", "/blog/feed.xml");
+
+  await tabs.getByRole("link", { name: "For users" }).click();
+  await ready(page, "blog-section");
+  await expect(page).toHaveURL(/\/blog\/users\?lang=en$|\/blog\/users$/);
+  await expect(page.locator("main h1")).toHaveText("For users");
+  await expect(page.locator(".blog-tabs [aria-current='page']")).toHaveText("For users");
+  await expect(page.locator(".blog-list li").first()).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+
+  // The server's page and the browser's render of its data are the same, on a phone too.
+  await page.goto("/blog/users");
+  await ready(page, "blog-section");
+  await expect(page.locator('head link[type="application/rss+xml"]')).toHaveAttribute("href", "/blog/feed.xml?category=users");
+  const [server, client] = await page.evaluate(async () => {
+    const sent = new DOMParser().parseFromString(await (await fetch(location.href)).text(), "text/html");
+    const root = new URL("./", (document.querySelector('script[type="module"]') as HTMLScriptElement).src).href;
+    const lang = document.documentElement.lang;
+    const data = await (await fetch(`/_data/${lang}${location.pathname}${location.search}`)).json();
+    const [view, layout, t] = await Promise.all([import(`${root}views/${data.view}.js`), import(`${root}layout.js`), import(`${root}i18n/${lang}.js`)]);
+    const ctx = { lang, t: t.default, path: location.pathname, search: location.search.slice(1), origin: location.origin, version: "" };
+    const out = document.createElement("main");
+    out.innerHTML = layout.mainContent(view, view.render(data.data, ctx)).toString();
+    return [sent.querySelector("main")!.innerHTML, out.innerHTML];
+  });
+  expect(client).toBe(server);
+
+  // The old filter goes to the section's page.
+  await page.goto("/blog?category=developers");
+  await ready(page, "blog-section");
+  await expect(page).toHaveURL(/\/blog\/developers$/);
   expect(problems).toEqual([]);
 });
 

@@ -229,15 +229,41 @@ HTTP 400
 [Asserts]
 jsonpath "$.error.code" == "no_title"
 
+# Every post is in one of the blog's four sections: a new one names it.
 POST {{base}}/api/v1/me/blog/posts
 Authorization: Bearer {{writer}}
-{"slug": "hello-{{run}}", "title": "Hello, handhelds", "summary": "The first post.", "body": "# Why\n\nGizlet runs **native** games.\n\n<script>alert(1)</script>"}
+{"slug": "hello-{{run}}", "title": "Hello, handhelds"}
+HTTP 400
+[Asserts]
+jsonpath "$.error.code" == "no_category"
+jsonpath "$.error.field" == "category"
+
+POST {{base}}/api/v1/me/blog/posts
+Authorization: Bearer {{writer}}
+{"slug": "hello-{{run}}", "title": "Hello, handhelds", "category": "Guides"}
+HTTP 400
+[Asserts]
+jsonpath "$.error.code" == "bad_value"
+jsonpath "$.error.field" == "category"
+
+# A section's name is its page's address, never a post's.
+POST {{base}}/api/v1/me/blog/posts
+Authorization: Bearer {{writer}}
+{"slug": "agents", "title": "Agents", "category": "agents"}
+HTTP 400
+[Asserts]
+jsonpath "$.error.code" == "bad_slug"
+
+POST {{base}}/api/v1/me/blog/posts
+Authorization: Bearer {{writer}}
+{"slug": "hello-{{run}}", "title": "Hello, handhelds", "category": "news", "summary": "The first post.", "body": "# Why\n\nGizlet runs **native** games.\n\n<script>alert(1)</script>"}
 HTTP 201
 [Captures]
 post: jsonpath "$.id"
 [Asserts]
 header "cache-control" == "no-store"
 jsonpath "$.slug" == "hello-{{run}}"
+jsonpath "$.category" == "news"
 jsonpath "$.state" == "draft"
 jsonpath "$.revision" == 1
 jsonpath "$.url" == null
@@ -245,7 +271,7 @@ jsonpath "$.published_at" == null
 
 POST {{base}}/api/v1/me/blog/posts
 Authorization: Bearer {{boss}}
-{"slug": "hello-{{run}}", "title": "Another"}
+{"slug": "hello-{{run}}", "title": "Another", "category": "users"}
 HTTP 409
 [Asserts]
 jsonpath "$.error.code" == "slug_taken"
@@ -303,7 +329,11 @@ xpath "string(//div[contains(@class, 'blog-body')]/h2/@id)" == "why"
 xpath "count(//nav[@class='blog-toc'])" == 0
 xpath "string(//div[contains(@class, 'blog-body')]//strong)" == "native"
 xpath "count(//div[contains(@class, 'blog-body')]//script)" == 0
-xpath "string(//link[@type='application/rss+xml']/@href)" == "/blog/feed.xml"
+xpath "string(//link[@type='application/rss+xml']/@href)" == "/blog/feed.xml?category=news"
+xpath "string(//link[@type='text/markdown']/@href)" == "/blog/hello-{{run}}.md"
+xpath "string(//a[@class='blog-back']/@href)" == "/blog/news"
+xpath "normalize-space(//a[@class='blog-back'])" == "News & releases"
+xpath "string(//a[@class='blog-md']/@href)" == "/blog/hello-{{run}}.md"
 body contains "&#60;script&#62;alert(1)&#60;/script&#62;"
 
 # The browser asks for the same page as data, and renders it with the same view.
@@ -315,27 +345,117 @@ jsonpath "$.data.title" == "Hello, handhelds"
 jsonpath "$.data.html" contains "<strong>native</strong>"
 jsonpath "$.data.html" not contains "<script>"
 
+# The overview: the sections in order, the news first, each with its newest posts and its count.
 GET {{base}}/_data/en/blog
 HTTP 200
 [Asserts]
 jsonpath "$.view" == "blog"
-jsonpath "$.data.posts[0].slug" == "hello-{{run}}"
-jsonpath "$.data.page" == 1
-jsonpath "$.data.more" == false
+jsonpath "$.data.sections" count == 4
+jsonpath "$.data.sections[0].category" == "news"
+jsonpath "$.data.sections[1].category" == "users"
+jsonpath "$.data.sections[2].category" == "developers"
+jsonpath "$.data.sections[3].category" == "agents"
+jsonpath "$.data.sections[0].posts[0].slug" == "hello-{{run}}"
+jsonpath "$.data.sections[0].count" >= 1
 
 GET {{base}}/blog?lang=en
 HTTP 200
 [Asserts]
-xpath "string(//li[@class='blog-item'][1]//h2/a/@href)" == "/blog/hello-{{run}}"
-xpath "string(//li[@class='blog-item'][1]//h2/a)" == "Hello, handhelds"
-xpath "string(//li[@class='blog-item'][1]//p[@class='blog-summary'])" == "The first post."
+xpath "string(//title)" == "Blog · Gizlet"
+xpath "string(//nav[@class='blog-tabs']/a[@aria-current='page']/@href)" == "/blog"
+xpath "count(//nav[@class='blog-tabs']/a)" == 5
+xpath "string(//article[@class='blog-lead']//h3/a/@href)" == "/blog/hello-{{run}}"
+xpath "string(//article[@class='blog-lead']//h3/a)" == "Hello, handhelds"
+xpath "string(//article[@class='blog-lead']//p[@class='blog-summary'])" == "The first post."
+xpath "count(//section[contains(@class, 'blog-shelf')])" == 3
+xpath "string(//link[@type='application/rss+xml']/@href)" == "/blog/feed.xml"
 
+# The news section: its posts as a timeline, with its own feed.
+GET {{base}}/blog/news?lang=en
+HTTP 200
+[Asserts]
+xpath "string(//title)" == "News & releases · Blog · Gizlet"
+xpath "string(//nav[@class='blog-tabs']/a[@aria-current='page']/@href)" == "/blog/news"
+xpath "string(//ol[contains(@class, 'timeline')]/li[1]//h2/a/@href)" == "/blog/hello-{{run}}"
+xpath "string(//link[@type='application/rss+xml']/@href)" == "/blog/feed.xml?category=news"
+
+GET {{base}}/_data/en/blog/news
+HTTP 200
+[Asserts]
+jsonpath "$.view" == "blog-section"
+jsonpath "$.data.category" == "news"
+jsonpath "$.data.posts[0].slug" == "hello-{{run}}"
+jsonpath "$.data.page" == 1
+
+GET {{base}}/_data/en/blog/users
+HTTP 200
+[Asserts]
+jsonpath "$.data.category" == "users"
+body not contains "hello-{{run}}"
+
+# The filter before the sections leads to the section's page, keeping the tag and the page.
+GET {{base}}/blog?category=news&tag=launch&page=2
+HTTP 301
+Location: /blog/news?tag=launch&page=2
+
+GET {{base}}/blog?category=Guides
+HTTP 301
+Location: /blog
+
+GET {{base}}/_data/en/blog?category=agents
+HTTP 200
+[Asserts]
+jsonpath "$.redirect" == "/blog/agents"
+
+# All posts, or a section's.
 GET {{base}}/blog/feed.xml
 HTTP 200
 [Asserts]
 header "content-type" startsWith "application/rss+xml"
 xpath "string(//item[1]/title)" == "Hello, handhelds"
 xpath "string(//item[1]/link)" == "{{site}}/blog/hello-{{run}}"
+xpath "string(//item[1]/category)" == "news"
+
+GET {{base}}/blog/feed.xml?category=news
+HTTP 200
+[Asserts]
+xpath "string(//channel/title)" == "Gizlet blog · News & releases"
+xpath "string(//item[1]/title)" == "Hello, handhelds"
+xpath "count(//item[category != 'news'])" == 0
+
+GET {{base}}/blog/feed.xml?category=users
+HTTP 200
+[Asserts]
+body not contains "hello-{{run}}"
+
+GET {{base}}/blog/feed.xml?category=Guides
+HTTP 404
+
+# The post as Markdown, for agents: front matter, then the body as written.
+GET {{base}}/blog/hello-{{run}}.md?lang=en
+HTTP 200
+[Asserts]
+header "content-type" == "text/markdown; charset=utf-8"
+header "link" == "<{{site}}/blog/hello-{{run}}>; rel=\"canonical\""
+body startsWith "---\ntitle: \"Hello, handhelds\"\nsummary: \"The first post.\"\ncategory: news\ntags: []\nlanguage: en\n"
+body contains "url: {{site}}/blog/hello-{{run}}\n---\n\n# Why\n\nGizlet runs **native** games."
+body contains "<script>alert(1)</script>"
+
+GET {{base}}/blog/nowhere-{{run}}.md
+HTTP 404
+[Asserts]
+header "content-type" == "text/markdown; charset=utf-8"
+
+# Every post for agents, by section, linking to its Markdown.
+GET {{base}}/llms.txt
+HTTP 200
+[Asserts]
+header "content-type" == "text/plain; charset=utf-8"
+body startsWith "# Gizlet\n"
+body contains "## For agents"
+body contains "## News & releases"
+body contains "- [Hello, handhelds]({{site}}/blog/hello-{{run}}.md): The first post."
+body contains "({{site}}/blog/gizlet-os.md)"
 
 # --- Images and the contents list ------------------------------------------------------------------
 
@@ -399,7 +519,7 @@ HTTP 401
 # A post with headings lists them beside it; an image alone on its line is a captioned figure.
 POST {{base}}/api/v1/me/blog/posts
 Authorization: Bearer {{writer}}
-{"slug": "guide-{{run}}", "title": "A guide", "body": "## Install\n\n![The home screen]({{image}} \"Home, after the first start\")\n\n### Wi-Fi\n\nText.\n\n## Play\n\nMore."}
+{"slug": "guide-{{run}}", "title": "A guide", "category": "users", "tags": ["install-{{run}}"], "body": "## Install\n\n![The home screen]({{image}} \"Home, after the first start\")\n\n### Wi-Fi\n\nText.\n\n## Play\n\nMore."}
 HTTP 201
 [Captures]
 guide: jsonpath "$.id"
@@ -428,11 +548,42 @@ jsonpath "$.data.headings" count == 3
 jsonpath "$.data.headings[1].id" == "wi-fi"
 jsonpath "$.data.headings[1].level" == 4
 
-# The feed links the image from the site.
+# The feed links the image from the site, and so does the Markdown.
 GET {{base}}/blog/feed.xml
 HTTP 200
 [Asserts]
 body contains "src=&#34;{{site}}{{image}}&#34;"
+
+GET {{base}}/blog/guide-{{run}}.md
+HTTP 200
+[Asserts]
+body contains "![The home screen]({{site}}{{image}} \"Home, after the first start\")"
+body contains "tags: [\"install-{{run}}\"]"
+
+# Its section's tags narrow the section down; one tag alone lists it from every section.
+GET {{base}}/blog/users?tag=install-{{run}}&lang=en
+HTTP 200
+[Asserts]
+xpath "string(//nav[@class='blog-tags']/a[@aria-current='true'])" == "#install-{{run}}"
+xpath "string(//nav[@class='blog-tags']/a[@aria-current='true']/@href)" == "/blog/users"
+xpath "count(//li[@class='blog-item'])" == 1
+xpath "string(//li[@class='blog-item']//h2/a/@href)" == "/blog/guide-{{run}}"
+
+# No news has the tag: it is still there, to let go of.
+GET {{base}}/blog/news?tag=install-{{run}}&lang=en
+HTTP 200
+[Asserts]
+xpath "count(//li[@class='blog-item'])" == 0
+xpath "string(//nav[@class='blog-tags']/a[@aria-current='true'])" == "#install-{{run}}"
+xpath "string(//nav[@class='blog-tags']/a[@aria-current='true']/@href)" == "/blog/news"
+
+GET {{base}}/_data/en/blog?tag=install-{{run}}
+HTTP 200
+[Asserts]
+jsonpath "$.view" == "blog-section"
+jsonpath "$.data.category" == ""
+jsonpath "$.data.posts[0].slug" == "guide-{{run}}"
+jsonpath "$.data.posts[0].category" == "users"
 
 DELETE {{base}}/api/v1/me/blog/posts/{{guide}}
 Authorization: Bearer {{writer}}
@@ -504,7 +655,7 @@ xpath "string(//article//h1)" == "Hello again"
 # Another post cannot take its address, published or drafted.
 POST {{base}}/api/v1/me/blog/posts
 Authorization: Bearer {{writer}}
-{"slug": "second-{{run}}", "title": "Second"}
+{"slug": "second-{{run}}", "title": "Second", "category": "developers"}
 HTTP 201
 [Captures]
 second: jsonpath "$.id"
@@ -528,6 +679,9 @@ jsonpath "$.url" == null
 jsonpath "$.title" == "Hello again"
 
 GET {{base}}/blog/hello-{{run}}
+HTTP 404
+
+GET {{base}}/blog/hello-{{run}}.md
 HTTP 404
 
 GET {{base}}/blog
@@ -598,6 +752,12 @@ GET {{base}}/blog?page=0
 HTTP 404
 
 GET {{base}}/blog?page=9999
+HTTP 404
+
+GET {{base}}/blog/news?page=9999
+HTTP 404
+
+GET {{base}}/blog?tag=nothing-{{run}}&page=2
 HTTP 404
 
 GET {{base}}/blog/Not_A_Slug

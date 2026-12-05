@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { parsePostInput, postState, type PostRow } from "../../src/blog.ts";
+import { CATEGORIES, isCategory, parsePostInput, postState, type PostRow } from "../../src/blog.ts";
 
 test("posts: fields are trimmed and checked", () => {
   assert.deepEqual(parsePostInput({ slug: " Hello-World ", title: " Hello ", summary: " s ", body: "a\r\nb" }), { slug: "hello-world", title: "Hello", summary: "s", body: "a\nb" });
@@ -21,12 +21,29 @@ test("posts: draft, published, or published with changes", () => {
   assert.equal(postState({ ...published, slug: "b" }), "changed");
 });
 
-test("translations are whole editions and share one normalized category and set of tags", () => {
+test("translations are whole editions and share one section and set of tags", () => {
   const original = { slug: "notes", title: "記事", source_locale: "ja" };
-  assert.deepEqual(parsePostInput({ ...original, category: "  ", tags: [" 機器 ", "", "機器", "café"], translations: { en: { title: " Journal ", body: "a\r\nb" } } }),
-    { ...original, body: "", summary: "", category: "uncategorized", tags: ["機器", "café"], translations: { en: { title: "Journal", summary: "", body: "a\nb" } } });
+  assert.deepEqual(parsePostInput({ ...original, category: "users", tags: [" 機器 ", "", "機器", "café"], translations: { en: { title: " Journal ", body: "a\r\nb" } } }),
+    { ...original, body: "", summary: "", category: "users", tags: ["機器", "café"], translations: { en: { title: "Journal", summary: "", body: "a\nb" } } });
   for (const locale of ["fr", "ja"]) assert.deepEqual(parsePostInput({ ...original, translations: { [locale]: { title: "Title" } } }),
     { code: "bad_value", field: "translations" });
   assert.deepEqual(parsePostInput({ ...original, translations: { en: { body: "Unfinished" } } }), { code: "no_title", field: "translations.en.title" });
   assert.deepEqual(parsePostInput({ ...original, tags: "one, two" }), { code: "bad_value", field: "tags" });
+});
+
+test("a post is in one of the blog's four sections, whose names no post may take as its address", () => {
+  assert.deepEqual([...CATEGORIES], ["news", "users", "developers", "agents"]);
+  for (const category of CATEGORIES) {
+    assert.equal((parsePostInput({ slug: "a", title: "x", category }) as { category: string }).category, category);
+    assert.deepEqual(parsePostInput({ slug: category, title: "x", category: "news" }), { code: "bad_slug", field: "slug" }, category);
+  }
+  // Only those four: not the old free-text categories, nor another case, nor nothing at all.
+  for (const category of ["", "  ", "Guides", "uncategorized", "News", 3, null]) {
+    assert.deepEqual(parsePostInput({ slug: "a", title: "x", category }), { code: "bad_value", field: "category" }, String(category));
+  }
+  // Left out, the post keeps its section: the API asks for one only when a post is made (no_category).
+  assert.equal("category" in parsePostInput({ slug: "a", title: "x" }), false);
+  assert.ok(isCategory("agents") && !isCategory("agent") && !isCategory(undefined));
+  // A longer address that only starts with a section's name is a post's.
+  assert.equal((parsePostInput({ slug: "news-from-the-store", title: "x", category: "news" }) as { slug: string }).slug, "news-from-the-store");
 });

@@ -391,21 +391,26 @@ export default {
   /** For the page scripts (public/static/app/behaviors); `{name}` placeholders are filled in there. */
   /** The blog (views/blog.js, views/post.js) and the account page's Blog editor and Users tabs (behaviors/blog-admin.js). */
   blog: {
-    topics: {
-      category: "Category", tag: "Tag", uncategorized: "Uncategorized", allCategories: "All categories", allTags: "All tags",
-      apply: "Filter", clear: "Clear filters", noMatches: "No posts match these filters.",
-    },
+    topics: { tag: "Tag", all: "All", noMatches: "No posts here have this tag." },
     index: {
       title: "Blog",
-      lede: "News from Gizlet: releases, handhelds, and how they are made.",
+      lede: "News, releases and guides from Gizlet, for users, for developers and for AI agents.",
+      overview: "Overview", more: "All", count: (n) => `All ${n} posts`, sectionNone: "Nothing in this section yet.",
+      feedOf: (name) => `${name} RSS`, llms: "llms.txt for agents", subscribe: "Subscribe to this section (RSS)", tagged: "Posts from every section with this tag.",
       none: "Nothing here yet. The first post is on its way.",
       newer: "Newer posts",
       older: "Older posts",
       feed: "RSS feed",
       feedTitle: "Gizlet blog",
     },
+    sections: {
+      news: { name: "News & releases", description: "Releases, new features and newly supported handhelds, newest first." },
+      users: { name: "For users", description: "Install the desktop app, make a system card and get the most out of Gizlet OS." },
+      developers: { name: "For developers", description: "Make games and apps, publish them to Gizlet and earn Fame." },
+      agents: { name: "For agents", description: "A knowledge base for AI coding agents that people can read too; every post is also plain Markdown." },
+    },
     post: {
-      back: "All posts",
+      markdown: "Markdown", markdownTitle: "This post as Markdown, for AI agents",
       updated: (date) => `Updated ${date}`,
       toc: "On this page",
     },
@@ -415,6 +420,7 @@ export default {
     },
     js: {
       newPost: "New post",
+      category: "Section",
       sourceLanguage: "Original language", editLanguage: "Language to edit", tags: "Tags", tagsHint: "Separate tags with commas",
       edit: "Edit",
       title: "Title",
@@ -454,6 +460,7 @@ export default {
         bad_slug: "Use lowercase letters, digits and single hyphens for the address.",
         bad_value: "Check the value of the highlighted field.",
         no_title: "Give the post a title.",
+        no_category: "Choose a section for the post.",
         too_long: "That is too long.",
         slug_taken: "Another post has this address.",
         too_large: "That image is larger than 20 MB.",

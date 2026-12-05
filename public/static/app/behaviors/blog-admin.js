@@ -32,8 +32,9 @@ const slugOf = (title) =>
 export async function mount(root, signal) {
   if (!root.querySelector("#blog-admin")) return;
   const lang = document.documentElement.lang;
-  const t = (await strings()).blog.js;
+  const { blog } = await strings();
   if (signal.aborted) return;
+  const t = blog.js;
   const when = (iso) => new Intl.DateTimeFormat(lang, { dateStyle: "medium", timeStyle: "short" }).format(new Date(iso));
   const api = caller(t);
 
@@ -108,7 +109,8 @@ export async function mount(root, signal) {
     const translations = Object.fromEntries(Object.entries(copies).filter(([locale, copy]) => locale !== source && hasText(copy)));
     return {
       ...copies[source], slug: f.slug.value.trim().toLowerCase(), source_locale: source, translations,
-      category: f.category.value.trim(), tags: f.tags.value.split(/[,，]/).map((tag) => tag.trim()).filter(Boolean),
+      // None chosen yet: a new post is refused (no_category); a saved one keeps its section.
+      category: f.category.value || undefined, tags: f.tags.value.split(/[,，]/).map((tag) => tag.trim()).filter(Boolean),
     };
   }
 
@@ -116,7 +118,7 @@ export async function mount(root, signal) {
     return el(
       "li",
       { class: "blog-row", "data-id": p.id },
-      el("div", { class: "blog-row-txt" }, el("b", {}, p.title), el("small", {}, `/blog/${p.published_slug ?? p.slug} · ${fmt(t.edited, { date: when(p.updated_at) })}`)),
+      el("div", { class: "blog-row-txt" }, el("b", {}, p.title), el("small", {}, `${blog.sections[p.category]?.name ?? p.category} · /blog/${p.published_slug ?? p.slug} · ${fmt(t.edited, { date: when(p.updated_at) })}`)),
       el("span", { class: `pill ${STATE_PILL[p.state]}` }, t.states[p.state]),
       el("button", { type: "button", class: "secondary small", onclick: (e) => open(p.id, e.currentTarget) }, t.edit),
     );
@@ -126,8 +128,6 @@ export async function mount(root, signal) {
     list.replaceChildren(...posts.map(row));
     list.hidden = !posts.length;
     none.hidden = posts.length > 0;
-    const categories = [...new Set(posts.map((post) => post.category))].filter((value) => value && value !== "uncategorized").sort();
-    root.querySelector("#blog-categories").replaceChildren(...categories.map((value) => el("option", { value })));
   }
 
   async function loadPosts() {
@@ -150,6 +150,11 @@ export async function mount(root, signal) {
       showCopy(locale);
       field = name;
     } else if (["title", "summary", "body"].includes(field)) showCopy(source);
+    if (field === "category") {
+      root.querySelector("#blog-categories").setAttribute("aria-invalid", "true");
+      f.category[0].focus();
+      return;
+    }
     const input = field && f[field];
     if (input) {
       input.setAttribute("aria-invalid", "true");
@@ -186,7 +191,8 @@ export async function mount(root, signal) {
       copies = { ...p.translations, [source]: { title: p.title ?? "", summary: p.summary ?? "", body: p.body ?? "" } };
       showCopy(source);
       f.slug.value = p.slug ?? "";
-      f.category.value = p.category === "uncategorized" ? "" : p.category ?? "";
+      // A new post has no section until one is chosen.
+      for (const choice of f.category) choice.checked = choice.value === p.category;
       f.tags.value = (p.tags ?? []).join(", ");
       slugByHand = Boolean(p.id);
       dirty = false;

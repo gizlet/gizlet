@@ -12,6 +12,7 @@ import {
   deletePost,
   getPost,
   isPostProblem,
+  CATEGORIES as BLOG_CATEGORIES,
   listPosts,
   parsePostInput,
   postJson,
@@ -1580,8 +1581,8 @@ function postInput(c: C, b: Record<string, unknown> | null): PostInput | Respons
   const input = parsePostInput(b);
   if (isPostProblem(input)) {
     const message = {
-      bad_slug: "slug must be lowercase letters, digits and single hyphens", no_title: "title is required",
-      bad_value: `invalid ${input.field}`, too_long: `${input.field} is too long`,
+      bad_slug: `slug must be lowercase letters, digits and single hyphens, and not one of ${BLOG_CATEGORIES.join(", ")}`, no_title: "title is required",
+      bad_value: input.field === "category" ? `category must be one of ${BLOG_CATEGORIES.join(", ")}` : `invalid ${input.field}`, too_long: `${input.field} is too long`,
     }[input.code];
     return apiError(c, 400, input.code, message, { field: input.field });
   }
@@ -1611,12 +1612,14 @@ async function postWrite(c: C, write: () => Promise<PostWrite | PostRow | null>,
 
 api.get("/api/v1/me/blog/posts", (c) => staff(c, "blog", async () => c.json({ posts: (await listPosts(c.env)).map((p) => postJson(c.env, p, false)) }, 200, noStore)));
 
-/** A new draft. Body: {"slug", "title", "summary"?, "body"?}. */
+/** A new draft. Body: {"slug", "title", "category", "summary"?, "body"?}; `category` is one of the blog's sections. */
 api.post("/api/v1/me/blog/posts", (c) =>
   staff(c, "blog", async (u) => {
     const input = postInput(c, await jsonBody(c));
     if (input instanceof Response) return input;
-    return postWrite(c, () => createPost(c.env, input, u.id), 201);
+    const { category } = input;
+    if (!category) return apiError(c, 400, "no_category", `category is required: one of ${BLOG_CATEGORIES.join(", ")}`, { field: "category" });
+    return postWrite(c, () => createPost(c.env, { ...input, category }, u.id), 201);
   }),
 );
 
