@@ -104,8 +104,12 @@ export function render(d, { t: all, lang }) {
 ${empty("game-controller", t.noWants, { id: "no-wants", hidden: d.wants.length > 0, action: html`<a class="btn" href="/install?status=all#handhelds">${t.findHandhelds}</a>` })}
 <div class="acct-head"><h2>${t.devices}</h2><p>${t.devicesText}</p></div>
 <ul class="device-list" id="devices"${d.devices.length ? "" : raw(" hidden")}>${d.devices.map((s) => {
-    const name = t.deviceNames[s.client_id] ?? s.client_id;
-    return html`<li>${icon("game-controller")}<div><b>${name}</b><small>${t.deviceTimes(day(lang, s.signed_in_at), day(lang, s.last_active_at))}</small></div><button type="button" class="secondary small signout-device" data-session="${s.id}" data-name="${name}">${t.signOutDevice}</button></li>`;
+    // The device's own name (its hostname) once it has said it, else the client it signed in as;
+    // under it the model and system it reports, as it reports them.
+    const client = t.deviceNames[s.client_id] ?? s.client_id;
+    const name = s.name || client;
+    const about = [s.model, s.os_version ? `${client} ${s.os_version}` : null].filter(Boolean).join(" · ");
+    return html`<li>${icon("game-controller")}<div><b>${name}</b>${about ? html`<small>${about}</small>` : ""}<small>${t.deviceTimes(day(lang, s.signed_in_at), day(lang, s.last_active_at))}</small></div><button type="button" class="secondary small signout-device" data-session="${s.id}" data-name="${name}">${t.signOutDevice}</button></li>`;
   })}</ul>
 <p class="acct-note" id="no-devices"${d.devices.length ? raw(" hidden") : ""}>${rich(t.noDevices)}</p>`;
 

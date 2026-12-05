@@ -1,7 +1,7 @@
 import { Hono, type Context } from "hono";
 import { cors } from "hono/cors";
-import { githubAccount, myDevices, myGizlets, myWants, signInMethods, signOutDevice, type AccountUser } from "./account";
-import { createAuth, DEVICE_ID, devGithubUrl, devOutbox, linkOrigin, siteDomains } from "./auth";
+import { githubAccount, myDevices, myGizlets, myWants, setDeviceInfo, signInMethods, signOutDevice, type AccountUser } from "./account";
+import { createAuth, DEVICE_CLIENTS, DEVICE_ID, devGithubUrl, devOutbox, linkOrigin, siteDomains } from "./auth";
 import { normalizeMapping } from "./input-mapping";
 import { cleanDeletedAccount, deleteVerifiedAccount, deletionStatePrefix, finishDeletionOAuth, startDeletionCheck } from "./account-deletion";
 import { accountKey, connectionDate, finishConnection, inference, startConnection } from "./openrouter";
@@ -211,6 +211,7 @@ api.get("/api/v1", (c) =>
       "PUT|DELETE /api/v1/me/gizlets/github.com/{owner}/{repo}/link",
       "GET /api/v1/me/devices",
       "DELETE /api/v1/me/devices/{id}",
+      "PUT /api/v1/me/device",
       "GET /api/v1/me/cloud",
       "POST /api/v1/me/cloud/profiles",
       "GET|PATCH|DELETE /api/v1/me/cloud/profiles/{id}",
@@ -904,6 +905,25 @@ api.delete("/api/v1/me/devices/:id", (c) =>
   }),
 );
 
+/**
+ * A device says what it is: {"name", "model", "os_version"}, each one line of at most 64
+ * characters, replacing what it said before; one missing, empty or not a string is null. Only the
+ * session of a device signed in through the device flow can, and only for itself. Answers the
+ * device as `GET /api/v1/me/devices` lists it.
+ */
+api.put("/api/v1/me/device", (c) =>
+  signedIn(c, async (_u, pool, session) => {
+    if (!session.clientId || !DEVICE_CLIENTS.includes(session.clientId)) {
+      return apiError(c, 403, "not_a_device", "only a device signed in at gizlet.io/device says what it is");
+    }
+    const b = await cloudBody<{ name?: unknown; model?: unknown; os_version?: unknown }>(c);
+    if (!b || Array.isArray(b)) return apiError(c, 400, "bad_request", 'send application/json {"name", "model", "os_version"}');
+    const device = await setDeviceInfo(pool, session.id, { name: deviceName(b.name), model: deviceName(b.model), osVersion: deviceName(b.os_version) });
+    if (!device) return apiError(c, 403, "not_a_device", "only a device signed in at gizlet.io/device says what it is");
+    return c.json(device, 200, noStore);
+  }),
+);
+
 // --- Cloud storage: the account's cloud profiles (src/cloud.ts) -----------------------------------
 
 const CLOUD = "/api/v1/me/cloud";
@@ -924,7 +944,7 @@ async function ownProfile(c: C, u: MeUser, pool: AuthPool): Promise<{ profile: C
   return profile ? { profile } : { error: apiError(c, 404, "not_found", "no such cloud profile") };
 }
 
-/** A device's name for itself, as it reports it with a commit: at most 64 characters, one line. */
+/** One line a device says of itself (its name with a commit, what it is with PUT /api/v1/me/device): at most 64 characters. */
 function deviceName(v: unknown): string | null {
   if (typeof v !== "string") return null;
   const s = v.replace(/[\u0000-\u001f\u007f]/g, " ").trim();

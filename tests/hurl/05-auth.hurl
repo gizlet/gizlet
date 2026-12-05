@@ -165,6 +165,77 @@ header "cache-control" == "no-store"
 jsonpath "$.devices" count == 1
 jsonpath "$.devices[0].client_id" == "gizlet-os"
 jsonpath "$.devices[0].signed_in_at" isString
+jsonpath "$.devices[0].name" == null
+jsonpath "$.devices[0].model" == null
+jsonpath "$.devices[0].os_version" == null
+[Captures]
+device_session: jsonpath "$.devices[0].id"
+device_last_active: jsonpath "$.devices[0].last_active_at"
+
+# The console says what it is; only a device's own session can, and only for itself.
+PUT {{base}}/api/v1/me/device
+{"name": "gizlet-a1b2"}
+HTTP 401
+
+PUT {{base}}/api/v1/me/device
+Authorization: Bearer {{web_token}}
+{"name": "gizlet-a1b2"}
+HTTP 403
+[Asserts]
+jsonpath "$.error.code" == "not_a_device"
+
+PUT {{base}}/api/v1/me/device
+Authorization: Bearer {{device_token}}
+Content-Type: text/plain
+```
+gizlet-a1b2
+```
+HTTP 400
+
+PUT {{base}}/api/v1/me/device
+Authorization: Bearer {{device_token}}
+[1, 2]
+HTTP 400
+
+PUT {{base}}/api/v1/me/device
+Authorization: Bearer {{device_token}}
+{"name": "gizlet-a1b2", "model": "R36MAX2 (1024x768)", "os_version": "0.4.60-dev.3"}
+HTTP 200
+[Asserts]
+header "cache-control" == "no-store"
+jsonpath "$.id" == "{{device_session}}"
+jsonpath "$.client_id" == "gizlet-os"
+jsonpath "$.name" == "gizlet-a1b2"
+jsonpath "$.model" == "R36MAX2 (1024x768)"
+jsonpath "$.os_version" == "0.4.60-dev.3"
+
+# The account lists it by what it said, and saying it is not using the session.
+GET {{base}}/api/v1/me/devices
+Authorization: Bearer {{web_token}}
+HTTP 200
+[Asserts]
+jsonpath "$.devices" count == 1
+jsonpath "$.devices[0].name" == "gizlet-a1b2"
+jsonpath "$.devices[0].model" == "R36MAX2 (1024x768)"
+jsonpath "$.devices[0].os_version" == "0.4.60-dev.3"
+jsonpath "$.devices[0].last_active_at" == "{{device_last_active}}"
+
+# Each time replaces it all: one line of at most 64 characters each; missing, empty or not a string is null.
+PUT {{base}}/api/v1/me/device
+Authorization: Bearer {{device_token}}
+{"name": "  kid's\thandheld-0123456789-0123456789-0123456789-0123456789-0123456789  ", "model": "", "os_version": 42}
+HTTP 200
+[Asserts]
+jsonpath "$.name" == "kid's handheld-0123456789-0123456789-0123456789-0123456789-01234"
+jsonpath "$.model" == null
+jsonpath "$.os_version" == null
+
+PUT {{base}}/api/v1/me/device
+Authorization: Bearer {{device_token}}
+{}
+HTTP 200
+[Asserts]
+jsonpath "$.name" == null
 
 # A device code works once.
 POST {{base}}/api/v1/auth/device/token
