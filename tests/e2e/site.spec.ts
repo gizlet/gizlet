@@ -556,7 +556,7 @@ test("a page opened directly arrives whole, without running a script", async ({ 
 });
 
 test("the browser renders a page exactly as the server did", async ({ page, problems }) => {
-  for (const path of ["/", "/explore", SNAIL, "/blog/gizlet-os", "/install?status=voting", "/install/r36s", "/github.com/fixture-org", "/login"]) {
+  for (const path of ["/", "/explore", SNAIL, "/blog/gizlet-os", "/install?status=voting", "/install/r36s", "/install/r36max2", "/github.com/fixture-org", "/login"]) {
     await page.goto(path);
     const view = (await page.locator("main").getAttribute("data-view"))!;
     await ready(page, view);

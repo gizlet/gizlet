@@ -14,7 +14,7 @@ HTTP 200
 [Asserts]
 jsonpath "$.schema_version" == 1
 jsonpath "$.tag" == "{{os_tag}}"
-# The R36 family's one image (gameconsole.r36 since 0.4.50), which the R36S's install page offers.
+# The R36 family's one image (gameconsole.r36 since 0.4.50), which the R36S's and R36MAX2's install pages offer.
 jsonpath "$.boards.gameconsole.r36.image.path" exists
 
 GET {{os_signature}}
@@ -48,3 +48,9 @@ body not contains "flash.sh"
 body not contains "flash.ps1"
 xpath "string(//details[@class='manual']//a[contains(@href, '.img.gz')]/@href)" startsWith "https://gizlet.io/assets/releases/{{os_version}}/"
 xpath "string(//details[@class='manual']//a[contains(@href, 'SHA256SUMS')]/@href)" startsWith "https://gizlet.io/assets/releases/{{os_version}}/"
+
+GET https://gizlet.io/install/r36max2?lang=en
+HTTP 200
+[Asserts]
+xpath "string(//h1)" == "R36MAX2"
+xpath "string(//details[@class='manual']//a[contains(@href, '.img.gz')]/@href)" == "https://gizlet.io/assets/releases/{{os_version}}/boards/gameconsole/r36/gizlet-os-r36.img.gz"

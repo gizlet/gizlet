@@ -3,10 +3,10 @@
   "tag": "v0.2.10",
   "boards": {
     "gameconsole": {
-      "r36s": {
+      "r36": {
         "image": {
-          "path": "boards/gameconsole/r36s/gizlet-os-r36s.img.gz",
-          "checksum": "boards/gameconsole/r36s/SHA256SUMS"
+          "path": "boards/gameconsole/r36/gizlet-os-r36.img.gz",
+          "checksum": "boards/gameconsole/r36/SHA256SUMS"
         }
       }
     }

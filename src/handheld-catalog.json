@@ -470,7 +470,7 @@
   {"id": "wiki:R36H_ProMax", "name": "R36H ProMax", "wiki": "R36H_ProMax"},
   {"id": "wiki:R36HD", "name": "R36HD", "wiki": "R36HD"},
   {"id": "wiki:R36MAX", "name": "R36MAX", "wiki": "R36MAX"},
-  {"id": "wiki:R36MAX_2", "name": "R36MAX 2", "wiki": "R36MAX_2"},
+  {"id": "r36max2", "name": "R36MAX 2", "wiki": "R36MAX_2"},
   {"id": "wiki:R36Plus", "name": "R36Plus", "wiki": "R36Plus"},
   {"id": "wiki:R36PRO", "name": "R36PRO", "wiki": "R36PRO"},
   {"id": "wiki:R36S_Plus_(Allwinner_F1C200S)", "name": "R36S Plus (Allwinner F1C200S)", "soc": "Allwinner F1C200S", "wiki": "R36S_Plus_(Allwinner_F1C200S)"},

@@ -18,7 +18,7 @@ export function render(d, ctx) {
       <a class="back" href="/install#handhelds">${icon("arrow-left")} ${t.back}</a>
       <p class="kicker">${d.maker}</p>
       <h1 class="display">${d.name}</h1>
-      <p class="lede">${t.detailLede}</p>
+      <p class="lede">${t.detailLede(d.name)}</p>
       <div class="btns"><a class="btn sun" href="/install#desktop">${t.desktopTitle}</a></div>
     </div>
     <div class="device-art">${handheld(bootScreen, d.body, "big")}</div>

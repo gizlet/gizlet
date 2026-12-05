@@ -5,16 +5,28 @@ HTTP 200
 [Asserts]
 jsonpath "$.handhelds" count > 10
 jsonpath "$.handhelds[?(@.id == 'r36s')].status" == "released"
+jsonpath "$.handhelds[?(@.id == 'r36max2')].status" == "released"
 jsonpath "$.handhelds[?(@.id == 'r35s')].status" == "voting"
 jsonpath "$.handhelds[?(@.id == 'r35s')].wants" == 0
 
 GET {{base}}/api/v1/handhelds?status=supported
 HTTP 200
 [Asserts]
-jsonpath "$.handhelds" count == 1
-jsonpath "$.handhelds[0].id" == "r36s"
+jsonpath "$.handhelds" count == 2
+jsonpath "$.handhelds[*].id" contains "r36s"
+jsonpath "$.handhelds[*].id" contains "r36max2"
 jsonpath "$.handhelds[0].can_vote" == false
-jsonpath "$.handhelds[0].download_url" endsWith "gizlet-os-r36s.img.gz"
+jsonpath "$.handhelds[1].can_vote" == false
+jsonpath "$.handhelds[?(@.id == 'r36s')].download_url" endsWith "/boards/gameconsole/r36/gizlet-os-r36.img.gz"
+jsonpath "$.handhelds[?(@.id == 'r36max2')].download_url" endsWith "/boards/gameconsole/r36/gizlet-os-r36.img.gz"
+
+GET {{base}}/api/v1/handhelds?status=released&q=max+2
+HTTP 200
+[Asserts]
+jsonpath "$.handhelds" count == 1
+jsonpath "$.handhelds[0].id" == "r36max2"
+jsonpath "$.handhelds[0].name" == "R36MAX2"
+jsonpath "$.handhelds[0].screen" == "4.5\", 1024×768"
 
 GET {{base}}/api/v1/handhelds?status=soon
 HTTP 400
@@ -81,6 +93,13 @@ HTTP 409
 [Asserts]
 jsonpath "$.error.code" == "supported"
 jsonpath "$.error.message" contains "/install/r36s"
+
+PUT {{base}}/api/v1/me/wants/r36max2
+Authorization: Bearer {{wanter}}
+HTTP 409
+[Asserts]
+jsonpath "$.error.code" == "supported"
+jsonpath "$.error.message" contains "/install/r36max2"
 
 PUT {{base}}/api/v1/me/wants/gameboy
 Authorization: Bearer {{wanter}}
@@ -175,12 +194,13 @@ jsonpath "$.total" == 14
 GET {{base}}/api/v1/handhelds?status=catalog
 HTTP 200
 [Asserts]
-jsonpath "$.total" == 596
+jsonpath "$.total" == 595
 jsonpath "$.pages" == 15
 jsonpath "$.handhelds[0].id" == "batlexp-g350"
 jsonpath "$.handhelds[0].wants" == 1
 jsonpath "$.handhelds[*].id" not contains "k36"
 jsonpath "$.handhelds[*].id" not contains "r36s"
+jsonpath "$.handhelds[*].id" not contains "wiki:R36MAX_2"
 
 GET {{base}}/install?status=catalog&lang=en
 HTTP 200
