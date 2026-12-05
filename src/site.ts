@@ -12,7 +12,7 @@ import { Hono, type Context } from "hono";
 import type { ContentfulStatusCode, RedirectStatusCode } from "hono/utils/http-status";
 import { accountData, accountPageData, type AccountUser } from "./account";
 import { siteHosts, withAuth } from "./api";
-import { CATEGORIES, isCategory, postUrl, type Category } from "./blog";
+import { CATEGORIES, isCategory, postUrl } from "./blog";
 import { blogFeed, blogMarkdown, blogOverviewData, blogPostData, blogSectionData, llmsTxt } from "./blog-page";
 import { CARD_FRAMES, cardData, cardImage, cardJson, cardUrl, parseCardQuery, RenderUnavailable } from "./card";
 import { CardBusy } from "./card-image";
@@ -191,14 +191,19 @@ site.get("/blog/feed.xml", async (c) => {
   return c.body(await blogFeed(c.env, category), 200, { "content-type": "application/rss+xml; charset=utf-8", "cache-control": "public, max-age=300" });
 });
 
-/** A section: its posts, newest first, a page at a time, optionally with a tag. */
-site.get(`/blog/:category{${CATEGORIES.join("|")}}`, async (c) => {
-  const category = c.req.param("category") as Category;
-  const page = pageOf(c);
-  const data = page ? await blogSectionData(c.env, category, page, langOf(c), c.req.query("tag") ?? "") : null;
-  if (!data) return notFound(c);
-  return respond(c, "blog-section", data);
-});
+/**
+ * A section: its posts, newest first, a page at a time, optionally with a tag. One route for each,
+ * at its exact address: an alternation in a route's pattern is not grouped, so /blog/newsletter
+ * would be the news.
+ */
+for (const category of CATEGORIES) {
+  site.get(`/blog/${category}`, async (c) => {
+    const page = pageOf(c);
+    const data = page ? await blogSectionData(c.env, category, page, langOf(c), c.req.query("tag") ?? "") : null;
+    if (!data) return notFound(c);
+    return respond(c, "blog-section", data);
+  });
+}
 
 /** A post as Markdown, for agents: in the language its page would be. */
 site.get("/blog/:file{[a-z0-9-]{1,80}\\.md}", async (c) => {

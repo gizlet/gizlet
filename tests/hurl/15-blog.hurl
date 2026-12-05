@@ -446,6 +446,43 @@ HTTP 404
 [Asserts]
 header "content-type" == "text/markdown; charset=utf-8"
 
+# An address that only starts with a section's name is a post's, not the section's.
+POST {{base}}/api/v1/me/blog/posts
+Authorization: Bearer {{writer}}
+{"slug": "news-roundup-{{run}}", "title": "A roundup", "category": "users"}
+HTTP 201
+[Captures]
+roundup: jsonpath "$.id"
+
+POST {{base}}/api/v1/me/blog/posts/{{roundup}}/publish
+Authorization: Bearer {{writer}}
+{"revision": 1}
+HTTP 200
+
+GET {{base}}/_data/en/blog/news-roundup-{{run}}
+HTTP 200
+[Asserts]
+jsonpath "$.view" == "post"
+jsonpath "$.data.slug" == "news-roundup-{{run}}"
+
+GET {{base}}/blog/news-roundup-{{run}}.md
+HTTP 200
+[Asserts]
+header "content-type" == "text/markdown; charset=utf-8"
+
+GET {{base}}/blog/newsletter-{{run}}
+HTTP 404
+
+GET {{base}}/blog/news-from-nowhere-{{run}}.md
+HTTP 404
+
+GET {{base}}/blog/our-users-{{run}}
+HTTP 404
+
+DELETE {{base}}/api/v1/me/blog/posts/{{roundup}}
+Authorization: Bearer {{writer}}
+HTTP 204
+
 # Every post for agents, by section, linking to its Markdown.
 GET {{base}}/llms.txt
 HTTP 200

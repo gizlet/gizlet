@@ -40,3 +40,9 @@ xpath "count(//item[category != 'developers'])" == 0
 GET https://gizlet.io/blog?category=Guides
 HTTP 301
 Location: /blog
+
+# An address that only starts with a section's name is not the section.
+GET https://gizlet.io/_data/en/blog/newsletter-for-the-smoke-test
+HTTP 404
+[Asserts]
+jsonpath "$.view" == "message"
