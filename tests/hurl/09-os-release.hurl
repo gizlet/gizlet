@@ -7,7 +7,8 @@ body not contains "flash.sh"
 body not contains "flash.ps1"
 xpath "string(//details[@class='manual']//a[contains(@href, '.img.gz')]/@href)" == "https://gizlet.io/assets/releases/v0.2.10/boards/gameconsole/r36s/gizlet-os-r36s.img.gz"
 xpath "string(//details[@class='manual']//a[contains(@href, 'SHA256SUMS')]/@href)" == "https://gizlet.io/assets/releases/v0.2.10/boards/gameconsole/r36s/SHA256SUMS"
-body contains "烧录 Gizlet OS"
+body contains "烧录质子 OS"
+body not contains "Gizlet OS"
 body not contains "/releases/v0.3.0/"
 
 GET {{base}}/assets/releases/latest/manifest.json

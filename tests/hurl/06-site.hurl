@@ -260,6 +260,7 @@ body contains "<code>timezone=Asia/Shanghai</code>"
 GET {{base}}/blog/gizlet-os?lang=zh-CN
 HTTP 200
 [Asserts]
+xpath "string(//h1)" == "质子 OS：装进口袋的掌机 Linux"
 xpath "string(//h3[@id='time'])" == "日期与时间"
 body contains "<em>自动（按公网 IP）</em>"
 
