@@ -250,7 +250,7 @@ site.get("/play/github.com/:owner/:repo", async (c) => {
   c.header("cache-control", "private, max-age=60");
   c.header("content-security-policy", csp.replace("default-src 'self';", `default-src 'self'; frame-src 'self';`));
   return c.html(playerPage({
-    repo: g.repo, name: g.name, tag: g.latest_tag!, entry: pkg.entry, color: g.color,
+    repo: g.repo, name: g.name, tag: g.latest_tag!, entry: pkg.entry,
     icon_url: g.icon ? dlUrl(c.env, g.repo, g.latest_tag!, g.icon) : null, controls,
   }, lang, MESSAGES[lang].player, siteVersion(c.env)));
 });

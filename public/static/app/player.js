@@ -8,8 +8,6 @@ import { keyCap, loadMapping } from "./input-mapping.js";
 
 const root = document.querySelector(".case");
 const { repo, tag, entry } = root.dataset;
-// The gizlet's own colour on its A button (CSSOM: the page's CSP allows no inline styles).
-if (root.dataset.color) root.style.setProperty("--accent", root.dataset.color);
 const iframe = document.getElementById("game");
 const status = document.getElementById("status");
 
@@ -108,13 +106,22 @@ const fullscreen = document.getElementById("fullscreen");
 if (!document.fullscreenEnabled) fullscreen.hidden = true;
 fullscreen.addEventListener("click", () => {
   if (document.fullscreenElement) document.exitFullscreen();
-  else root.requestFullscreen().catch(() => {});
+  else document.documentElement.requestFullscreen().catch(() => {});
 });
 
-// The case fills the window at any size, scaled as one piece.
+// The case fills the window at any size, scaled as one piece. Full screen on a landscape display, it
+// takes its wide arrangement (player.css), which leaves the game more of the screen.
+function arrange() {
+  root.classList.toggle("wide", !!document.fullscreenElement && window.innerWidth > window.innerHeight * 1.2);
+}
+document.addEventListener("fullscreenchange", arrange);
+window.addEventListener("resize", arrange);
 function fit() {
   const scale = Math.min(window.innerWidth / root.offsetWidth, window.innerHeight / root.offsetHeight);
   root.style.setProperty("--scale", String(Math.max(0.2, scale)));
 }
-new ResizeObserver(fit).observe(document.body);
+// The body follows the window; the case changes size with its arrangement.
+const fitter = new ResizeObserver(fit);
+fitter.observe(document.body);
+fitter.observe(root);
 fit();
