@@ -22,7 +22,28 @@ UPDATE blog_posts SET published_category = CASE
   WHERE published_category IS NOT NULL;
 
 -- A section's name is its page's address now (/blog/<category>), so a post may not have it: any post
--- drafted or published at one moves to <name>-<id>, which no other post can have taken, being one
--- that the post's own id makes unique and that editors could only have chosen by hand.
-UPDATE blog_posts SET slug = slug || '-' || id WHERE slug IN ('news', 'users', 'developers', 'agents');
-UPDATE blog_posts SET published_slug = published_slug || '-' || id WHERE published_slug IN ('news', 'users', 'developers', 'agents');
+-- drafted or published at one moves to <name>-<id>, or <name>-<id>-<n> with the first n that no other
+-- post has as its draft or published address. Each other post holds at most two addresses, so one of
+-- the 2 × (number of posts) + 1 candidates is always free. Drafts move first, so a post at a section's
+-- address in both keeps one address for both.
+UPDATE blog_posts AS p SET slug = (
+  WITH RECURSIVE n(i, suffix) AS (
+    SELECT 0, '' UNION ALL SELECT i + 1, '-' || (i + 1) FROM n WHERE i < (SELECT 2 * count(*) FROM blog_posts)
+  )
+  SELECT p.slug || '-' || p.id || suffix FROM n
+  WHERE NOT EXISTS (SELECT 1 FROM blog_posts o WHERE o.id != p.id
+    AND (o.slug = p.slug || '-' || p.id || suffix OR o.published_slug = p.slug || '-' || p.id || suffix))
+  ORDER BY i LIMIT 1
+)
+WHERE slug IN ('news', 'users', 'developers', 'agents');
+
+UPDATE blog_posts AS p SET published_slug = (
+  WITH RECURSIVE n(i, suffix) AS (
+    SELECT 0, '' UNION ALL SELECT i + 1, '-' || (i + 1) FROM n WHERE i < (SELECT 2 * count(*) FROM blog_posts)
+  )
+  SELECT p.published_slug || '-' || p.id || suffix FROM n
+  WHERE NOT EXISTS (SELECT 1 FROM blog_posts o WHERE o.id != p.id
+    AND (o.slug = p.published_slug || '-' || p.id || suffix OR o.published_slug = p.published_slug || '-' || p.id || suffix))
+  ORDER BY i LIMIT 1
+)
+WHERE published_slug IN ('news', 'users', 'developers', 'agents');

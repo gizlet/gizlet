@@ -125,6 +125,26 @@ test("every post moves into one of the blog's four sections, by its address firs
   }
 });
 
+test("a post at a section's address moves to one no other post has, drafted or published", () => {
+  const migration = "0034_blog_sections.sql";
+  const db = before(migration);
+  try {
+    const add = db.prepare(`INSERT INTO blog_posts (id, slug, title, body, published_slug, published_title, published_body, created_by, updated_by, created_at, updated_at)
+      VALUES (?, ?, 't', 'b', ?, 't', 'b', 'editor', 'editor', 1, 1)`);
+    add.run(50, "news", "news");
+    // <name>-<id> is another post's draft, and <name>-<id>-1 another's published address.
+    add.run(51, "news-50", null);
+    add.run(52, "other", "news-50-1");
+    // Published at a section's address, drafted at another.
+    add.run(61, "users-renamed", "users");
+    apply(db, migration);
+    const rows = Object.fromEntries(db.prepare("SELECT id, slug, published_slug FROM blog_posts WHERE id IN (50, 51, 52, 61)").all().map((r) => [r.id, [r.slug, r.published_slug]]));
+    assert.deepEqual(rows, { 50: ["news-50-2", "news-50-2"], 51: ["news-50", null], 52: ["other", "news-50-1"], 61: ["users-renamed", "users-61"] });
+  } finally {
+    db.close();
+  }
+});
+
 test("a deletion removes only the selected Store entry and prevents a late index from restoring it", () => {
   const migration = "0021_deleted_gizlets.sql";
   const db = before(migration);
