@@ -116,7 +116,7 @@ ${community(t)}
       <p class="kicker">${t.home.devStamp}</p>
       <h2 class="display">${t.home.devTitle}</h2>
       <p>${rich(t.home.devText)}</p>
-      <div class="btns"><a class="btn sun" href="https://github.com/gizlet/template/generate">${t.home.template}</a><a class="btn ghost" href="https://github.com/gizlet/skills">${t.home.skill}</a></div>
+      <div class="btns"><a class="btn sun" href="https://github.com/gizlet/template/generate">${t.home.template}</a><a class="btn ghost" href="https://github.com/gizlet/skill">${t.home.skill}</a></div>
     </div>
     <figure class="tree">
       <figcaption>${t.home.treeCaption}</figcaption>
