@@ -58,7 +58,7 @@ entry = "bin/rocket-snail"
 | --- | --- | --- |
 | `id` | yes | Reverse-DNS, lowercase: `io.gizlet.rocket-snail`. Never changes; a device keeps saves under it |
 | `name` | yes | At most 80 characters |
-| `version` | yes | The release tag must be `v<version>` |
+| `version` | yes | The tag `v<version>` is a stable release. When `version` has no `-` or `+` suffix, the tag `v<version>-<prerelease>` (such as `v0.4.2-dev.17`, as CI tags a development release) is a development release of it. Either way the release's version is its tag without the `v`, and so is the version in its package names and `manifest.json`. See [Channels](#channels) |
 | `kind` | no | `app` or `service`; `app` if left out. See [Kinds](#kinds) |
 | `category` | no | How the store groups a foreground app. Choose `game` or `app` (default). Services omit this field. |
 | `description` | no | One or two sentences, at most 500 characters. Without one the gizlet stays unlisted |
@@ -132,7 +132,7 @@ Each `target` and `tier` pair appears once. Its package is the release asset nam
 <id>-<version>-<target>-<tier>.gzl
 ```
 
-for example `io.gizlet.rocket-snail-0.1.0-aarch64-unknown-linux-gnu-lite.gzl`. The registry finds packages by that name, so it needs no GitHub API. It learns their size and sha256 while it mirrors them; a release becomes installable once every package is mirrored and checked.
+for example `io.gizlet.rocket-snail-0.1.0-aarch64-unknown-linux-gnu-lite.gzl`, and for the development release tagged `v0.1.0-dev.12`, `io.gizlet.rocket-snail-0.1.0-dev.12-aarch64-unknown-linux-gnu-lite.gzl`: `<version>` is the release's version, from its tag. The registry finds packages by that name, so it needs no GitHub API. It learns their size and sha256 while it mirrors them; a release becomes installable once every package is mirrored and checked.
 
 ### Web packages
 
@@ -205,7 +205,18 @@ A service, schema 2:
 
 `icon` is a path inside the package (the build copies `gizlet.toml`'s icon there). The other fields have the same names and rules as in `gizlet.toml`. An app can include its `category` so the Launcher can group sideloaded packages. Store-only fields (`subcategories`, `tags`, `cover`, `screenshots`, `about`, `controls`, `license`, `publish`) are left out.
 
-The registry fails a package whose `manifest.json` is missing, is not a JSON object, has a schema or kind it cannot read (above), or differs from `gizlet.toml` in `kind`, `id`, `name`, `version`, `runtime`, `target`, `tier`, `entry` or `settings`, one whose `entry` is not an executable for its target, and one without its `settings` file.
+The registry fails a package whose `manifest.json` is missing, is not a JSON object, has a schema or kind it cannot read (above), differs from the release's tag in `version` (the tag without its `v`, `0.4.2-dev.17` for `v0.4.2-dev.17`), or differs from `gizlet.toml` in `kind`, `id`, `name`, `runtime`, `target`, `tier`, `entry` or `settings`, one whose `entry` is not an executable for its target, and one without its `settings` file.
+
+## Channels
+
+The Store offers each gizlet on two channels, by the release's version. A version with a prerelease part (after `-`) is on `dev`; one without is on `stable`. Devices, the API and download links that name no channel get `stable`.
+
+| Channel | Releases | Installs |
+| --- | --- | --- |
+| `stable` | Tags `v<version>`, such as `v0.4.1` or `v1.20.4.5` | The newest ready stable release. A gizlet with none has nothing to install on this channel |
+| `dev` | Every release; development ones are tagged `v<version>-<prerelease>`, such as `v0.4.2-dev.17` or `v1.0.0-rc.1` | The highest ready release by SemVer: after `0.4.1` is released, `0.4.1-dev.20` is lower, so `dev` installs `0.4.1` |
+
+A gizlet keeps one development release: once a newer one is ready, the older ones are removed from the Store and are no longer downloadable. Its page, Explore, its score and its checks follow its newest stable release, or its newest development release while it has no stable one. GitHub's latest release is never a pre-release, so development releases reach the Store only through `POST /api/v1/publish`.
 
 ## Listing
 

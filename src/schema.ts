@@ -398,6 +398,46 @@ export function compareVersions(a: string, b: string): number {
   return 0;
 }
 
+/**
+ * The Store's two channels. A release whose version has a prerelease part (after `-`, before any
+ * `+build`) is on `dev`; one without is on `stable`. Clients that name no channel get `stable`.
+ */
+export type Channel = "stable" | "dev";
+export const CHANNELS: readonly Channel[] = ["stable", "dev"];
+
+export function channelOf(version: string): Channel {
+  return version.replace(/^v/, "").split("+", 1)[0]!.includes("-") ? "dev" : "stable";
+}
+
+/** SQL: the version in column `col` is on the stable channel, as channelOf says. */
+export const stableVersionSql = (col: string) =>
+  `instr(CASE WHEN instr(${col}, '+') > 0 THEN substr(${col}, 1, instr(${col}, '+') - 1) ELSE ${col} END, '-') = 0`;
+
+const PRERELEASE = /^[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*$/;
+
+/**
+ * The version of the release at `tag`, whose gizlet.toml says `version`: the tag without its `v`
+ * when that is the version, or when the version has no suffix and the tag adds a prerelease part
+ * (`v0.4.2-dev.17` for `0.4.2`, as CI tags a development release). Null when the tag fits neither.
+ */
+export function tagVersion(tag: string, version: string): string | null {
+  const t = tag.replace(/^v/, "");
+  if (t === version) return t;
+  if (/[-+]/.test(version) || !t.startsWith(`${version}-`)) return null;
+  return PRERELEASE.test(t.slice(version.length + 1)) && VERSION.test(t) ? t : null;
+}
+
+/** A gizlet.toml as a release of `version` has it: CI builds a development release's packages under that version. */
+export function withVersion(spec: GizletToml, version: string): GizletToml {
+  if (version === spec.version) return spec;
+  const packages = spec.packages.map((p) => {
+    const file = packageFile(spec.id, version, p.target, p.tier);
+    if (!isAssetName(file)) throw new IndexError(`the package name ${file} is too long`);
+    return { ...p, file };
+  });
+  return { ...spec, version, packages };
+}
+
 /** `lite` runs on lite and full devices; `full` only on full. */
 export function tierRunsOn(pkg: Tier, device: Tier): boolean {
   return pkg === "lite" || device === "full";

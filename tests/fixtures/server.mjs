@@ -284,7 +284,8 @@ const packageFile = (spec, p) => `${spec.id}-${spec.version}-${p.target}-${p.tie
  */
 const repos = new Map();
 
-function addTag(repo, tag, assets, files, spec = null) {
+/** A tag and its release; a `prerelease` one, as CI publishes development releases, never becomes the latest. */
+function addTag(repo, tag, assets, files, spec = null, prerelease = false) {
   const r = repos.get(repo) ?? { tags: {}, latest: null };
   files.set("README.md", Buffer.from(`# ${repo}\n`));
   const ids = new Map();
@@ -294,12 +295,17 @@ function addTag(repo, tag, assets, files, spec = null) {
     assets_.set(assetId, { repo, tag, name });
   }
   r.tags[tag] = { assets, ids, files, spec };
-  r.latest = tag;
+  if (!prerelease) r.latest = tag;
   repos.set(repo, r);
 }
 
-/** A release of a generated fixture gizlet: gizlet.toml and its art in the repository, packages in the release. */
-function addRelease(repo, version, { kind, category = kind === "service" ? undefined : "game", targets, page = true, problem, manifest, literal, extra = [], icon = true, iconPath = "store/icon.png", description = true, missing = false, subcategories, tags = subcategories === undefined ? ["fixture", "arcade"] : undefined, publish } = {}) {
+/**
+ * A release of a generated fixture gizlet: gizlet.toml and its art in the repository, packages in the
+ * release. With `prerelease` (`dev.17`), a development release as CI makes it: gizlet.toml keeps
+ * `version`, while the tag (`tag`, by default v<version>-<prerelease>), the package names and their
+ * manifest.json carry the full version, and the release is a GitHub pre-release.
+ */
+function addRelease(repo, version, { kind, category = kind === "service" ? undefined : "game", targets, page = true, problem, manifest, literal, extra = [], icon = true, iconPath = "store/icon.png", description = true, missing = false, subcategories, tags = subcategories === undefined ? ["fixture", "arcade"] : undefined, publish, prerelease, tag } = {}) {
   const hello = repo === "fixture-org/hello-gizlet";
   const files = new Map();
   if (icon) files.set("store/icon.png", PNG);
@@ -331,12 +337,14 @@ function addRelease(repo, version, { kind, category = kind === "service" ? undef
     ]).map(([target, tier]) => ({ target, tier, entry: target === "wasm32-unknown-emscripten" ? "index.html" : "game" })),
   };
   files.set("gizlet.toml", Buffer.from(gizletToml(spec, literal)));
+  // What CI packages: a development release's packages carry the tag's version.
+  const built = prerelease ? { ...spec, version: `${version}-${prerelease}` } : spec;
   const assets = new Map();
   // `missing`: the first package listed in gizlet.toml was never uploaded.
-  for (const p of spec.packages.slice(missing ? 1 : 0)) assets.set(packageFile(spec, p), gzl(spec, p, { problem, manifest }));
+  for (const p of built.packages.slice(missing ? 1 : 0)) assets.set(packageFile(built, p), gzl(built, p, { problem, manifest }));
   // Release assets gizlet.toml does not name; never served.
-  for (const name of extra) assets.set(name, gzl(spec, { target: "x86_64-unknown-linux-gnu", tier: "lite", entry: "game" }));
-  addTag(repo, `v${version}`, assets, files, spec);
+  for (const name of extra) assets.set(name, gzl(built, { target: "x86_64-unknown-linux-gnu", tier: "lite", entry: "game" }));
+  addTag(repo, tag ?? `v${built.version}`, assets, files, spec, !!prerelease);
 }
 
 /** A fixture repository written out under tests/fixtures/repos/<name>, with its own gizlet.toml and art. */
@@ -448,6 +456,17 @@ addRelease("fixture-org/taken-down", "1.0.0", { tags: ["action"], targets: handh
 addRelease("fame-dev/fame-game", "1.0.0", { targets: handheld });
 // Blocked while its downloads are held (13-community).
 addRelease("fixture-org/held-block", "1.0.0", { targets: handheld });
+// Release channels (tests/hurl/20-channels.hurl, and `pnpm dev`). A stable release and development
+// releases after it, the newest for a target the stable one does not build for as well.
+addRelease("fixture-org/two-channels", "0.4.1", { targets: handheld });
+addRelease("fixture-org/two-channels", "0.4.1", { targets: handheld, prerelease: "dev.12" });
+addRelease("fixture-org/two-channels", "0.4.2", { targets: [...handheld, ["x86_64-unknown-linux-gnu", "full"]], prerelease: "dev.17" });
+// Only development releases so far: the stable channel has nothing to install.
+addRelease("fixture-org/dev-only", "0.1.0", { targets: handheld, prerelease: "dev.3" });
+// A development release built with the committed version in its manifest.json, and a tag whose version
+// is not gizlet.toml's.
+addRelease("fixture-org/dev-mismatch", "0.4.2", { targets: handheld, prerelease: "dev.17", manifest: { version: "0.4.2" } });
+addRelease("fixture-org/dev-mismatch", "0.4.2", { targets: handheld, prerelease: "dev.18", tag: "v0.5.0-dev.18" });
 {
   const src = repos.get("fixture-org/twin-a").tags["v1.0.0"];
   addTag("fixture-org/twin-b", "v1.0.0", new Map(src.assets), new Map(src.files), src.spec);
@@ -518,7 +537,8 @@ const server = createServer(async (req, res) => {
     if (!repos.has(key)) return json(404, { message: "no such fixture repository" });
     // targets=<triple>:<tier>,... (aarch64-unknown-linux-gnu:lite when left out).
     const targets = (url.searchParams.get("targets") ?? "aarch64-unknown-linux-gnu:lite").split(",").map((t) => t.split(":"));
-    addRelease(key, url.searchParams.get("version"), { targets });
+    // prerelease=dev.18: a development release, as CI publishes one on every push to main.
+    addRelease(key, url.searchParams.get("version"), { targets, prerelease: url.searchParams.get("prerelease") ?? undefined });
     return json(201, { latest: repos.get(key).latest });
   }
   if (url.pathname === "/_fixture/api-down" && req.method === "POST") {
@@ -832,6 +852,8 @@ const server = createServer(async (req, res) => {
   if (!repo) return send(404, "Not Found");
   if (rest.join("/") === "releases/latest") {
     hit(`latest:${key}`);
+    // GitHub's latest release is never a pre-release: a repository with only those has none.
+    if (!repo.latest) return send(404, "Not Found");
     return send(302, "", { location: `https://github.com/${owner}/${name}/releases/tag/${repo.latest}` });
   }
   // github.com: release assets.

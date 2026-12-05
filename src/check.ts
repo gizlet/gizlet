@@ -11,10 +11,11 @@ export interface Findings {
   warnings: string[];
 }
 
-/** What gizlet.toml says the package's manifest.json holds. */
+/** What gizlet.toml and the release's tag say the package's manifest.json holds. */
 export interface Expected {
   id: string;
   name: string;
+  /** The release's version: its tag without the `v` (src/schema.ts tagVersion). */
   version: string;
   kind: Kind;
   runtime: number;
@@ -324,8 +325,12 @@ export function manifestKind(manifest: Record<string, unknown>): Kind | { proble
 export function manifestMismatches(manifest: Record<string, unknown>, expected: Expected): string[] {
   const kind = manifestKind(manifest);
   if (typeof kind !== "string") return [kind.problem];
-  const out = EXPECTED_KEYS.filter((k) => (k === "runtime" ? (manifest.runtime ?? 1) : manifest[k]) !== expected[k]).map(
-    (k) => `manifest.json has ${k} ${JSON.stringify(manifest[k] ?? null)}, gizlet.toml says ${JSON.stringify(expected[k])}`,
+  // The version is the release's, from its tag: a development release's packages carry the tag's
+  // prerelease part, which the committed gizlet.toml does not.
+  const out = EXPECTED_KEYS.filter((k) => (k === "runtime" ? (manifest.runtime ?? 1) : manifest[k]) !== expected[k]).map((k) =>
+    k === "version"
+      ? `manifest.json has version ${JSON.stringify(manifest.version ?? null)}, the release's tag says ${JSON.stringify(expected.version)}`
+      : `manifest.json has ${k} ${JSON.stringify(manifest[k] ?? null)}, gizlet.toml says ${JSON.stringify(expected[k])}`,
   );
   if ((manifest.settings ?? null) !== (expected.settings ?? null)) {
     out.push(`manifest.json has settings ${JSON.stringify(manifest.settings ?? null)}, gizlet.toml says ${JSON.stringify(expected.settings ?? null)}`);

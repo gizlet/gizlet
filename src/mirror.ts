@@ -18,7 +18,7 @@ import { readCapped, reader, repositoryIdAt, UpstreamError, type Reader } from "
 import { artKey } from "./r2";
 import { deletePrefix, newPackageKey, packagesPrefix, pruneRevisions } from "./r2";
 import { refreshLatest } from "./registry";
-import { compareVersions, MAX_PACKAGE_BYTES, storedSpec, type GizletToml } from "./schema";
+import { channelOf, compareVersions, MAX_PACKAGE_BYTES, storedSpec, type GizletToml } from "./schema";
 
 export const MAX_ART_BYTES = 10 * 1024 * 1024;
 const MAX_ATTEMPTS = 5;
@@ -252,7 +252,7 @@ export async function mirrorRelease(env: Env, job: MirrorJob, attempt: number): 
       const found = await checkPackage(env, p.object!, p.file, p.size!, {
         id: spec.id,
         name: spec.name,
-        version: spec.version,
+        version: rel.version,
         kind: spec.kind,
         runtime: spec.runtime,
         target: p.target,
@@ -353,9 +353,10 @@ export async function reportInfected(env: Env, job: MirrorJob, report: string, e
 }
 
 /**
- * The work that follows a release's verdict: point the gizlet at its newest release and update
- * its visibility, then prune old mirrors, or drop a failed release's packages from R2. Every
- * step is idempotent; if one throws, the queue retries the job, which comes back here.
+ * The work that follows a release's verdict: drop the development releases a newer ready one
+ * replaced, point the gizlet at its shown release and update its visibility, then prune old
+ * mirrors, or drop a failed release's packages from R2. Every step is idempotent; if one throws,
+ * the queue retries the job, which comes back here.
  */
 async function settle(env: Env, job: MirrorJob, status: "ready" | "failed"): Promise<void> {
   if (status === "failed") {
@@ -363,8 +364,33 @@ async function settle(env: Env, job: MirrorJob, status: "ready" | "failed"): Pro
     await deletePrefix(env, packagesPrefix(job.repo, job.tag, job.revision));
   }
   await pruneRevisions(env, job.repo, job.tag, job.revision);
+  await removeSupersededDev(env, job.repo);
   await refreshLatest(env, job.repo);
   if (status === "ready") await pruneMirrors(env, job.repo);
+}
+
+/**
+ * A gizlet keeps one development release: once one is ready, every older one that is decided
+ * (ready or failed) leaves the registry, and its files leave R2, so it is no longer offered or
+ * served. One still being mirrored or checked is left until it is decided, when this runs again.
+ * Stable releases are never removed. GitHub's copies are deleted by the publishing workflow.
+ */
+export async function removeSupersededDev(env: Env, repo: string): Promise<void> {
+  const { results } = await env.DB.prepare("SELECT tag, version, revision, status, published_at FROM releases WHERE repo = ?")
+    .bind(repo)
+    .all<Pick<ReleaseRow, "tag" | "version" | "revision" | "status" | "published_at">>();
+  const dev = results.filter((r) => channelOf(r.version) === "dev").sort((a, b) => compareVersions(b.version, a.version) || b.published_at - a.published_at);
+  const keep = dev.find((r) => r.status === "ready");
+  if (!keep) return;
+  for (const r of dev) {
+    if (r === keep || (r.status !== "ready" && r.status !== "failed") || compareVersions(r.version, keep.version) > 0) continue;
+    // Only the revision that was decided: a tag published again meanwhile is being indexed anew.
+    const [removed] = (await env.DB.batch([
+      env.DB.prepare("DELETE FROM releases WHERE repo = ? AND tag = ? AND revision = ? AND status IN ('ready', 'failed')").bind(repo, r.tag, r.revision),
+      env.DB.prepare("DELETE FROM packages WHERE repo = ?1 AND tag = ?2 AND NOT EXISTS (SELECT 1 FROM releases WHERE repo = ?1 AND tag = ?2)").bind(repo, r.tag),
+    ])) as D1Result[];
+    if (removed!.meta.changes) await deletePrefix(env, `${repo}/${r.tag}/`);
+  }
 }
 
 /**
@@ -388,11 +414,19 @@ export async function requeueStuck(env: Env): Promise<void> {
   }
 }
 
-/** Keep only the newest KEEP_MIRRORED_RELEASES releases in R2; older downloads redirect to GitHub (src/dl.ts). */
+/**
+ * Keep only the newest KEEP_MIRRORED_RELEASES stable releases and the newest development release in
+ * R2; older stable downloads redirect to GitHub (src/dl.ts).
+ */
 export async function pruneMirrors(env: Env, repo: string): Promise<void> {
   const keep = Math.max(1, Number.parseInt(env.KEEP_MIRRORED_RELEASES, 10) || 2);
   const { results } = await env.DB.prepare("SELECT * FROM releases WHERE repo = ? AND status = 'ready' AND mirrored = 1").bind(repo).all<ReleaseRow>();
-  for (const r of results.sort((a, b) => compareVersions(b.version, a.version)).slice(keep)) {
+  const newestFirst = results.sort((a, b) => compareVersions(b.version, a.version));
+  const old = [
+    ...newestFirst.filter((r) => channelOf(r.version) === "stable").slice(keep),
+    ...newestFirst.filter((r) => channelOf(r.version) === "dev").slice(1),
+  ];
+  for (const r of old) {
     await deletePrefix(env, `${repo}/${r.tag}/`);
     await env.DB.prepare("UPDATE releases SET mirrored = 0 WHERE repo = ? AND tag = ? AND revision = ?").bind(repo, r.tag, r.revision).run();
   }

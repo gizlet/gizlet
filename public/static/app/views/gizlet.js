@@ -41,6 +41,34 @@ function installBox(d, t) {
       </div>`;
 }
 
+/**
+ * The page shows the stable release. A development release newer than it gets a row of its own; a
+ * gizlet with only development releases says so.
+ */
+function devRow(d, t) {
+  const s = t.share.dev;
+  if (d.dev_only) return html`<p class="gz-dev">${pill("warn", s.only)}<span>${s.onlyText}</span></p>`;
+  if (!d.dev) return "";
+  return html`<p class="gz-dev">${pill("warn", s.newer(d.dev.version))}<span>${s.newerText}</span></p>`;
+}
+
+/** A package to download: the stable release's, with the newer development release's for the same target beside it. */
+function packageRows(d, t) {
+  const s = t.share;
+  const dev = d.dev?.packages.filter((p) => p.url) ?? [];
+  const devFor = (p) => dev.find((q) => q.target === p.target && q.tier === p.tier);
+  const devLink = (p) => html` · <a href="${p.url}">${s.dev.label}</a>`;
+  const stable = d.packages.map((p) => {
+    const other = devFor(p);
+    return html`<li>${p.url ? html`<a href="${p.url}">${p.target}</a>` : html`<span>${p.target}</span>`}<small>${s.tier[p.tier] ?? p.tier}${p.size ? ` · ${size(p.size)}` : ""}${other ? devLink(other) : ""}</small></li>`;
+  });
+  // Targets only the development release builds for.
+  const only = dev.filter((p) => !d.packages.some((q) => q.target === p.target && q.tier === p.tier)).map(
+    (p) => html`<li><a href="${p.url}">${p.target}</a><small>${s.tier[p.tier] ?? p.tier}${p.size ? ` · ${size(p.size)}` : ""} · ${s.dev.label}</small></li>`,
+  );
+  return [...stable, ...only];
+}
+
 /** Listed in the handheld Store, published on the web only and why not listed yet, or kept out of the lists by its developer. */
 function status(d, t) {
   const c = t.community.gizlet;
@@ -77,6 +105,7 @@ export function render(d, { t, lang }) {
       ${playButton(d, t)}
       ${installBox(d, t)}
       ${installable ? "" : html`<p class="gz-wait">${s.checking}</p>`}
+      ${devRow(d, t)}
       <div class="gz-social">${likeButton(t, lang, d.repo, name, d.likes, true)}${commentsLink(t, lang, d, "#comments")}</div>
       ${ratingStars(t, lang, d.repo, name, d.rating)}
       <p class="gz-facts">${shortShown ? html`<a class="gz-short" href="/${d.short}">${shortShown}</a>` : ""}${d.version ? html`<span>${s.version(d.version)}</span>` : ""}${d.license ? html`<span>${d.license}</span>` : ""}<span>${updated}</span></p>
@@ -128,9 +157,7 @@ ${d.screenshots.length
     </section>
     <section class="gz-card">
       <h3>${s.packages}</h3>
-      <ul class="gz-pkgs">${d.packages.map(
-        (p) => html`<li>${p.url ? html`<a href="${p.url}">${p.target}</a>` : html`<span>${p.target}</span>`}<small>${s.tier[p.tier] ?? p.tier}${p.size ? ` · ${size(p.size)}` : ""}</small></li>`,
-      )}</ul>
+      <ul class="gz-pkgs">${packageRows(d, t)}</ul>
       <p class="note">${rich(s.packagesText)}</p>
     </section>
   </aside>
@@ -176,6 +203,7 @@ export function sheet(d, { t, lang }) {
     ${description ? html`<p class="sheet-text">${description}</p>` : ""}
     ${d.screenshots.length ? html`<div class="sheet-shots">${d.screenshots.slice(0, 3).map((u) => html`<img src="${u.src}" alt="" width="640" height="480" loading="lazy" decoding="async">`)}</div>` : ""}
     ${installBox(d, t)}
+    ${devRow(d, t)}
     ${developerCard(t, lang, dev, d.links, d.private ? null : d.github_url)}
   </div>
 </article>`;

@@ -1,27 +1,41 @@
+import { compareVersions, type Channel } from "./schema.ts";
+
+/** A stable Gizlet OS release, tagged on main; the macOS and Windows Launchers tag theirs the same way. */
 export const OS_TAG = /^v(?:0|[1-9][0-9]{0,8})(?:\.(?:0|[1-9][0-9]{0,8})){2}$/;
+/** A development release of Gizlet OS's launcher and runtime, uploaded on every merge to main (no card image). */
+export const OS_DEV_TAG = /^v(?:0|[1-9][0-9]{0,8})(?:\.(?:0|[1-9][0-9]{0,8})){2}-dev\.(?:0|[1-9][0-9]{0,8})$/;
 export const OS_FILE = /^[A-Za-z0-9_-][A-Za-z0-9_.-]*(?:\/[A-Za-z0-9_-][A-Za-z0-9_.-]*)*$/;
 
-export async function latestOsTag(bucket: R2Bucket): Promise<string | null> {
+/**
+ * The newest complete release (its manifest, uploaded last, is there): on `stable`, of `vX.Y.Z`
+ * directories only; on `dev`, the highest by SemVer of those and `vX.Y.Z-dev.N` ones.
+ */
+export async function latestOsTag(bucket: R2Bucket, channel: Channel = "stable"): Promise<string | null> {
   const tags: string[] = [];
   let cursor: string | undefined;
   do {
     const page = await bucket.list({ prefix: "releases/", delimiter: "/", cursor });
     for (const directory of page.delimitedPrefixes) {
       const tag = directory.slice("releases/".length, -1);
-      if (OS_TAG.test(tag)) tags.push(tag);
+      if (OS_TAG.test(tag) || (channel === "dev" && OS_DEV_TAG.test(tag))) tags.push(tag);
     }
     cursor = page.truncated ? page.cursor : undefined;
   } while (cursor);
-  const versions = new Intl.Collator("en", { numeric: true });
-  tags.sort((first, second) => versions.compare(second, first));
+  if (channel === "dev") {
+    // A numeric collation would put v0.4.58-dev.1 after v0.4.58.
+    tags.sort((first, second) => compareVersions(second, first));
+  } else {
+    const versions = new Intl.Collator("en", { numeric: true });
+    tags.sort((first, second) => versions.compare(second, first));
+  }
   for (const tag of tags) {
     if (await bucket.head(`releases/${tag}/manifest.json`)) return tag;
   }
   return null;
 }
 
-export async function latestOsRelease(bucket: R2Bucket, origin: string) {
-  const tag = await latestOsTag(bucket);
+export async function latestOsRelease(bucket: R2Bucket, origin: string, channel: Channel = "stable") {
+  const tag = await latestOsTag(bucket, channel);
   if (!tag) return null;
   const base = `${origin}/releases/${tag}`;
   const signature = await bucket.head(`releases/${tag}/manifest.json.sig`);

@@ -3,7 +3,7 @@ import { LEARNING, type Genre } from "./categories";
 import { appCategoryCondition, genreCondition, tagSql } from "./catalog-filters";
 import { deviceArtUrl } from "./device-art";
 import { parseFeaturedConfig } from "./featured-config";
-import { compareVersions, storedClassification, tierRunsOn, type Control, type Kind, type Tier } from "./schema";
+import { channelOf, compareVersions, stableVersionSql, storedClassification, tierRunsOn, type Channel, type Control, type Kind, type Tier } from "./schema";
 import { ratingAverage } from "./score";
 import { WEB_TARGET } from "./check";
 
@@ -238,7 +238,7 @@ export async function getPackages(env: Env, repo: string, tag: string): Promise<
 }
 
 export async function gizletDetail(env: Env, g: GizletRow) {
-  const packages = g.latest_tag ? await getPackages(env, g.repo, g.latest_tag) : [];
+  const [packages, channels] = await Promise.all([g.latest_tag ? getPackages(env, g.repo, g.latest_tag) : [], releaseChannels(env, [g.repo])]);
   const shots = parse<string[]>(g.screenshots, []);
   const tag = g.latest_tag;
   return {
@@ -254,6 +254,8 @@ export async function gizletDetail(env: Env, g: GizletRow) {
     // A private repository's files are not public on GitHub.
     readme_url: tag && !g.private ? `${env.GITHUB_RAW}/${g.owner}/${g.name_repo}/${tag}/README.md` : null,
     packages: packages.map((p) => packageJson(env, p)),
+    /** The other fields describe the shown release: the newest stable one, else the newest development release. */
+    channels: channels.get(g.repo)!,
   };
 }
 
@@ -273,6 +275,35 @@ export function releaseJson(env: Env, r: ReleaseRow, pkgs: PackageRow[]) {
   };
 }
 
+/** A release a channel offers: its version, its tag, and when it was published. */
+export interface ChannelRelease {
+  version: string;
+  tag: string;
+  published_at: string;
+}
+/** What each channel offers a device: `dev` only while a development release is newer than every stable one. */
+export interface Channels {
+  stable: ChannelRelease | null;
+  dev: ChannelRelease | null;
+}
+
+/** What each channel offers of a gizlet's ready releases. */
+export function channelsOf(ready: readonly Pick<ReleaseRow, "tag" | "version" | "published_at">[]): Channels {
+  const sorted = [...ready].sort((a, b) => compareVersions(b.version, a.version) || b.published_at - a.published_at);
+  const json = (r: (typeof sorted)[number] | undefined) => (r ? { version: r.version, tag: r.tag, published_at: new Date(r.published_at).toISOString() } : null);
+  const newest = sorted[0];
+  return { stable: json(sorted.find((r) => channelOf(r.version) === "stable")), dev: json(newest && channelOf(newest.version) === "dev" ? newest : undefined) };
+}
+
+/** Each of these gizlets' channels, by their ready releases. */
+export async function releaseChannels(env: Env, repos: readonly string[]): Promise<Map<string, Channels>> {
+  if (!repos.length) return new Map();
+  const { results } = await env.DB.prepare("SELECT repo, tag, version, published_at FROM releases WHERE status = 'ready' AND repo IN (SELECT value FROM json_each(?))")
+    .bind(JSON.stringify([...new Set(repos)]))
+    .all<Pick<ReleaseRow, "repo" | "tag" | "version" | "published_at">>();
+  return new Map(repos.map((repo) => [repo, channelsOf(results.filter((r) => r.repo === repo))]));
+}
+
 export async function listReleases(env: Env, repo: string, limit = 50) {
   const { results } = await env.DB.prepare("SELECT * FROM releases WHERE repo = ? ORDER BY published_at DESC LIMIT ?").bind(repo, limit).all<ReleaseRow>();
   const { results: pkgs } = await env.DB.prepare("SELECT * FROM packages WHERE repo = ?").bind(repo).all<PackageRow>();
@@ -287,9 +318,11 @@ export async function listReleases(env: Env, repo: string, limit = 50) {
  * the release was indexed from, null while that is unknown. Only releases of the repository at the
  * path now are picked (by its id, or both unknown); with `repositoryId`, only
  * a release of that GitHub repository is, in the same statement, so a repository that takes the
- * path meanwhile is never offered in its place.
+ * path meanwhile is never offered in its place. `stable` (the default) picks only stable releases;
+ * `dev` picks the highest of all by SemVer, which is a stable release when no development release
+ * is newer.
  */
-export async function pickInstall(env: Env, repo: string, target: string, tier: Tier, repositoryId?: number) {
+export async function pickInstall(env: Env, repo: string, target: string, tier: Tier, { repositoryId, channel = "stable" }: { repositoryId?: number; channel?: Channel } = {}) {
   const { results } = await env.DB.prepare(
     `SELECT p.*, r.version AS version, r.published_at AS published_at, coalesce(json_extract(r.spec_json, '$.kind'), 'app') AS kind,
             json_extract(r.spec_json, '$.id') AS app_id, r.repository_id AS repository_id FROM packages p
@@ -301,7 +334,9 @@ export async function pickInstall(env: Env, repo: string, target: string, tier: 
   )
     .bind(repo, target, repositoryId ?? null)
     .all<PackageRow & { size: number; sha256: string; version: string; published_at: number; kind: Kind; app_id: string; repository_id: number | null }>();
-  const compatible = results.filter((p) => tierRunsOn(p.tier, tier)).sort((a, b) => compareVersions(b.version, a.version) || b.published_at - a.published_at);
+  const compatible = results
+    .filter((p) => tierRunsOn(p.tier, tier) && (channel === "dev" || channelOf(p.version) === "stable"))
+    .sort((a, b) => compareVersions(b.version, a.version) || b.published_at - a.published_at);
   if (!compatible.length) return null;
   const newest = compatible[0]!.tag;
   const sameRelease = compatible.filter((p) => p.tag === newest);
@@ -326,6 +361,11 @@ export interface ListQuery {
    * for its developer's page.
    */
   scope?: "device" | "web" | "developer";
+  /**
+   * Only gizlets with a ready stable release, as the API lists for clients that name no channel.
+   * The site lists gizlets with only development releases too: their page says so.
+   */
+  stableOnly?: boolean;
   limit: number;
   offset: number;
 }
@@ -342,28 +382,33 @@ const ORDER: Record<ListSort, string> = {
   comments: "comment_count DESC, like_count DESC, updated_at DESC, repo",
 };
 
-const readyRelease = (table: string) =>
-  `EXISTS (SELECT 1 FROM releases lr WHERE lr.repo = ${table}.repo AND lr.tag = ${table}.latest_tag AND lr.status = 'ready')`;
+/**
+ * The shown release is ready; with `stableOnly`, also stable. The shown release is stable whenever
+ * the gizlet has a ready stable release (src/registry.ts), so `stableOnly` keeps out exactly the
+ * gizlets with only development releases, as the API does for clients that name no channel.
+ */
+const readyRelease = (table: string, stableOnly = false) =>
+  `EXISTS (SELECT 1 FROM releases lr WHERE lr.repo = ${table}.repo AND lr.tag = ${table}.latest_tag AND lr.status = 'ready'${stableOnly ? ` AND ${stableVersionSql("lr.version")}` : ""})`;
 
 /**
  * What handhelds browse (search, the Store's featured lists) of the gizlets table `g`: approved
  * gizlets whose shown release passed its checks. An approval outlives releases, so a gizlet whose
  * only ready release is being indexed again drops out of the lists until it is ready again.
  */
-export const publicListed = (table: string) => `${table}.visibility = 'listed' AND ${table}.publish = 1 AND ${readyRelease(table)}`;
+export const publicListed = (table: string, stableOnly = false) => `${table}.visibility = 'listed' AND ${table}.publish = 1 AND ${readyRelease(table, stableOnly)}`;
 
 /**
  * What Explore on the web shows of the gizlets table `g`: listed gizlets, and published ones of
  * public repositories whose shown release passed its checks with no warnings (it has an icon and a
  * description). Their likes and comments are how editors find the ones to list.
  */
-export const webListed = (g: string) =>
+export const webListed = (g: string, stableOnly = false) =>
   `(${g}.visibility = 'listed' OR (${g}.visibility = 'published' AND ${g}.private = 0)) AND ${g}.publish = 1 AND ${g}.latest_tag IS NOT NULL
-   AND EXISTS (SELECT 1 FROM releases lr WHERE lr.repo = ${g}.repo AND lr.tag = ${g}.latest_tag AND lr.status = 'ready' AND (${g}.visibility = 'listed' OR lr.warnings = '[]'))`;
+   AND EXISTS (SELECT 1 FROM releases lr WHERE lr.repo = ${g}.repo AND lr.tag = ${g}.latest_tag AND lr.status = 'ready' AND (${g}.visibility = 'listed' OR lr.warnings = '[]')${stableOnly ? ` AND ${stableVersionSql("lr.version")}` : ""})`;
 
 /** A developer's gizlets on their page: not taken down, of a public repository, with a ready release. */
-const developerListed = (g: string) =>
-  `${notRemoved(g)} AND ${g}.publish = 1 AND ${g}.private = 0 AND ${g}.latest_tag IS NOT NULL AND EXISTS (SELECT 1 FROM releases lr WHERE lr.repo = ${g}.repo AND lr.tag = ${g}.latest_tag AND lr.status = 'ready')`;
+const developerListed = (g: string, stableOnly = false) =>
+  `${notRemoved(g)} AND ${g}.publish = 1 AND ${g}.private = 0 AND ${g}.latest_tag IS NOT NULL AND ${readyRelease(g, stableOnly)}`;
 
 const SCOPES = { device: publicListed, web: webListed, developer: developerListed };
 
@@ -408,7 +453,7 @@ function binder(binds: unknown[]) {
 
 /** Search: listed gizlets, or with `scope` `web` what Explore shows. */
 export async function listGizlets(env: Env, query: ListQuery): Promise<GizletRow[]> {
-  const where = [SCOPES[query.scope ?? "device"]("gizlets")];
+  const where = [SCOPES[query.scope ?? "device"]("gizlets", query.stableOnly)];
   const binds: unknown[] = [];
   const bind = binder(binds);
   if (query.q) where.push(searchCondition(query.q, bind));
@@ -437,13 +482,16 @@ export async function exploreFacets(env: Env, query: { q?: string; picks?: boole
   return results.map(rowClassification);
 }
 
-/** Home lists: hand-picked collections plus automatic sections, all of listed gizlets; a device passes what it can install. */
-export async function featured(env: Env, filter: DeviceFilter = {}) {
+/**
+ * Home lists: hand-picked collections plus automatic sections, all of listed gizlets; a device passes
+ * what it can install, and with `stableOnly` only gizlets with a ready stable release are in them.
+ */
+export async function featured(env: Env, filter: DeviceFilter = {}, { stableOnly = false }: { stableOnly?: boolean } = {}) {
   const collections = getFeaturedCollections(env.FEATURED_JSON);
   const repos = [...new Set(collections.flatMap((collection) => collection.repos))];
   const statement = (sql: (listed: string) => string, ...first: unknown[]) => {
     const binds = [...first];
-    const listed = [publicListed("g"), ...deviceConditions("g", filter, binder(binds))].join(" AND ");
+    const listed = [publicListed("g", stableOnly), ...deviceConditions("g", filter, binder(binds))].join(" AND ");
     return env.DB.prepare(sql(listed)).bind(...binds);
   };
   const [{ results: items = [] } = {}, { results: recent = [] } = {}, { results: popular = [] } = {}] = await env.DB.batch<GizletRow>([

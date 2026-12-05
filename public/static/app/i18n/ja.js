@@ -231,6 +231,13 @@ export default {
     shortLink: "短縮リンク",
     tier: { lite: "Lite", full: "Full" },
     buttons: { dpad: "十字キー", start: "Start", select: "Select" },
+    dev: {
+      label: "開発版",
+      newer: (v) => `開発版 ${v}`,
+      newerText: "安定版より新しいビルドです。Gizlet デバイスでこの gizlet の更新チャンネルを開発版にするとインストールできます。",
+      only: "開発版のみ",
+      onlyText: "まだ安定版がありません。Gizlet デバイスには最新の開発版がインストールされます。",
+    },
   },
   login: { title: "ログイン", email: "メールアドレス", password: "パスワード", name: "名前", submit: "ログイン", toggle: "アカウントを作成する", github: "GitHub で続ける", x: "連携済みの X でログイン", discord: "連携済みの Discord でログイン" },
   device: { title: "デバイスを接続", text: "携帯機に表示されたコードを入力してください。", code: "コード", allow: "許可", deny: "拒否" },

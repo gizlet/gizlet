@@ -231,6 +231,13 @@ export default {
     shortLink: "Short link",
     tier: { lite: "Lite", full: "Full" },
     buttons: { dpad: "D-pad", start: "Start", select: "Select" },
+    dev: {
+      label: "Development",
+      newer: (v) => `Development build ${v}`,
+      newerText: "Newer than the stable release. To install it, set this gizlet's update channel to Development on a Gizlet device.",
+      only: "Development builds only",
+      onlyText: "No stable release yet: Gizlet devices install its newest development build.",
+    },
   },
   login: { title: "Sign in", email: "Email", password: "Password", name: "Name", submit: "Sign in", toggle: "Create an account instead", github: "Continue with GitHub", x: "Continue with linked X", discord: "Continue with linked Discord" },
   device: { title: "Connect a device", text: "Enter the code shown on your handheld.", code: "Code", allow: "Allow", deny: "Deny" },
