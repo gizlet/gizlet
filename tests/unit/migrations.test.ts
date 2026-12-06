@@ -426,3 +426,48 @@ test("0033_r36max2_supported moves the R36MAX2's wants to its new id once per ac
   ]);
   assert.deepEqual(db.prepare("SELECT handheld FROM handheld_ports").all().map((row) => row.handheld), ["wiki:R36MAX"]);
 });
+
+test("0035_r36_family_guide names the R36S and R36MAX2 in the desktop guide, keeping editors' changes, and is a no-op the second time", async () => {
+  const migration = "0035_r36_family_guide.sql";
+  const db = before(migration);
+  try {
+    const slug = "flash-gizlet-os-r36s";
+    const post = () => ({ ...db.prepare("SELECT id, revision, revised_at, tags, published_tags, summary, body, published_summary, published_body FROM blog_posts WHERE slug = ?").get(slug)! });
+    const translations = () => db.prepare("SELECT locale, summary, body FROM blog_translations WHERE post_id = ? ORDER BY locale").all(post().id).map((row) => ({ ...row }));
+    const other = () => ({ ...db.prepare("SELECT revision, revised_at, published_body FROM blog_posts WHERE slug = 'gizlet-os'").get()! });
+    // As on gizlet.io: an editor added a screenshot to every language. Here an editor has also rewritten one sentence.
+    const shot = '\n\n![The Gizlet launcher](/assets/blog/images/abf411813d569b7cf070cf7d385fb1f5.webp "Look for the Gizlet launcher.")';
+    db.prepare("UPDATE blog_translations SET body = body || ? WHERE post_id = ?").run(shot, post().id);
+    db.prepare("UPDATE blog_posts SET body = body || ?1, published_body = published_body || ?1, revised_at = 1 WHERE slug = ?2").run(shot, slug);
+    db.prepare("UPDATE blog_translations SET body = replace(body, 'Insert the card into TF1 with the R36S powered off.', 'Put the card in TF1.') WHERE post_id = ? AND locale = 'en'").run(post().id);
+    const { revision } = post();
+    const untouched = other();
+    apply(db, migration);
+
+    const env = { DB: { prepare: (sql: string) => ({ bind: (...values: string[]) => ({ first: async () => db.prepare(sql).get(...values) ?? null }) }) } };
+    for (const [locale, image, original, slot] of [
+      ["en", "download the R36 system image under Updates; the R36S and R36MAX2 use the same image.", "Turn off your R36S or R36MAX2,", "Put the card in TF1."],
+      ["zh-CN", "下载 R36 系统镜像（R36S 和 R36MAX2 用同一个镜像）", "将 R36S 或 R36MAX2 关机，", "把卡插入已关机掌机的 TF1 卡槽"],
+      ["zh-TW", "下載 R36 系統映像檔（R36S 和 R36MAX2 使用同一個映像檔）", "將 R36S 或 R36MAX2 關機，", "將卡片插入已關機掌機的 TF1 卡槽"],
+      ["ja", "R36S と R36MAX2 は同じイメージを使います。", "R36S または R36MAX2 の電源を切り、", "電源を切った携帯機の TF1 スロット"],
+    ] as const) {
+      const guide = await publishedPost(env as never, slug, locale);
+      assert.equal(guide?.locale, locale);
+      assert.match(guide.summary, /R36S.*R36MAX2/, locale);
+      for (const text of [image, original, slot, "ST7703", shot.trim()]) assert.ok(guide.body.includes(text), `${locale}: ${text}`);
+      assert.doesNotMatch(guide.body, /R36S (system image|系统镜像|系統映像檔|用のシステムイメージ)|R36S powered off|已关机的 R36S|已關機的 R36S|切った R36S/, locale);
+    }
+
+    const after = post();
+    for (const tags of [after.tags, after.published_tags]) assert.deepEqual(JSON.parse(tags as string), ["getting-started", "R36S", "Gizlet OS", "R36MAX2"]);
+    assert.equal(after.revision, revision + 1, "an editor with the old draft open is told it is stale");
+    assert.ok((after.revised_at as number) > 1, "readers see the guide as revised");
+    assert.deepEqual(other(), untouched, "other posts that mention the R36S are left alone");
+
+    const once = { post: after, translations: translations() };
+    apply(db, migration);
+    assert.deepEqual({ post: post(), translations: translations() }, once);
+  } finally {
+    db.close();
+  }
+});
