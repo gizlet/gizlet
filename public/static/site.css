@@ -866,35 +866,98 @@ button:disabled { opacity: .6; cursor: progress; }
 .blog-tabs a:hover { color: #fff; background: #ffffff1f; }
 .blog-tabs a[aria-current="page"] { color: var(--ink); background: var(--bg); }
 .blog-tabs a:focus-visible { outline-offset: -3px; }
-.blog-more { display: inline-flex; align-items: center; gap: 5px; font-weight: 650; font-size: 14.5px; color: var(--dim); text-decoration: none; }
-.blog-more:hover { color: var(--ink); }
-.blog-news-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
-.blog-news-head h2 { display: flex; align-items: center; gap: 10px; margin: 0; font-weight: 820; font-size: 24px; }
-.blog-news-grid { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 16px; }
-.blog-news-grid.alone { grid-template-columns: minmax(0, 820px); }
-.blog-lead { padding: 28px 30px; background: var(--sun); border-radius: 22px; }
-.blog-lead h3 { margin: 8px 0 0; font-weight: 820; font-size: clamp(26px, 3.2vw, 36px); line-height: 1.15; letter-spacing: -0.015em; overflow-wrap: anywhere; }
-.blog-lead .blog-date { color: #101114a8; }
-.blog-lead .blog-summary { color: #101114c9; }
-.blog-news-list { margin: 0; padding: 4px 22px; list-style: none; background: var(--surface); border-radius: 22px; }
-.blog-news-list li { display: grid; gap: 2px; padding: 15px 0; }
-.blog-news-list li + li { border-top: 1px solid var(--line); }
-.blog-news-list .blog-date { font-size: 13px; }
-.blog-news-list a { font-weight: 720; font-size: 17px; line-height: 1.35; overflow-wrap: anywhere; }
-.blog-lead h3 a, .blog-news-list a, .blog-shelf li a, .blog-shelf h2 a { text-decoration: none; }
-.blog-lead h3 a:hover, .blog-news-list a:hover, .blog-shelf li a:hover, .blog-shelf h2 a:hover { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 4px; }
-.blog-shelves { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
-.blog-news + .blog-shelves { margin-top: 36px; }
-.blog-shelf { display: flex; flex-direction: column; padding: 24px; background: var(--surface); border-radius: 22px; }
-.blog-shelf header { display: flex; align-items: flex-start; gap: 12px; }
-.blog-shelf h2 { margin: 2px 0 0; font-weight: 820; font-size: 21px; }
-.blog-shelf header p { margin: 4px 0 0; font-size: 14px; line-height: 1.45; color: var(--dim); }
-.blog-shelf ol { flex: 1; margin: 16px 0 0; padding: 0; list-style: none; }
-.blog-shelf li { display: grid; gap: 2px; padding: 12px 0; border-top: 1px solid var(--line); }
-.blog-shelf li a { font-weight: 700; line-height: 1.35; overflow-wrap: anywhere; }
-.blog-shelf .blog-date { font-size: 13px; }
-.blog-shelf .blog-none { flex: 1; margin: 16px 0 0; padding-top: 12px; font-size: 14.5px; color: var(--dim); border-top: 1px solid var(--line); }
-.blog-shelf .blog-more { margin-top: 12px; }
+/* The overview's map (views/blog.js). A D-pad in the middle: its four directions are the four sections,
+   each arm running on as a line to its section's node, which branches into the posts to start with,
+   the lines thinning towards them. On a wide screen the branches turn around the pad like a pinwheel;
+   narrower, each is an outline under its node. */
+.bmap-branch, .bmap-pad > span { --wire: color-mix(in srgb, var(--cat) 84%, #101114); }
+.bmap-pad { --cell: 48px; display: inline-grid; vertical-align: top; grid-template: repeat(3, var(--cell)) / repeat(3, var(--cell)); }
+.bmap-pad > span { display: grid; place-items: center; font-size: calc(var(--cell) * .46); color: var(--cat); background: var(--ink); transition: color .15s, background-color .15s; }
+.bmap-pad > .cat-news { grid-area: 1 / 2; border-radius: 10px 10px 0 0; }
+.bmap-pad > .cat-users { grid-area: 2 / 1; border-radius: 10px 0 0 10px; }
+.bmap-pad > .cat-developers { grid-area: 2 / 3; border-radius: 0 10px 10px 0; }
+.bmap-pad > .cat-agents { grid-area: 3 / 2; border-radius: 0 0 10px 10px; }
+.bmap-pad > .bmap-core { grid-area: 2 / 2; }
+.bmap-core::before { content: ""; width: 42%; height: 42%; background: #ffffff1f; border-radius: 50%; }
+/* Pointing at a branch presses its direction. */
+.bmap:has(> .cat-news a:is(:hover, :focus-visible)) .bmap-pad > .cat-news,
+.bmap:has(> .cat-users a:is(:hover, :focus-visible)) .bmap-pad > .cat-users,
+.bmap:has(> .cat-developers a:is(:hover, :focus-visible)) .bmap-pad > .cat-developers,
+.bmap:has(> .cat-agents a:is(:hover, :focus-visible)) .bmap-pad > .cat-agents { color: var(--ink); background: var(--cat); }
+.bmap-node { margin: 0; font-weight: 800; font-size: 17px; line-height: 1.2; white-space: nowrap; }
+.bmap-node a { display: inline-flex; align-items: center; gap: 9px; padding: 5px 16px 5px 5px; color: var(--ink); text-decoration: none; background: var(--cat); border-radius: 999px; }
+.bmap-node a:hover { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 3px; }
+.bmap-node .cat-chip { color: var(--cat); background: var(--ink); border-radius: 50%; }
+.bmap-twigs { margin: 0; padding: 0; list-style: none; }
+.bmap-label { margin: 0; font-weight: 750; font-size: 14px; line-height: 1.3; }
+.bmap-leaf { padding-inline-start: 4px; text-wrap: balance; }
+.bmap-leaf a { padding: 1px 3px; font-weight: 600; font-size: 15.5px; line-height: 1.4; color: var(--ink); text-decoration: none; overflow-wrap: anywhere; border-radius: 3px; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+/* A post pointed at is marked in its section's colour, as with a highlighter. */
+.bmap-leaf a:hover { background: linear-gradient(transparent 52%, color-mix(in srgb, var(--cat) 75%, transparent) 52%); }
+.bmap-leaf .blog-date { display: block; padding: 0 3px; font-size: 13px; }
+.bmap-all a { display: inline-flex; align-items: center; gap: 5px; font-weight: 650; font-size: 14.5px; color: var(--dim); }
+.bmap-all a:hover { color: var(--ink); }
+.bmap-none { font-size: 14.5px; color: var(--dim); }
+.blog-overview .blog-feed { margin-top: 48px; }
+@media (min-width: 1180px) {
+  /* Wider than the page's column where the screen allows: the map is a figure. */
+  .bmap { --hub: 216px; --wide: min(1320px, 100vw - 48px); display: grid; grid-template-columns: minmax(0, 1fr) var(--hub) minmax(0, 1fr); grid-template-areas: "news news ." "users hub developers" ". agents agents"; row-gap: 44px; width: var(--wide); margin-inline: calc(50% - var(--wide) / 2); padding-top: 8px; }
+  .bmap-hub { grid-area: hub; position: relative; display: grid; place-items: center; min-height: 180px; }
+  /* The pad's arms run on: across to Users and Developers, and through the gaps to News and Agents. */
+  .bmap-hub::before, .bmap-hub::after { content: ""; position: absolute; }
+  .bmap-hub::before { left: 0; right: 0; top: calc(50% - 2px); height: 4px; background: linear-gradient(90deg, color-mix(in srgb, var(--mint) 84%, #101114) 50%, color-mix(in srgb, var(--sky) 84%, #101114) 50%); }
+  .bmap-hub::after { top: -45px; bottom: -45px; left: calc(50% - 2px); width: 4px; background: linear-gradient(color-mix(in srgb, var(--sun) 84%, #101114) 50%, color-mix(in srgb, var(--pink) 84%, #101114) 50%); }
+  .bmap-pad { position: relative; z-index: 1; }
+  .bmap-branch { display: flex; align-items: center; }
+  .bmap > .cat-news { grid-area: news; }
+  .bmap > .cat-users { grid-area: users; justify-self: end; }
+  .bmap > .cat-developers { grid-area: developers; justify-self: start; }
+  .bmap > .cat-agents { grid-area: agents; }
+  /* News and Users grow to the left: the same tree, mirrored, its words still read left to right. */
+  .bmap > :is(.cat-news, .cat-users) { direction: rtl; }
+  .bmap > :is(.cat-news, .cat-users) :is(.bmap-node, .bmap-label, .bmap-leaf > *) { direction: ltr; unicode-bidi: isolate; }
+  .bmap > :is(.cat-news, .cat-users) .bmap-leaf .blog-date { text-align: right; }
+  .bmap-root { position: relative; flex: none; }
+  .bmap-root::before { content: ""; position: absolute; border: 0 solid var(--wire); }
+  .bmap-node { position: relative; z-index: 1; }
+  /* News and Agents hang off the pad's vertical arm, their nodes in its column. */
+  .bmap > :is(.cat-news, .cat-agents) .bmap-root { display: flex; align-self: stretch; align-items: center; justify-content: center; width: var(--hub); }
+  .bmap > .cat-news .bmap-root::before { left: 0; right: calc(50% - 2px); top: 50%; bottom: 0; border-width: 3px 4px 0 0; border-top-right-radius: 18px; }
+  .bmap > .cat-agents .bmap-root::before { left: calc(50% - 2px); right: 0; top: 0; bottom: calc(50% - 3px); border-width: 0 0 3px 4px; border-bottom-left-radius: 18px; }
+  .bmap-twigs { --arm: 30px; --w: 3px; position: relative; padding-inline-start: var(--arm); }
+  .bmap-twigs .bmap-twigs { --arm: 22px; --w: 2px; }
+  .bmap-twigs::before, .bmap-twigs > li::before, .bmap-twigs > li::after { content: ""; position: absolute; border: 0 solid var(--wire); }
+  /* From the node, or a group's label, to the spine, which rounds into the first twig and the last. */
+  .bmap-twigs::before { inset-inline-start: 0; width: calc(var(--arm) / 2); top: 50%; border-top-width: var(--w); }
+  .bmap-twigs > li { position: relative; padding-block: 5px; }
+  .bmap-twigs > .bmap-group { display: flex; align-items: center; }
+  .bmap-twigs > .bmap-leaf { max-width: 20em; }
+  .bmap-twigs > li::before { inset-inline-start: calc(var(--arm) / -2); width: calc(var(--arm) / 2); top: 50%; border-top-width: var(--w); }
+  .bmap-twigs > li::after { inset-inline-start: calc(var(--arm) / -2); top: 0; bottom: 0; border-inline-start-width: var(--w); }
+  .bmap-twigs > li:first-child::before { bottom: 0; border-inline-start-width: var(--w); border-start-start-radius: 14px; }
+  .bmap-twigs > li:last-child::before { top: 0; bottom: calc(50% - var(--w)); border-top-width: 0; border-bottom-width: var(--w); border-inline-start-width: var(--w); border-end-start-radius: 14px; }
+  .bmap-twigs > li:is(:first-child, :last-child)::after { content: none; }
+  .bmap-twigs > li:only-child::before { top: 50%; bottom: auto; border-width: var(--w) 0 0; border-radius: 0; }
+  .bmap-twigs > .bmap-all::before { border-style: dashed; }
+  /* A group's label sits on the line that leads to its posts. */
+  .bmap-label { position: relative; padding: 0 10px 1.3em; white-space: nowrap; }
+  .bmap-label::after { content: ""; position: absolute; left: 0; right: 0; top: 50%; border-top: var(--w) solid var(--wire); }
+}
+@media (max-width: 1179.98px) {
+  .bmap { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 36px 40px; }
+  /* The pad stands for the pinwheel; an outline needs none. */
+  .bmap-hub { display: none; }
+  .bmap-twigs { --arm: 24px; --w: 3px; margin-left: 18px; padding-left: var(--arm); }
+  .bmap-twigs .bmap-twigs { --arm: 22px; --w: 2px; margin: 2px 0 0 4px; }
+  .bmap-twigs > li { position: relative; padding-block: 4px; }
+  /* Each twig hangs off the spine by its first line; the spine stops at the last. */
+  .bmap-twigs > li::before, .bmap-twigs > li::after { content: ""; position: absolute; left: calc(-1 * var(--arm)); border: 0 solid var(--wire); }
+  .bmap-twigs > li::before { top: 0; width: calc(var(--arm) - 6px); height: 16px; border-width: 0 0 var(--w) var(--w); border-bottom-left-radius: 10px; }
+  .bmap-twigs > li::after { top: 0; bottom: 0; border-left-width: var(--w); }
+  .bmap-twigs > li:last-child::after { content: none; }
+  .bmap-twigs > .bmap-all::before { border-style: dashed; }
+  .bmap-label { padding: 0 3px; }
+}
 /* A section's tags: one at a time, again to let go. */
 .blog-tags { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 28px; }
 .blog-tags a { padding: 6px 13px; font-weight: 650; font-size: 14px; color: var(--ink); text-decoration: none; background: var(--surface); border: 1.5px solid var(--line); border-radius: 999px; overflow-wrap: anywhere; }
@@ -911,13 +974,12 @@ button:disabled { opacity: .6; cursor: progress; }
 .blog-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
 .blog-md { display: inline-flex; align-items: center; gap: 5px; padding: 3px 11px; font: 600 13px var(--mono); color: var(--ink); text-decoration: none; border: 1.5px solid var(--field-line); border-radius: 999px; }
 .blog-md:hover { background: var(--surface); }
-@media (max-width: 900px) {
-  .blog-news-grid, .blog-shelves { grid-template-columns: minmax(0, 1fr); }
+@media (max-width: 720px) {
+  .bmap { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 720px) {
   .blog-tabs { margin-left: -18px; margin-right: -18px; padding: 0 18px; }
   .blog-tabs a { padding: 9px 13px 11px; font-size: 14px; }
-  .blog-lead { padding: 22px; }
   .blog-list.timeline .blog-item article { grid-template-columns: minmax(0, 1fr); }
 }
 .blog-fields { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; }

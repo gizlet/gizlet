@@ -71,8 +71,8 @@ test("an editor writes, previews and publishes a post, which readers find in pla
   await page.click('header nav a[href="/blog"]');
   await ready(page, "blog");
   await expect(page).toHaveTitle("Blog · Gizlet");
-  await expect(page.locator(".blog-lead h3 a")).toHaveText("Written in the browser");
-  await page.click(`.blog-lead a[href="/blog/${slug}"]`);
+  await expect(page.locator(".bmap .cat-news .bmap-leaf a").first()).toHaveText("Written in the browser");
+  await page.click(`.bmap .cat-news a[href="/blog/${slug}"]`);
   await ready(page, "post");
   await expect(page.locator("main h1")).toHaveText("Written in the browser");
   await expect(page.locator(".blog-body h3")).toHaveText("Hello");
@@ -348,12 +348,13 @@ test("the sections are tabs over the band, laid out for a phone too", async ({ p
   // Too wide for a phone: they scroll sideways, and the page itself does not.
   expect(await tabs.evaluate((nav) => nav.scrollWidth > nav.clientWidth)).toBe(true);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  // The three guides stack.
-  const shelves = page.locator(".blog-shelf");
-  await expect(shelves).toHaveCount(3);
-  const boxes = await Promise.all([0, 1, 2].map(async (i) => (await shelves.nth(i).boundingBox())!));
+  // The map is an outline: its four branches stack, with no pad.
+  const branches = page.locator(".bmap-branch");
+  await expect(branches).toHaveCount(4);
+  const boxes = await Promise.all([0, 1, 2, 3].map(async (i) => (await branches.nth(i).boundingBox())!));
   expect(new Set(boxes.map((b) => Math.round(b.x))).size).toBe(1);
-  expect(boxes[1]!.y).toBeGreaterThan(boxes[0]!.y + boxes[0]!.height - 1);
+  for (let i = 1; i < 4; i++) expect(boxes[i]!.y).toBeGreaterThan(boxes[i - 1]!.y + boxes[i - 1]!.height - 1);
+  await expect(page.locator(".bmap-hub")).toBeHidden();
   await expect(page.locator('head link[type="application/rss+xml"]')).toHaveAttribute("href", "/blog/feed.xml");
 
   await tabs.getByRole("link", { name: "For users" }).click();
@@ -385,6 +386,38 @@ test("the sections are tabs over the band, laid out for a phone too", async ({ p
   await page.goto("/blog?category=developers");
   await ready(page, "blog-section");
   await expect(page).toHaveURL(/\/blog\/developers$/);
+  expect(problems).toEqual([]);
+});
+
+test("on a wide screen the overview is a map around a D-pad, each direction a section", async ({ page, problems }) => {
+  await page.setViewportSize({ width: 1366, height: 900 });
+  await page.goto("/blog?lang=en");
+  await ready(page, "blog");
+  const pad = (await page.locator(".bmap-pad").boundingBox())!;
+  const node = async (category: string) => (await page.locator(`.bmap > .cat-${category} .bmap-node a`).boundingBox())!;
+  const [news, users, developers, agents] = await Promise.all(["news", "users", "developers", "agents"].map(node));
+  const middle = (b: { x: number; width: number }) => b.x + b.width / 2;
+  const level = (b: { y: number; height: number }) => b.y + b.height / 2;
+  // Up, left, right and down from the pad, on its lines.
+  expect(news!.y + news!.height).toBeLessThan(pad.y);
+  expect(Math.abs(middle(news!) - middle(pad))).toBeLessThan(2);
+  expect(agents!.y).toBeGreaterThan(pad.y + pad.height);
+  expect(Math.abs(middle(agents!) - middle(pad))).toBeLessThan(2);
+  expect(users!.x + users!.width).toBeLessThan(pad.x);
+  expect(Math.abs(level(users!) - level(pad))).toBeLessThan(2);
+  expect(developers!.x).toBeGreaterThan(pad.x + pad.width);
+  expect(Math.abs(level(developers!) - level(pad))).toBeLessThan(2);
+  // News and Users grow to the left, Developers and Agents to the right.
+  expect((await page.locator(".bmap > .cat-users .bmap-group").first().boundingBox())!.x).toBeLessThan(users!.x);
+  expect((await page.locator(".bmap > .cat-agents .bmap-group").first().boundingBox())!.x).toBeGreaterThan(agents!.x + agents!.width);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  // Pointing at a branch presses its direction on the pad.
+  const arm = page.locator(".bmap-pad > .cat-users");
+  const ink = await arm.evaluate((el) => getComputedStyle(el).backgroundColor);
+  await page.locator(".bmap > .cat-users .bmap-leaf a").first().hover();
+  await expect(arm).not.toHaveCSS("background-color", ink);
+  await page.locator(".bmap > .cat-users .bmap-leaf a").first().click();
+  await ready(page, "post");
   expect(problems).toEqual([]);
 });
 

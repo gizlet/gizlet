@@ -311,12 +311,19 @@ export async function publishedTags(env: Env, category: Category | "" = ""): Pro
   return results.map((row) => row.name);
 }
 
-/** Each section's newest published posts, as many as `sizes` asks, and how many it has in all. */
-export async function publishedOverview(env: Env, locale: Locale, sizes: Record<Category, number>) {
+/**
+ * Each section's newest published posts, as many as `sizes` asks, and how many it has in all; and
+ * those of the addresses in `picks` that are published, in any order.
+ */
+export async function publishedOverview(env: Env, locale: Locale, sizes: Record<Category, number>, picks: readonly string[] = []) {
   const newest = CATEGORIES.map((category) =>
     env.DB.prepare(`${published(false)} AND published_category = ? ORDER BY published_at DESC, id DESC LIMIT ?`).bind(locale, category, sizes[category]));
   const counts = env.DB.prepare("SELECT published_category AS category, count(*) AS n FROM blog_posts WHERE published_slug IS NOT NULL GROUP BY published_category");
-  const results = await env.DB.batch<unknown>([...newest, counts]);
-  const totals = new Map((results.at(-1)!.results as { category: string; n: number }[]).map((row) => [row.category, row.n]));
-  return CATEGORIES.map((category, i) => ({ category, count: totals.get(category) ?? 0, posts: results[i]!.results as PublishedPost[] }));
+  const picked = env.DB.prepare(`${published(false)} AND published_slug IN (SELECT value FROM json_each(?))`).bind(locale, JSON.stringify(picks));
+  const results = await env.DB.batch<unknown>([...newest, counts, picked]);
+  const totals = new Map((results[CATEGORIES.length]!.results as { category: string; n: number }[]).map((row) => [row.category, row.n]));
+  return {
+    sections: CATEGORIES.map((category, i) => ({ category, count: totals.get(category) ?? 0, posts: results[i]!.results as PublishedPost[] })),
+    picks: results[CATEGORIES.length + 1]!.results as PublishedPost[],
+  };
 }
