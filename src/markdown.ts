@@ -65,6 +65,9 @@ export function linkedPosts(src: string): string[] {
   return [...new Set(slugs)].slice(0, 50);
 }
 
+/** The longest name a menu path's step may have, as escaped text: longer, it is a sentence. */
+const MENU_NAME_MAX = 24;
+
 /** A term list's item: `**term** — description`. */
 const TERM = /^\*\*([^*]+)\*\*\s+[—–]\s+(\S.*)$/;
 
@@ -107,8 +110,10 @@ function inline(text: string, { blog = false }: MarkdownOptions = {}): string {
       // A menu path: each name its own, the arrows between them kept for readers without the styles.
       // Not one holding a link, whose tags splitting would tear apart.
       const linked = /\u0001(\d+)\u0001/.test(bold) && [...bold.matchAll(/\u0001(\d+)\u0001/g)].some(([, i]) => tags[Number(i)]!.startsWith("<a"));
-      const names = blog && !linked && bold.includes("→") ? bold.split(/\s*→\s*/).filter((name) => name.trim()) : [];
-      if (names.length < 2) return `<strong>${bold}</strong>`;
+      // Short names on screen, no code: not a sentence that happens to hold an arrow. Split on the arrow
+      // and trimmed, so a long run of spaces is read once.
+      const names = blog && !linked && bold.includes("→") ? bold.split("→").map((name) => name.trim()) : [];
+      if (names.length < 2 || names.some((name) => !name || name.length > MENU_NAME_MAX || name.includes("\u0000"))) return `<strong>${bold}</strong>`;
       return `${hold('<span class="menu-path">')}${names.map((name) => `<strong>${name.trim()}</strong>`).join(hold('<span class="menu-sep"> → </span>'))}${hold("</span>")}`;
     })
     .replace(/(^|[^*\w])\*([^*\s][^*]*?)\*(?!\w)/g, "$1<em>$2</em>")

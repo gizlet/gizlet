@@ -543,6 +543,23 @@ test("a post's callouts, steps, tables and cards fit a phone, and render the sam
   expect(problems).toEqual([]);
 });
 
+test("every published post fits a phone, in every language: nothing scrolls the page sideways", async ({ page, problems }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  const index = await (await page.request.get("/llms.txt")).text();
+  const slugs = [...new Set([...index.matchAll(/\/blog\/([a-z0-9-]+)\.md\b/g)].map((m) => m[1]!))];
+  // The seeded guides are among them, the raylib reference with its long bold lines too.
+  expect(slugs).toContain("agent-raylib-performance");
+  for (const lang of ["en", "zh-CN", "ja"]) {
+    for (const slug of slugs) {
+      await page.goto(`/blog/${slug}?lang=${lang}`);
+      await ready(page, "post");
+      const wide = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+      expect(wide, `${lang} ${slug}`).toBeLessThanOrEqual(0);
+    }
+  }
+  expect(problems).toEqual([]);
+});
+
 test("while a save is out, nothing can be typed or opened that its answer would overwrite", async ({ page }) => {
   await blogTab(page);
   const stamp = Date.now();

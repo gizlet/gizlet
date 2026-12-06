@@ -1082,7 +1082,7 @@ button:disabled { opacity: .6; cursor: progress; }
 .blog-body .terms dt { font-weight: 750; overflow-wrap: anywhere; }
 .blog-body .terms dd { margin: 0; }
 .blog-body .menu-path { display: inline; }
-.blog-body .menu-path strong { padding: 1px 8px; font-weight: 700; font-size: .92em; white-space: nowrap; background: var(--surface); border: 1px solid #10111426; border-radius: 7px; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+.blog-body .menu-path strong { padding: 1px 8px; font-weight: 700; font-size: .92em; overflow-wrap: anywhere; background: var(--surface); border: 1px solid #10111426; border-radius: 7px; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
 .blog-body .menu-sep { padding: 0 3px; font-size: .85em; color: var(--dim); }
 .blog-body .key { display: inline-grid; place-items: center; min-width: 1.8em; height: 1.8em; padding: 0 .4em; font-weight: 750; font-size: .72em; line-height: 1; vertical-align: .14em; color: #fff; background: #23252c; border-radius: .42em; box-shadow: 0 2px 0 #000; }
 .blog-body .key-face { padding: 0; border-radius: 50%; }

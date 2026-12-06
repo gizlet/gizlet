@@ -168,6 +168,16 @@ test("blog menu paths and button caps", () => {
   assert.equal(renderBlogPost("Open **Settings → Wi-Fi**.").html,
     '<p>Open <span class="menu-path"><strong>Settings</strong><span class="menu-sep"> → </span><strong>Wi-Fi</strong></span>.</p>');
   assert.equal(renderMarkdown("**a → b**"), "<p><strong>a → b</strong></p>");
+  // A sentence with an arrow is bold text, not a path: a name with code, or longer than a label.
+  assert.equal(renderBlogPost("**`DrawRectangleRounded` and shadows (130 v/card → 8 v):**").html, "<p><strong><code>DrawRectangleRounded</code> and shadows (130 v/card → 8 v):</strong></p>");
+  assert.equal(renderBlogPost(`**${"a".repeat(25)} → b**`).html, `<p><strong>${"a".repeat(25)} → b</strong></p>`);
+  assert.equal(renderBlogPost("**A →**").html, "<p><strong>A →</strong></p>");
+  // Long runs of spaces around arrows cost linear time.
+  for (const src of [`**${" ".repeat(100_000)}x → y**`, `**x${" →".repeat(50_000)} y**`]) {
+    const started = performance.now();
+    renderBlogPost(src);
+    assert.ok(performance.now() - started < 100, "linear");
+  }
   const caps = renderBlogPost("[[A]] [[L1]] [[START]] [[↑]] [[Enter]] [[F12]] [[packages]] [[<b>]] `[[A]]`").html;
   for (const kind of ["face", "shoulder", "pill", "dir", "key"]) assert.match(caps, new RegExp(`<kbd class="key key-${kind}">`), kind);
   assert.equal((caps.match(/<kbd /g) ?? []).length, 6);
