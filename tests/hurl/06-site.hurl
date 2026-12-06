@@ -292,7 +292,7 @@ GET {{base}}/install?status=all&q=rg351&lang=en
 HTTP 200
 [Asserts]
 xpath "count(//li[@data-search and not(@hidden)])" == 3
-xpath "count(//button[@class='want' and @data-device])" == 15
+xpath "count(//button[@class='want' and @data-device])" == 16
 
 GET {{base}}/install?status=supported&lang=en
 HTTP 200
