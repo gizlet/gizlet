@@ -3,14 +3,73 @@
  * block quotes, code, **strong**, *emphasis*, `code` and [links](https://...). Everything is
  * escaped first and no HTML passes through; gizlet links must be http(s). Headings start at h3, under
  * the page's own h2. Blog posts (`{ blog: true }`) also have same-origin links and images, from https: or this site's
- * paths, with an optional "title" that captions an image on its own line, and horizontal rules.
+ * paths, with an optional "title" that captions an image on its own line, and horizontal rules; and
+ * blocks that stay plain Markdown for agents but read better on the page:
+ *
+ * - callouts, GitHub's `> [!NOTE]`, `[!TIP]`, `[!IMPORTANT]` and `[!WARNING]`, titled in the post's language;
+ * - steps: an ordered list (site.css numbers it);
+ * - term lists: a list whose every item starts `**term** — `;
+ * - menu paths: bold text with `→` between the names, as on screen;
+ * - button caps: `[[A]]`, `[[L1]]`, `[[START]]`, `[[↑]]`, `[[Enter]]`, from a fixed list (KEYS);
+ * - tables, GitHub's, with `:---:` alignment;
+ * - a code block's label: ```` ```toml gizlet.toml ````, its file name or else its language;
+ * - images side by side: two to four images on consecutive lines of one paragraph;
+ * - link cards: a link to another post alone in its paragraph, when `cards` has that post.
+ *
  * `renderBlogPost` also gives each heading an id and returns them as the post's contents.
  */
 const escape = (s: string) => s.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
 
+export type CalloutKind = "note" | "tip" | "important" | "warning";
+
+/** Another published post, as a link card shows it: its title, its section and that section's name and icon. */
+export interface PostCard {
+  title: string;
+  locale: string;
+  category: string;
+  section: string;
+  icon: string;
+}
+
 export interface MarkdownOptions {
   blog?: boolean;
+  /** A blog post's callout titles, in its language; English without. */
+  callouts?: Record<CalloutKind, string>;
+  /** The posts a link alone in its paragraph may show as a card, by address; plain links without. */
+  cards?: ReadonlyMap<string, PostCard>;
 }
+
+const CALLOUTS: Record<CalloutKind, string> = { note: "Note", tip: "Tip", important: "Important", warning: "Warning" };
+const CALLOUT_ICONS: Record<CalloutKind, string> = { note: "info", tip: "lightbulb", important: "push-pin", warning: "warning" };
+const CALLOUT = /^\[!(note|tip|important|warning)\]\s*$/i;
+
+/** A handheld's buttons and a keyboard's keys, as `[[name]]` writes them, and how each is drawn. */
+const KEYS: [RegExp, string][] = [
+  [/^[ABXY]$/, "face"],
+  [/^[LR][123]$/, "shoulder"],
+  [/^(?:START|SELECT|HOME|FN|MENU)$/, "pill"],
+  [/^[↑↓←→]$/, "dir"],
+  [/^(?:Enter|Return|Esc|Space|Tab|Backspace|Delete|Shift|Ctrl|Alt|Cmd|Option|⌘|⌥|F(?:[1-9]|1[0-2])|[A-Z0-9])$/, "key"],
+];
+const keyCap = (name: string) => {
+  const kind = KEYS.find(([re]) => re.test(name))?.[1];
+  return kind ? `<kbd class="key key-${kind}">${name}</kbd>` : null;
+};
+
+/** A link to a post alone in its paragraph: on this site's path, or at gizlet.io. */
+const CARD = /^\[([^[\]\n]{1,200})\]\((?:https:\/\/gizlet\.io)?\/blog\/([a-z0-9]+(?:-[a-z0-9]+)*)\)$/;
+
+/** The posts a text links to on lines of their own, which may show as cards: for its caller to look up. */
+export function linkedPosts(src: string): string[] {
+  const slugs = src.split(/\r?\n/).map((line) => CARD.exec(line.trim())?.[2]).filter((slug): slug is string => !!slug);
+  return [...new Set(slugs)].slice(0, 50);
+}
+
+/** The longest name a menu path's step may have, as escaped text: longer, it is a sentence. */
+const MENU_NAME_MAX = 24;
+
+/** A term list's item: `**term** — description`. */
+const TERM = /^\*\*([^*]+)\*\*\s+[—–]\s+(\S.*)$/;
 
 /** A heading of a blog post, for its contents list: `level` is the rendered h2-h6. */
 export interface Heading {
@@ -33,14 +92,30 @@ function inline(text: string, { blog = false }: MarkdownOptions = {}): string {
   const tags: string[] = [];
   const hold = (tag: string) => `\u0001${tags.push(tag) - 1}\u0001`;
   let s = escape(text.replace(/[\u0000\u0001]/g, "")).replace(/`([^`]+)`/g, (_, c: string) => `\u0000${codes.push(c) - 1}\u0000`);
-  // Before links, so an image can be a link's text: [![alt](https://img)](https://page).
-  if (blog) s = s.replace(IMAGE, (_, alt: string, src: string, title?: string) => hold(img(src, alt, title)));
+  if (blog) {
+    // Before menu paths, so a cap's arrow is not a path's.
+    s = s.replace(/\[\[([^[\]\n]{1,12})\]\]/g, (match: string, name: string) => {
+      const cap = keyCap(name);
+      return cap ? hold(cap) : match;
+    });
+    // Before links, so an image can be a link's text: [![alt](https://img)](https://page).
+    s = s.replace(IMAGE, (_, alt: string, src: string, title?: string) => hold(img(src, alt, title)));
+  }
   s = s
     // Bounded, and link text cannot hold "[": every attempt stops within a few hundred characters,
     // so text full of unmatched brackets renders in linear time.
     .replace(/\[([^[\]\n]{1,200})\]\((https?:\/\/[^)\s]{1,500}|\/(?![\/\\])[^)\s\\]{0,499})\)/g, (match: string, label: string, href: string) =>
       href.startsWith("/") && !blog ? match : `${hold(`<a href="${href}" rel="nofollow noopener">`)}${label}${hold("</a>")}`)
-    .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+    .replace(/\*\*([^*]+)\*\*/g, (_, bold: string) => {
+      // A menu path: each name its own, the arrows between them kept for readers without the styles.
+      // Not one holding a link, whose tags splitting would tear apart.
+      const linked = /\u0001(\d+)\u0001/.test(bold) && [...bold.matchAll(/\u0001(\d+)\u0001/g)].some(([, i]) => tags[Number(i)]!.startsWith("<a"));
+      // Short names on screen, no code: not a sentence that happens to hold an arrow. Split on the arrow
+      // and trimmed, so a long run of spaces is read once.
+      const names = blog && !linked && bold.includes("→") ? bold.split("→").map((name) => name.trim()) : [];
+      if (names.length < 2 || names.some((name) => !name || name.length > MENU_NAME_MAX || name.includes("\u0000"))) return `<strong>${bold}</strong>`;
+      return `${hold('<span class="menu-path">')}${names.map((name) => `<strong>${name.trim()}</strong>`).join(hold('<span class="menu-sep"> → </span>'))}${hold("</span>")}`;
+    })
     .replace(/(^|[^*\w])\*([^*\s][^*]*?)\*(?!\w)/g, "$1<em>$2</em>")
     .replace(/(^|[^\w])_([^_\s][^_]*?)_(?!\w)/g, "$1<em>$2</em>");
   return s.replace(/\u0001(\d+)\u0001/g, (_, i: string) => tags[Number(i)]!).replace(/\u0000(\d+)\u0000/g, (_, i: string) => `<code>${codes[Number(i)]}</code>`);
@@ -54,13 +129,55 @@ function figure(para: string): string | null {
   return `<figure>${img(src!, alt!)}${title ? `<figcaption>${inline(title.replace(/&#(\d+);/g, (_, n: string) => String.fromCharCode(Number(n))))}</figcaption>` : ""}</figure>`;
 }
 
+/**
+ * A blog paragraph that is more than text: one image is a figure, two to four on lines of their own
+ * sit side by side, and a link to a post alone is that post's card. Null for text.
+ */
+function paragraph(lines: string[], options: MarkdownOptions): string | null {
+  if (!options.blog) return null;
+  if (lines.length === 1) {
+    const card = CARD.exec(lines[0]!);
+    const post = card && options.cards?.get(card[2]!);
+    if (post) {
+      return `<p class="post-card"><a href="/blog/${card[2]}"><span class="post-card-section"><span class="cat-chip cat-${escape(post.category)} small" aria-hidden="true">${icon(escape(post.icon))}</span>${escape(post.section)}</span>`
+        + `<span class="post-card-title" lang="${escape(post.locale)}">${escape(post.title)}</span>${icon("arrow-right")}</a></p>`;
+    }
+  }
+  if (lines.length >= 2 && lines.length <= 4) {
+    const figures = lines.map(figure);
+    if (figures.every(Boolean)) return `<div class="gallery">${figures.join("")}</div>`;
+  }
+  return figure(lines.join(" "));
+}
+
 /** Ids the page around a post already uses: the layout's, and its contents list's (views/post.js). */
 const RESERVED = new Set(["main", "message", "i18n", "community-i18n", "blog-toc-title"]);
 
 /** Text of rendered inline markup. */
 const plain = (s: string) => s.replace(/<[^>]*>/g, "").replace(/&#(\d+);/g, (_, n: string) => String.fromCharCode(Number(n)));
 
-function render(src: string, options: MarkdownOptions, headings?: Heading[]): string {
+/** A table row's cells: outer pipes dropped, split at pipes that are not escaped (`\|`). */
+const cells = (line: string) => line.trim().replace(/^\|/, "").replace(/(?<!\\)\|$/, "").split(/(?<!\\)\|/).map((cell) => cell.trim().replace(/\\\|/g, "|"));
+/** A table's second row: a cell of at least three dashes for each column, colons for alignment. */
+const isDelimiter = (line: string | undefined) => !!line && line.includes("|") && cells(line).every((cell) => /^:?-{3,}:?$/.test(cell));
+const alignOf = (cell: string) => (cell.startsWith(":") && cell.endsWith(":") ? "center" : cell.endsWith(":") ? "right" : "");
+
+/**
+ * ```` ```lang file ````: a code block's label, its file name or else its language. Matched against the
+ * fence's info trimmed, so no two runs of spaces can share the same text and backtracking stays linear.
+ */
+const FENCE_INFO = /^([A-Za-z0-9_+#.-]{1,32})(?:[ \t]+([A-Za-z0-9_./+#@-]{1,80}))?$/;
+const fenceInfo = (line: string) => {
+  const info = line.slice(3).trim();
+  return info.length <= 120 ? FENCE_INFO.exec(info) : null;
+};
+
+const icon = (name: string) => `<span class="ph-icon ph-${name}" aria-hidden="true"></span>`;
+
+/** How deep quotes nest; deeper, the rest is the innermost quote's text, so no text recurses without end. */
+const QUOTE_DEPTH = 4;
+
+function render(src: string, options: MarkdownOptions, headings?: Heading[], depth = 0): string {
   const span = (text: string) => inline(text, options);
   const used = new Set(RESERVED);
   /** The next number to try for each heading's anchor, so repeated headings never search from 2 again. */
@@ -70,21 +187,43 @@ function render(src: string, options: MarkdownOptions, headings?: Heading[]): st
   let para: string[] = [];
   let list: { tag: "ul" | "ol"; items: string[] } | null = null;
   const flush = () => {
-    if (para.length) {
-      const text = para.join(" ");
-      out.push((options.blog && figure(text)) || `<p>${span(text)}</p>`);
-    }
+    if (para.length) out.push(paragraph(para, options) ?? `<p>${span(para.join(" "))}</p>`);
     para = [];
-    if (list) out.push(`<${list.tag}>${list.items.map((i) => `<li>${span(i)}</li>`).join("")}</${list.tag}>`);
+    if (list) {
+      const terms = options.blog && list.tag === "ul" && list.items.length >= 2 ? list.items.map((item) => TERM.exec(item)) : [];
+      out.push(terms.length && terms.every(Boolean)
+        ? `<dl class="terms">${terms.map((m) => `<div><dt>${span(m![1]!)}</dt><dd>${span(m![2]!)}</dd></div>`).join("")}</dl>`
+        : `<${list.tag}>${list.items.map((i) => `<li>${span(i)}</li>`).join("")}</${list.tag}>`);
+    }
     list = null;
   };
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!;
     if (/^```/.test(line)) {
       flush();
+      const info = options.blog ? fenceInfo(line) : null;
+      const label = info?.[2] ?? info?.[1];
       const code: string[] = [];
       while (++i < lines.length && !/^```/.test(lines[i]!)) code.push(lines[i]!);
-      out.push(`<pre><code>${escape(code.join("\n"))}</code></pre>`);
+      out.push(`<pre${label ? ` data-label="${escape(label)}"` : ""}><code>${escape(code.join("\n"))}</code></pre>`);
+      continue;
+    }
+    if (options.blog && line.includes("|") && isDelimiter(lines[i + 1])) {
+      flush();
+      const head = cells(line);
+      const aligns = cells(lines[++i]!).map(alignOf);
+      const rows: string[][] = [];
+      while (i + 1 < lines.length && lines[i + 1]!.includes("|") && lines[i + 1]!.trim()) rows.push(cells(lines[++i]!));
+      const cell = (tag: string, text: string, c: number) => `<${tag}${aligns[c] ? ` class="align-${aligns[c]}"` : ""}>${span(text)}</${tag}>`;
+      // A short row ends in one cell spanning the rest, so the page grows with the text, not with the
+      // table's width times its rows; cells past the header's are dropped.
+      const row = (r: string[]) => {
+        const shown = r.slice(0, head.length);
+        const missing = head.length - shown.length;
+        return `<tr>${shown.map((text, c) => cell("td", text, c)).join("")}${missing ? `<td colspan="${missing}"></td>` : ""}</tr>`;
+      };
+      out.push(`<div class="table-wrap" tabindex="0"><table><thead><tr>${head.map((h, c) => cell("th", h, c)).join("")}</tr></thead>`
+        + `<tbody>${rows.map(row).join("")}</tbody></table></div>`);
       continue;
     }
     if (options.blog && /^ {0,3}(?:-{3,}|\*{3,}|_{3,})\s*$/.test(line)) {
@@ -126,10 +265,19 @@ function render(src: string, options: MarkdownOptions, headings?: Heading[]): st
       list.items.push(item[3]!);
       continue;
     }
-    const quote = /^>\s?(.*)$/.exec(line);
-    if (quote) {
+    if (line.startsWith(">")) {
       flush();
-      out.push(`<blockquote><p>${span(quote[1]!)}</p></blockquote>`);
+      // Consecutive quoted lines are one quote, its blank lines between paragraphs. Any character may
+      // follow the marker, a Unicode line separator too.
+      const unquote = (text: string) => text.replace(/^>[^\S\n]?/, "");
+      const inner = [unquote(line)];
+      while (i + 1 < lines.length && lines[i + 1]!.startsWith(">")) inner.push(unquote(lines[++i]!));
+      const kind = options.blog ? (CALLOUT.exec(inner[0]!.trim())?.[1]?.toLowerCase() as CalloutKind | undefined) : undefined;
+      const quoted = kind ? inner.slice(1) : inner;
+      const body = depth < QUOTE_DEPTH ? render(quoted.join("\n"), options, undefined, depth + 1) : `<p>${span(quoted.join(" "))}</p>`;
+      out.push(kind
+        ? `<aside class="callout callout-${kind}"><p class="callout-title">${icon(CALLOUT_ICONS[kind])}${escape((options.callouts ?? CALLOUTS)[kind])}</p>${body}</aside>`
+        : `<blockquote>${body}</blockquote>`);
       continue;
     }
     if (!line.trim()) {
@@ -153,7 +301,7 @@ export function renderMarkdown(src: string, options: MarkdownOptions = {}): stri
 }
 
 /** A blog post: its HTML, with an id on each heading, and its headings in order. */
-export function renderBlogPost(src: string): { html: string; headings: Heading[] } {
+export function renderBlogPost(src: string, options: Omit<MarkdownOptions, "blog"> = {}): { html: string; headings: Heading[] } {
   const headings: Heading[] = [];
-  return { html: render(src, { blog: true }, headings), headings };
+  return { html: render(src, { ...options, blog: true }, headings), headings };
 }

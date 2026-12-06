@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { renderBlogPost, renderMarkdown } from "../../src/markdown.ts";
+import { linkedPosts, renderBlogPost, renderMarkdown } from "../../src/markdown.ts";
 
 test("blog links can stay on this site without accepting external URL shortcuts", () => {
   const links = "[Explore](/explore) [Account](/account#security) [Home](/)";
@@ -140,4 +140,100 @@ test("underscores and asterisks in URLs stay in them", () => {
   assert.equal(renderMarkdown("**[bold](https://x.test/_y_)**"), '<p><strong><a href="https://x.test/_y_" rel="nofollow noopener">bold</a></strong></p>');
   // The placeholders' markers never come from the text.
   assert.equal(renderMarkdown("a\u00010\u0001 b\u00000\u0000"), "<p>a0 b0</p>");
+});
+
+test("blog callouts: GitHub's four kinds, titled in the post's language, holding any blocks", () => {
+  const src = "> [!WARNING]\n> Back up **TF1**.\n>\n> - one\n> - two";
+  assert.equal(renderBlogPost(src).html,
+    '<aside class="callout callout-warning"><p class="callout-title"><span class="ph-icon ph-warning" aria-hidden="true"></span>Warning</p><p>Back up <strong>TF1</strong>.</p>\n<ul><li>one</li><li>two</li></ul></aside>');
+  const titles = { note: "说明", tip: "提示", important: "重要", warning: "注意" };
+  assert.match(renderBlogPost("> [!tip]\n> 按 A。", { callouts: titles }).html, /^<aside class="callout callout-tip"><p class="callout-title"><span class="ph-icon ph-lightbulb"[^>]*><\/span>提示<\/p><p>按 A。<\/p><\/aside>$/);
+  // Consecutive quoted lines are one quote; another kind, or an about page, is a plain quote.
+  assert.equal(renderBlogPost("> a\n> b").html, "<blockquote><p>a b</p></blockquote>");
+  assert.equal(renderBlogPost("> [!CAUTION]\n> x").html, "<blockquote><p>[!CAUTION] x</p></blockquote>");
+  assert.doesNotMatch(renderMarkdown("> [!NOTE]\n> x"), /callout/);
+  assert.doesNotMatch(renderBlogPost("> [!NOTE]\n> <script>x</script>").html, /<script>/);
+});
+
+test("blog term lists: every item **term** — description, or a plain list", () => {
+  assert.equal(renderBlogPost("- **Fame** — counts downloads.\n- **AI** – needs `key`.").html,
+    '<dl class="terms"><div><dt>Fame</dt><dd>counts downloads.</dd></div><div><dt>AI</dt><dd>needs <code>key</code>.</dd></div></dl>');
+  assert.match(renderBlogPost("- **Fame** — counts.\n- plain").html, /^<ul>/);
+  assert.match(renderBlogPost("- **Only** — one").html, /^<ul>/);
+  assert.match(renderBlogPost("1. **A** — x\n2. **B** — y").html, /^<ol>/);
+  assert.match(renderMarkdown("- **A** — x\n- **B** — y"), /^<ul>/);
+});
+
+test("blog menu paths and button caps", () => {
+  assert.equal(renderBlogPost("Open **Settings → Wi-Fi**.").html,
+    '<p>Open <span class="menu-path"><strong>Settings</strong><span class="menu-sep"> → </span><strong>Wi-Fi</strong></span>.</p>');
+  assert.equal(renderMarkdown("**a → b**"), "<p><strong>a → b</strong></p>");
+  // A sentence with an arrow is bold text, not a path: a name with code, or longer than a label.
+  assert.equal(renderBlogPost("**`DrawRectangleRounded` and shadows (130 v/card → 8 v):**").html, "<p><strong><code>DrawRectangleRounded</code> and shadows (130 v/card → 8 v):</strong></p>");
+  assert.equal(renderBlogPost(`**${"a".repeat(25)} → b**`).html, `<p><strong>${"a".repeat(25)} → b</strong></p>`);
+  assert.equal(renderBlogPost("**A →**").html, "<p><strong>A →</strong></p>");
+  // Long runs of spaces around arrows cost linear time.
+  for (const src of [`**${" ".repeat(100_000)}x → y**`, `**x${" →".repeat(50_000)} y**`]) {
+    const started = performance.now();
+    renderBlogPost(src);
+    assert.ok(performance.now() - started < 100, "linear");
+  }
+  const caps = renderBlogPost("[[A]] [[L1]] [[START]] [[↑]] [[Enter]] [[F12]] [[packages]] [[<b>]] `[[A]]`").html;
+  for (const kind of ["face", "shoulder", "pill", "dir", "key"]) assert.match(caps, new RegExp(`<kbd class="key key-${kind}">`), kind);
+  assert.equal((caps.match(/<kbd /g) ?? []).length, 6);
+  assert.match(caps, /\[\[packages\]\] \[\[&#60;b&#62;\]\] <code>\[\[A\]\]<\/code>/);
+  assert.equal(renderMarkdown("[[A]]"), "<p>[[A]]</p>");
+});
+
+test("blog tables: GitHub's, aligned, escaped, scrolling in their own box", () => {
+  const html = renderBlogPost("| Field | Rule |\n| :--- | ---: |\n| `id` | a \\| <b> |\n| name |").html;
+  assert.equal(html, '<div class="table-wrap" tabindex="0"><table><thead><tr><th>Field</th><th class="align-right">Rule</th></tr></thead>'
+    + '<tbody><tr><td><code>id</code></td><td class="align-right">a | &#60;b&#62;</td></tr><tr><td>name</td><td colspan="1"></td></tr></tbody></table></div>');
+  // A short row ends in one cell spanning the rest; cells past the header's are dropped.
+  assert.match(renderBlogPost("| a | b | c |\n| --- | --- | --- |\n| 1 |\n| 1 | 2 | 3 | 4 |").html, /<tbody><tr><td>1<\/td><td colspan="2"><\/td><\/tr><tr><td>1<\/td><td>2<\/td><td>3<\/td><\/tr><\/tbody>/);
+  // A wide header over many short rows: the page grows with the text, not with width times rows.
+  const sparse = `| ${"h | ".repeat(1000)}\n| ${"--- | ".repeat(1000)}\n${"| x |\n".repeat(1000)}`;
+  assert.ok(renderBlogPost(sparse).html.length < sparse.length * 4, "linear in the input");
+  // Without its delimiter row, pipes are text.
+  assert.equal(renderBlogPost("a | b\nc | d").html, "<p>a | b c | d</p>");
+  assert.doesNotMatch(renderMarkdown("| a |\n| --- |\n| b |"), /<table>/);
+});
+
+test("blog code blocks are labelled by their file, or else their language", () => {
+  assert.equal(renderBlogPost("```toml gizlet.toml\nid = 1\n```").html, '<pre data-label="gizlet.toml"><code>id = 1</code></pre>');
+  assert.equal(renderBlogPost("```sh\nls\n```").html, '<pre data-label="sh"><code>ls</code></pre>');
+  assert.equal(renderBlogPost("```\nls\n```").html, "<pre><code>ls</code></pre>");
+  assert.equal(renderBlogPost('```sh "><x\nls\n```').html, "<pre><code>ls</code></pre>");
+  assert.equal(renderMarkdown("```toml a.toml\nx\n```"), "<pre><code>x</code></pre>");
+  // Long runs of spaces in a fence's info cost linear time, whatever follows them.
+  for (const info of [`${" ".repeat(100_000)}!`, `sh${" ".repeat(100_000)}!`, `${"a".repeat(32)}${" ".repeat(100_000)}${"b".repeat(81)}`]) {
+    const started = performance.now();
+    assert.equal(renderBlogPost(`\`\`\`${info}\nls\n\`\`\``).html, "<pre><code>ls</code></pre>");
+    assert.ok(performance.now() - started < 100, "linear");
+  }
+});
+
+test("blog images side by side, and posts linked alone as cards", () => {
+  const two = renderBlogPost('![a](/a.webp "A")\n![b](https://x.test/b.webp)').html;
+  assert.match(two, /^<div class="gallery"><figure><img src="\/a.webp" alt="a"[^>]*><figcaption>A<\/figcaption><\/figure><figure><img src="https:\/\/x.test\/b.webp" alt="b"[^>]*><\/figure><\/div>$/);
+  assert.doesNotMatch(renderBlogPost("![a](/a.webp)\nText").html, /gallery/);
+  const src = "See:\n\n[Install](/blog/install-it)\n\n[Elsewhere](https://gizlet.io/blog/gone)\n\n[Inline](/blog/install-it) in text.";
+  assert.deepEqual(linkedPosts(src), ["install-it", "gone"]);
+  const cards = new Map([["install-it", { title: "Install <it>", locale: "en", category: "users", section: "For users", icon: "game-controller" }]]);
+  const html = renderBlogPost(src, { cards }).html;
+  assert.match(html, /<p class="post-card"><a href="\/blog\/install-it"><span class="post-card-section"><span class="cat-chip cat-users small"[^>]*><span class="ph-icon ph-game-controller"[^>]*><\/span><\/span>For users<\/span><span class="post-card-title" lang="en">Install &#60;it&#62;<\/span>/);
+  // A post that is not published, or a link in text, stays a link.
+  assert.match(html, /<p><a href="https:\/\/gizlet.io\/blog\/gone" rel="nofollow noopener">Elsewhere<\/a><\/p>/);
+  assert.match(html, /<p><a href="\/blog\/install-it" rel="nofollow noopener">Inline<\/a> in text.<\/p>/);
+});
+
+test("quotes nested without end render in linear time, on about pages and in posts", () => {
+  for (const render of [(s: string) => renderMarkdown(s), (s: string) => renderBlogPost(s).html]) {
+    const deep = render(`${">".repeat(10_000)} x`);
+    assert.equal((deep.match(/<blockquote>/g) ?? []).length, 5);
+    assert.match(deep, /x<\/p>/);
+    assert.match(render("> > nested\n> > twice"), /^<blockquote><blockquote><p>nested twice<\/p><\/blockquote><\/blockquote>$/);
+    // Unicode line and paragraph separators in a quote are its text.
+    for (const separator of ["\u2028", "\u2029"]) assert.match(render(`> a\n> b${separator}c\n>${separator}d`), /^<blockquote><p>a b.c .?d<\/p><\/blockquote>$/s);
+  }
 });

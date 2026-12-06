@@ -481,6 +481,85 @@ test("editors pin published posts to the overview, order them and unpin them, an
   expect(problems).toEqual([]);
 });
 
+test("a post's callouts, steps, tables and cards fit a phone, and render the same in the browser", async ({ page, problems }) => {
+  await blogTab(page);
+  // The formatting list sits under the post's field.
+  await page.click("#blog-new");
+  await page.locator(".blog-syntax summary").click();
+  await expect(page.locator(".blog-syntax dl > div")).toHaveCount(8);
+  // Each line of an example on its own, minified as on gizlet.io (CI runs the minified site) or not.
+  await expect(page.locator(".blog-syntax dl > div").first().locator("dt code > span")).toHaveText(["> [!TIP]", "> Press A to confirm."]);
+  await page.click("#blog-close");
+
+  const slug = `blocks-${Date.now()}`;
+  const wide = Array.from({ length: 8 }, (_, i) => `column ${i} with words`);
+  const body = [
+    "> [!WARNING]", "> Back up the **TF1** card first.", "",
+    "1. Open **Settings → Gizlet account**.", "2. Press [[A]], then [[START]].", "",
+    "- **Fame** — counts your downloads.", "- **AI** — needs OpenRouter.", "",
+    `| ${wide.join(" | ")} |`, `| ${wide.map(() => "---").join(" | ")} |`, `| ${wide.join(" | ")} |`, "",
+    "```toml gizlet.toml", 'id = "io.gizlet.example"', "```", "",
+    "[Supported handhelds](/blog/handhelds)",
+  ].join("\n");
+  const made = await page.request.post("/api/v1/me/blog/posts", { data: { slug, title: "Blocks", category: "users", body } });
+  expect(made.status()).toBe(201);
+  const { id } = (await made.json()) as { id: number };
+  expect((await page.request.post(`/api/v1/me/blog/posts/${id}/publish`, { data: { revision: 1 } })).ok()).toBe(true);
+
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.goto(`/blog/${slug}?lang=en`);
+  await ready(page, "post");
+  await expect(page.locator(".callout-warning .callout-title")).toHaveText("Warning");
+  // The callout's icon is in the site's icon font.
+  expect(await page.locator(".callout-title .ph-icon").evaluate((el) => getComputedStyle(el, "::before").content)).not.toBe("none");
+  await expect(page.locator(".blog-body ol > li")).toHaveCount(2);
+  await expect(page.locator(".blog-body .terms dt")).toHaveText(["Fame", "AI"]);
+  await expect(page.locator(".post-card a")).toHaveAttribute("href", "/blog/handhelds");
+  // The code block keeps its label and gets its Copy button.
+  await expect(page.locator('pre[data-label="gizlet.toml"]')).toBeVisible();
+  await expect(page.locator(".code-block .code-copy")).toBeVisible();
+  // The wide table scrolls in its own box; the page does not.
+  expect(await page.locator(".table-wrap").evaluate((box) => box.scrollWidth > box.clientWidth)).toBe(true);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+
+  const [server, client] = await page.evaluate(async () => {
+    const sent = new DOMParser().parseFromString(await (await fetch(location.href)).text(), "text/html");
+    const root = new URL("./", (document.querySelector('script[type="module"]') as HTMLScriptElement).src).href;
+    const lang = document.documentElement.lang;
+    const data = await (await fetch(`/_data/${lang}${location.pathname}`)).json();
+    const [view, layout, t] = await Promise.all([import(`${root}views/${data.view}.js`), import(`${root}layout.js`), import(`${root}i18n/${lang}.js`)]);
+    const ctx = { lang, t: t.default, path: location.pathname, search: "", origin: location.origin, version: "" };
+    const out = document.createElement("main");
+    out.innerHTML = layout.mainContent(view, view.render(data.data, ctx)).toString();
+    return [sent.querySelector("main")!.innerHTML, out.innerHTML];
+  });
+  expect(client).toBe(server);
+
+  // The card opens its post in place.
+  await page.locator(".post-card a").click();
+  await ready(page, "post");
+  await expect(page).toHaveURL(/\/blog\/handhelds/);
+  expect((await page.request.delete(`/api/v1/me/blog/posts/${id}`)).status()).toBe(204);
+  expect(problems).toEqual([]);
+});
+
+test("every published post fits a phone, in every language: nothing scrolls the page sideways", async ({ page, problems }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  const index = await (await page.request.get("/llms.txt")).text();
+  const slugs = [...new Set([...index.matchAll(/\/blog\/([a-z0-9-]+)\.md\b/g)].map((m) => m[1]!))];
+  // The seeded guides are among them, the raylib reference with its long bold lines too.
+  expect(slugs).toContain("agent-raylib-performance");
+  for (const lang of ["en", "zh-CN", "ja"]) {
+    for (const slug of slugs) {
+      await page.goto(`/blog/${slug}?lang=${lang}`);
+      await ready(page, "post");
+      const wide = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+      expect(wide, `${lang} ${slug}`).toBeLessThanOrEqual(0);
+    }
+  }
+  expect(problems).toEqual([]);
+});
+
 test("while a save is out, nothing can be typed or opened that its answer would overwrite", async ({ page }) => {
   await blogTab(page);
   const stamp = Date.now();

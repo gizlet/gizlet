@@ -305,6 +305,13 @@ export async function publishedPosts(env: Env, options: { limit: number; offset?
   return results;
 }
 
+/** Those of these addresses that are published, in the locale's editions where they have one, in any order. */
+export async function publishedBySlugs(env: Env, locale: Locale, slugs: readonly string[]): Promise<PublishedPost[]> {
+  if (!slugs.length) return [];
+  const { results } = await env.DB.prepare(`${published(false)} AND published_slug IN (SELECT value FROM json_each(?))`).bind(locale, JSON.stringify(slugs)).all<PublishedPost>();
+  return results;
+}
+
 export async function publishedPost(env: Env, slug: string, locale: Locale): Promise<PublishedPost | null> {
   return env.DB.prepare(`${published(true)} AND published_slug = ?`).bind(locale, slug).first<PublishedPost>();
 }

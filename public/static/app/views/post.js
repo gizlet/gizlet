@@ -46,7 +46,7 @@ export function render(d, { t: all, lang }) {
   const headings = d.headings ?? [];
   const contents = headings.length >= TOC_MIN;
   const section = all.blog.sections[d.category].name;
-  return html`<article class="wrap blog-post${contents ? " has-toc" : ""}">
+  return html`<article class="wrap blog-post cat-${d.category}${contents ? " has-toc" : ""}">
   <a class="blog-back" href="/blog/${d.category}">${icon("arrow-left")}${section}</a>
   <header>
     <p class="blog-meta"><a class="blog-cat" href="/blog/${d.category}">${chip(d.category, "small")}${section}</a><span class="blog-date"><time datetime="${d.published_at}">${day(lang, d.published_at)}</time>${revised ? ` · ${t.updated(day(lang, d.revised_at))}` : ""}</span><a class="blog-md" href="/blog/${d.slug}.md" title="${t.markdownTitle}" type="text/markdown">${icon("file-text")}${t.markdown}</a></p>
