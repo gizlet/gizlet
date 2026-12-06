@@ -189,12 +189,12 @@ HTTP 200
 [Asserts]
 jsonpath "$.handhelds[0].id" == "k36"
 jsonpath "$.handhelds[0].wants" == 1
-jsonpath "$.total" == 15
+jsonpath "$.total" == 16
 
 GET {{base}}/api/v1/handhelds?status=catalog
 HTTP 200
 [Asserts]
-jsonpath "$.total" == 594
+jsonpath "$.total" == 593
 jsonpath "$.pages" == 15
 jsonpath "$.handhelds[0].id" == "batlexp-g350"
 jsonpath "$.handhelds[0].wants" == 1

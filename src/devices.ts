@@ -106,6 +106,7 @@ const WANTED: Handheld[] = [
   { id: "rg35xxplus", name: "RG35XX Plus", maker: "Anbernic", soc: "Allwinner H700", screen: '3.5", 640×480', status: "wanted" },
   { id: "rg40xxh", name: "RG40XX H", maker: "Anbernic", soc: "Allwinner H700", screen: '4", 640×480', status: "wanted" },
   { id: "trimui-brick-pro", name: "TRIMUI Brick Pro", maker: "TRIMUI", soc: "Allwinner A133P", screen: '3.95", 1024×768', status: "wanted" },
+  { id: "trimui-brick-hammer-pro-u", name: "TRIMUI Brick Hammer Pro U", maker: "TRIMUI", soc: "Qualcomm Snapdragon G2 Gen 1", screen: '3.95", 1024×768', status: "wanted" },
 ];
 
 export const HANDHELDS: Handheld[] = [...SUPPORTED, ...WANTED];
