@@ -195,6 +195,12 @@ test("blog code blocks are labelled by their file, or else their language", () =
   assert.equal(renderBlogPost("```\nls\n```").html, "<pre><code>ls</code></pre>");
   assert.equal(renderBlogPost('```sh "><x\nls\n```').html, "<pre><code>ls</code></pre>");
   assert.equal(renderMarkdown("```toml a.toml\nx\n```"), "<pre><code>x</code></pre>");
+  // Long runs of spaces in a fence's info cost linear time, whatever follows them.
+  for (const info of [`${" ".repeat(100_000)}!`, `sh${" ".repeat(100_000)}!`, `${"a".repeat(32)}${" ".repeat(100_000)}${"b".repeat(81)}`]) {
+    const started = performance.now();
+    assert.equal(renderBlogPost(`\`\`\`${info}\nls\n\`\`\``).html, "<pre><code>ls</code></pre>");
+    assert.ok(performance.now() - started < 100, "linear");
+  }
 });
 
 test("blog images side by side, and posts linked alone as cards", () => {

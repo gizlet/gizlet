@@ -157,8 +157,15 @@ const cells = (line: string) => line.trim().replace(/^\|/, "").replace(/(?<!\\)\
 const isDelimiter = (line: string | undefined) => !!line && line.includes("|") && cells(line).every((cell) => /^:?-{3,}:?$/.test(cell));
 const alignOf = (cell: string) => (cell.startsWith(":") && cell.endsWith(":") ? "center" : cell.endsWith(":") ? "right" : "");
 
-/** ```` ```lang file ````: a code block's label, its file name or else its language. */
-const FENCE = /^```\s*([A-Za-z0-9_+#.-]{1,32})?(?:\s+([A-Za-z0-9_./+#@-]{1,80}))?\s*$/;
+/**
+ * ```` ```lang file ````: a code block's label, its file name or else its language. Matched against the
+ * fence's info trimmed, so no two runs of spaces can share the same text and backtracking stays linear.
+ */
+const FENCE_INFO = /^([A-Za-z0-9_+#.-]{1,32})(?:[ \t]+([A-Za-z0-9_./+#@-]{1,80}))?$/;
+const fenceInfo = (line: string) => {
+  const info = line.slice(3).trim();
+  return info.length <= 120 ? FENCE_INFO.exec(info) : null;
+};
 
 const icon = (name: string) => `<span class="ph-icon ph-${name}" aria-hidden="true"></span>`;
 
@@ -189,7 +196,7 @@ function render(src: string, options: MarkdownOptions, headings?: Heading[], dep
     const line = lines[i]!;
     if (/^```/.test(line)) {
       flush();
-      const info = options.blog ? FENCE.exec(line) : null;
+      const info = options.blog ? fenceInfo(line) : null;
       const label = info?.[2] ?? info?.[1];
       const code: string[] = [];
       while (++i < lines.length && !/^```/.test(lines[i]!)) code.push(lines[i]!);
