@@ -309,6 +309,13 @@ function blogPanel(all, host) {
   return html`<div class="acct-head"><h2>${b.account.blog}</h2><p>${b.account.blogText}</p></div>
 <div class="blog-admin" id="blog-admin">
   <div class="blog-bar"><button type="button" id="blog-new">${icon("plus")}${t.newPost}</button><a href="/blog">${b.index.title} ${icon("arrow-right")}</a></div>
+  <section class="blog-pins" aria-labelledby="blog-pins-title">
+    <h3 id="blog-pins-title">${t.pins}</h3>
+    <p class="note">${t.pinsText}</p>
+    <ol class="blog-rows" id="blog-pins" hidden></ol>
+    <p class="acct-note" id="blog-pins-none" hidden>${t.pinsNone}</p>
+  </section>
+  <h3 class="blog-all-title">${t.allPosts}</h3>
   <ul class="blog-rows" id="blog-posts" hidden></ul>
   <p class="acct-note" id="blog-none" hidden>${t.none}</p>
   <form id="blog-editor" class="acct-card blog-editor" method="post" hidden novalidate>

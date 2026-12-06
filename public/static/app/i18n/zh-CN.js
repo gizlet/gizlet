@@ -358,6 +358,7 @@ export default {
       title: "Blog",
       lede: "Gizlet 的新闻、版本发布和指南：写给用户，写给开发者，也写给 AI agent。",
       overview: "总览", count: (n) => `全部 ${n} 篇`, sectionNone: "这个栏目还没有文章。",
+      map: "脑图", mapLede: "一眼看全四个栏目，以及每个栏目该从哪几篇读起。", featured: "推荐阅读", latest: "最新文章",
       feedOf: (name) => `${name} RSS`, llms: "给 agent 的 llms.txt", subscribe: "订阅这个栏目（RSS）", tagged: "所有栏目里带这个标签的文章。",
       none: "这里还没有文章，第一篇马上就来。",
       newer: "较新的文章",
@@ -395,6 +396,10 @@ export default {
     },
     js: {
       newPost: "新建文章",
+      pins: "置顶到总览", pinsText: "读者在 Blog 总览最先看到这些文章，按这里的顺序排列。只显示已发布的文章。",
+      pinsNone: "还没有置顶文章，总览会显示最新文章。在下面的列表里置顶一篇已发布的文章。",
+      allPosts: "全部文章", pin: "置顶", unpin: "取消置顶", moveUp: "把“{title}”上移", moveDown: "把“{title}”下移", notShown: "未发布，不会显示",
+      pinned: "已置顶到总览。", unpinned: "已取消置顶。", moved: "顺序已保存。", pinsFull: "最多置顶 {max} 篇，请先取消一篇。",
       category: "分类",
       sourceLanguage: "原文语言", editLanguage: "当前编辑语言", tags: "标签", tagsHint: "用逗号分隔多个标签",
       edit: "编辑",

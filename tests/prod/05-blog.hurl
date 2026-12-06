@@ -2,8 +2,18 @@
 GET https://gizlet.io/blog?lang=en
 HTTP 200
 [Asserts]
-xpath "count(//nav[@class='blog-tabs']/a)" == 5
+xpath "count(//nav[@class='blog-tabs']/a)" == 6
 xpath "string(//nav[@class='blog-tabs']/a[@aria-current='page']/@href)" == "/blog"
+# What the editors pin leads, if anything is pinned: which posts, and whether any, is theirs to
+# change. The newest of the others are always there.
+xpath "count(//article[contains(@class, 'blog-pick') and contains(@class, 'lead')])" <= 1
+xpath "count(//article[contains(@class, 'blog-pick')]) = 0 or count(//article[contains(@class, 'blog-pick')][1][contains(@class, 'lead')]) = 1" == true
+xpath "count(//ol[@class='blog-latest']/li)" >= 1
+
+GET https://gizlet.io/blog/map?lang=en
+HTTP 200
+[Asserts]
+xpath "string(//nav[@class='blog-tabs']/a[@aria-current='page']/@href)" == "/blog/map"
 xpath "count(//div[@class='bmap']/section[contains(@class, 'bmap-branch')])" == 4
 xpath "count(//section[contains(@class, 'cat-users')]//li[@class='bmap-group'])" == 3
 xpath "string(//section[contains(@class, 'cat-agents')]//a[@href='/blog/skill-for-agents'])" == "The Gizlet skill"

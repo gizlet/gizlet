@@ -13,7 +13,11 @@ import {
   getPost,
   isPostProblem,
   CATEGORIES as BLOG_CATEGORIES,
+  RESERVED_SLUGS,
   listPosts,
+  featuredIds,
+  FEATURED_MAX,
+  setFeatured,
   parsePostInput,
   postJson,
   publishPost,
@@ -1581,7 +1585,7 @@ function postInput(c: C, b: Record<string, unknown> | null): PostInput | Respons
   const input = parsePostInput(b);
   if (isPostProblem(input)) {
     const message = {
-      bad_slug: `slug must be lowercase letters, digits and single hyphens, and not one of ${BLOG_CATEGORIES.join(", ")}`, no_title: "title is required",
+      bad_slug: `slug must be lowercase letters, digits and single hyphens, and not one of ${RESERVED_SLUGS.join(", ")}`, no_title: "title is required",
       bad_value: input.field === "category" ? `category must be one of ${BLOG_CATEGORIES.join(", ")}` : `invalid ${input.field}`, too_long: `${input.field} is too long`,
     }[input.code];
     return apiError(c, 400, input.code, message, { field: input.field });
@@ -1610,7 +1614,30 @@ async function postWrite(c: C, write: () => Promise<PostWrite | PostRow | null>,
   return apiError(c, 404, "not_found", "no such post");
 }
 
-api.get("/api/v1/me/blog/posts", (c) => staff(c, "blog", async () => c.json({ posts: (await listPosts(c.env)).map((p) => postJson(c.env, p, false)) }, 200, noStore)));
+/** Every post, and the ids of those pinned to the overview, in their order. */
+api.get("/api/v1/me/blog/posts", (c) =>
+  staff(c, "blog", async () => {
+    const [posts, featured] = await Promise.all([listPosts(c.env), featuredIds(c.env)]);
+    return c.json({ posts: posts.map((p) => postJson(c.env, p, false)), featured }, 200, noStore);
+  }),
+);
+
+/**
+ * Pin posts to the blog's overview, in this order, in place of those before. Body: {"featured": [ids]};
+ * answers the same with the pins as they now are. Readers see only the published ones, at once.
+ */
+api.put("/api/v1/me/blog/featured", (c) =>
+  staff(c, "blog", async () => {
+    if (notJson(c)) return apiError(c, 400, "bad_request", "send application/json");
+    const b = await c.req.json<{ featured?: unknown }>().catch(() => null);
+    const ids = b?.featured;
+    if (!Array.isArray(ids) || ids.some((id) => !Number.isSafeInteger(id) || id < 1) || new Set(ids).size !== ids.length) {
+      return apiError(c, 400, "bad_request", 'body must be {"featured": [<post id>, ...]}, each id once', { field: "featured" });
+    }
+    if (ids.length > FEATURED_MAX) return apiError(c, 400, "too_long", `at most ${FEATURED_MAX} posts can be pinned`, { field: "featured" });
+    return c.json({ featured: await setFeatured(c.env, ids) }, 200, noStore);
+  }),
+);
 
 /** A new draft. Body: {"slug", "title", "category", "summary"?, "body"?}; `category` is one of the blog's sections. */
 api.post("/api/v1/me/blog/posts", (c) =>

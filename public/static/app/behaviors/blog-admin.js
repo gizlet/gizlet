@@ -1,12 +1,16 @@
 // The account page's Blog editor tab (views/account.js), on /api/v1/me/blog (src/api.ts).
-// Posts are saved as drafts; publishing and withdrawing change what readers see at once. Only one
-// load or write runs at a time, with the editor inert meanwhile, so no answer overwrites newer edits.
+// Posts are saved as drafts; publishing and withdrawing change what readers see at once, as pinning
+// posts to the overview and ordering them does. Only one load or write runs at a time, with the
+// editor and the lists inert meanwhile, so no answer overwrites newer edits.
 import { fmt } from "../auth.js";
 import { router } from "../nav.js";
 import { busy, caller, el, say, strings } from "../staff.js";
 import { selectTab } from "../tabs.js";
 
 const STATE_PILL = { draft: "wait", published: "ok", changed: "warn" };
+
+/** As src/blog.ts allows. */
+const FEATURED_MAX = 12;
 
 /** As src/blog-images.ts takes them. */
 const IMAGE_MAX_BYTES = 20 * 1024 * 1024;
@@ -42,6 +46,8 @@ export async function mount(root, signal) {
 
   const list = root.querySelector("#blog-posts");
   const none = root.querySelector("#blog-none");
+  const pinList = root.querySelector("#blog-pins");
+  const pinsNone = root.querySelector("#blog-pins-none");
   const editor = root.querySelector("#blog-editor");
   const f = editor.elements;
   const state = root.querySelector("#blog-state");
@@ -59,6 +65,8 @@ export async function mount(root, signal) {
   const imageFile = root.querySelector("#blog-image-file");
 
   let posts = [];
+  /** The ids of the posts pinned to the overview, in their order. */
+  let featured = [];
   /** The post open in the editor: its JSON, `{}` for a new one, or null when closed. */
   let current = null;
   let copies = {};
@@ -78,13 +86,13 @@ export async function mount(root, signal) {
   async function exclusive(button, action) {
     if (working) return;
     working = true;
-    editor.inert = list.inert = true;
+    editor.inert = list.inert = pinList.inert = true;
     newPost.disabled = true;
     try {
       await busy(button, action);
     } finally {
       working = false;
-      editor.inert = list.inert = false;
+      editor.inert = list.inert = pinList.inert = false;
       newPost.disabled = false;
       refresh();
       if (document.activeElement === document.body && button.isConnected && !button.closest("[hidden]")) button.focus({ preventScroll: true });
@@ -114,13 +122,45 @@ export async function mount(root, signal) {
     };
   }
 
+  const where = (p) => `${blog.sections[p.category]?.name ?? p.category} · /blog/${p.published_slug ?? p.slug}`;
+
   function row(p) {
+    const pinned = featured.includes(p.id);
     return el(
       "li",
       { class: "blog-row", "data-id": p.id },
-      el("div", { class: "blog-row-txt" }, el("b", {}, p.title), el("small", {}, `${blog.sections[p.category]?.name ?? p.category} · /blog/${p.published_slug ?? p.slug} · ${fmt(t.edited, { date: when(p.updated_at) })}`)),
+      el("div", { class: "blog-row-txt" }, el("b", {}, p.title), el("small", {}, `${where(p)} · ${fmt(t.edited, { date: when(p.updated_at) })}`)),
       el("span", { class: `pill ${STATE_PILL[p.state]}` }, t.states[p.state]),
-      el("button", { type: "button", class: "secondary small", onclick: (e) => open(p.id, e.currentTarget) }, t.edit),
+      el(
+        "span",
+        { class: "blog-row-acts" },
+        // A draft has nothing for readers to see yet; a pinned one can be unpinned from the list above.
+        p.state !== "draft" && !pinned && el("button", { type: "button", class: "secondary small blog-pin", onclick: (e) => pin([...featured, p.id], e.currentTarget, t.pinned) }, t.pin),
+        el("button", { type: "button", class: "secondary small", onclick: (e) => open(p.id, e.currentTarget) }, t.edit),
+      ),
+    );
+  }
+
+  /** A pinned post, with buttons to move it and to unpin it. */
+  function pinRow(id, i) {
+    const p = posts.find((x) => x.id === id);
+    if (!p) return null;
+    const move = (by) => (e) => {
+      const order = [...featured];
+      [order[i], order[i + by]] = [order[i + by], order[i]];
+      pin(order, e.currentTarget, t.moved);
+    };
+    return el(
+      "li",
+      { class: "blog-row", "data-id": p.id },
+      el("div", { class: "blog-row-txt" }, el("b", {}, p.title), el("small", {}, p.state === "draft" ? `${where(p)} · ${t.notShown}` : where(p))),
+      el(
+        "span",
+        { class: "blog-row-acts" },
+        el("button", { type: "button", class: "secondary small blog-move", "aria-label": fmt(t.moveUp, { title: p.title }), disabled: i === 0, onclick: move(-1) }, "↑"),
+        el("button", { type: "button", class: "secondary small blog-move", "aria-label": fmt(t.moveDown, { title: p.title }), disabled: i === featured.length - 1, onclick: move(1) }, "↓"),
+        el("button", { type: "button", class: "secondary small", onclick: (e) => pin(featured.filter((x) => x !== id), e.currentTarget, t.unpinned) }, t.unpin),
+      ),
     );
   }
 
@@ -128,11 +168,25 @@ export async function mount(root, signal) {
     list.replaceChildren(...posts.map(row));
     list.hidden = !posts.length;
     none.hidden = posts.length > 0;
+    const pins = featured.map(pinRow).filter(Boolean);
+    pinList.replaceChildren(...pins);
+    pinList.hidden = !pins.length;
+    pinsNone.hidden = pins.length > 0;
   }
 
   async function loadPosts() {
-    posts = (await api("GET", "/api/v1/me/blog/posts")).posts;
+    ({ posts, featured } = await api("GET", "/api/v1/me/blog/posts"));
     renderList();
+  }
+
+  /** Pin these posts to the overview, in this order; readers see the change at once. */
+  function pin(order, button, done) {
+    if (order.length > FEATURED_MAX) return say(fmt(t.pinsFull, { max: FEATURED_MAX }));
+    return exclusive(button, async () => {
+      ({ featured } = await api("PUT", "/api/v1/me/blog/featured", { featured: order }));
+      renderList();
+      say(done);
+    });
   }
 
   function keep(p) {
@@ -293,6 +347,8 @@ export async function mount(root, signal) {
     exclusive(remove, async () => {
       await api("DELETE", `/api/v1/me/blog/posts/${current.id}`);
       posts = posts.filter((p) => p.id !== current.id);
+      // Its pin goes with it (src/blog.ts).
+      featured = featured.filter((id) => id !== current.id);
       renderList();
       current = null;
       dirty = false;

@@ -617,3 +617,27 @@ test("0040_r36max2_blog names the R36MAX2 in three posts, keeping editors' text,
     db.close();
   }
 });
+
+test("0041_blog_featured pins the first Gizlet, install and handhelds guides that are published, in that order, and moves posts off /blog/map", () => {
+  const migration = "0041_blog_featured.sql";
+  const db = before(migration);
+  try {
+    const add = db.prepare(`INSERT INTO blog_posts (slug, title, body, category, published_slug, published_title, published_body, published_category, created_by, updated_by, created_at, updated_at)
+      VALUES (?, 't', 'b', 'users', ?, 't', 'b', 'users', 'editor', 'editor', 1, 1)`);
+    // Made in the editor on gizlet.io, so not seeded here; a draft of the same name elsewhere is not it.
+    add.run("your-first-gizlet-in-one-sentence", "your-first-gizlet-in-one-sentence");
+    // Published at the map's address and drafted at another; drafted at it, unpublished.
+    add.run("old-map", "map");
+    add.run("map", null);
+    apply(db, migration);
+    const pinned = db.prepare("SELECT p.published_slug AS slug FROM blog_featured f JOIN blog_posts p ON p.id = f.post_id ORDER BY f.position").all().map((r) => r.slug);
+    assert.deepEqual(pinned, ["your-first-gizlet-in-one-sentence", "flash-gizlet-os-r36s", "handhelds"]);
+    const moved = db.prepare("SELECT id, slug, published_slug FROM blog_posts WHERE slug IN ('old-map') OR slug LIKE 'map-%' ORDER BY id").all();
+    assert.deepEqual(moved.map((r) => [r.slug, r.published_slug]), [["old-map", `map-${moved[0]!.id}`], [`map-${moved[1]!.id}`, null]]);
+    // A pin goes with its post.
+    db.exec("PRAGMA foreign_keys = ON; DELETE FROM blog_posts WHERE published_slug = 'handhelds'");
+    assert.equal(db.prepare("SELECT count(*) AS n FROM blog_featured").get()!.n, 2);
+  } finally {
+    db.close();
+  }
+});

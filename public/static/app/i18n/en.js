@@ -396,6 +396,7 @@ export default {
       title: "Blog",
       lede: "News, releases and guides from Gizlet, for users, for developers and for AI agents.",
       overview: "Overview", count: (n) => (n === 1 ? "1 post" : `All ${n} posts`), sectionNone: "Nothing in this section yet.",
+      map: "Map", mapLede: "Every section at a glance, with the posts to start with in each.", featured: "Featured", latest: "Latest posts",
       feedOf: (name) => `${name} RSS`, llms: "llms.txt for agents", subscribe: "Subscribe to this section (RSS)", tagged: "Posts from every section with this tag.",
       none: "Nothing here yet. The first post is on its way.",
       newer: "Newer posts",
@@ -433,6 +434,10 @@ export default {
     },
     js: {
       newPost: "New post",
+      pins: "Pinned to the overview", pinsText: "Readers see these first on the Blog's overview, in this order. Only published posts are shown there.",
+      pinsNone: "Nothing is pinned, so the overview shows the newest posts. Pin a published post from the list below.",
+      allPosts: "All posts", pin: "Pin", unpin: "Unpin", moveUp: "Move “{title}” up", moveDown: "Move “{title}” down", notShown: "Not published, so not shown",
+      pinned: "Pinned to the overview.", unpinned: "Unpinned.", moved: "Order saved.", pinsFull: "At most {max} posts can be pinned. Unpin one first.",
       category: "Section",
       sourceLanguage: "Original language", editLanguage: "Language to edit", tags: "Tags", tagsHint: "Separate tags with commas",
       edit: "Edit",
