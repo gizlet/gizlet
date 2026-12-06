@@ -150,8 +150,8 @@ function paragraph(lines: string[], options: MarkdownOptions): string | null {
   return figure(lines.join(" "));
 }
 
-/** Ids the page around a post already uses: the layout's, and its contents list's (views/post.js). */
-const RESERVED = new Set(["main", "message", "i18n", "community-i18n", "blog-toc-title"]);
+/** Ids the page around a post already uses: the layout's, and its contents list's and Keep reading's (views/post.js). */
+const RESERVED = new Set(["main", "message", "i18n", "community-i18n", "blog-toc-title", "blog-next-title"]);
 
 /** Text of rendered inline markup. */
 const plain = (s: string) => s.replace(/<[^>]*>/g, "").replace(/&#(\d+);/g, (_, n: string) => String.fromCharCode(Number(n)));

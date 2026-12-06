@@ -116,6 +116,8 @@ test("blog posts: headings get anchors, unique and never the page's own ids", ()
   ]);
   // Previews and the feed keep plain headings.
   assert.equal(renderMarkdown("## Setup", { blog: true }), "<h3>Setup</h3>");
+  // Nor the heading of what to read next after it (views/post.js), even when a post names it.
+  assert.equal(renderBlogPost("## More {#blog-next-title}").html, '<h3 id="blog-next-title-2">More</h3>');
   const translated = "## 日期与时间 {#time}";
   assert.equal(renderBlogPost(translated).html, '<h3 id="time">日期与时间</h3>');
   assert.equal(renderMarkdown(translated, { blog: true }), "<h3>日期与时间</h3>");
