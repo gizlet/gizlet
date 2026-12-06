@@ -48,7 +48,7 @@ export function render(d, { t, lang }) {
   const ti = t.blog.index;
   const tm = t.blog.map;
   /** A post on the map: its label there, or, for one without (the newest news), its title and date. */
-  const leaf = (p) => tm.posts[p.slug]
+  const leaf = (p) => Object.hasOwn(tm.posts, p.slug)
     ? html`<li class="bmap-leaf"><a href="/blog/${p.slug}">${tm.posts[p.slug]}</a></li>`
     : html`<li class="bmap-leaf"><a href="/blog/${p.slug}" lang="${p.locale ?? lang}">${p.title}</a><time class="blog-date" datetime="${p.published_at}">${day(lang, p.published_at)}</time></li>`;
   const branch = (s) => html`<section class="bmap-branch cat-${s.category}" aria-labelledby="map-${s.category}">

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { localized, matchLocale, MESSAGES, negotiate, LOCALES } from "../../src/i18n.ts";
 import { BLOG_MAP } from "../../public/static/app/blog-categories.js";
+import { render as renderBlogMap } from "../../public/static/app/views/blog.js";
 
 test("language tags map onto the site's locales", () => {
   assert.equal(matchLocale("zh"), "zh-CN");
@@ -45,4 +46,14 @@ test("the blog's map labels every group and post it shows, and no other", () => 
   }
   assert.deepEqual(Object.keys(groups).sort(), [...new Set(branches.map((b) => b.group))].sort());
   assert.deepEqual(Object.keys(posts).sort(), branches.flatMap((b) => b.posts).sort());
+});
+
+test("on the blog's map, a post without a label there shows its own title, whatever its address", () => {
+  const post = (slug: string) => ({ slug, title: `Title of ${slug}`, summary: "", locale: "en", category: "news", tags: [], published_at: "2026-12-06T00:00:00.000Z", revised_at: "2026-12-06T00:00:00.000Z" });
+  const section = (category: string, posts: ReturnType<typeof post>[] = []) => ({ category, count: posts.length, groups: [], posts });
+  const page = String(renderBlogMap({ sections: [section("news", [post("constructor"), post("tostring")]), section("users"), section("developers"), section("agents")] }, { t: MESSAGES.en, lang: "en" }));
+  // Not a label inherited from Object.prototype.
+  assert.match(page, /<a href="\/blog\/constructor" lang="en">Title of constructor<\/a><time/);
+  assert.match(page, /<a href="\/blog\/tostring" lang="en">Title of tostring<\/a><time/);
+  assert.doesNotMatch(page, /native code/);
 });
