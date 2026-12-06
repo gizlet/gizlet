@@ -243,7 +243,7 @@ GET {{base}}/blog?lang=en
 HTTP 200
 [Asserts]
 xpath "count(//header//nav/a[@href='/os'])" == 0
-xpath "count(//section[contains(@class, 'cat-users')]//a[@href='/blog/gizlet-os'])" == 1
+xpath "count(//article[@class='blog-lead']//a[@href='/blog/gizlet-os'])" == 1
 
 GET {{base}}/blog/gizlet-os?lang=en
 HTTP 200

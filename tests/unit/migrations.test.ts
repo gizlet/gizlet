@@ -4,6 +4,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { publishedPost } from "../../src/blog.ts";
+import { renderBlogPost } from "../../src/markdown.ts";
 import { genreCondition } from "../../src/catalog-filters.ts";
 import { findGenre } from "../../src/categories.ts";
 import { parseGizletToml, sameSpec, storedSpec } from "../../src/schema.ts";
@@ -467,6 +468,78 @@ test("0035_r36_family_guide names the R36S and R36MAX2 in the desktop guide, kee
     const once = { post: after, translations: translations() };
     apply(db, migration);
     assert.deepEqual({ post: post(), translations: translations() }, once);
+  } finally {
+    db.close();
+  }
+});
+
+test("0036_blog_categories_and_translations moves gizlet-os and earn-fame and adds missing locales to publish-a-playable-gizlet", async () => {
+  const migration = "0036_blog_categories_and_translations.sql";
+  const db = before(migration);
+  try {
+    apply(db, migration);
+    const cats = Object.fromEntries(
+      db.prepare("SELECT slug, category, published_category FROM blog_posts WHERE slug IN ('gizlet-os', 'earn-fame', 'publish-a-playable-gizlet')")
+        .all().map((r) => [r.slug, [r.category, r.published_category]]),
+    );
+    assert.deepEqual(cats, {
+      "gizlet-os": ["news", "news"],
+      "earn-fame": ["users", "users"],
+      "publish-a-playable-gizlet": ["developers", "developers"],
+    });
+    const env = { DB: { prepare: (sql: string) => ({ bind: (...values: string[]) => ({ first: async () => db.prepare(sql).get(...values) ?? null }) }) } };
+    for (const locale of ["en", "zh-CN", "zh-TW", "ja"] as const) {
+      const post = await publishedPost(env as never, "publish-a-playable-gizlet", locale);
+      assert.ok(post, `missing ${locale}`);
+      assert.equal(post.locale, locale);
+      assert.match(post.body, /gizlet\.io\/github\.com\/gizlet\/overeaten/);
+    }
+    const beforeRevs = db.prepare("SELECT slug, revision FROM blog_posts ORDER BY slug").all();
+    apply(db, migration);
+    assert.deepEqual(db.prepare("SELECT slug, revision FROM blog_posts ORDER BY slug").all(), beforeRevs);
+  } finally {
+    db.close();
+  }
+});
+
+test("0037–0039 seed user, developer and agent guides in all four locales cleanly and idempotently", async () => {
+  const db = before("0037_blog_user_manuals.sql");
+  try {
+    db.prepare(`INSERT INTO blog_posts (slug, title, body, category, published_slug, published_title, published_body, published_category, created_by, updated_by, created_at, updated_at)
+      VALUES ('handhelds', 'Custom handhelds', 'Custom body', 'users', 'handhelds', 'Custom handhelds', 'Custom body', 'users', 'editor', 'editor', 1, 1)`).run();
+    for (const f of ["0037_blog_user_manuals.sql", "0038_blog_developer_guides.sql", "0039_blog_agent_references.sql"]) {
+      apply(db, f);
+      apply(db, f);
+    }
+    assert.equal(db.prepare("SELECT title FROM blog_posts WHERE slug = 'handhelds'").get()!.title, "Custom handhelds");
+    assert.equal(db.prepare("SELECT count(*) AS n FROM blog_translations WHERE post_id = (SELECT id FROM blog_posts WHERE slug = 'handhelds')").get()!.n, 0);
+
+    const expected: Record<string, string> = {
+      "launcher-basics": "users",
+      "desktop-launcher": "users",
+      "device-sign-in": "users",
+      openrouter: "users",
+      "follow-gizlet": "users",
+      "how-gizlet-works": "developers",
+      "choose-a-stack": "developers",
+      "handheld-game-design": "developers",
+      "publish-to-store": "developers",
+      "agent-raylib-performance": "agents",
+      "agent-runtime": "agents",
+      "agent-gizlet-toml": "agents",
+      "agent-repo-map": "agents",
+    };
+    const env = { DB: { prepare: (sql: string) => ({ bind: (...values: string[]) => ({ first: async () => db.prepare(sql).get(...values) ?? null }) }) } };
+    for (const [slug, category] of Object.entries(expected)) {
+      for (const locale of ["en", "zh-CN", "zh-TW", "ja"] as const) {
+        const post = await publishedPost(env as never, slug, locale);
+        assert.ok(post, `missing ${slug} [${locale}]`);
+        assert.equal(post.category, category);
+        assert.equal(post.locale, locale);
+        const rendered = renderBlogPost(post.body);
+        assert.ok(rendered.headings.length >= 2, `${slug} [${locale}] should have section headings`);
+      }
+    }
   } finally {
     db.close();
   }
