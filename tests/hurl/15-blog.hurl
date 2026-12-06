@@ -701,6 +701,73 @@ HTTP 200
 body contains "![The home screen]({{site}}{{image}} \"Home, after the first start\")"
 body contains "tags: [\"install-{{run}}\"]"
 
+# Blocks beyond text (src/markdown.ts): a callout titled in the post's language, steps with a menu
+# path and buttons, a table, a labelled code block, and another post's card in the page's language.
+POST {{base}}/api/v1/me/blog/posts
+Authorization: Bearer {{writer}}
+{"slug": "blocks-{{run}}", "title": "写法", "category": "users", "source_locale": "zh-CN", "body": "> [!WARNING]\n> 先收好 **TF1** 卡。\n\n1. 打开**设置 → Gizlet 账号**。\n2. 按 [[A]] 确认。\n\n| 字段 | 规则 |\n| --- | ---: |\n| `id` | 不能改 |\n\n```toml gizlet.toml\nid = 1\n```\n\n[支持的掌机](/blog/handhelds)\n\n[没有这篇](/blog/nowhere-{{run}})"}
+HTTP 201
+[Captures]
+blocks: jsonpath "$.id"
+
+# The editor's preview is the same rendering, titled in the edition's language.
+POST {{base}}/api/v1/me/blog/preview
+Authorization: Bearer {{writer}}
+{"body": "> [!TIP]\n> x\n\n[支持的掌机](/blog/handhelds)", "locale": "ja"}
+HTTP 200
+[Asserts]
+jsonpath "$.html" contains "ヒント</p>"
+jsonpath "$.html" contains "<p class=\"post-card\"><a href=\"/blog/handhelds\">"
+jsonpath "$.html" contains "ユーザー向け"
+
+POST {{base}}/api/v1/me/blog/preview
+Authorization: Bearer {{writer}}
+{"body": "> [!TIP]\n> x", "locale": "fr"}
+HTTP 200
+[Asserts]
+jsonpath "$.html" contains "Tip</p>"
+
+POST {{base}}/api/v1/me/blog/posts/{{blocks}}/publish
+Authorization: Bearer {{writer}}
+{"revision": 1}
+HTTP 200
+
+GET {{base}}/blog/blocks-{{run}}?lang=en
+HTTP 200
+[Asserts]
+xpath "string(//article/@class)" contains "cat-users"
+xpath "normalize-space(//aside[@class='callout callout-warning']/p[@class='callout-title'])" == "注意"
+xpath "string(//aside[@class='callout callout-warning']/p[2]/strong)" == "TF1"
+xpath "count(//div[contains(@class, 'blog-body')]/ol/li)" == 2
+xpath "count(//ol/li[1]/span[@class='menu-path']/strong)" == 2
+xpath "string(//ol/li[2]/kbd[@class='key key-face'])" == "A"
+xpath "string(//div[@class='table-wrap']//th[2]/@class)" == "align-right"
+xpath "string(//div[@class='table-wrap']//td[1]/code)" == "id"
+xpath "string(//pre/@data-label)" == "gizlet.toml"
+# The card names the linked post and its section in the page's language; a post that is not there stays a link.
+xpath "string(//p[@class='post-card']/a/@href)" == "/blog/handhelds"
+xpath "normalize-space(//p[@class='post-card']//span[@class='post-card-section'])" == "For users"
+xpath "string(//p[@class='post-card']//span[@class='post-card-title'])" contains "Gizlet OS"
+xpath "count(//p[@class='post-card'])" == 1
+xpath "string(//a[@href='/blog/nowhere-{{run}}'])" == "没有这篇"
+
+# For agents and feeds it stays the Markdown its editor wrote.
+GET {{base}}/blog/blocks-{{run}}.md
+HTTP 200
+[Asserts]
+body contains "> [!WARNING]\n> 先收好 **TF1** 卡。\n\n1. 打开**设置 → Gizlet 账号**。\n2. 按 [[A]] 确认。\n\n| 字段 | 规则 |\n| --- | ---: |"
+body contains "```toml gizlet.toml\nid = 1\n```"
+
+GET {{base}}/blog/feed.xml?category=users
+HTTP 200
+[Asserts]
+body contains "callout-warning"
+body not contains "&lt;script"
+
+DELETE {{base}}/api/v1/me/blog/posts/{{blocks}}
+Authorization: Bearer {{writer}}
+HTTP 204
+
 # Its section's tags narrow the section down; one tag alone lists it from every section.
 GET {{base}}/blog/users?tag=install-{{run}}&lang=en
 HTTP 200

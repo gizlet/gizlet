@@ -199,7 +199,7 @@ ${view.meta?.(data, ctx) ?? ""}
 ${alternates(view, data, t).map(alternateLink)}${lang !== "ja" ? raw('<link rel="preload" href="/static/fonts/schibsted-grotesk-latin.woff2" as="font" type="font/woff2" crossorigin>') : ""}
 ${LOCALES.map((l) => html`<link rel="alternate" hreflang="${l}" href="${here}?lang=${l}">\n`)}<link rel="alternate" hreflang="x-default" href="${here}">
 <link rel="stylesheet" href="${root}/site.css">
-<link rel="preload" href="/static/fonts/phosphor-fill.2d65c9d0657e.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/static/fonts/phosphor-fill.02b84c6cd8f9.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/static/fonts/phosphor-regular.f71bff2f4274.woff2" as="font" type="font/woff2" crossorigin>
 ${styles.map((s) => html`<link rel="stylesheet" href="${s}" data-page>\n`)}${scriptMessages(t)}
 <script type="module" src="${root}/app/main.js"></script>

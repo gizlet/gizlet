@@ -6,11 +6,11 @@
  * Markdown at /blog/<slug>.md and the index of them for agents at /llms.txt. Posts are read from D1
  * on every request, so publishing and withdrawing show at once (src/blog.ts).
  */
-import { BLOG_MAP } from "../public/static/app/blog-categories.js";
-import { postUrl, publishedFront, publishedOverview, publishedPost, publishedPosts, publishedTags, type Category, type PublishedPost } from "./blog";
+import { BLOG_MAP, CATEGORY_ICONS } from "../public/static/app/blog-categories.js";
+import { postUrl, publishedBySlugs, publishedFront, publishedOverview, publishedPost, publishedPosts, publishedTags, type Category, type PublishedPost } from "./blog";
 import type { Env } from "./env";
 import { DEFAULT_LOCALE, MESSAGES, type Locale } from "./i18n";
-import { renderBlogPost, renderMarkdown } from "./markdown";
+import { linkedPosts, renderBlogPost, renderMarkdown, type MarkdownOptions, type PostCard } from "./markdown";
 
 export const BLOG_PAGE_SIZE = 10;
 
@@ -91,8 +91,22 @@ function postSummary(post: PublishedPost) {
 export async function blogPostData(env: Env, slug: string, lang: Locale) {
   const p = await publishedPost(env, slug, lang);
   if (!p) return null;
-  const { html, headings } = renderBlogPost(p.body);
+  const { html, headings } = renderBlogPost(p.body, await postRendering(env, p.body, p.locale ?? lang, lang));
   return { ...postSummary(p), html, headings };
+}
+
+/**
+ * How a post's Markdown renders on the page: its callouts titled in its own language, and the posts
+ * it links to on lines of their own as cards, in the page's language, when they are published.
+ */
+export async function postRendering(env: Env, body: string, locale: Locale, lang: Locale = locale): Promise<Omit<MarkdownOptions, "blog">> {
+  const linked = await publishedBySlugs(env, lang, linkedPosts(body));
+  const sections = MESSAGES[lang].blog.sections;
+  const cards = new Map<string, PostCard>(linked.map((post) => [post.slug, {
+    title: post.title, locale: post.locale ?? lang, category: post.category,
+    section: sections[post.category].name, icon: CATEGORY_ICONS[post.category],
+  }]));
+  return { callouts: MESSAGES[locale].blog.post.callouts, cards };
 }
 
 const xml = (s: string) => s.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);

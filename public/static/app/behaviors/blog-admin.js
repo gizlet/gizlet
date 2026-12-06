@@ -367,7 +367,8 @@ export async function mount(root, signal) {
     e.preventDefault();
     exclusive(show, async () => {
       const body = f.body.value;
-      const { html } = body.trim() ? await api("POST", "/api/v1/me/blog/preview", { body }) : { html: "" };
+      // In the edition's language: its callouts' titles, and the posts it links to as cards.
+      const { html } = body.trim() ? await api("POST", "/api/v1/me/blog/preview", { body, locale: edition }) : { html: "" };
       // The server escapes everything and lets no HTML through (src/markdown.ts).
       if (html) preview.innerHTML = html;
       else preview.replaceChildren(el("p", { class: "note" }, t.previewEmpty));

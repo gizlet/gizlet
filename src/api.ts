@@ -83,6 +83,8 @@ import { AuthError, verifyActionsToken } from "./oidc";
 import { latestOsRelease } from "./os-release";
 import { channelState, deleteGizlet, ensureGizlet, indexRelease, isDeletedGizlet, pickInstallRecovering, setVisibility } from "./registry";
 import { renderMarkdown } from "./markdown";
+import { postRendering } from "./blog-page";
+import { DEFAULT_LOCALE, LOCALES as SITE_LOCALES, type Locale } from "./i18n";
 import { card } from "./pages";
 import { can, findStaffUser, GRANTABLE, isRole, rolesOf, setRole, staffMembers, type Ability, type Role } from "./roles";
 import { ADMIN_MARKS, MARKS, ratingAverage, rescore, type Mark } from "./score";
@@ -1698,14 +1700,18 @@ api.delete(BLOG_POST, (c) =>
   staff(c, "blog", async () => ((await deletePost(c.env, postIdOf(c))) ? c.body(null, 204) : apiError(c, 404, "not_found", "no such post"))),
 );
 
-/** Markdown as the blog renders it. Body: {"body": "..."}; answers {"html"}. */
+/**
+ * Markdown as the blog renders it. Body: {"body": "...", "locale"?}, the edition's language, which
+ * titles its callouts and its link cards; answers {"html"}.
+ */
 api.post("/api/v1/me/blog/preview", (c) =>
   staff(c, "blog", async () => {
     if (notJson(c)) return apiError(c, 400, "bad_request", "send application/json");
-    const b = await c.req.json<{ body?: unknown }>().catch(() => null);
+    const b = await c.req.json<{ body?: unknown; locale?: unknown }>().catch(() => null);
     if (typeof b?.body !== "string") return apiError(c, 400, "bad_request", 'body must be {"body": "<markdown>"}');
     if (b.body.length > 200_000) return apiError(c, 400, "too_long", "body is too long", { field: "body" });
-    return c.json({ html: renderMarkdown(b.body, { blog: true }) }, 200, noStore);
+    const locale = (SITE_LOCALES as readonly unknown[]).includes(b.locale) ? (b.locale as Locale) : DEFAULT_LOCALE;
+    return c.json({ html: renderMarkdown(b.body, { ...(await postRendering(c.env, b.body, locale)), blog: true }) }, 200, noStore);
   }),
 );
 

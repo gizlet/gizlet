@@ -342,6 +342,7 @@ function blogPanel(all, host) {
       </div>
       <textarea id="blog-body" name="body" rows="22" aria-label="${t.body}"></textarea>
       <small class="note" id="blog-image-hint">${t.imageHint}</small>
+      <details class="blog-syntax"><summary>${t.syntax}</summary><dl>${t.syntaxItems.map(([source, use]) => html`<div><dt><pre><code>${source}</code></pre></dt><dd>${use}</dd></div>`)}</dl></details>
       <div class="prose blog-body blog-preview" id="blog-preview" role="tabpanel" hidden></div>
     </div>
     <p class="blog-problem" id="blog-problem" role="alert"></p>
