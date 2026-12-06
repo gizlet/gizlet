@@ -243,7 +243,9 @@ GET {{base}}/blog?lang=en
 HTTP 200
 [Asserts]
 xpath "count(//header//nav/a[@href='/os'])" == 0
-xpath "count(//article[@class='blog-lead']//a[@href='/blog/gizlet-os'])" == 1
+# The newest News post leads the shelf (migration 0040); older ones are listed beside it.
+xpath "count(//article[@class='blog-lead']//a[@href='/blog/gizlet-os-on-r36max2'])" == 1
+xpath "count(//ol[@class='blog-news-list']//a[@href='/blog/gizlet-os'])" == 1
 
 GET {{base}}/blog/gizlet-os?lang=en
 HTTP 200

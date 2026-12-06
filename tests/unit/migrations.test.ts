@@ -544,3 +544,76 @@ test("0037–0039 seed user, developer and agent guides in all four locales clea
     db.close();
   }
 });
+
+test("0040_r36max2_blog names the R36MAX2 in three posts, keeping editors' text, and publishes the News post once", async () => {
+  const migration = "0040_r36max2_blog.sql";
+  const db = before(migration);
+  try {
+    // skill-for-agents and your-first-gizlet-in-one-sentence were written on gizlet.io; these hold their R36S sentences.
+    const post = db.prepare(`INSERT INTO blog_posts (slug, title, summary, body, source_locale, category, tags, translation_key, published_slug, published_title,
+      published_summary, published_body, published_source_locale, published_category, published_tags, published_translation_key, published_at, revised_at,
+      created_by, updated_by, published_by, created_at, updated_at)
+      VALUES (?1, ?1, '', ?2, ?3, 'agents', '[]', ?1, ?1, ?1, '', ?2, ?3, 'agents', '[]', ?1, 1, 1, 'editor', 'editor', 'editor', 1, 1) RETURNING id`);
+    const copy = db.prepare("INSERT INTO blog_translations (post_id, translation_key, locale, title, summary, body) VALUES (?, ?, ?, 'T', '', ?)");
+    const seed = (slug: string, source: string, bodies: Record<string, string>) => {
+      const { id } = post.get(slug, bodies[source]!, source)!;
+      for (const [locale, body] of Object.entries(bodies)) if (locale !== source) copy.run(id, slug, locale, body);
+    };
+    seed("skill-for-agents", "en", {
+      en: "- Unless told otherwise, the target is the R36S handheld: a 640×480 screen, the D-pad, A and B. Follow `GIZLET_SWAP_AB`.",
+      "zh-CN": "- 除非另有说明，目标是 R36S 掌机：640×480 屏幕、十字键、A 和 B。确认与返回遵循 `GIZLET_SWAP_AB`。",
+      "zh-TW": "- 除非另有說明，目標是 R36S 掌機：640×480 螢幕、十字鍵、A 和 B。確認與返回遵循 `GIZLET_SWAP_AB`。",
+      ja: "- 指定がなければ対象は R36S 携帯機で、640×480 の画面、十字キー、A と B です。決定と戻るは `GIZLET_SWAP_AB` に従います。",
+    });
+    seed("your-first-gizlet-in-one-sentence", "zh-CN", {
+      en: "Overeaten and The Little Prince are the kind of Gizlets you can make this way: real 3D games that run on a Gizlet OS handheld such as the R36S.",
+      "zh-CN": "Overeaten 和小王子就是这类 Gizlet：能在 R36S 等质子 OS 掌机上运行的真 3D 游戏。",
+      "zh-TW": "Overeaten 和小王子就是這類 Gizlet：能在 R36S 等質子 OS 掌機上執行的真 3D 遊戲。",
+      ja: "Overeaten と星の王子さまは、R36S などの Gizlet OS 携帯機で動く本格的な 3D ゲームです。",
+    });
+    // An editor has already described the eMMC in the Japanese Gizlet OS post.
+    const os = { ...db.prepare("SELECT id, published_translation_key AS key FROM blog_posts WHERE slug = 'gizlet-os'").get()! };
+    db.prepare("UPDATE blog_translations SET body = body || '\n\n編集者の注記：eMMC は `/media/emmc/p4` にあります。' WHERE post_id = ? AND translation_key = ? AND locale = 'ja'").run(os.id, os.key);
+    db.prepare("UPDATE blog_posts SET revised_at = 1").run();
+    const state = () => ({
+      posts: db.prepare("SELECT * FROM blog_posts ORDER BY id").all().map((row) => ({ ...row })),
+      translations: db.prepare("SELECT * FROM blog_translations ORDER BY post_id, translation_key, locale").all().map((row) => ({ ...row })),
+    });
+    const before0040 = state();
+    apply(db, migration);
+
+    const env = { DB: { prepare: (sql: string) => ({ bind: (...values: string[]) => ({ first: async () => db.prepare(sql).get(...values) ?? null }) }) } };
+    const count = (text: string, part: string) => text.split(part).length - 1;
+    for (const locale of ["en", "zh-CN", "zh-TW", "ja"] as const) {
+      const guide = await publishedPost(env as never, "gizlet-os", locale);
+      assert.equal(guide?.locale, locale);
+      assert.ok(guide.body.includes("R36MAX2") && guide.body.includes("1024×768"), locale);
+      assert.equal(count(guide.body, "/media/emmc/"), 1, `${locale}: one eMMC line, the editor's in ja`);
+      const skill = await publishedPost(env as never, "skill-for-agents", locale);
+      assert.ok(skill?.body.includes("R36S") && skill.body.includes("R36MAX2") && skill.body.includes("1024×768"), locale);
+      assert.equal(count(skill.body, "R36MAX2"), 1, locale);
+      assert.match((await publishedPost(env as never, "your-first-gizlet-in-one-sentence", locale))!.body, /R36S.{1,6}R36MAX2/, locale);
+      const news = await publishedPost(env as never, "gizlet-os-on-r36max2", locale);
+      assert.equal(news?.locale, locale);
+      assert.match(news.title, /R36MAX2/);
+      for (const text of ["/install/r36max2", "/blog/handhelds", "/blog/flash-gizlet-os-r36s", "/blog/agent-raylib-performance", "/media/emmc/", "ST7703", "v0.4.50"]) assert.ok(news.body.includes(text), `${locale}: ${text}`);
+    }
+    assert.ok((await publishedPost(env as never, "gizlet-os", "ja"))!.body.includes("編集者の注記"), "the editor's text stays");
+
+    const after = state();
+    const changed = after.posts.filter((p) => JSON.stringify(p) !== JSON.stringify(before0040.posts.find((b) => b.id === p.id))).map((p) => p.slug);
+    assert.deepEqual(changed.sort(), ["gizlet-os", "gizlet-os-on-r36max2", "skill-for-agents", "your-first-gizlet-in-one-sentence"]);
+    for (const slug of ["gizlet-os", "skill-for-agents", "your-first-gizlet-in-one-sentence"]) {
+      const [b, a] = [before0040, after].map((s) => s.posts.find((p) => p.slug === slug)!);
+      assert.equal(a.revision, (b.revision as number) + 1, slug);
+      assert.ok((a.revised_at as number) > 1, slug);
+    }
+    const news = after.posts.find((p) => p.slug === "gizlet-os-on-r36max2")!;
+    assert.deepEqual([news.published_slug, news.category, news.published_category, JSON.parse(news.published_tags as string)], ["gizlet-os-on-r36max2", "news", "news", ["Gizlet OS", "R36MAX2"]]);
+
+    apply(db, migration);
+    assert.deepEqual(state(), after, "a second run changes nothing");
+  } finally {
+    db.close();
+  }
+});
