@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { localized, matchLocale, MESSAGES, negotiate, LOCALES } from "../../src/i18n.ts";
 import { BLOG_MAP } from "../../public/static/app/blog-categories.js";
-import { render as renderBlogMap } from "../../public/static/app/views/blog.js";
+import { render as renderBlogMap } from "../../public/static/app/views/blog-map.js";
 
 test("language tags map onto the site's locales", () => {
   assert.equal(matchLocale("zh"), "zh-CN");

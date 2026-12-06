@@ -13,7 +13,7 @@ import type { ContentfulStatusCode, RedirectStatusCode } from "hono/utils/http-s
 import { accountData, accountPageData, type AccountUser } from "./account";
 import { siteHosts, withAuth } from "./api";
 import { CATEGORIES, isCategory, postUrl } from "./blog";
-import { blogFeed, blogMarkdown, blogOverviewData, blogPostData, blogSectionData, llmsTxt } from "./blog-page";
+import { blogFeed, blogMapData, blogMarkdown, blogOverviewData, blogPostData, blogSectionData, llmsTxt } from "./blog-page";
 import { CARD_FRAMES, cardData, cardImage, cardJson, cardUrl, parseCardQuery, RenderUnavailable } from "./card";
 import { CardBusy } from "./card-image";
 import { getProfile, KEEP_REVISIONS, listRevisions, readRevision } from "./cloud";
@@ -190,6 +190,9 @@ site.get("/blog/feed.xml", async (c) => {
   if (asked && !category) return notFound(c);
   return c.body(await blogFeed(c.env, category), 200, { "content-type": "application/rss+xml; charset=utf-8", "cache-control": "public, max-age=300" });
 });
+
+/** The map of the blog's sections and the posts to start with in each (views/blog-map.js). */
+site.get("/blog/map", async (c) => respond(c, "blog-map", await blogMapData(c.env, langOf(c))));
 
 /**
  * A section: its posts, newest first, a page at a time, optionally with a tag. One route for each,

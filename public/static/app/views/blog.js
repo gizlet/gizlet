@@ -1,11 +1,11 @@
-// gizlet.io/blog: the overview, a map of the blog's four sections (blog-categories.js). A D-pad in the
-// middle points to them, up, left, right and down; each branches into the posts to start with, in
-// groups (BLOG_MAP), or the newest news, and ends at its section's page (views/blog-section.js), which
-// the tabs in the band lead to as well. Data: src/blog-page.ts (blogOverviewData), as src/site.ts sends it.
+// gizlet.io/blog: the overview. The posts the blog's editors pin first, in their order (the Blog tab
+// on the account page): the first large, in its section's colour; then the newest of the others. The
+// band's tabs lead to the map of the sections (views/blog-map.js) and to each section's page
+// (views/blog-section.js). Data: src/blog-page.ts (blogOverviewData), as src/site.ts sends it.
 import { CATEGORIES, CATEGORY_ICONS } from "../blog-categories.js";
 import { html } from "../html.js";
 import { day } from "../text.js";
-import { icon } from "../ui.js";
+import { empty, icon } from "../ui.js";
 
 export const wide = true;
 
@@ -34,31 +34,32 @@ export function topics(post, category = post.category) {
   return html`<p class="blog-topics">${post.tags.map((tag) => html`<a href="${sectionUrl(category, tag)}">#${tag}</a>`)}</p>`;
 }
 
-/** The band's tabs: the overview and the four sections, `here` the one shown ("" for none). */
+/** The band's tabs: the overview, the map and the four sections, `here` the one shown ("" for none). */
 export function tabs(t, here) {
   const tab = (href, text, on) => html`<a href="${href}"${on ? html` aria-current="page"` : ""}>${text}</a>`;
-  return html`<nav class="blog-tabs" aria-label="${t.blog.index.title}">${tab("/blog", t.blog.index.overview, here === "overview")}${CATEGORIES.map((c) =>
+  return html`<nav class="blog-tabs" aria-label="${t.blog.index.title}">${tab("/blog", t.blog.index.overview, here === "overview")}${tab("/blog/map", t.blog.index.map, here === "map")}${CATEGORIES.map((c) =>
     tab(`/blog/${c}`, html`${chip(c, "small")}${t.blog.sections[c].name}`, here === c))}</nav>`;
 }
 
 /** The feeds and the index for agents, under the posts. */
 export const feeds = (links) => html`<p class="blog-feed">${links.map(([href, glyph, text]) => html`<a href="${href}">${icon(glyph)}${text}</a>`)}</p>`;
 
+/** The feeds and the index for agents, under the overview and the map. */
+export const blogFeeds = (t) => feeds([["/blog/feed.xml", "rss", t.blog.index.feed], ["/blog/feed.xml?category=news", "rss", t.blog.index.feedOf(t.blog.sections.news.name)], ["/llms.txt", "file-text", t.blog.index.llms]]);
+
 export function render(d, { t, lang }) {
   const ti = t.blog.index;
-  const tm = t.blog.map;
-  /** A post on the map: its label there, or, for one without (the newest news), its title and date. */
-  const leaf = (p) => Object.hasOwn(tm.posts, p.slug)
-    ? html`<li class="bmap-leaf"><a href="/blog/${p.slug}">${tm.posts[p.slug]}</a></li>`
-    : html`<li class="bmap-leaf"><a href="/blog/${p.slug}" lang="${p.locale ?? lang}">${p.title}</a><time class="blog-date" datetime="${p.published_at}">${day(lang, p.published_at)}</time></li>`;
-  const branch = (s) => html`<section class="bmap-branch cat-${s.category}" aria-labelledby="map-${s.category}">
-    <div class="bmap-root"><h2 class="bmap-node" id="map-${s.category}"><a href="/blog/${s.category}">${chip(s.category)}${t.blog.sections[s.category].name}</a></h2></div>
-    <ul class="bmap-twigs">${s.groups.length
-      ? s.groups.map((g) => html`<li class="bmap-group"><h3 class="bmap-label">${tm.groups[g.group]}</h3><ul class="bmap-twigs">${g.posts.map(leaf)}</ul></li>`)
-      : s.posts.map(leaf)}${s.count
-      ? html`<li class="bmap-leaf bmap-all"><a href="/blog/${s.category}">${ti.count(s.count)}${icon("arrow-right")}</a></li>`
-      : html`<li class="bmap-leaf bmap-none">${ti.sectionNone}</li>`}</ul>
-  </section>`;
+  const date = (p) => html`<time datetime="${p.published_at}">${day(lang, p.published_at)}</time>`;
+  const section = (p) => html`<a class="blog-cat" href="/blog/${p.category}">${chip(p.category, "small")}${t.blog.sections[p.category].name}</a>`;
+  // The whole card opens the post (site.css stretches its link over it); its section is a link of its own.
+  const pick = (p, i) => html`<article class="blog-pick cat-${p.category}${i ? "" : " lead"}">
+    ${i ? "" : html`<span class="blog-pick-mark" aria-hidden="true">${icon(CATEGORY_ICONS[p.category])}</span>`}
+    ${section(p)}
+    <h3><a href="/blog/${p.slug}" lang="${p.locale ?? lang}">${p.title}</a></h3>
+    ${p.summary ? html`<p class="blog-summary" lang="${p.locale ?? lang}">${p.summary}</p>` : ""}
+    <p class="blog-date">${date(p)}</p>
+  </article>`;
+  const row = (p) => html`<li><span class="blog-date">${date(p)}</span><a class="blog-latest-title" href="/blog/${p.slug}" lang="${p.locale ?? lang}">${p.title}</a>${section(p)}</li>`;
   return html`<section class="band blog-band">
   <div class="wrap">
     <h1 class="display">${ti.title}</h1>
@@ -67,10 +68,15 @@ export function render(d, { t, lang }) {
   </div>
 </section>
 <div class="wrap blog blog-overview">
-  <div class="bmap">
-    <div class="bmap-hub" aria-hidden="true"><span class="bmap-pad">${CATEGORIES.map((c) => html`<span class="cat-${c}">${icon(CATEGORY_ICONS[c])}</span>`)}<span class="bmap-core"></span></span></div>
-    ${d.sections.map(branch)}
-  </div>
-  ${feeds([["/blog/feed.xml", "rss", ti.feed], ["/blog/feed.xml?category=news", "rss", ti.feedOf(t.blog.sections.news.name)], ["/llms.txt", "file-text", ti.llms]])}
+  ${d.featured.length ? html`<section class="blog-front" aria-labelledby="blog-featured">
+    <h2 class="blog-heading" id="blog-featured">${ti.featured}</h2>
+    <div class="blog-picks">${d.featured.map(pick)}</div>
+  </section>` : ""}
+  ${d.latest.length ? html`<section class="blog-front" aria-labelledby="blog-latest">
+    <h2 class="blog-heading" id="blog-latest">${ti.latest}</h2>
+    <ol class="blog-latest">${d.latest.map(row)}</ol>
+  </section>` : ""}
+  ${d.featured.length || d.latest.length ? "" : empty("file", ti.none)}
+  ${blogFeeds(t)}
 </div>`;
 }

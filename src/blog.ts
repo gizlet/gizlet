@@ -9,7 +9,9 @@
  * publishing never takes another post's address.
  *
  * Every post is in one of four sections, its `category` (public/static/app/blog-categories.js), read
- * at /blog/<category>; so no post may take a section's name as its slug.
+ * at /blog/<category>; so no post may take a section's name as its slug, nor `map`, the map of them.
+ *
+ * The overview at /blog leads with the posts its editors pin (`blog_featured`), in their order.
  *
  * Editors and admins write and publish (src/roles.ts).
  */
@@ -21,6 +23,10 @@ import { CATEGORIES } from "../public/static/app/blog-categories.js";
 export { CATEGORIES };
 export type Category = (typeof CATEGORIES)[number];
 export const isCategory = (value: unknown): value is Category => typeof value === "string" && (CATEGORIES as readonly string[]).includes(value);
+
+/** The blog's own pages under /blog/ besides the sections: addresses no post may take. */
+export const BLOG_PAGES = ["map"] as const;
+export const RESERVED_SLUGS: readonly string[] = [...CATEGORIES, ...BLOG_PAGES];
 
 // --- Posts ---------------------------------------------------------------------------------------
 
@@ -112,8 +118,8 @@ export function parsePostInput(b: unknown): PostInput | PostProblem {
   const o = (b && typeof b === "object" ? b : {}) as Record<string, unknown>;
   const slug = text(o.slug).trim().toLowerCase();
   if (slug.length > POST_LIMITS.slug) return { code: "too_long", field: "slug" };
-  // A section's name is its page's address (/blog/<category>), not a post's.
-  if (!SLUG.test(slug) || isCategory(slug)) return { code: "bad_slug", field: "slug" };
+  // A section's name is its page's address (/blog/<category>), not a post's; so is the map's.
+  if (!SLUG.test(slug) || RESERVED_SLUGS.includes(slug)) return { code: "bad_slug", field: "slug" };
   const original = parseCopy(o);
   if ("code" in original) return original;
   const input: PostInput = { slug, ...original };
@@ -326,4 +332,37 @@ export async function publishedOverview(env: Env, locale: Locale, sizes: Record<
     sections: CATEGORIES.map((category, i) => ({ category, count: totals.get(category) ?? 0, posts: results[i]!.results as PublishedPost[] })),
     picks: results[CATEGORIES.length + 1]!.results as PublishedPost[],
   };
+}
+
+// --- Featured -------------------------------------------------------------------------------------
+
+/** How many posts may be pinned to the overview. */
+export const FEATURED_MAX = 12;
+
+/** The pinned posts' ids, in their order, published or not. */
+export async function featuredIds(env: Env): Promise<number[]> {
+  const { results } = await env.DB.prepare("SELECT post_id FROM blog_featured ORDER BY position, post_id").all<{ post_id: number }>();
+  return results.map((row) => row.post_id);
+}
+
+/** Pin these posts, in this order, in place of those before; ids of posts that are gone are left out. */
+export async function setFeatured(env: Env, ids: readonly number[]): Promise<number[]> {
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM blog_featured"),
+    env.DB.prepare("INSERT INTO blog_featured (post_id, position) SELECT value, key FROM json_each(?) WHERE value IN (SELECT id FROM blog_posts)").bind(JSON.stringify(ids)),
+  ]);
+  return featuredIds(env);
+}
+
+/**
+ * The overview at /blog: the pinned posts that are published, in their order, and the newest
+ * `latest` of the others.
+ */
+export async function publishedFront(env: Env, locale: Locale, latest: number) {
+  const pinned = "SELECT position FROM blog_featured f WHERE f.post_id = p.id";
+  const [featured, newest] = await env.DB.batch<PublishedPost>([
+    env.DB.prepare(`${published(false)} AND EXISTS (${pinned}) ORDER BY (${pinned}), p.id`).bind(locale),
+    env.DB.prepare(`${published(false)} AND NOT EXISTS (${pinned}) ORDER BY published_at DESC, p.id DESC LIMIT ?`).bind(locale, latest),
+  ]);
+  return { featured: featured!.results, latest: newest!.results };
 }

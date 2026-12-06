@@ -71,8 +71,9 @@ test("an editor writes, previews and publishes a post, which readers find in pla
   await page.click('header nav a[href="/blog"]');
   await ready(page, "blog");
   await expect(page).toHaveTitle("Blog · Gizlet");
-  await expect(page.locator(".bmap .cat-news .bmap-leaf a").first()).toHaveText("Written in the browser");
-  await page.click(`.bmap .cat-news a[href="/blog/${slug}"]`);
+  // Not pinned: the newest of the posts after the pinned ones.
+  await expect(page.locator(".blog-latest .blog-latest-title").first()).toHaveText("Written in the browser");
+  await page.click(`.blog-latest a[href="/blog/${slug}"]`);
   await ready(page, "post");
   await expect(page.locator("main h1")).toHaveText("Written in the browser");
   await expect(page.locator(".blog-body h3")).toHaveText("Hello");
@@ -96,7 +97,7 @@ test("an editor writes, previews and publishes a post, which readers find in pla
   await expect(page.locator(".blog-list.timeline li").first().locator("h2 a")).toHaveText("Written in the browser");
 
   // The server's page and the browser's render of its data are the same.
-  const views: Record<string, string> = { "/blog": "blog", "/blog/news": "blog-section", [`/blog/${slug}`]: "post" };
+  const views: Record<string, string> = { "/blog": "blog", "/blog/map": "blog-map", "/blog/news": "blog-section", [`/blog/${slug}`]: "post" };
   for (const [path, view] of Object.entries(views)) {
     await page.goto(path);
     await ready(page, view);
@@ -343,21 +344,33 @@ test("the sections are tabs over the band, laid out for a phone too", async ({ p
   await page.goto("/blog?lang=en");
   await ready(page, "blog");
   const tabs = page.locator(".blog-tabs");
-  await expect(tabs.getByRole("link")).toHaveText(["Overview", "News & releases", "For users", "For developers", "For agents"]);
+  await expect(tabs.getByRole("link")).toHaveText(["Overview", "Map", "News & releases", "For users", "For developers", "For agents"]);
   await expect(tabs.locator('[aria-current="page"]')).toHaveText("Overview");
   // Too wide for a phone: they scroll sideways, and the page itself does not.
   expect(await tabs.evaluate((nav) => nav.scrollWidth > nav.clientWidth)).toBe(true);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  // The map is an outline: its four branches stack, with no pad.
+  // The pinned posts stack, the first as wide as the rest.
+  const picks = page.locator(".blog-pick");
+  expect(await picks.count()).toBeGreaterThan(1);
+  const [first, second] = [(await picks.nth(0).boundingBox())!, (await picks.nth(1).boundingBox())!];
+  expect([second.x, second.width]).toEqual([first.x, first.width]);
+  expect(second.y).toBeGreaterThan(first.y + first.height - 1);
+  await expect(page.locator('head link[type="application/rss+xml"]')).toHaveAttribute("href", "/blog/feed.xml");
+
+  // The map, in place: an outline, its four branches stacked, with no pad.
+  await tabs.getByRole("link", { name: "Map" }).click();
+  await ready(page, "blog-map");
+  await expect(page.locator("main h1")).toHaveText("Map");
+  await expect(page.locator(".blog-tabs [aria-current='page']")).toHaveText("Map");
   const branches = page.locator(".bmap-branch");
   await expect(branches).toHaveCount(4);
   const boxes = await Promise.all([0, 1, 2, 3].map(async (i) => (await branches.nth(i).boundingBox())!));
   expect(new Set(boxes.map((b) => Math.round(b.x))).size).toBe(1);
   for (let i = 1; i < 4; i++) expect(boxes[i]!.y).toBeGreaterThan(boxes[i - 1]!.y + boxes[i - 1]!.height - 1);
   await expect(page.locator(".bmap-hub")).toBeHidden();
-  await expect(page.locator('head link[type="application/rss+xml"]')).toHaveAttribute("href", "/blog/feed.xml");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 
-  await tabs.getByRole("link", { name: "For users" }).click();
+  await page.locator(".blog-tabs").getByRole("link", { name: "For users" }).click();
   await ready(page, "blog-section");
   await expect(page).toHaveURL(/\/blog\/users\?lang=en$|\/blog\/users$/);
   await expect(page.locator("main h1")).toHaveText("For users");
@@ -389,10 +402,10 @@ test("the sections are tabs over the band, laid out for a phone too", async ({ p
   expect(problems).toEqual([]);
 });
 
-test("on a wide screen the overview is a map around a D-pad, each direction a section", async ({ page, problems }) => {
+test("on a wide screen the map is a pinwheel around a D-pad, each direction a section", async ({ page, problems }) => {
   await page.setViewportSize({ width: 1366, height: 900 });
-  await page.goto("/blog?lang=en");
-  await ready(page, "blog");
+  await page.goto("/blog/map?lang=en");
+  await ready(page, "blog-map");
   const pad = (await page.locator(".bmap-pad").boundingBox())!;
   const node = async (category: string) => (await page.locator(`.bmap > .cat-${category} .bmap-node a`).boundingBox())!;
   const [news, users, developers, agents] = await Promise.all(["news", "users", "developers", "agents"].map(node));
@@ -418,6 +431,53 @@ test("on a wide screen the overview is a map around a D-pad, each direction a se
   await expect(arm).not.toHaveCSS("background-color", ink);
   await page.locator(".bmap > .cat-users .bmap-leaf a").first().click();
   await ready(page, "post");
+  expect(problems).toEqual([]);
+});
+
+test("editors pin published posts to the overview, order them and unpin them, and readers see it at once", async ({ page, problems }) => {
+  await page.setViewportSize({ width: 1366, height: 900 });
+  await blogTab(page);
+  const slug = `pinned-${Date.now()}`;
+  const title = `Pinned ${Date.now()}`;
+  const id = await draft(page, slug, title);
+  const pins = page.locator("#blog-pins");
+  const before = await (await page.request.get("/api/v1/me/blog/posts")).json() as { featured: number[] };
+  // A draft cannot be pinned yet; published, it can.
+  await blogTab(page);
+  const row = page.locator("#blog-posts li", { hasText: title });
+  await expect(row.getByRole("button", { name: "Edit" })).toBeVisible();
+  await expect(row.getByRole("button", { name: "Pin" })).toHaveCount(0);
+  expect((await page.request.post(`/api/v1/me/blog/posts/${id}/publish`, { data: { revision: 1 } })).ok()).toBe(true);
+  await blogTab(page);
+  await row.getByRole("button", { name: "Pin" }).click();
+  await expect(page.locator("#message")).toHaveText("Pinned to the overview.");
+  await expect(pins.locator("li").last()).toContainText(title);
+  await expect(row.getByRole("button", { name: "Pin" })).toHaveCount(0);
+  // Up to the top, a step at a time; the top one cannot go higher.
+  for (let i = before.featured.length; i > 0; i--) await pins.getByRole("button", { name: `Move “${title}” up` }).click();
+  await expect(pins.locator("li").first()).toContainText(title);
+  await expect(pins.getByRole("button", { name: `Move “${title}” up` })).toBeDisabled();
+
+  await page.goto("/blog?lang=en");
+  await ready(page, "blog");
+  await expect(page.locator(".blog-pick.lead h3 a")).toHaveText(title);
+  await expect(page.locator(`.blog-latest a[href="/blog/${slug}"]`)).toHaveCount(0);
+  // The whole card opens the post.
+  const lead = page.locator(".blog-pick.lead");
+  const card = (await lead.boundingBox())!;
+  await lead.click({ position: { x: card.width - 20, y: card.height - 20 } });
+  await ready(page, "post");
+  await expect(page).toHaveURL(new RegExp(`/blog/${slug}$`));
+
+  await blogTab(page);
+  await pins.locator("li", { hasText: title }).getByRole("button", { name: "Unpin" }).click();
+  await expect(page.locator("#message")).toHaveText("Unpinned.");
+  await expect(pins.locator("li", { hasText: title })).toHaveCount(0);
+  expect(((await (await page.request.get("/api/v1/me/blog/posts")).json()) as { featured: number[] }).featured).toEqual(before.featured);
+  await page.goto("/blog?lang=en");
+  await ready(page, "blog");
+  await expect(page.locator(`.blog-picks a[href="/blog/${slug}"]`)).toHaveCount(0);
+  expect((await page.request.delete(`/api/v1/me/blog/posts/${id}`)).status()).toBe(204);
   expect(problems).toEqual([]);
 });
 

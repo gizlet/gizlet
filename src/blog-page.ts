@@ -1,25 +1,29 @@
 /**
- * gizlet.io/blog's data: the overview's map of its four sections (public/static/app/views/blog.js), a
+ * gizlet.io/blog's data: the overview, the posts its editors pin and the newest (public/static/app/views/blog.js),
+ * the map of its four sections (views/blog-map.js), a
  * section's posts a page at a time, or every section's posts with a tag (views/blog-section.js), and
  * one post with its Markdown rendered (views/post.js); the RSS feeds at /blog/feed.xml, a post as
  * Markdown at /blog/<slug>.md and the index of them for agents at /llms.txt. Posts are read from D1
  * on every request, so publishing and withdrawing show at once (src/blog.ts).
  */
 import { BLOG_MAP } from "../public/static/app/blog-categories.js";
-import { postUrl, publishedOverview, publishedPost, publishedPosts, publishedTags, type Category, type PublishedPost } from "./blog";
+import { postUrl, publishedFront, publishedOverview, publishedPost, publishedPosts, publishedTags, type Category, type PublishedPost } from "./blog";
 import type { Env } from "./env";
 import { DEFAULT_LOCALE, MESSAGES, type Locale } from "./i18n";
 import { renderBlogPost, renderMarkdown } from "./markdown";
 
 export const BLOG_PAGE_SIZE = 10;
 
-/**
- * How many of each section's newest posts the overview's map shows: the news always, a guide only
- * when none of the posts it leads with (BLOG_MAP) is published.
- */
-const OVERVIEW: Record<Category, number> = { news: 3, users: 4, developers: 4, agents: 4 };
+/** How many of the newest posts the overview shows after the pinned ones. */
+const LATEST = 6;
 
-/** Every address on the overview's map. */
+/**
+ * How many of each section's newest posts the map shows: the news always, a guide only when none of
+ * the posts it leads with (BLOG_MAP) is published.
+ */
+const MAP_NEWEST: Record<Category, number> = { news: 3, users: 4, developers: 4, agents: 4 };
+
+/** Every address on the map. */
 const MAPPED = Object.values(BLOG_MAP).flatMap((groups) => groups.flatMap((g) => g.posts));
 
 /** How many news posts /llms.txt lists; the other sections are listed whole. */
@@ -27,12 +31,18 @@ const LLMS_NEWS = 10;
 
 const iso = (ms: number) => new Date(ms).toISOString();
 
-/**
- * /blog: each section, how many posts it has, and its branch on the map: the groups of posts it leads
- * with that are published in it, or, with none, its newest posts.
- */
+/** /blog: the posts its editors pin, published, in their order, then the newest of the others. */
 export async function blogOverviewData(env: Env, lang: Locale) {
-  const { sections, picks } = await publishedOverview(env, lang, OVERVIEW, MAPPED);
+  const { featured, latest } = await publishedFront(env, lang, LATEST);
+  return { featured: featured.map(postSummary), latest: latest.map(postSummary) };
+}
+
+/**
+ * /blog/map: each section, how many posts it has, and its branch on the map: the groups of posts it
+ * leads with that are published in it, or, with none, its newest posts.
+ */
+export async function blogMapData(env: Env, lang: Locale) {
+  const { sections, picks } = await publishedOverview(env, lang, MAP_NEWEST, MAPPED);
   const bySlug = new Map(picks.map((post) => [post.slug, post]));
   return {
     sections: sections.map(({ category, count, posts }) => {

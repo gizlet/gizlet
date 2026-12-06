@@ -345,12 +345,98 @@ jsonpath "$.data.title" == "Hello, handhelds"
 jsonpath "$.data.html" contains "<strong>native</strong>"
 jsonpath "$.data.html" not contains "<script>"
 
-# The overview, a map: the sections in order, the news with its newest posts, each guide with the
-# groups of posts it leads with (BLOG_MAP), and how many posts each has.
+# The overview: the posts the editors pin, in their order, then the newest of the others. Migration
+# 0041 pins the install and handhelds guides here (the first-Gizlet guide is only on gizlet.io).
 GET {{base}}/_data/en/blog
 HTTP 200
 [Asserts]
 jsonpath "$.view" == "blog"
+jsonpath "$.data.featured[0].slug" == "flash-gizlet-os-r36s"
+jsonpath "$.data.featured[1].slug" == "handhelds"
+jsonpath "$.data.latest[0].slug" == "hello-{{run}}"
+jsonpath "$.data.latest[*].slug" not contains "handhelds"
+
+# Editors see the pins with every post, and set them in a new order at once.
+GET {{base}}/api/v1/me/blog/posts
+Authorization: Bearer {{writer}}
+HTTP 200
+[Captures]
+install_id: jsonpath "$.posts[?(@.slug == 'flash-gizlet-os-r36s')].id"
+handhelds_id: jsonpath "$.posts[?(@.slug == 'handhelds')].id"
+[Asserts]
+jsonpath "$.featured" count == 2
+
+GET {{base}}/account?lang=en
+Authorization: Bearer {{writer}}
+HTTP 200
+[Asserts]
+xpath "count(//ol[@id='blog-pins'])" == 1
+
+PUT {{base}}/api/v1/me/blog/featured
+{"featured": [{{post}}]}
+HTTP 401
+
+PUT {{base}}/api/v1/me/blog/featured
+Authorization: Bearer {{writer}}
+Content-Type: text/plain
+`{"featured": []}`
+HTTP 400
+
+PUT {{base}}/api/v1/me/blog/featured
+Authorization: Bearer {{writer}}
+{"featured": [{{post}}, {{post}}]}
+HTTP 400
+[Asserts]
+jsonpath "$.error.field" == "featured"
+
+PUT {{base}}/api/v1/me/blog/featured
+Authorization: Bearer {{writer}}
+{"featured": ["{{post}}"]}
+HTTP 400
+
+PUT {{base}}/api/v1/me/blog/featured
+Authorization: Bearer {{writer}}
+{"featured": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]}
+HTTP 400
+[Asserts]
+jsonpath "$.error.code" == "too_long"
+
+# A post that is gone is left out.
+PUT {{base}}/api/v1/me/blog/featured
+Authorization: Bearer {{writer}}
+{"featured": [{{post}}, {{handhelds_id}}, 999999999]}
+HTTP 200
+[Asserts]
+jsonpath "$.featured" count == 2
+jsonpath "$.featured[0]" == {{post}}
+jsonpath "$.featured[1]" == {{handhelds_id}}
+
+GET {{base}}/blog?lang=en
+HTTP 200
+[Asserts]
+xpath "string(//title)" == "Blog · Gizlet"
+xpath "string(//nav[@class='blog-tabs']/a[@aria-current='page']/@href)" == "/blog"
+xpath "count(//nav[@class='blog-tabs']/a)" == 6
+xpath "string(//nav[@class='blog-tabs']/a[2]/@href)" == "/blog/map"
+xpath "count(//article[contains(@class, 'blog-pick')])" == 2
+# The first pinned, large, in its section's colour: its title, summary and section.
+xpath "string((//article[contains(@class, 'blog-pick')])[1]/@class)" == "blog-pick cat-news lead"
+xpath "string((//article[contains(@class, 'blog-pick')])[1]//h3/a/@href)" == "/blog/hello-{{run}}"
+xpath "string((//article[contains(@class, 'blog-pick')])[1]//h3/a)" == "Hello, handhelds"
+xpath "string((//article[contains(@class, 'blog-pick')])[1]//p[@class='blog-summary'])" == "The first post."
+xpath "string((//article[contains(@class, 'blog-pick')])[1]/a[@class='blog-cat']/@href)" == "/blog/news"
+xpath "string((//article[contains(@class, 'blog-pick')])[2]//h3/a/@href)" == "/blog/handhelds"
+# The newest of the rest, the install guide among them now, and not the pinned ones.
+xpath "count(//ol[@class='blog-latest']//a[@href='/blog/hello-{{run}}'])" == 0
+xpath "count(//ol[@class='blog-latest']//a[@href='/blog/flash-gizlet-os-r36s'])" == 1
+xpath "string(//link[@type='application/rss+xml']/@href)" == "/blog/feed.xml"
+
+# The map, a tab of its own: the sections in order, the news with its newest posts, each guide with
+# the groups of posts it leads with (BLOG_MAP), and how many posts each has.
+GET {{base}}/_data/en/blog/map
+HTTP 200
+[Asserts]
+jsonpath "$.view" == "blog-map"
 jsonpath "$.data.sections" count == 4
 jsonpath "$.data.sections[0].category" == "news"
 jsonpath "$.data.sections[1].category" == "users"
@@ -364,12 +450,12 @@ jsonpath "$.data.sections[1].groups[1].group" == "website"
 jsonpath "$.data.sections[1].groups[1].posts[0].slug" == "device-sign-in"
 jsonpath "$.data.sections[1].posts" count == 0
 
-GET {{base}}/blog?lang=en
+GET {{base}}/blog/map?lang=en
 HTTP 200
 [Asserts]
-xpath "string(//title)" == "Blog · Gizlet"
-xpath "string(//nav[@class='blog-tabs']/a[@aria-current='page']/@href)" == "/blog"
-xpath "count(//nav[@class='blog-tabs']/a)" == 5
+xpath "string(//title)" == "Map · Blog · Gizlet"
+xpath "string(//h1)" == "Map"
+xpath "string(//nav[@class='blog-tabs']/a[@aria-current='page']/@href)" == "/blog/map"
 xpath "count(//div[@class='bmap']/section[contains(@class, 'bmap-branch')])" == 4
 xpath "count(//div[@class='bmap-hub' and @aria-hidden='true'])" == 1
 # The newest news by its title; a guide's posts by their labels on the map, in its groups.
@@ -379,6 +465,14 @@ xpath "string(//section[contains(@class, 'cat-users')]//li[@class='bmap-group'][
 xpath "string(//section[contains(@class, 'cat-users')]//li[@class='bmap-group'][2]//a[@href='/blog/device-sign-in'])" == "Device sign-in"
 xpath "string(//section[contains(@class, 'cat-users')]//li[contains(@class, 'bmap-all')]/a/@href)" == "/blog/users"
 xpath "string(//link[@type='application/rss+xml']/@href)" == "/blog/feed.xml"
+
+# No post takes the map's address.
+POST {{base}}/api/v1/me/blog/posts
+Authorization: Bearer {{writer}}
+{"slug": "map", "title": "Map", "category": "news"}
+HTTP 400
+[Asserts]
+jsonpath "$.error.code" == "bad_slug"
 
 # The news section: its posts as a timeline, with its own feed.
 GET {{base}}/blog/news?lang=en
@@ -731,10 +825,17 @@ HTTP 404
 GET {{base}}/blog/hello-{{run}}.md
 HTTP 404
 
+# Still pinned, but readers no longer see it.
 GET {{base}}/blog
 HTTP 200
 [Asserts]
 body not contains "hello-{{run}}"
+xpath "string((//article[contains(@class, 'blog-pick')])[1]//h3/a/@href)" == "/blog/handhelds"
+
+PUT {{base}}/api/v1/me/blog/featured
+Authorization: Bearer {{writer}}
+{"featured": [{{install_id}}, {{handhelds_id}}]}
+HTTP 200
 
 DELETE {{base}}/api/v1/me/blog/posts/{{second}}
 Authorization: Bearer {{writer}}

@@ -358,6 +358,7 @@ export default {
       title: "ブログ",
       lede: "Gizlet のニュース、リリース、ガイド。ユーザー、開発者、そして AI エージェントに向けて。",
       overview: "概要", count: (n) => `すべて（${n} 件）`, sectionNone: "このセクションにはまだ記事がありません。",
+      map: "マップ", mapLede: "4 つのセクションと、それぞれ最初に読みたい記事をひと目で。", featured: "おすすめ", latest: "新着記事",
       feedOf: (name) => `${name}の RSS`, llms: "エージェント向けの llms.txt", subscribe: "このセクションを購読（RSS）", tagged: "すべてのセクションから、このタグの記事。",
       none: "まだ記事はありません。最初の記事をお楽しみに。",
       newer: "新しい記事",
@@ -395,6 +396,10 @@ export default {
     },
     js: {
       newPost: "新しい記事",
+      pins: "概要に固定", pinsText: "ブログの概要で読者が最初に見る記事です。この順に並びます。公開済みの記事だけが表示されます。",
+      pinsNone: "固定した記事はありません。概要には新着記事が表示されます。下の一覧から公開済みの記事を固定できます。",
+      allPosts: "すべての記事", pin: "固定", unpin: "固定を解除", moveUp: "「{title}」を上へ", moveDown: "「{title}」を下へ", notShown: "未公開のため表示されません",
+      pinned: "概要に固定しました。", unpinned: "固定を解除しました。", moved: "順序を保存しました。", pinsFull: "固定できるのは {max} 件までです。先にどれかを解除してください。",
       category: "セクション",
       sourceLanguage: "原文の言語", editLanguage: "編集する言語", tags: "タグ", tagsHint: "複数のタグはコンマで区切ってください",
       edit: "編集",

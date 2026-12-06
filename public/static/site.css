@@ -866,7 +866,53 @@ button:disabled { opacity: .6; cursor: progress; }
 .blog-tabs a:hover { color: #fff; background: #ffffff1f; }
 .blog-tabs a[aria-current="page"] { color: var(--ink); background: var(--bg); }
 .blog-tabs a:focus-visible { outline-offset: -3px; }
-/* The overview's map (views/blog.js). A D-pad in the middle: its four directions are the four sections,
+/* The overview (views/blog.js): the posts the editors pin, the first large in its section's colour, each
+   card opening its post; then the newest of the others. */
+.blog-front + .blog-front { margin-top: 48px; }
+.blog-heading { margin: 0 0 16px; font-weight: 820; font-size: 24px; line-height: 1.25; }
+.blog-picks { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.blog-pick { position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 12px; padding: 24px; background: var(--surface); border-radius: 22px; }
+.blog-pick h3 { margin: 0; font-weight: 800; font-size: 21px; line-height: 1.25; overflow-wrap: anywhere; }
+.blog-pick h3 a { color: var(--ink); text-decoration: none; }
+.blog-pick h3 a::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
+.blog-pick:hover h3 a { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 4px; }
+.blog-pick:has(h3 a:focus-visible) { outline: 3px solid var(--cobalt); outline-offset: 3px; }
+.blog-pick h3 a:focus-visible { outline: 0; }
+.blog-pick .blog-cat { position: relative; z-index: 1; background: var(--bg); }
+.blog-pick .blog-summary { margin: 0; font-size: 15.5px; line-height: 1.55; }
+.blog-pick .blog-date { margin: auto 0 0; padding-top: 4px; }
+.blog-pick.lead { grid-column: span 2; padding: 32px; background: var(--cat); }
+/* With two more beside it, the first runs down beside both. */
+.blog-pick.lead:nth-last-child(n+3) { grid-row: span 2; }
+.blog-pick.lead:only-child { grid-column: 1 / -1; }
+.blog-pick.lead h3 { font-size: clamp(28px, 3.4vw, 42px); line-height: 1.12; letter-spacing: -0.015em; }
+:lang(zh) .blog-pick.lead h3, :lang(ja) .blog-pick.lead h3 { letter-spacing: 0; }
+.blog-pick.lead .blog-cat { background: #ffffffb8; }
+.blog-pick.lead .blog-summary { max-width: 34em; font-size: 17.5px; color: #101114cc; }
+.blog-pick.lead .blog-date { color: #101114a8; }
+/* Running down beside two others, the first card carries its section's icon, large, in its corner. */
+.blog-pick-mark { display: none; position: absolute; right: 28px; bottom: 18px; font-size: clamp(120px, 13vw, 190px); line-height: 1; color: #10111421; pointer-events: none; }
+.blog-pick.lead:nth-last-child(n+3) .blog-pick-mark { display: block; }
+.blog-latest { margin: 0; padding: 4px 24px; list-style: none; background: var(--surface); border-radius: 22px; }
+.blog-latest li { display: grid; grid-template-columns: 9em minmax(0, 1fr) auto; align-items: center; gap: 4px 20px; padding: 15px 0; }
+.blog-latest li + li { border-top: 1px solid var(--line); }
+.blog-latest-title { font-weight: 720; font-size: 17px; line-height: 1.35; color: var(--ink); text-decoration: none; overflow-wrap: anywhere; }
+.blog-latest-title:hover { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 4px; }
+.blog-latest .blog-cat { justify-self: end; background: var(--bg); }
+@media (max-width: 900px) {
+  .blog-picks { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .blog-pick.lead, .blog-pick.lead:nth-last-child(n+3) { grid-column: 1 / -1; grid-row: auto; }
+  .blog-pick.lead:nth-last-child(n+3) .blog-pick-mark { display: none; }
+}
+@media (max-width: 720px) {
+  .blog-picks { grid-template-columns: minmax(0, 1fr); }
+  .blog-pick { padding: 20px; }
+  .blog-pick.lead { padding: 24px; }
+  .blog-latest { padding: 2px 18px; }
+  .blog-latest li { grid-template-columns: minmax(0, 1fr); }
+  .blog-latest .blog-cat { justify-self: start; }
+}
+/* The blog's map (views/blog-map.js), a tab beside the overview. A D-pad in the middle: its four directions are the four sections,
    each arm running on as a line to its section's node, which branches into the posts to start with,
    the lines thinning towards them. On a wide screen the branches turn around the pad like a pinwheel;
    narrower, each is an outline under its node. */
@@ -1048,6 +1094,13 @@ button:disabled { opacity: .6; cursor: progress; }
 .blog-row, .blog-member { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 10px 16px; padding: 14px 0; }
 .blog-rows li + li, .blog-members li + li { border-top: 1px solid var(--line); }
 .blog-row-txt, .blog-who { display: grid; gap: 2px; min-width: 0; }
+.blog-row-acts { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.blog-move { min-width: 2.4em; }
+/* The posts pinned to the overview, above every post. */
+.blog-pins { margin-bottom: 28px; }
+.blog-pins h3, .blog-all-title { margin: 0 0 4px; font-weight: 750; font-size: 17px; }
+.blog-pins > .note { margin: 0 0 12px; }
+.blog-all-title { margin-bottom: 12px; }
 .blog-row-txt b, .blog-who b { overflow-wrap: anywhere; }
 .blog-row-txt small, .blog-who small { font: 13.5px var(--mono); color: var(--dim); overflow-wrap: anywhere; }
 .pill.warn { color: #6b4300; background: #fff4cc; }

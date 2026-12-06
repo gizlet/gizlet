@@ -243,6 +243,13 @@ GET {{base}}/blog?lang=en
 HTTP 200
 [Asserts]
 xpath "count(//header//nav/a[@href='/os'])" == 0
+# The install guide pinned first (migration 0041), and the news among the newest posts.
+xpath "string((//article[contains(@class, 'blog-pick')])[1]//h3/a/@href)" == "/blog/flash-gizlet-os-r36s"
+xpath "count(//ol[@class='blog-latest']//a[@href='/blog/gizlet-os-on-r36max2'])" == 1
+
+GET {{base}}/blog/map?lang=en
+HTTP 200
+[Asserts]
 # The newest News post first on its branch of the map (migration 0040), then the older ones.
 xpath "string((//section[contains(@class, 'cat-news')]//li[@class='bmap-leaf'])[1]/a/@href)" == "/blog/gizlet-os-on-r36max2"
 xpath "count(//section[contains(@class, 'cat-news')]//a[@href='/blog/gizlet-os'])" == 1

@@ -44,6 +44,9 @@ test("a post is in one of the blog's four sections, whose names no post may take
   // Left out, the post keeps its section: the API asks for one only when a post is made (no_category).
   assert.equal("category" in parsePostInput({ slug: "a", title: "x" }), false);
   assert.ok(isCategory("agents") && !isCategory("agent") && !isCategory(undefined));
+  // Nor the map's (/blog/map), beside the sections.
+  assert.deepEqual(parsePostInput({ slug: "map", title: "x", category: "news" }), { code: "bad_slug", field: "slug" });
+  assert.equal((parsePostInput({ slug: "map-of-the-store", title: "x", category: "news" }) as { slug: string }).slug, "map-of-the-store");
   // A longer address that only starts with a section's name is a post's.
   assert.equal((parsePostInput({ slug: "news-from-the-store", title: "x", category: "news" }) as { slug: string }).slug, "news-from-the-store");
 });
