@@ -1,7 +1,7 @@
-// gizlet.io/blog: the overview of the blog's four sections (blog-categories.js). The newest news
-// first, as one large card and a short list, then the three guides side by side, each with its newest
-// posts; tabs in the band lead to each section's own page (views/blog-section.js).
-// Data: src/blog-page.ts (blogOverviewData), as src/site.ts sends it.
+// gizlet.io/blog: the overview, a map of the blog's four sections (blog-categories.js). A D-pad in the
+// middle points to them, up, left, right and down; each branches into the posts to start with, in
+// groups (BLOG_MAP), or the newest news, and ends at its section's page (views/blog-section.js), which
+// the tabs in the band lead to as well. Data: src/blog-page.ts (blogOverviewData), as src/site.ts sends it.
 import { CATEGORIES, CATEGORY_ICONS } from "../blog-categories.js";
 import { html } from "../html.js";
 import { day } from "../text.js";
@@ -46,16 +46,18 @@ export const feeds = (links) => html`<p class="blog-feed">${links.map(([href, gl
 
 export function render(d, { t, lang }) {
   const ti = t.blog.index;
-  const date = (p) => html`<time datetime="${p.published_at}">${day(lang, p.published_at)}</time>`;
-  const headline = (p) => html`<a href="/blog/${p.slug}" lang="${p.locale ?? lang}">${p.title}</a>`;
-  const [news, ...guides] = d.sections;
-  const [lead, ...rest] = news.posts;
-  const shelf = (s) => html`<section class="blog-shelf cat-${s.category}" aria-labelledby="shelf-${s.category}">
-    <header>${chip(s.category)}<div><h2 id="shelf-${s.category}"><a href="/blog/${s.category}">${t.blog.sections[s.category].name}</a></h2><p>${t.blog.sections[s.category].description}</p></div></header>
-    ${s.posts.length
-      ? html`<ol>${s.posts.map((p) => html`<li>${headline(p)}<span class="blog-date">${date(p)}</span></li>`)}</ol>`
-      : html`<p class="blog-none">${ti.sectionNone}</p>`}
-    <a class="blog-more" href="/blog/${s.category}">${ti.count(s.count)}${icon("arrow-right")}</a>
+  const tm = t.blog.map;
+  /** A post on the map: its label there, or, for one without (the newest news), its title and date. */
+  const leaf = (p) => tm.posts[p.slug]
+    ? html`<li class="bmap-leaf"><a href="/blog/${p.slug}">${tm.posts[p.slug]}</a></li>`
+    : html`<li class="bmap-leaf"><a href="/blog/${p.slug}" lang="${p.locale ?? lang}">${p.title}</a><time class="blog-date" datetime="${p.published_at}">${day(lang, p.published_at)}</time></li>`;
+  const branch = (s) => html`<section class="bmap-branch cat-${s.category}" aria-labelledby="map-${s.category}">
+    <div class="bmap-root"><h2 class="bmap-node" id="map-${s.category}"><a href="/blog/${s.category}">${chip(s.category)}${t.blog.sections[s.category].name}</a></h2></div>
+    <ul class="bmap-twigs">${s.groups.length
+      ? s.groups.map((g) => html`<li class="bmap-group"><h3 class="bmap-label">${tm.groups[g.group]}</h3><ul class="bmap-twigs">${g.posts.map(leaf)}</ul></li>`)
+      : s.posts.map(leaf)}${s.count
+      ? html`<li class="bmap-leaf bmap-all"><a href="/blog/${s.category}">${ti.count(s.count)}${icon("arrow-right")}</a></li>`
+      : html`<li class="bmap-leaf bmap-none">${ti.sectionNone}</li>`}</ul>
   </section>`;
   return html`<section class="band blog-band">
   <div class="wrap">
@@ -65,19 +67,10 @@ export function render(d, { t, lang }) {
   </div>
 </section>
 <div class="wrap blog blog-overview">
-  ${lead ? html`<section class="blog-news" aria-labelledby="shelf-news">
-    <div class="blog-news-head"><h2 id="shelf-news">${chip("news")}${t.blog.sections.news.name}</h2><a class="blog-more" href="/blog/news">${ti.more}${icon("arrow-right")}</a></div>
-    <div class="blog-news-grid${rest.length ? "" : " alone"}">
-      <article class="blog-lead">
-        <p class="blog-date">${date(lead)}</p>
-        <h3>${headline(lead)}</h3>
-        ${lead.summary ? html`<p class="blog-summary" lang="${lead.locale ?? lang}">${lead.summary}</p>` : ""}
-        ${topics(lead)}
-      </article>
-      ${rest.length ? html`<ol class="blog-news-list">${rest.map((p) => html`<li><span class="blog-date">${date(p)}</span>${headline(p)}</li>`)}</ol>` : ""}
-    </div>
-  </section>` : ""}
-  <div class="blog-shelves">${guides.map(shelf)}</div>
+  <div class="bmap">
+    <div class="bmap-hub" aria-hidden="true"><span class="bmap-pad">${CATEGORIES.map((c) => html`<span class="cat-${c}">${icon(CATEGORY_ICONS[c])}</span>`)}<span class="bmap-core"></span></span></div>
+    ${d.sections.map(branch)}
+  </div>
   ${feeds([["/blog/feed.xml", "rss", ti.feed], ["/blog/feed.xml?category=news", "rss", ti.feedOf(t.blog.sections.news.name)], ["/llms.txt", "file-text", ti.llms]])}
 </div>`;
 }

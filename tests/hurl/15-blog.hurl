@@ -345,7 +345,8 @@ jsonpath "$.data.title" == "Hello, handhelds"
 jsonpath "$.data.html" contains "<strong>native</strong>"
 jsonpath "$.data.html" not contains "<script>"
 
-# The overview: the sections in order, the news first, each with its newest posts and its count.
+# The overview, a map: the sections in order, the news with its newest posts, each guide with the
+# groups of posts it leads with (BLOG_MAP), and how many posts each has.
 GET {{base}}/_data/en/blog
 HTTP 200
 [Asserts]
@@ -356,7 +357,12 @@ jsonpath "$.data.sections[1].category" == "users"
 jsonpath "$.data.sections[2].category" == "developers"
 jsonpath "$.data.sections[3].category" == "agents"
 jsonpath "$.data.sections[0].posts[0].slug" == "hello-{{run}}"
+jsonpath "$.data.sections[0].groups" count == 0
 jsonpath "$.data.sections[0].count" >= 1
+jsonpath "$.data.sections[1].groups[0].group" == "desktop"
+jsonpath "$.data.sections[1].groups[1].group" == "website"
+jsonpath "$.data.sections[1].groups[1].posts[0].slug" == "device-sign-in"
+jsonpath "$.data.sections[1].posts" count == 0
 
 GET {{base}}/blog?lang=en
 HTTP 200
@@ -364,10 +370,14 @@ HTTP 200
 xpath "string(//title)" == "Blog · Gizlet"
 xpath "string(//nav[@class='blog-tabs']/a[@aria-current='page']/@href)" == "/blog"
 xpath "count(//nav[@class='blog-tabs']/a)" == 5
-xpath "string(//article[@class='blog-lead']//h3/a/@href)" == "/blog/hello-{{run}}"
-xpath "string(//article[@class='blog-lead']//h3/a)" == "Hello, handhelds"
-xpath "string(//article[@class='blog-lead']//p[@class='blog-summary'])" == "The first post."
-xpath "count(//section[contains(@class, 'blog-shelf')])" == 3
+xpath "count(//div[@class='bmap']/section[contains(@class, 'bmap-branch')])" == 4
+xpath "count(//div[@class='bmap-hub' and @aria-hidden='true'])" == 1
+# The newest news by its title; a guide's posts by their labels on the map, in its groups.
+xpath "string((//section[contains(@class, 'cat-news')]//li[@class='bmap-leaf'])[1]/a/@href)" == "/blog/hello-{{run}}"
+xpath "string((//section[contains(@class, 'cat-news')]//li[@class='bmap-leaf'])[1]/a)" == "Hello, handhelds"
+xpath "string(//section[contains(@class, 'cat-users')]//li[@class='bmap-group'][2]/h3)" == "Website"
+xpath "string(//section[contains(@class, 'cat-users')]//li[@class='bmap-group'][2]//a[@href='/blog/device-sign-in'])" == "Device sign-in"
+xpath "string(//section[contains(@class, 'cat-users')]//li[contains(@class, 'bmap-all')]/a/@href)" == "/blog/users"
 xpath "string(//link[@type='application/rss+xml']/@href)" == "/blog/feed.xml"
 
 # The news section: its posts as a timeline, with its own feed.

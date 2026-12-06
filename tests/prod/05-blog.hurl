@@ -4,7 +4,10 @@ HTTP 200
 [Asserts]
 xpath "count(//nav[@class='blog-tabs']/a)" == 5
 xpath "string(//nav[@class='blog-tabs']/a[@aria-current='page']/@href)" == "/blog"
-xpath "count(//section[contains(@class, 'blog-shelf')])" == 3
+xpath "count(//div[@class='bmap']/section[contains(@class, 'bmap-branch')])" == 4
+xpath "count(//section[contains(@class, 'cat-users')]//li[@class='bmap-group'])" == 3
+xpath "string(//section[contains(@class, 'cat-agents')]//a[@href='/blog/skill-for-agents'])" == "The Gizlet skill"
+xpath "string(//section[contains(@class, 'cat-developers')]//a[@href='/blog/your-first-gizlet-in-one-sentence'])" == "Your first Gizlet in one sentence"
 
 GET https://gizlet.io/blog/agents?lang=en
 HTTP 200

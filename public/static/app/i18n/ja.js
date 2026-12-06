@@ -357,7 +357,7 @@ export default {
     index: {
       title: "ブログ",
       lede: "Gizlet のニュース、リリース、ガイド。ユーザー、開発者、そして AI エージェントに向けて。",
-      overview: "概要", more: "すべて", count: (n) => `すべて（${n} 件）`, sectionNone: "このセクションにはまだ記事がありません。",
+      overview: "概要", count: (n) => `すべて（${n} 件）`, sectionNone: "このセクションにはまだ記事がありません。",
       feedOf: (name) => `${name}の RSS`, llms: "エージェント向けの llms.txt", subscribe: "このセクションを購読（RSS）", tagged: "すべてのセクションから、このタグの記事。",
       none: "まだ記事はありません。最初の記事をお楽しみに。",
       newer: "新しい記事",
@@ -370,6 +370,19 @@ export default {
       users: { name: "ユーザー向け", description: "デスクトップアプリのインストール、システムカードの作成、Gizlet OS の使い方。" },
       developers: { name: "開発者向け", description: "ゲームやアプリを作り、Gizlet に公開して Fame を獲得する。" },
       agents: { name: "エージェント向け", description: "AI コーディングエージェント向けのナレッジベース。人も読めて、どの記事も Markdown で取得できます。" },
+    },
+    map: {
+      groups: { desktop: "デスクトップ版", website: "ウェブサイト", handheld: "携帯機", start: "まずはここから", make: "つくる", publish: "公開する", reference: "リファレンス" },
+      posts: {
+        "flash-gizlet-os-r36s": "インストール", "desktop-launcher": "デスクトップ版ランチャー",
+        "device-sign-in": "デバイスログイン", openrouter: "OpenRouter 連携", "earn-fame": "Fame を獲得", "follow-gizlet": "最新情報の追い方",
+        handhelds: "対応機種と投票", "launcher-basics": "携帯機ランチャー",
+        "your-first-gizlet-in-one-sentence": "一文ではじめての Gizlet", "how-gizlet-works": "Gizlet の仕組み",
+        "choose-a-stack": "技術スタックの選び方", "handheld-game-design": "携帯機向けの設計",
+        "publish-a-playable-gizlet": "Web・PC・携帯機へ", "publish-to-store": "Gizlet Store へ",
+        "skill-for-agents": "Gizlet skill", "agent-repo-map": "リポジトリマップ",
+        "agent-gizlet-toml": "gizlet.toml フィールド", "agent-runtime": "ランタイム契約", "agent-raylib-performance": "raylib パフォーマンス",
+      },
     },
     post: {
       markdown: "Markdown", markdownTitle: "この記事の Markdown（AI エージェント向け）",

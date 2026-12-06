@@ -357,7 +357,7 @@ export default {
     index: {
       title: "Blog",
       lede: "Gizlet 的新聞、版本發布和指南：寫給使用者，寫給開發者，也寫給 AI agent。",
-      overview: "總覽", more: "全部", count: (n) => `全部 ${n} 篇`, sectionNone: "這個欄目還沒有文章。",
+      overview: "總覽", count: (n) => `全部 ${n} 篇`, sectionNone: "這個欄目還沒有文章。",
       feedOf: (name) => `${name} RSS`, llms: "給 agent 的 llms.txt", subscribe: "訂閱這個欄目（RSS）", tagged: "所有欄目裡帶這個標籤的文章。",
       none: "這裡還沒有文章，第一篇馬上就來。",
       newer: "較新的文章",
@@ -370,6 +370,19 @@ export default {
       users: { name: "寫給使用者", description: "安裝桌面程式、製作系統卡、用好質子 OS。" },
       developers: { name: "寫給開發者", description: "做遊戲和應用程式，發布到 Gizlet，賺取 Fame。" },
       agents: { name: "寫給 Agent", description: "寫給 AI 程式 agent 的知識庫，人也能讀；每篇都有 Markdown 原文。" },
+    },
+    map: {
+      groups: { desktop: "桌面程式", website: "網站", handheld: "掌機", start: "從這裡開始", make: "製作", publish: "發佈", reference: "參考" },
+      posts: {
+        "flash-gizlet-os-r36s": "安裝桌面程式", "desktop-launcher": "桌面程式使用說明",
+        "device-sign-in": "裝置登入", openrouter: "用 OpenRouter 接上 AI", "earn-fame": "獲得 Fame", "follow-gizlet": "取得最新消息",
+        handhelds: "支援的掌機與投票", "launcher-basics": "掌機啟動器使用說明",
+        "your-first-gizlet-in-one-sentence": "一句話做出第一個 Gizlet", "how-gizlet-works": "Gizlet 怎麼運作",
+        "choose-a-stack": "選技術棧", "handheld-game-design": "掌機遊戲的玩法設計",
+        "publish-a-playable-gizlet": "發佈到網頁、電腦和掌機", "publish-to-store": "發佈到 Gizlet Store",
+        "skill-for-agents": "Gizlet skill", "agent-repo-map": "倉庫地圖",
+        "agent-gizlet-toml": "gizlet.toml 欄位", "agent-runtime": "執行環境約定", "agent-raylib-performance": "raylib 效能參考",
+      },
     },
     post: {
       markdown: "Markdown", markdownTitle: "這篇文章的 Markdown 原文，給 AI agent 讀",

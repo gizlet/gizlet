@@ -1,10 +1,11 @@
 /**
- * gizlet.io/blog's data: the overview of its four sections (public/static/app/views/blog.js), a
+ * gizlet.io/blog's data: the overview's map of its four sections (public/static/app/views/blog.js), a
  * section's posts a page at a time, or every section's posts with a tag (views/blog-section.js), and
  * one post with its Markdown rendered (views/post.js); the RSS feeds at /blog/feed.xml, a post as
  * Markdown at /blog/<slug>.md and the index of them for agents at /llms.txt. Posts are read from D1
  * on every request, so publishing and withdrawing show at once (src/blog.ts).
  */
+import { BLOG_MAP } from "../public/static/app/blog-categories.js";
 import { postUrl, publishedOverview, publishedPost, publishedPosts, publishedTags, type Category, type PublishedPost } from "./blog";
 import type { Env } from "./env";
 import { DEFAULT_LOCALE, MESSAGES, type Locale } from "./i18n";
@@ -12,18 +13,41 @@ import { renderBlogPost, renderMarkdown } from "./markdown";
 
 export const BLOG_PAGE_SIZE = 10;
 
-/** How many of each section's newest posts the overview shows: the news first, then three guides. */
-const OVERVIEW: Record<Category, number> = { news: 4, users: 5, developers: 5, agents: 5 };
+/**
+ * How many of each section's newest posts the overview's map shows: the news always, a guide only
+ * when none of the posts it leads with (BLOG_MAP) is published.
+ */
+const OVERVIEW: Record<Category, number> = { news: 3, users: 4, developers: 4, agents: 4 };
+
+/** Every address on the overview's map. */
+const MAPPED = Object.values(BLOG_MAP).flatMap((groups) => groups.flatMap((g) => g.posts));
 
 /** How many news posts /llms.txt lists; the other sections are listed whole. */
 const LLMS_NEWS = 10;
 
 const iso = (ms: number) => new Date(ms).toISOString();
 
-/** /blog: each section with its newest posts and how many it has. */
+/**
+ * /blog: each section, how many posts it has, and its branch on the map: the groups of posts it leads
+ * with that are published in it, or, with none, its newest posts.
+ */
 export async function blogOverviewData(env: Env, lang: Locale) {
-  const sections = await publishedOverview(env, lang, OVERVIEW);
-  return { sections: sections.map(({ category, count, posts }) => ({ category, count, posts: posts.map(postSummary) })) };
+  const { sections, picks } = await publishedOverview(env, lang, OVERVIEW, MAPPED);
+  const bySlug = new Map(picks.map((post) => [post.slug, post]));
+  return {
+    sections: sections.map(({ category, count, posts }) => {
+      const groups = (BLOG_MAP[category] ?? [])
+        .map(({ group, posts: slugs }) => ({
+          group,
+          posts: slugs.flatMap((slug) => {
+            const post = bySlug.get(slug);
+            return post?.category === category ? [postSummary(post)] : [];
+          }),
+        }))
+        .filter((g) => g.posts.length);
+      return { category, count, groups, posts: groups.length ? [] : posts.map(postSummary) };
+    }),
+  };
 }
 
 /**

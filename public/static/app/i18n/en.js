@@ -395,7 +395,7 @@ export default {
     index: {
       title: "Blog",
       lede: "News, releases and guides from Gizlet, for users, for developers and for AI agents.",
-      overview: "Overview", more: "All", count: (n) => `All ${n} posts`, sectionNone: "Nothing in this section yet.",
+      overview: "Overview", count: (n) => (n === 1 ? "1 post" : `All ${n} posts`), sectionNone: "Nothing in this section yet.",
       feedOf: (name) => `${name} RSS`, llms: "llms.txt for agents", subscribe: "Subscribe to this section (RSS)", tagged: "Posts from every section with this tag.",
       none: "Nothing here yet. The first post is on its way.",
       newer: "Newer posts",
@@ -408,6 +408,19 @@ export default {
       users: { name: "For users", description: "Install the desktop app, make a system card and get the most out of Gizlet OS." },
       developers: { name: "For developers", description: "Make games and apps, publish them to Gizlet and earn Fame." },
       agents: { name: "For agents", description: "A knowledge base for AI coding agents that people can read too; every post is also plain Markdown." },
+    },
+    map: {
+      groups: { desktop: "Desktop app", website: "Website", handheld: "Handheld", start: "Start here", make: "Make", publish: "Publish", reference: "Reference" },
+      posts: {
+        "flash-gizlet-os-r36s": "Install the desktop app", "desktop-launcher": "Desktop Launcher manual",
+        "device-sign-in": "Device sign-in", openrouter: "AI through OpenRouter", "earn-fame": "Earn Fame", "follow-gizlet": "Stay up to date",
+        handhelds: "Supported handhelds and voting", "launcher-basics": "Handheld Launcher manual",
+        "your-first-gizlet-in-one-sentence": "Your first Gizlet in one sentence", "how-gizlet-works": "How Gizlet works",
+        "choose-a-stack": "Choosing a stack", "handheld-game-design": "Designing for handhelds",
+        "publish-a-playable-gizlet": "To the web, desktop and handhelds", "publish-to-store": "To the Gizlet Store",
+        "skill-for-agents": "The Gizlet skill", "agent-repo-map": "Repository map",
+        "agent-gizlet-toml": "gizlet.toml fields", "agent-runtime": "Runtime contract", "agent-raylib-performance": "raylib performance",
+      },
     },
     post: {
       markdown: "Markdown", markdownTitle: "This post as Markdown, for AI agents",

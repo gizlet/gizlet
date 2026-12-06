@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { localized, matchLocale, MESSAGES, negotiate, LOCALES } from "../../src/i18n.ts";
+import { BLOG_MAP } from "../../public/static/app/blog-categories.js";
 
 test("language tags map onto the site's locales", () => {
   assert.equal(matchLocale("zh"), "zh-CN");
@@ -33,4 +34,15 @@ test("every locale has every string the English one has", () => {
   const shape = (v: unknown): unknown =>
     Array.isArray(v) ? v.map(shape) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, shape(x)])) : typeof v;
   for (const l of LOCALES) assert.deepEqual(shape(MESSAGES[l]), shape(MESSAGES.en), l);
+});
+
+test("the blog's map labels every group and post it shows, and no other", () => {
+  const { groups, posts } = MESSAGES.en.blog.map as { groups: Record<string, string>; posts: Record<string, string> };
+  const branches = Object.values(BLOG_MAP).flat();
+  for (const { group, posts: slugs } of branches) {
+    assert.ok(groups[group], group);
+    for (const slug of slugs) assert.ok(posts[slug], slug);
+  }
+  assert.deepEqual(Object.keys(groups).sort(), [...new Set(branches.map((b) => b.group))].sort());
+  assert.deepEqual(Object.keys(posts).sort(), branches.flatMap((b) => b.posts).sort());
 });
