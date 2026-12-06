@@ -11,11 +11,31 @@ HTTP 200
 [Asserts]
 xpath "string(//title)" == "For agents · Blog · Gizlet"
 xpath "count(//li[@class='blog-item']//h2/a[@href='/blog/skill-for-agents'])" == 1
+xpath "count(//li[@class='blog-item']//h2/a[@href='/blog/agent-raylib-performance'])" == 1
+
+GET https://gizlet.io/blog/news?lang=en
+HTTP 200
+[Asserts]
+xpath "count(//li[@class='blog-item']//h2/a[@href='/blog/gizlet-os'])" == 1
 
 GET https://gizlet.io/blog/users?lang=en
 HTTP 200
 [Asserts]
-xpath "count(//li[@class='blog-item']//h2/a[@href='/blog/gizlet-os'])" == 1
+xpath "count(//li[@class='blog-item']//h2/a[@href='/blog/earn-fame'])" == 1
+xpath "count(//li[@class='blog-item']//h2/a[@href='/blog/launcher-basics'])" == 1
+xpath "count(//li[@class='blog-item']//h2/a[@href='/blog/desktop-launcher'])" == 1
+
+GET https://gizlet.io/blog/developers?lang=en
+HTTP 200
+[Asserts]
+xpath "count(//li[@class='blog-item']//h2/a[@href='/blog/how-gizlet-works'])" == 1
+xpath "count(//li[@class='blog-item']//h2/a[@href='/blog/choose-a-stack'])" == 1
+
+GET https://gizlet.io/blog/publish-a-playable-gizlet.md?lang=en
+HTTP 200
+[Asserts]
+header "content-type" == "text/markdown; charset=utf-8"
+body contains "\nlanguage: en\n"
 
 GET https://gizlet.io/blog/skill-for-agents.md?lang=en
 HTTP 200
@@ -31,6 +51,7 @@ HTTP 200
 header "content-type" == "text/plain; charset=utf-8"
 body contains "## For agents"
 body contains "(https://gizlet.io/blog/skill-for-agents.md)"
+body contains "(https://gizlet.io/blog/agent-raylib-performance.md)"
 
 GET https://gizlet.io/blog/feed.xml?category=developers
 HTTP 200
