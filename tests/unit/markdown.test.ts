@@ -247,6 +247,13 @@ test("a post's reading time: Chinese and Japanese by characters, other words by 
   // 200 words and 200 characters: 0.91 + 0.5 minutes.
   assert.equal(readingMinutes(`${"word ".repeat(200)}${"字".repeat(200)}`), 2);
   assert.equal(readingMinutes(`Intro.\n\n\`\`\`sh\n${"code ".repeat(5000)}\n\`\`\`\n\n![${"alt ".repeat(10)}](/a.webp)\n[link](https://x.test/${"a/".repeat(100)})`), 1);
+  assert.equal(readingMinutes(`![a](/a.webp "A caption") and [link](https://x.test/a) here`), 1);
+  // Unmatched image and link brackets cost linear time.
+  for (const src of ["![".repeat(100_000), "](".repeat(100_000), "![a](x ".repeat(25_000), `![${"a".repeat(150_000)}`, `](${"a".repeat(150_000)}`]) {
+    const started = performance.now();
+    readingMinutes(src);
+    assert.ok(performance.now() - started < 200, "linear");
+  }
 });
 
 test("a section's reading order: the map's posts in its groups' order, then the others from the oldest", () => {
