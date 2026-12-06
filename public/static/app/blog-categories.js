@@ -29,3 +29,17 @@ export const BLOG_MAP = {
     { group: "reference", posts: ["agent-gizlet-toml", "agent-runtime", "agent-raylib-performance"] },
   ],
 };
+
+/**
+ * The order a section's posts are read in, for a post's previous and next (views/post.js): those on
+ * the map first, in its groups' order, then the others from the oldest; the news from the oldest.
+ * `posts` are the section's published posts, each with `slug` and `published_at`.
+ */
+export function readingOrder(category, posts) {
+  const mapped = (BLOG_MAP[category] ?? []).flatMap((g) => g.posts);
+  const bySlug = new Map(posts.map((p) => [p.slug, p]));
+  const first = mapped.filter((slug) => bySlug.has(slug)).map((slug) => bySlug.get(slug));
+  const rest = posts.filter((p) => !mapped.includes(p.slug))
+    .sort((a, b) => new Date(a.published_at).getTime() - new Date(b.published_at).getTime() || (a.slug < b.slug ? -1 : 1));
+  return [...first, ...rest];
+}

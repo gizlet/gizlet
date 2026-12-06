@@ -427,6 +427,7 @@ export default {
       markdown: "Markdown", markdownTitle: "This post as Markdown, for AI agents",
       updated: (date) => `Updated ${date}`,
       toc: "On this page",
+      minutes: (n) => `${n} min read`, keepReading: "Keep reading", previous: "Previous", next: "Next",
       callouts: { note: "Note", tip: "Tip", important: "Important", warning: "Warning" },
     },
     account: {

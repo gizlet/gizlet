@@ -768,6 +768,43 @@ DELETE {{base}}/api/v1/me/blog/posts/{{blocks}}
 Authorization: Bearer {{writer}}
 HTTP 204
 
+# A post's reading time, and the posts before and after it in its section: the map's order first
+# (BLOG_MAP), then the others from the oldest, so the newest guide comes last.
+GET {{base}}/_data/en/blog/device-sign-in
+HTTP 200
+[Asserts]
+jsonpath "$.data.minutes" >= 1
+jsonpath "$.data.previous.slug" == "desktop-launcher"
+jsonpath "$.data.next.slug" == "openrouter"
+jsonpath "$.data.count" >= 8
+
+GET {{base}}/_data/en/blog/flash-gizlet-os-r36s
+HTTP 200
+[Asserts]
+jsonpath "$.data.previous" == null
+jsonpath "$.data.next.slug" == "desktop-launcher"
+
+GET {{base}}/_data/en/blog/guide-{{run}}
+HTTP 200
+[Asserts]
+jsonpath "$.data.next" == null
+jsonpath "$.data.previous.slug" exists
+
+GET {{base}}/blog/device-sign-in?lang=zh-CN
+HTTP 200
+[Asserts]
+xpath "string(//header[@class='blog-post-head']//span[@class='blog-date'])" contains "分钟"
+xpath "string(//nav[@class='blog-next']/h2)" == "继续阅读"
+xpath "string(//a[@class='blog-next-prev']/@href)" == "/blog/desktop-launcher"
+xpath "string(//a[@class='blog-next-next']/@href)" == "/blog/openrouter"
+xpath "string(//nav[@class='blog-next']/p/a[2]/@href)" == "/blog/map"
+
+GET {{base}}/blog/flash-gizlet-os-r36s?lang=en
+HTTP 200
+[Asserts]
+xpath "count(//a[@class='blog-next-prev'])" == 0
+xpath "string(//a[@class='blog-next-next']/@href)" == "/blog/desktop-launcher"
+
 # Its section's tags narrow the section down; one tag alone lists it from every section.
 GET {{base}}/blog/users?tag=install-{{run}}&lang=en
 HTTP 200
