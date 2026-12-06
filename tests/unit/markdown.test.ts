@@ -205,3 +205,12 @@ test("blog images side by side, and posts linked alone as cards", () => {
   assert.match(html, /<p><a href="https:\/\/gizlet.io\/blog\/gone" rel="nofollow noopener">Elsewhere<\/a><\/p>/);
   assert.match(html, /<p><a href="\/blog\/install-it" rel="nofollow noopener">Inline<\/a> in text.<\/p>/);
 });
+
+test("quotes nested without end render in linear time, on about pages and in posts", () => {
+  for (const render of [(s: string) => renderMarkdown(s), (s: string) => renderBlogPost(s).html]) {
+    const deep = render(`${">".repeat(10_000)} x`);
+    assert.equal((deep.match(/<blockquote>/g) ?? []).length, 5);
+    assert.match(deep, /x<\/p>/);
+    assert.match(render("> > nested\n> > twice"), /^<blockquote><blockquote><p>nested twice<\/p><\/blockquote><\/blockquote>$/);
+  }
+});

@@ -1128,8 +1128,9 @@ button:disabled { opacity: .6; cursor: progress; }
 .blog-syntax summary { width: max-content; font-weight: 650; color: var(--cobalt); cursor: pointer; }
 .blog-syntax dl { display: grid; gap: 10px; margin: 12px 0 0; }
 .blog-syntax dl > div { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 4px 16px; align-items: center; }
-.blog-syntax dt pre { margin: 0; padding: 8px 12px; font: 13px/1.55 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; background: var(--bg); border-radius: 9px; }
-.blog-syntax dt code { padding: 0; background: none; }
+/* Each line of an example its own block: the site's minifier folds line breaks in its scripts' strings. */
+.blog-syntax dt code { display: block; padding: 8px 12px; font: 13px/1.55 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; background: var(--bg); border-radius: 9px; }
+.blog-syntax dt code span { display: block; min-height: 1.55em; }
 .blog-syntax dd { margin: 0; color: var(--dim); }
 @media (max-width: 720px) { .blog-syntax dl > div { grid-template-columns: minmax(0, 1fr); } }
 /* A post with headings: their list beside it, following the reader (behaviors/blog-toc.js). */

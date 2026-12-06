@@ -162,7 +162,10 @@ const FENCE = /^```\s*([A-Za-z0-9_+#.-]{1,32})?(?:\s+([A-Za-z0-9_./+#@-]{1,80}))
 
 const icon = (name: string) => `<span class="ph-icon ph-${name}" aria-hidden="true"></span>`;
 
-function render(src: string, options: MarkdownOptions, headings?: Heading[]): string {
+/** How deep quotes nest; deeper, the rest is the innermost quote's text, so no text recurses without end. */
+const QUOTE_DEPTH = 4;
+
+function render(src: string, options: MarkdownOptions, headings?: Heading[], depth = 0): string {
   const span = (text: string) => inline(text, options);
   const used = new Set(RESERVED);
   /** The next number to try for each heading's anchor, so repeated headings never search from 2 again. */
@@ -250,7 +253,8 @@ function render(src: string, options: MarkdownOptions, headings?: Heading[]): st
       const inner = [quote[1]!];
       while (i + 1 < lines.length && /^>/.test(lines[i + 1]!)) inner.push(/^>\s?(.*)$/.exec(lines[++i]!)![1]!);
       const kind = options.blog ? (CALLOUT.exec(inner[0]!.trim())?.[1]?.toLowerCase() as CalloutKind | undefined) : undefined;
-      const body = render((kind ? inner.slice(1) : inner).join("\n"), options);
+      const quoted = kind ? inner.slice(1) : inner;
+      const body = depth < QUOTE_DEPTH ? render(quoted.join("\n"), options, undefined, depth + 1) : `<p>${span(quoted.join(" "))}</p>`;
       out.push(kind
         ? `<aside class="callout callout-${kind}"><p class="callout-title">${icon(CALLOUT_ICONS[kind])}${escape((options.callouts ?? CALLOUTS)[kind])}</p>${body}</aside>`
         : `<blockquote>${body}</blockquote>`);
