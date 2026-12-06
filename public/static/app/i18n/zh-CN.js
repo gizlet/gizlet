@@ -389,6 +389,7 @@ export default {
       markdown: "Markdown", markdownTitle: "这篇文章的 Markdown 原文，给 AI agent 读",
       updated: (date) => `更新于 ${date}`,
       toc: "本文目录",
+      minutes: (n) => `约 ${n} 分钟`, keepReading: "继续阅读", previous: "上一篇", next: "下一篇",
       callouts: { note: "说明", tip: "提示", important: "重要", warning: "注意" },
     },
     account: {

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { linkedPosts, renderBlogPost, renderMarkdown } from "../../src/markdown.ts";
+import { linkedPosts, readingMinutes, renderBlogPost, renderMarkdown } from "../../src/markdown.ts";
+import { readingOrder } from "../../public/static/app/blog-categories.js";
 
 test("blog links can stay on this site without accepting external URL shortcuts", () => {
   const links = "[Explore](/explore) [Account](/account#security) [Home](/)";
@@ -115,6 +116,8 @@ test("blog posts: headings get anchors, unique and never the page's own ids", ()
   ]);
   // Previews and the feed keep plain headings.
   assert.equal(renderMarkdown("## Setup", { blog: true }), "<h3>Setup</h3>");
+  // Nor the heading of what to read next after it (views/post.js), even when a post names it.
+  assert.equal(renderBlogPost("## More {#blog-next-title}").html, '<h3 id="blog-next-title-2">More</h3>');
   const translated = "## 日期与时间 {#time}";
   assert.equal(renderBlogPost(translated).html, '<h3 id="time">日期与时间</h3>');
   assert.equal(renderMarkdown(translated, { blog: true }), "<h3>日期与时间</h3>");
@@ -236,4 +239,29 @@ test("quotes nested without end render in linear time, on about pages and in pos
     // Unicode line and paragraph separators in a quote are its text.
     for (const separator of ["\u2028", "\u2029"]) assert.match(render(`> a\n> b${separator}c\n>${separator}d`), /^<blockquote><p>a b.c .?d<\/p><\/blockquote>$/s);
   }
+});
+
+test("a post's reading time: Chinese and Japanese by characters, other words by words, code not read", () => {
+  assert.equal(readingMinutes(""), 1);
+  assert.equal(readingMinutes("word ".repeat(440)), 2);
+  assert.equal(readingMinutes("字".repeat(801)), 3);
+  assert.equal(readingMinutes("ひらがなカタカナ".repeat(100)), 2);
+  // 200 words and 200 characters: 0.91 + 0.5 minutes.
+  assert.equal(readingMinutes(`${"word ".repeat(200)}${"字".repeat(200)}`), 2);
+  assert.equal(readingMinutes(`Intro.\n\n\`\`\`sh\n${"code ".repeat(5000)}\n\`\`\`\n\n![${"alt ".repeat(10)}](/a.webp)\n[link](https://x.test/${"a/".repeat(100)})`), 1);
+  assert.equal(readingMinutes(`![a](/a.webp "A caption") and [link](https://x.test/a) here`), 1);
+  // Unmatched image and link brackets cost linear time.
+  for (const src of ["![".repeat(100_000), "](".repeat(100_000), "![a](x ".repeat(25_000), `![${"a".repeat(150_000)}`, `](${"a".repeat(150_000)}`]) {
+    const started = performance.now();
+    readingMinutes(src);
+    assert.ok(performance.now() - started < 200, "linear");
+  }
+});
+
+test("a section's reading order: the map's posts in its groups' order, then the others from the oldest", () => {
+  const at = (slug: string, day: number) => ({ slug, published_at: new Date(Date.UTC(2026, 11, day)).toISOString() });
+  const users = [at("later-note", 9), at("handhelds", 1), at("flash-gizlet-os-r36s", 5), at("old-note", 2), at("device-sign-in", 3)];
+  assert.deepEqual(readingOrder("users", users).map((p) => p.slug), ["flash-gizlet-os-r36s", "device-sign-in", "handhelds", "old-note", "later-note"]);
+  assert.deepEqual(readingOrder("news", [at("b", 6), at("a", 1), at("c", 9)]).map((p) => p.slug), ["a", "b", "c"]);
+  assert.deepEqual(readingOrder("agents", []), []);
 });

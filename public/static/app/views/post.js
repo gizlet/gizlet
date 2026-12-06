@@ -1,6 +1,7 @@
-// A blog post at gizlet.io/blog/<slug>: its section, title, dates and summary, its Markdown as the
-// server rendered it (src/markdown.ts escapes everything and lets no HTML through), and beside it a
-// list of its headings once it has two (behaviors/blog-toc.js marks the one being read). The same
+// A blog post at gizlet.io/blog/<slug>: its section, title, dates, reading time and summary on a panel
+// in its section's colour, its Markdown as the server rendered it (src/markdown.ts escapes everything
+// and lets no HTML through), beside it a list of its headings once it has two (behaviors/blog-toc.js
+// marks the one being read), and after it the posts before and after it in its section. The same
 // post as Markdown, for agents, is at /blog/<slug>.md.
 // Data: src/blog-page.ts (blogPostData), as src/site.ts sends it.
 import { html, raw } from "../html.js";
@@ -46,15 +47,26 @@ export function render(d, { t: all, lang }) {
   const headings = d.headings ?? [];
   const contents = headings.length >= TOC_MIN;
   const section = all.blog.sections[d.category].name;
+  const neighbour = (p, label, side) => p
+    ? html`<a class="blog-next-${side}" href="/blog/${p.slug}"><small>${side === "prev" ? icon("arrow-left") : ""}${label}${side === "next" ? icon("arrow-right") : ""}</small><span lang="${p.locale ?? lang}">${p.title}</span></a>`
+    : "";
+  const keepReading = d.previous || d.next
+    ? html`<nav class="blog-next" aria-labelledby="blog-next-title">
+    <h2 id="blog-next-title">${t.keepReading}</h2>
+    <div class="blog-next-links">${neighbour(d.previous, t.previous, "prev")}${neighbour(d.next, t.next, "next")}</div>
+    <p><a href="/blog/${d.category}">${chip(d.category, "small")}${section} · ${all.blog.index.count(d.count)}</a><a href="/blog/map">${all.blog.index.map}</a></p>
+  </nav>`
+    : "";
   return html`<article class="wrap blog-post cat-${d.category}${contents ? " has-toc" : ""}">
   <a class="blog-back" href="/blog/${d.category}">${icon("arrow-left")}${section}</a>
-  <header>
-    <p class="blog-meta"><a class="blog-cat" href="/blog/${d.category}">${chip(d.category, "small")}${section}</a><span class="blog-date"><time datetime="${d.published_at}">${day(lang, d.published_at)}</time>${revised ? ` · ${t.updated(day(lang, d.revised_at))}` : ""}</span><a class="blog-md" href="/blog/${d.slug}.md" title="${t.markdownTitle}" type="text/markdown">${icon("file-text")}${t.markdown}</a></p>
+  <header class="blog-post-head">
+    <p class="blog-meta"><a class="blog-cat" href="/blog/${d.category}">${chip(d.category, "small")}${section}</a><span class="blog-date"><time datetime="${d.published_at}">${day(lang, d.published_at)}</time>${revised ? ` · ${t.updated(day(lang, d.revised_at))}` : ""} · ${t.minutes(d.minutes)}</span><a class="blog-md" href="/blog/${d.slug}.md" title="${t.markdownTitle}" type="text/markdown">${icon("file-text")}${t.markdown}</a></p>
     <h1 class="display" lang="${d.locale ?? lang}">${d.title}</h1>
     ${d.summary ? html`<p class="lede" lang="${d.locale ?? lang}">${d.summary}</p>` : ""}
     ${topics(d)}
   </header>
   ${contents ? toc(headings, t.toc, d.locale ?? lang) : ""}
   <div class="prose blog-body" lang="${d.locale ?? lang}">${raw(d.html)}</div>
+  ${keepReading}
 </article>`;
 }

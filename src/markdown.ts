@@ -150,8 +150,8 @@ function paragraph(lines: string[], options: MarkdownOptions): string | null {
   return figure(lines.join(" "));
 }
 
-/** Ids the page around a post already uses: the layout's, and its contents list's (views/post.js). */
-const RESERVED = new Set(["main", "message", "i18n", "community-i18n", "blog-toc-title"]);
+/** Ids the page around a post already uses: the layout's, and its contents list's and Keep reading's (views/post.js). */
+const RESERVED = new Set(["main", "message", "i18n", "community-i18n", "blog-toc-title", "blog-next-title"]);
 
 /** Text of rendered inline markup. */
 const plain = (s: string) => s.replace(/<[^>]*>/g, "").replace(/&#(\d+);/g, (_, n: string) => String.fromCharCode(Number(n)));
@@ -304,4 +304,18 @@ export function renderMarkdown(src: string, options: MarkdownOptions = {}): stri
 export function renderBlogPost(src: string, options: Omit<MarkdownOptions, "blog"> = {}): { html: string; headings: Heading[] } {
   const headings: Heading[] = [];
   return { html: render(src, { ...options, blog: true }, headings), headings };
+}
+
+const CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/gu;
+
+/**
+ * Minutes to read a post's Markdown, at least 1: Chinese and Japanese at 400 characters a minute,
+ * other words at 220; code blocks, images and link addresses are not read.
+ */
+export function readingMinutes(src: string): number {
+  // Bounded, and no part runs past the next bracket, so text full of unmatched ones is read in linear time.
+  const text = src.replace(/^```[^\n]*\n[\s\S]*?(?:^```[^\n]*$|(?![\s\S]))/gm, " ").replace(/!\[[^[\]\n]{0,200}\]\([^()[\]\s]{0,500}(?:\s[^()[\]\n]{0,200})?\)/g, " ").replace(/\]\([^()[\]\s]{0,500}\)/g, "]");
+  const characters = text.match(CJK)?.length ?? 0;
+  const words = text.replace(CJK, " ").match(/[\p{L}\p{N}]+(?:['’-][\p{L}\p{N}]+)*/gu)?.length ?? 0;
+  return Math.max(1, Math.ceil(characters / 400 + words / 220));
 }

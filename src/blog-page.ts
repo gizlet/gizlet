@@ -6,11 +6,11 @@
  * Markdown at /blog/<slug>.md and the index of them for agents at /llms.txt. Posts are read from D1
  * on every request, so publishing and withdrawing show at once (src/blog.ts).
  */
-import { BLOG_MAP, CATEGORY_ICONS } from "../public/static/app/blog-categories.js";
+import { BLOG_MAP, CATEGORY_ICONS, readingOrder } from "../public/static/app/blog-categories.js";
 import { postUrl, publishedBySlugs, publishedFront, publishedOverview, publishedPost, publishedPosts, publishedTags, type Category, type PublishedPost } from "./blog";
 import type { Env } from "./env";
 import { DEFAULT_LOCALE, MESSAGES, type Locale } from "./i18n";
-import { linkedPosts, renderBlogPost, renderMarkdown, type MarkdownOptions, type PostCard } from "./markdown";
+import { linkedPosts, readingMinutes, renderBlogPost, renderMarkdown, type MarkdownOptions, type PostCard } from "./markdown";
 
 export const BLOG_PAGE_SIZE = 10;
 
@@ -84,15 +84,29 @@ function postSummary(post: PublishedPost) {
   };
 }
 
+/** How many posts a section may have for a post's previous and next to be worked out among them. */
+const SECTION_MAX = 500;
+
 /**
  * A published post at /blog/<slug>, its Markdown rendered as the editor's preview shows it, with
- * anchors on its headings and those headings as its contents list; or null.
+ * anchors on its headings and those headings as its contents list, the minutes it takes to read,
+ * and the posts before and after it in its section's reading order (readingOrder); or null.
  */
 export async function blogPostData(env: Env, slug: string, lang: Locale) {
   const p = await publishedPost(env, slug, lang);
   if (!p) return null;
-  const { html, headings } = renderBlogPost(p.body, await postRendering(env, p.body, p.locale ?? lang, lang));
-  return { ...postSummary(p), html, headings };
+  const [rendering, section] = await Promise.all([
+    postRendering(env, p.body, p.locale ?? lang, lang),
+    publishedPosts(env, { limit: SECTION_MAX, locale: lang, category: p.category }),
+  ]);
+  const { html, headings } = renderBlogPost(p.body, rendering);
+  const order = readingOrder(p.category, section.map(postSummary));
+  const at = order.findIndex((q) => q.slug === p.slug);
+  const neighbour = (q: ReturnType<typeof postSummary> | undefined) => (q && at >= 0 ? { slug: q.slug, title: q.title, locale: q.locale } : null);
+  return {
+    ...postSummary(p), html, headings, minutes: readingMinutes(p.body),
+    count: section.length, previous: neighbour(order[at - 1]), next: neighbour(order[at + 1]),
+  };
 }
 
 /**

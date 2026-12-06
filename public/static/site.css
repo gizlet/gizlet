@@ -1056,9 +1056,33 @@ button:disabled { opacity: .6; cursor: progress; }
 .blog-post { max-width: 820px; padding-top: 36px; padding-bottom: 88px; }
 .blog-back { display: inline-flex; align-items: center; gap: 6px; font-weight: 650; font-size: 15px; text-decoration: none; color: var(--dim); }
 .blog-back:hover { color: var(--ink); }
-.blog-post header { margin: 28px 0 36px; }
-.blog-post h1 { margin-top: 12px; font-size: clamp(38px, 5.4vw, 64px); overflow-wrap: anywhere; }
-.blog-post .lede { margin-top: 18px; font-size: 19px; }
+/* The post's head: a panel in its section's colour, as on the overview (views/blog.js). */
+.blog-post-head { margin: 22px 0 36px; padding: 30px 34px 30px; background: var(--cat); border-radius: 24px; }
+.blog-post-head .blog-cat { background: #ffffffc2; }
+.blog-post-head .blog-date { color: #101114b3; }
+.blog-post-head .blog-md { border-color: #10111440; }
+.blog-post-head .blog-md:hover { background: #ffffff8c; }
+.blog-post h1 { margin-top: 14px; font-size: clamp(34px, 4.8vw, 56px); overflow-wrap: anywhere; }
+.blog-post .lede { margin-top: 16px; max-width: 36em; font-size: 19px; color: #101114c4; }
+.blog-post-head .blog-topics a { color: #101114d9; }
+/* After the post: the ones before and after it in its section, then the section and the map. */
+.blog-next { max-width: 42em; margin-top: 44px; padding-top: 24px; border-top: 1px solid var(--line); }
+.blog-next h2 { margin: 0 0 12px; font-weight: 800; font-size: 17px; }
+.blog-next-links { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.blog-next-links a { display: grid; align-content: start; gap: 4px; padding: 15px 18px; color: var(--ink); text-decoration: none; background: var(--surface); border-radius: 16px; box-shadow: 0 0 0 1px var(--line); }
+.blog-next-links a:hover { box-shadow: 0 0 0 2px #10111440; }
+.blog-next-links a:hover span { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 3px; }
+.blog-next-links small { display: inline-flex; align-items: center; gap: 5px; font-weight: 650; font-size: 13px; color: var(--dim); }
+.blog-next-links span { font-weight: 760; font-size: 16.5px; line-height: 1.35; overflow-wrap: anywhere; }
+.blog-next-next { grid-column: 2; justify-items: end; text-align: right; }
+.blog-next p { display: flex; flex-wrap: wrap; gap: 6px 22px; margin: 14px 0 0; font-size: 14.5px; }
+.blog-next p a { display: inline-flex; align-items: center; gap: 7px; font-weight: 650; color: var(--dim); text-decoration: none; }
+.blog-next p a:hover { color: var(--ink); text-decoration: underline; }
+@media (max-width: 720px) {
+  .blog-post-head { margin-left: -6px; margin-right: -6px; padding: 22px 20px 24px; border-radius: 20px; }
+  .blog-next-links { grid-template-columns: minmax(0, 1fr); }
+  .blog-next-next { grid-column: auto; }
+}
 .blog-body { max-width: 42em; font-size: 17.5px; line-height: 1.7; }
 .blog-body h2 { font-size: 28px; }
 .blog-body h3 { font-size: 22px; }
@@ -1071,6 +1095,10 @@ button:disabled { opacity: .6; cursor: progress; }
 .blog-body a { text-underline-offset: 3px; }
 /* A post's blocks beyond text (src/markdown.ts), in its section's colour (--cat, set on the post). */
 .blog-body { --accent: var(--cat, var(--sky)); }
+/* The post's first paragraph leads it, a size larger; its top headings carry the section's colour. */
+.blog-body > p:first-child { font-size: 19.5px; line-height: 1.65; }
+.blog-body > h2, .blog-body > h3:not(h2 ~ h3) { position: relative; padding-top: 18px; }
+.blog-body > h2::before, .blog-body > h3:not(h2 ~ h3)::before { content: ""; position: absolute; top: 0; left: 0; width: 34px; height: 5px; background: var(--accent); border-radius: 3px; }
 .blog-body ol { counter-reset: step; padding-left: 0; list-style: none; }
 .blog-body ol > li { position: relative; min-height: 30px; margin: 0; padding: 2px 0 14px 46px; counter-increment: step; }
 .blog-body ol > li::before { content: counter(step); position: absolute; left: 0; top: 1px; display: grid; place-items: center; width: 30px; height: 30px; font: 800 15px/1 var(--sans); color: var(--ink); background: var(--accent); border-radius: 50%; }
@@ -1136,7 +1164,8 @@ button:disabled { opacity: .6; cursor: progress; }
 /* A post with headings: their list beside it, following the reader (behaviors/blog-toc.js). */
 .blog-post.has-toc { display: grid; grid-template-columns: minmax(0, 1fr) 232px; column-gap: 64px; max-width: 1180px; }
 .blog-post.has-toc > .blog-back { justify-self: start; }
-.blog-post.has-toc > .blog-back, .blog-post.has-toc > header, .blog-post.has-toc > .blog-body { grid-column: 1; }
+.blog-post.has-toc > .blog-back, .blog-post.has-toc > .blog-body, .blog-post.has-toc > .blog-next { grid-column: 1; }
+.blog-post.has-toc > header { grid-column: 1 / -1; }
 .blog-toc { grid-column: 2; grid-row: 3; position: sticky; top: 24px; align-self: start; max-height: calc(100vh - 48px); overflow-y: auto; font-size: 14.5px; line-height: 1.4; scrollbar-width: thin; }
 .blog-toc h2 { margin: 0 0 10px; padding: 0 12px; font-weight: 700; font-size: 13px; color: var(--dim); }
 .blog-toc ol { margin: 0; padding: 0; list-style: none; }

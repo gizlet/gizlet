@@ -539,6 +539,17 @@ test("a post's callouts, steps, tables and cards fit a phone, and render the sam
   await page.locator(".post-card a").click();
   await ready(page, "post");
   await expect(page).toHaveURL(/\/blog\/handhelds/);
+  // Its head in its section's colour, with the reading time; after it, the next post in the map's order.
+  await expect(page.locator(".blog-post-head .blog-date")).toContainText("min read");
+  const next = page.locator(".blog-next-next");
+  await expect(next).toHaveAttribute("href", "/blog/launcher-basics");
+  const [prev, nextBox] = [(await page.locator(".blog-next-prev").boundingBox())!, (await next.boundingBox())!];
+  expect(nextBox.y).toBeGreaterThan(prev.y + prev.height - 1);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await next.click();
+  await ready(page, "post");
+  await expect(page).toHaveURL(/\/blog\/launcher-basics/);
+  await expect(page.locator(".blog-next-prev")).toHaveAttribute("href", "/blog/handhelds");
   expect((await page.request.delete(`/api/v1/me/blog/posts/${id}`)).status()).toBe(204);
   expect(problems).toEqual([]);
 });

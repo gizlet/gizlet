@@ -389,6 +389,7 @@ export default {
       markdown: "Markdown", markdownTitle: "この記事の Markdown（AI エージェント向け）",
       updated: (date) => `${date} 更新`,
       toc: "目次",
+      minutes: (n) => `約 ${n} 分`, keepReading: "続けて読む", previous: "前の記事", next: "次の記事",
       callouts: { note: "メモ", tip: "ヒント", important: "重要", warning: "注意" },
     },
     account: {
