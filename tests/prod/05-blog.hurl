@@ -4,8 +4,10 @@ HTTP 200
 [Asserts]
 xpath "count(//nav[@class='blog-tabs']/a)" == 6
 xpath "string(//nav[@class='blog-tabs']/a[@aria-current='page']/@href)" == "/blog"
-# What the editors pin leads (migration 0041 pinned the first ones); which posts is theirs to change.
-xpath "count(//article[contains(@class, 'blog-pick') and contains(@class, 'lead')])" == 1
+# What the editors pin leads, if anything is pinned: which posts, and whether any, is theirs to
+# change. The newest of the others are always there.
+xpath "count(//article[contains(@class, 'blog-pick') and contains(@class, 'lead')])" <= 1
+xpath "count(//article[contains(@class, 'blog-pick')]) = 0 or count(//article[contains(@class, 'blog-pick')][1][contains(@class, 'lead')]) = 1" == true
 xpath "count(//ol[@class='blog-latest']/li)" >= 1
 
 GET https://gizlet.io/blog/map?lang=en
