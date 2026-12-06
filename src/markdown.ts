@@ -203,8 +203,15 @@ function render(src: string, options: MarkdownOptions, headings?: Heading[], dep
       const rows: string[][] = [];
       while (i + 1 < lines.length && lines[i + 1]!.includes("|") && lines[i + 1]!.trim()) rows.push(cells(lines[++i]!));
       const cell = (tag: string, text: string, c: number) => `<${tag}${aligns[c] ? ` class="align-${aligns[c]}"` : ""}>${span(text)}</${tag}>`;
+      // A short row ends in one cell spanning the rest, so the page grows with the text, not with the
+      // table's width times its rows; cells past the header's are dropped.
+      const row = (r: string[]) => {
+        const shown = r.slice(0, head.length);
+        const missing = head.length - shown.length;
+        return `<tr>${shown.map((text, c) => cell("td", text, c)).join("")}${missing ? `<td colspan="${missing}"></td>` : ""}</tr>`;
+      };
       out.push(`<div class="table-wrap" tabindex="0"><table><thead><tr>${head.map((h, c) => cell("th", h, c)).join("")}</tr></thead>`
-        + `<tbody>${rows.map((row) => `<tr>${head.map((_, c) => cell("td", row[c] ?? "", c)).join("")}</tr>`).join("")}</tbody></table></div>`);
+        + `<tbody>${rows.map(row).join("")}</tbody></table></div>`);
       continue;
     }
     if (options.blog && /^ {0,3}(?:-{3,}|\*{3,}|_{3,})\s*$/.test(line)) {
@@ -246,12 +253,13 @@ function render(src: string, options: MarkdownOptions, headings?: Heading[], dep
       list.items.push(item[3]!);
       continue;
     }
-    const quote = /^>\s?(.*)$/.exec(line);
-    if (quote) {
+    if (line.startsWith(">")) {
       flush();
-      // Consecutive quoted lines are one quote, its blank lines between paragraphs.
-      const inner = [quote[1]!];
-      while (i + 1 < lines.length && /^>/.test(lines[i + 1]!)) inner.push(/^>\s?(.*)$/.exec(lines[++i]!)![1]!);
+      // Consecutive quoted lines are one quote, its blank lines between paragraphs. Any character may
+      // follow the marker, a Unicode line separator too.
+      const unquote = (text: string) => text.replace(/^>[^\S\n]?/, "");
+      const inner = [unquote(line)];
+      while (i + 1 < lines.length && lines[i + 1]!.startsWith(">")) inner.push(unquote(lines[++i]!));
       const kind = options.blog ? (CALLOUT.exec(inner[0]!.trim())?.[1]?.toLowerCase() as CalloutKind | undefined) : undefined;
       const quoted = kind ? inner.slice(1) : inner;
       const body = depth < QUOTE_DEPTH ? render(quoted.join("\n"), options, undefined, depth + 1) : `<p>${span(quoted.join(" "))}</p>`;

@@ -178,7 +178,12 @@ test("blog menu paths and button caps", () => {
 test("blog tables: GitHub's, aligned, escaped, scrolling in their own box", () => {
   const html = renderBlogPost("| Field | Rule |\n| :--- | ---: |\n| `id` | a \\| <b> |\n| name |").html;
   assert.equal(html, '<div class="table-wrap" tabindex="0"><table><thead><tr><th>Field</th><th class="align-right">Rule</th></tr></thead>'
-    + '<tbody><tr><td><code>id</code></td><td class="align-right">a | &#60;b&#62;</td></tr><tr><td>name</td><td class="align-right"></td></tr></tbody></table></div>');
+    + '<tbody><tr><td><code>id</code></td><td class="align-right">a | &#60;b&#62;</td></tr><tr><td>name</td><td colspan="1"></td></tr></tbody></table></div>');
+  // A short row ends in one cell spanning the rest; cells past the header's are dropped.
+  assert.match(renderBlogPost("| a | b | c |\n| --- | --- | --- |\n| 1 |\n| 1 | 2 | 3 | 4 |").html, /<tbody><tr><td>1<\/td><td colspan="2"><\/td><\/tr><tr><td>1<\/td><td>2<\/td><td>3<\/td><\/tr><\/tbody>/);
+  // A wide header over many short rows: the page grows with the text, not with width times rows.
+  const sparse = `| ${"h | ".repeat(1000)}\n| ${"--- | ".repeat(1000)}\n${"| x |\n".repeat(1000)}`;
+  assert.ok(renderBlogPost(sparse).html.length < sparse.length * 4, "linear in the input");
   // Without its delimiter row, pipes are text.
   assert.equal(renderBlogPost("a | b\nc | d").html, "<p>a | b c | d</p>");
   assert.doesNotMatch(renderMarkdown("| a |\n| --- |\n| b |"), /<table>/);
@@ -212,5 +217,7 @@ test("quotes nested without end render in linear time, on about pages and in pos
     assert.equal((deep.match(/<blockquote>/g) ?? []).length, 5);
     assert.match(deep, /x<\/p>/);
     assert.match(render("> > nested\n> > twice"), /^<blockquote><blockquote><p>nested twice<\/p><\/blockquote><\/blockquote>$/);
+    // Unicode line and paragraph separators in a quote are its text.
+    for (const separator of ["\u2028", "\u2029"]) assert.match(render(`> a\n> b${separator}c\n>${separator}d`), /^<blockquote><p>a b.c .?d<\/p><\/blockquote>$/s);
   }
 });
