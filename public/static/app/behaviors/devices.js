@@ -1,5 +1,5 @@
-// Install, a handheld's page and gizlet pages (views/install.js, handheld.js, gizlet.js): filter the
-// handheld list as you type, want handhelds, copy commands, and show screenshots full size.
+// Install and gizlet pages (views/install.js, gizlet.js): filter the handheld list as you type, want
+// handhelds, and show screenshots full size.
 import { fmt, t } from "../auth.js";
 
 // The want a sign-in from the dialog is for. localStorage, since the email link of a sign-up opens in

@@ -226,12 +226,11 @@ site.get("/blog/:slug{[a-z0-9-]{1,80}}", async (c) => {
   return respond(c, "post", data);
 });
 
-const installRelease = (c: C) => availableR36Release(c.env.BUCKET, c.env.DL_ORIGIN);
-
+/** The Install page: pick a supported handheld for its guide, or vote for one that is not supported yet. */
 site.get("/install", async (c) => {
   const query = { q: c.req.query("q"), status: c.req.query("status"), page: c.req.query("page") };
   const [wants, ports] = await Promise.all([wantCounts(c.env), portProgress(c.env)]);
-  const data = await installData(query, wants, ports, () => installRelease(c));
+  const data = installData(query, wants, ports);
   // Just the list, for pages that refresh it without a script (see behaviors/devices.js for the script).
   if (c.req.query("fragment") === "handhelds") return c.html(handheldResults(data, viewContext(c)).toString(), 200, { "cache-control": "no-store" });
   // Vote counts change as people vote: never kept by the browser's HTTP cache.
@@ -239,10 +238,11 @@ site.get("/install", async (c) => {
   return respond(c, "install", data);
 });
 
+/** A supported handheld's four-step guide; its third step names the latest R36 release. */
 site.get("/install/:id", async (c) => {
   const handheld = findHandheld(c.req.param("id"));
   if (handheld?.status !== "supported") return notFound(c);
-  const data = handheldData(handheld.id, await installRelease(c));
+  const data = handheldData(handheld.id, await availableR36Release(c.env.BUCKET, c.env.DL_ORIGIN));
   if (!data) return notFound(c);
   return respond(c, "handheld", data);
 });

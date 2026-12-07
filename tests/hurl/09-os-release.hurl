@@ -1,30 +1,58 @@
+# A handheld's guide: four steps, each at its own address, and a bar of links to them, the first current.
 GET {{base}}/install/r36s?lang=zh-CN
 HTTP 200
 [Asserts]
 xpath "string(//h1)" == "R36S"
-xpath "string(//a[@href='/install#desktop'])" contains "Gizlet"
+xpath "string(//main/@data-view)" == "handheld"
+xpath "string(//section[contains(@class,'device-band')]//p[@class='lede'])" contains "R36S"
 body not contains "flash.sh"
 body not contains "flash.ps1"
-xpath "string(//details[@class='manual']//a[contains(@href, '.img.gz')]/@href)" == "https://gizlet.io/assets/releases/v0.2.10/boards/gameconsole/r36/gizlet-os-r36.img.gz"
-xpath "string(//details[@class='manual']//a[contains(@href, 'SHA256SUMS')]/@href)" == "https://gizlet.io/assets/releases/v0.2.10/boards/gameconsole/r36/SHA256SUMS"
-xpath "string(//p[@class='lede'][1])" contains "R36S"
-xpath "string(//ul[@class='panel-list'])" == "R36S V30 主板，NV3051D"
-body contains "ST7703"
-body contains "烧录质子 OS"
+xpath "count(//ol[@class='flash-flow']/li[@class='flow-step'])" == 4
+# Without its script the page shows all four, one after another.
+xpath "count(//ol[@class='flash-flow']/li[@hidden])" == 0
+xpath "string(//ol[@class='flash-flow']/li[1]/@id)" == "step-1"
+xpath "string(//ol[@class='flash-flow']/li[4]/@id)" == "step-4"
+xpath "count(//ol[@class='flow-steps']//a[@class='flow-link'])" == 4
+xpath "string(//ol[@class='flow-steps']//a[@aria-current='step']/@href)" == "#step-1"
+xpath "string(//ol[@class='flow-steps']//a[@aria-current='step']//b)" == "R36S"
+# Step 1: the screens it drives and, its own, the one it does not.
+xpath "string(//li[@id='step-1']//li[@class='fits'])" contains "R36S V30 主板，NV3051D"
+xpath "string(//li[@id='step-1']//li[@class='unfit'])" contains "ST7703"
+xpath "string(//li[@id='step-1']//a[contains(@href, 'handhelds.wiki')]/@href)" == "https://handhelds.wiki/R36S"
+xpath "string(//li[@id='step-1']//a[@class='flow-back']/@href)" == "/install"
+# Step 2: the desktop downloads.
+xpath "count(//li[@id='step-2']//a[@href='/assets/macos/download/arm64'])" == 1
+xpath "count(//li[@id='step-2']//a[@href='/assets/windows/latest/x64'])" == 1
+# Step 3: the R36 image, shared with the R36MAX2; its file only in the details.
+xpath "string(//li[@id='step-3']//div[@class='image-pick']/b)" == "R36 镜像"
+xpath "string(//li[@id='step-3']//div[@class='image-pick'])" contains "R36MAX2 也用这个镜像"
+body contains "质子 OS 发布版本 <b>v0.2.10</b>"
+xpath "count(//a[contains(@href, '.img.gz')])" == 1
+xpath "string(//li[@id='step-3']//details[@class='manual']//a[contains(@href, '.img.gz')]/@href)" == "https://gizlet.io/assets/releases/v0.2.10/boards/gameconsole/r36/gizlet-os-r36.img.gz"
+xpath "string(//li[@id='step-3']//details[@class='manual']//a[contains(@href, 'SHA256SUMS')]/@href)" == "https://gizlet.io/assets/releases/v0.2.10/boards/gameconsole/r36/SHA256SUMS"
+# Step 4: its card slot and its own note, then on to the gizlets.
+xpath "string(//li[@id='step-4']//div[@class='boot-txt']/p)" contains "TF1"
+xpath "string(//li[@id='step-4']//dl[@class='boot-notes'])" contains "ST7703"
+xpath "count(//li[@id='step-4']//a[@href='/explore'])" == 1
 body not contains "Gizlet OS"
 body not contains "/releases/v0.3.0/"
 
-# The R36MAX2 boots the same R36 family image.
+# The R36MAX2 boots the same R36 family image, and has nothing it does not drive.
 GET {{base}}/install/r36max2?lang=en
 HTTP 200
 [Asserts]
 xpath "string(//h1)" == "R36MAX2"
-xpath "string(//section[contains(@class,'device-band')]//p[@class='lede'])" == "Use the Gizlet desktop app to prepare a spare microSD card for your R36MAX2."
+xpath "string(//section[contains(@class,'device-band')]//p[@class='lede'])" == "Four steps put Gizlet OS on your R36MAX2. You need a computer and a spare microSD card."
 xpath "string(//dl[@class='spec-grid'])" contains "4.5\", 1024×768 IPS"
-xpath "string(//ul[@class='panel-list'])" == "R36MAX2, 1024×768"
+xpath "string(//li[@id='step-1']//li[@class='fits'])" contains "R36MAX2, 1024×768"
+xpath "count(//li[@id='step-1']//li[@class='unfit'])" == 0
+xpath "string(//li[@id='step-1']//a[contains(@href, 'handhelds.wiki')]/@href)" == "https://handhelds.wiki/R36MAX_2"
+xpath "string(//li[@id='step-3']//div[@class='image-pick']/b)" == "R36 image"
+xpath "string(//li[@id='step-3']//div[@class='image-pick'])" contains "Shared with the R36S"
 xpath "string(//details[@class='manual']//a[contains(@href, '.img.gz')]/@href)" == "https://gizlet.io/assets/releases/v0.2.10/boards/gameconsole/r36/gizlet-os-r36.img.gz"
 xpath "string(//details[@class='manual']//a[contains(@href, 'SHA256SUMS')]/@href)" == "https://gizlet.io/assets/releases/v0.2.10/boards/gameconsole/r36/SHA256SUMS"
 body contains "Gizlet OS release <b>v0.2.10</b>"
+xpath "string(//li[@id='step-4']//dl[@class='boot-notes'])" contains "1024×768"
 
 GET {{base}}/install/wiki:R36MAX_2
 HTTP 404
