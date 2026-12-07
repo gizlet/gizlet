@@ -26,7 +26,7 @@ export const BLOG_MAP = {
   ],
   agents: [
     { group: "start", posts: ["skill-for-agents", "agent-repo-map"] },
-    { group: "reference", posts: ["agent-gizlet-toml", "agent-runtime", "agent-raylib-performance"] },
+    { group: "reference", posts: ["agent-gizlet-toml", "agent-runtime", "agent-raylib-performance", "agent-user-api"] },
   ],
 };
 

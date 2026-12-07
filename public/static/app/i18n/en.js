@@ -385,6 +385,12 @@ export default {
     },
     unlinkText: "Unlinking GitHub hides your gizlets here. Their short links keep working.",
     signOutText: "Sign out of Gizlet in this browser.",
+    apiKeys: {
+      title: "Personal API keys",
+      access: "Anyone with a key can act as you. They can change your cloud saves, post in the community and spend credits on your linked OpenRouter account. Your permissions apply as they change, including any access to manage gizlets, publish blog posts or administer staff roles. Only give keys to tools you trust.",
+      guide: "Read the user API guide", name: "Tool name", example: "My desktop assistant", create: "Create key",
+      once: "Save this key now. You can only see it once.", done: "Done",
+    },
     deletion: {
       title: "Delete account",
       noSocial: "Linked accounts: none.",
@@ -465,7 +471,7 @@ export default {
         "choose-a-stack": "Choosing a stack", "handheld-game-design": "Designing for handhelds",
         "publish-a-playable-gizlet": "To the web, desktop and handhelds", "publish-to-store": "To the Gizlet Store",
         "skill-for-agents": "The Gizlet skill", "agent-repo-map": "Repository map",
-        "agent-gizlet-toml": "gizlet.toml fields", "agent-runtime": "Runtime contract", "agent-raylib-performance": "raylib performance",
+        "agent-gizlet-toml": "gizlet.toml fields", "agent-runtime": "Runtime contract", "agent-raylib-performance": "raylib performance", "agent-user-api": "User API and keys",
       },
     },
     post: {
@@ -620,6 +626,12 @@ export default {
     emailSent: "Almost done: open the link we sent to {email} to change your email.",
     emailChanged: "Your email is changed.",
     passwordChanged: "Your password is changed.",
+    apiKeys: {
+      loading: "Loading keys…", loadFailed: "Couldn't load your keys.", empty: "No active keys.", count: "Active keys: {n} of 10.",
+      full: "You have 10 active keys. Revoke one to create another.", badName: "Enter a tool name of 1 to 64 characters.",
+      created: "Created {date}", revoke: "Revoke", revokeFor: "Revoke {name}", confirm: "Revoke the key for {name}? Tools using this key will lose access immediately.",
+      writeFailed: "Couldn't confirm the change. Check the key list before trying again.",
+    },
     accountDeleted: "Your Gizlet account has been deleted. Its email and linked sign-in methods are available to use again.",
     deviceSignedOut: "{name} is signed out.",
     cloudRestoreConfirm: "Make revision {revision} the newest? Handhelds get its files the next time they sync.",

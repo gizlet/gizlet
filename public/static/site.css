@@ -774,6 +774,9 @@ button:disabled { opacity: .6; cursor: progress; }
 .acct-card > button { justify-self: start; }
 .acct-form { display: grid; gap: 12px; }
 .acct-form button { justify-self: start; }
+#api-key-list b { overflow-wrap: anywhere; }
+#api-key-secret { width: 100%; font-family: var(--mono); }
+.api-key-actions { display: flex; flex-wrap: wrap; gap: 10px; }
 .deletion-card summary { cursor: pointer; font-weight: 700; color: #a02c21; }
 .deletion-card details[open] > * + * { margin-top: 12px; }
 .deletion-card p { overflow-wrap: anywhere; }

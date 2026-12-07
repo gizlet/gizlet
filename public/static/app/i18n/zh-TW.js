@@ -384,6 +384,12 @@ export default {
     },
     unlinkText: "解除 GitHub 連結後，這裡不再顯示你的 gizlet，現有的短連結繼續有效。",
     signOutText: "在這個瀏覽器上登出 Gizlet。",
+    apiKeys: {
+      title: "個人 API 金鑰",
+      access: "任何取得金鑰的人都能以你的身分操作：修改雲端存檔、在社群留言，或使用已連結的 OpenRouter 帳號額度。金鑰的權限會隨你的帳號權限變更，包括你有權執行的作品管理、部落格發文或成員角色管理。請只將金鑰交給信任的工具。",
+      guide: "閱讀使用者 API 指南", name: "工具名稱", example: "我的桌面助理", create: "建立金鑰",
+      once: "請立即儲存這把金鑰。完整金鑰只會顯示一次。", done: "已儲存，收起",
+    },
     deletion: {
       title: "刪除帳號",
       noSocial: "尚未連結第三方帳號。",
@@ -427,7 +433,7 @@ export default {
         "choose-a-stack": "選技術棧", "handheld-game-design": "掌機遊戲的玩法設計",
         "publish-a-playable-gizlet": "發佈到網頁、電腦和掌機", "publish-to-store": "發佈到 Gizlet Store",
         "skill-for-agents": "Gizlet skill", "agent-repo-map": "倉庫地圖",
-        "agent-gizlet-toml": "gizlet.toml 欄位", "agent-runtime": "執行環境約定", "agent-raylib-performance": "raylib 效能參考",
+        "agent-gizlet-toml": "gizlet.toml 欄位", "agent-runtime": "執行環境約定", "agent-raylib-performance": "raylib 效能參考", "agent-user-api": "使用者 API 與金鑰",
       },
     },
     post: {
@@ -617,6 +623,12 @@ export default {
     emailSent: "就差一步：開啟我們寄到 {email} 的連結，即可變更電子郵件。",
     emailChanged: "電子郵件已變更。",
     passwordChanged: "密碼已變更。",
+    apiKeys: {
+      loading: "正在載入金鑰…", loadFailed: "無法載入金鑰清單。", empty: "目前沒有有效金鑰。", count: "已有 {n} 把有效金鑰，最多 10 把。",
+      full: "已有 10 把有效金鑰。請先撤銷一把，再建立新金鑰。", badName: "請輸入 1 到 64 個字元的工具名稱。",
+      created: "建立於 {date}", revoke: "撤銷", revokeFor: "撤銷「{name}」的金鑰", confirm: "撤銷「{name}」的金鑰？使用這把金鑰的工具會立即失去存取權。",
+      writeFailed: "無法確認變更。請先檢查金鑰清單，再試一次。",
+    },
     accountDeleted: "你的 Gizlet 帳號已刪除。原電子郵件地址和第三方登入方式現在可以重新使用。",
     deviceSignedOut: "{name} 已登出。",
     cloudRestoreConfirm: "將版本 {revision} 設為最新？掌機下次同步時會取得它的檔案。",

@@ -209,6 +209,21 @@ ${!mine.github_login
     <p class="note">${t.socialLinkText}</p>
     <p class="note account-contribution">${t.contribution(d.contribution?.gizlets ?? 0, new Intl.NumberFormat(lang).format(d.contribution?.fame ?? 0))}</p>
   </section>
+  <section class="acct-card" id="api-keys" aria-labelledby="api-keys-title">
+    <h2 id="api-keys-title">${t.apiKeys.title}</h2>
+    <p class="note">${t.apiKeys.access} <a href="/blog/agent-user-api">${t.apiKeys.guide}</a></p>
+    <form id="api-key-create" class="acct-form" method="post">
+      <label>${t.apiKeys.name}<input name="name" autocomplete="off" placeholder="${t.apiKeys.example}" required disabled></label>
+      <button type="submit" disabled>${t.apiKeys.create}</button>
+    </form>
+    <div id="api-key-reveal" class="acct-form" hidden>
+      <label>${t.apiKeys.once}<input id="api-key-secret" type="text" autocomplete="off" spellcheck="false" readonly></label>
+      <div class="api-key-actions"><button type="button" id="api-key-copy">${all.js.copy}</button><button type="button" class="secondary" id="api-key-done">${t.apiKeys.done}</button></div>
+    </div>
+    <p class="note" id="api-key-state" role="status"></p>
+    <button type="button" class="secondary small" id="api-key-retry" hidden>${all.js.nav.retry}</button>
+    <ul class="methods" id="api-key-list" hidden></ul>
+  </section>
   <section class="acct-card">
     <h2>${t.signOut}</h2>
     <p class="note">${t.signOutText}</p>

@@ -464,7 +464,27 @@ xpath "string((//section[contains(@class, 'cat-news')]//li[@class='bmap-leaf'])[
 xpath "string(//section[contains(@class, 'cat-users')]//li[@class='bmap-group'][2]/h3)" == "Website"
 xpath "string(//section[contains(@class, 'cat-users')]//li[@class='bmap-group'][2]//a[@href='/blog/device-sign-in'])" == "Device sign-in"
 xpath "string(//section[contains(@class, 'cat-users')]//li[contains(@class, 'bmap-all')]/a/@href)" == "/blog/users"
+xpath "count(//section[contains(@class, 'cat-agents')]//a[@href='/blog/agent-user-api'])" == 1
 xpath "string(//link[@type='application/rss+xml']/@href)" == "/blog/feed.xml"
+
+GET {{base}}/blog/agents?lang=en
+HTTP 200
+[Asserts]
+xpath "count(//li[@class='blog-item']//h2/a[@href='/blog/agent-user-api'])" == 1
+
+GET {{base}}/blog/agent-user-api?lang=en
+HTTP 200
+[Asserts]
+xpath "string(//article//h1)" == "Gizlet user API reference"
+xpath "count(//div[contains(@class, 'blog-body')]//a[@href='/account#security'])" == 1
+
+GET {{base}}/blog/agent-user-api.md?lang=zh-CN
+HTTP 200
+[Asserts]
+header "content-type" == "text/markdown; charset=utf-8"
+body contains "\ncategory: agents\n"
+body contains "\nlanguage: zh-CN\n"
+body contains "Authorization: Bearer $GIZLET_API_KEY"
 
 # No post takes the map's address.
 POST {{base}}/api/v1/me/blog/posts
@@ -597,6 +617,7 @@ body contains "## For agents"
 body contains "## News & releases"
 body contains "- [Hello, handhelds]({{site}}/blog/hello-{{run}}.md): The first post."
 body contains "({{site}}/blog/gizlet-os.md)"
+body contains "[Gizlet user API reference]({{site}}/blog/agent-user-api.md)"
 
 # --- Images and the contents list ------------------------------------------------------------------
 

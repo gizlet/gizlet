@@ -17,7 +17,7 @@ export const aiSpec = {
   info: { title: "Gizlet AI", version: "1", description: "Connect OpenRouter on your Gizlet account page. Use your Gizlet access token to send requests billed to your connected account. Try it out sends real requests. The model gizlet/test answers every endpoint with fixed content, free and without OpenRouter." },
   servers: [{ url: "/api/v1" }],
   security: [{ gizletToken: [] }],
-  components: { securitySchemes: { gizletToken: { type: "http", scheme: "bearer", description: "A Gizlet session access token from the device authorization flow." } } },
+  components: { securitySchemes: { gizletToken: { type: "http", scheme: "bearer", description: "A Gizlet personal API key from Account → Security, or a session access token from device authorization." } } },
   paths: {
     "/models": { get: { operationId: "listModels", summary: "List chat and audio models", responses: {
       "200": response("Model catalog", json(object({ object: text, data: array(object({ id: text, owned_by: text, object: text, created: { type: "integer" }, types })) }))), ...errors,

@@ -195,6 +195,12 @@ Gizlet OS and the macOS and Windows Launchers query `sites.gizlet.io` for its DN
 
 `/status` redirects to [Gizlet Status](https://status.gizlet.io), which runs independently and shows regional checks of the latest OS release API on `gizlet.io` and `gizlet.cc`.
 
+## Personal API keys
+
+In **Account → Security**, create a named key for each tool and copy it once. Use `Authorization: Bearer $GIZLET_API_KEY` with the account and AI APIs. A personal key acts with the account’s current roles, repository permissions and quotas. This includes staff blog and Store actions for accounts with those roles, and inference charged to the linked OpenRouter account. Role changes take effect on the next request. See the [user API guide](https://gizlet.io/blog/agent-user-api) or its [Markdown edition](https://gizlet.io/blog/agent-user-api.md).
+
+`GET /api/v1/me/api-keys` lists key metadata. `POST` to the same path with `{"name":"Desktop agent"}` returns the new key once. `DELETE /api/v1/me/api-keys/{id}` revokes it. Key management requires a browser session and writes require the site's origin. Each account can have up to ten keys. Postgres stores a SHA-256 digest for verification and deletes keys when their account is deleted. A key's `GET /api/v1/me` response has `session: null`.
+
 ## Deleting an account
 
 In **Account → Security → Delete account**, check the email and linked identities, then verify with the current password or one of the linked GitHub, X or Discord accounts. A separate confirmation permanently deletes the account. The OAuth callback uses the provider's registered callback address and compares the verified provider ID with the selected login method. Only the originating session can use the ten-minute confirmation.
@@ -207,7 +213,7 @@ Apply `migrations/pg/0008_account_deletion.sql` before deploying. The transactio
 
 In **Account → Profile → OpenRouter**, connect your OpenRouter account and approve Gizlet. Requests use your OpenRouter credits. **Unlink** deletes the stored key and blocks new AI calls from all of your Gizlet sessions. You can also revoke the issued key in OpenRouter.
 
-Use the OpenAI SDK with the current official site's `/api/v1` as its base URL and a Gizlet device access token as its API key. In Swagger UI at `/api/v1/ai/docs`, select **Authorize** and enter that token to try requests against the same site. The machine-readable OpenAPI document is at `/api/v1/ai/openapi.json`.
+Use the OpenAI SDK with the current official site's `/api/v1` as its base URL and a Gizlet personal API key or device access token as its API key. In Swagger UI at `/api/v1/ai/docs`, select **Authorize** and enter that token to try requests against the same site. The machine-readable OpenAPI document is at `/api/v1/ai/openapi.json`.
 
 | Method and path under `/api/v1` | Result |
 | --- | --- |
