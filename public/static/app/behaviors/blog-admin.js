@@ -274,6 +274,7 @@ export async function mount(root, signal) {
     if (!discard()) return;
     current = null;
     dirty = false;
+    stopPreview();
     editor.hidden = true;
   }
 
@@ -364,6 +365,7 @@ export async function mount(root, signal) {
       renderList();
       current = null;
       dirty = false;
+      stopPreview();
       editor.hidden = true;
       say(t.deleted);
     });
@@ -375,7 +377,14 @@ export async function mount(root, signal) {
   // Write and Preview (tabs.js): the preview is the server's rendering, exactly as readers will see it,
   // so its tab waits for it. HTML, and a Markdown post's live blocks, run as readers' do, in a sandboxed
   // frame (frames.js): a fresh /blog-frame/preview each time, sent its HTML once it has loaded.
-  const showWrite = () => selectTab(write);
+  // A preview's frames are taken down as soon as it is no longer shown (back to Write, another post or
+  // language, the editor closed), so nothing a post's scripts started, sound or timers, keeps running.
+  const stopPreview = () => preview.replaceChildren();
+  const showWrite = () => {
+    stopPreview();
+    selectTab(write);
+  };
+  write.addEventListener("tabselect", stopPreview, { signal });
   /** Send `source` to a preview frame when it has loaded; it writes it into itself (/static/blog-frame.js). */
   const fill = (frame, source) =>
     frame.addEventListener("load", () => frame.contentWindow?.postMessage({ type: "gizlet:preview", lang: edition, body: source }, "*"), { once: true, signal });

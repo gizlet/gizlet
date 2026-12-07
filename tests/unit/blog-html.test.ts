@@ -90,6 +90,14 @@ test("an HTML post's text: headings, paragraphs, lists, quotes, code and links, 
   assert.doesNotMatch(renderMarkdown(htmlMarkdown('<p>&lt;script&gt;alert(1)&lt;/script&gt;</p><script>x</script>'), { blog: true }), /<script/);
 });
 
+test("a head left open ends where the body starts, as </head> may be left out", () => {
+  assert.equal(htmlMarkdown("<head><title>Demo</title><body><p>Article text.</p>"), "Article text.");
+  assert.equal(htmlMarkdown("<!doctype html><html><head><meta charset=utf-8><style>p{}</style><title>T</title><h1>Hi</h1><p>There</p>"), "# Hi\n\nThere");
+  assert.equal(htmlMarkdown("<head><title>T</title>Loose text</head><p>more</p>"), "Loose text\n\nmore");
+  // What a head may hold stays out.
+  assert.equal(htmlMarkdown("<head><script>x</script><noscript>no</noscript><template><p>t</p></template></head><p>body</p>"), "body");
+});
+
 test("text extraction stays linear and whole on broken markup", () => {
   assert.deepEqual(htmlBlocks("<p>a<p>b</div>c"), [{ kind: "p", level: 0, quote: false, text: "a" }, { kind: "p", level: 0, quote: false, text: "bc" }]);
   // An unclosed tag or quote runs to the end, as in a browser; an unclosed script hides the rest.

@@ -18,6 +18,11 @@ const DROPPED = new Set([
   "head", "title", "script", "style", "template", "noscript", "svg", "math", "canvas", "iframe", "object", "embed",
   "audio", "video", "select", "textarea", "button", "datalist", "option", "optgroup", "output", "meter", "progress",
 ]);
+/**
+ * What a document's head may hold. Any other element, or text, ends a head left open, as `</head>`
+ * may be left out: `<head><title>Demo</title><body><p>Text</p>` has its text in the body.
+ */
+const IN_HEAD = new Set(["base", "basefont", "bgsound", "link", "meta", "noscript", "script", "style", "template", "title"]);
 /** Elements whose content is text up to their end tag, never tags. */
 const RAW = new Set(["script", "style", "textarea", "title", "xmp", "iframe", "noembed", "noframes", "noscript"]);
 /** Elements with no end tag. */
@@ -151,21 +156,32 @@ export function htmlBlocks(html: string): TextBlock[] {
     current.text += value;
   };
 
+  /**
+   * Close `tag` and the elements opened since it. Searched only when open, and everything it passes is
+   * closed: each element is passed once.
+   */
+  const close = (tag: string) => {
+    for (const closed of open.splice(open.lastIndexOf(tag))) {
+      opened.set(closed, opened.get(closed)! - 1);
+      if (outer(closed)) within.pop();
+      if (DROPPED.has(closed)) dropped--;
+    }
+  };
+
   for (const token of tokens(html)) {
     if ("text" in token) {
+      // Text right in a head left open is the body's.
+      if (open.at(-1) === "head" && token.text.trim()) close("head");
       add(token.text);
       continue;
     }
     const { tag, end, attrs } = token;
+    // Right in it, not in a template there.
+    if (!end && open.at(-1) === "head" && !IN_HEAD.has(tag)) close("head");
     if (end) {
       // An end tag closes the elements opened since its start tag, if there is one.
-      // Searched only when open, and everything it passes is closed: each element is passed once.
       if (!isOpen(tag)) continue;
-      for (const closed of open.splice(open.lastIndexOf(tag))) {
-        opened.set(closed, opened.get(closed)! - 1);
-        if (outer(closed)) within.pop();
-        if (DROPPED.has(closed)) dropped--;
-      }
+      close(tag);
       if (tag === "a" && link && current === link.block) {
         const block: TextBlock = current;
         const label = block.text.slice(link.at).replace(/[[\]]/g, "").replace(/\s+/g, " ").trim();

@@ -197,6 +197,11 @@ test("an HTML post's scripts run in a sandboxed frame, in the preview and for re
   await page.click("#blog-show");
   const preview = page.frameLocator("#blog-preview iframe.blog-frame");
   await expect(preview.locator("#out p").first()).toHaveText("written by the post");
+  // Back to Write, the preview's frame and whatever its scripts started are gone.
+  await page.click("#blog-write");
+  await expect(page.locator("#blog-preview iframe")).toHaveCount(0);
+  await page.click("#blog-show");
+  await expect(preview.locator("#out p").first()).toHaveText("written by the post");
   await page.click("#blog-publish");
   await expect(page.locator("#blog-state")).toHaveText("Published");
 
@@ -251,6 +256,10 @@ test("a Markdown post's live blocks run in frames of their own, in the preview a
   await expect(page.frameLocator("#blog-preview iframe[data-live='2']").locator("#n")).toHaveText("two 4");
   await page.click("#blog-publish");
   await expect(page.locator("#blog-state")).toHaveText("Published");
+  // Closed, the editor keeps no preview frame running.
+  await page.click("#blog-close");
+  await expect(page.locator("#blog-editor")).toBeHidden();
+  await expect(page.locator("#blog-preview iframe")).toHaveCount(0);
 
   await page.goto(`/blog/${slug}`);
   await ready(page, "post");
