@@ -364,6 +364,8 @@ test("Explore tags refine the current category and preserve the other filters", 
   await expect(page).toHaveURL(/q=rocket&sort=downloads&picks=1$/);
   await expect(tags.getByRole("link").first()).toHaveAttribute("aria-current", "page");
   await categories.getByRole("link", { name: /^Games/ }).click();
+  // The Games page's own tags: until it is drawn, the tags on screen are still those of every category.
+  await expect(categories.locator("[aria-current]")).toContainText("Games");
   await tags.getByRole("link", { name: "Racing", exact: true }).click();
   const scoped = /q=rocket&kind=app&category=game&genre=racing&sort=downloads&picks=1$/;
   await expect(page).toHaveURL(scoped);
