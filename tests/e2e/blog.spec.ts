@@ -486,7 +486,7 @@ test("a post's callouts, steps, tables and cards fit a phone, and render the sam
   // The formatting list sits under the post's field.
   await page.click("#blog-new");
   await page.locator(".blog-syntax summary").click();
-  await expect(page.locator(".blog-syntax dl > div")).toHaveCount(8);
+  await expect(page.locator(".blog-syntax dl > div")).toHaveCount(9);
   // Each line of an example on its own, minified as on gizlet.io (CI runs the minified site) or not.
   await expect(page.locator(".blog-syntax dl > div").first().locator("dt code > span")).toHaveText(["> [!TIP]", "> Press A to confirm."]);
   await page.click("#blog-close");
@@ -495,6 +495,7 @@ test("a post's callouts, steps, tables and cards fit a phone, and render the sam
   const wide = Array.from({ length: 8 }, (_, i) => `column ${i} with words`);
   const body = [
     "> [!WARNING]", "> Back up the **TF1** card first.", "",
+    "> [!AI]- What the AI did", "> Renamed the **files**.", "",
     "1. Open **Settings → Gizlet account**.", "2. Press [[A]], then [[START]].", "",
     "- **Fame** — counts your downloads.", "- **AI** — needs OpenRouter.", "",
     `| ${wide.join(" | ")} |`, `| ${wide.map(() => "---").join(" | ")} |`, `| ${wide.join(" | ")} |`, "",
@@ -510,8 +511,18 @@ test("a post's callouts, steps, tables and cards fit a phone, and render the sam
   await page.goto(`/blog/${slug}?lang=en`);
   await ready(page, "post");
   await expect(page.locator(".callout-warning .callout-title")).toHaveText("Warning");
-  // The callout's icon is in the site's icon font.
-  expect(await page.locator(".callout-title .ph-icon").evaluate((el) => getComputedStyle(el, "::before").content)).not.toBe("none");
+  // Each callout's icon is in the site's icon font.
+  const icons = await page.locator(".callout-title .ph-icon").evaluateAll((els) => els.map((el) => getComputedStyle(el, "::before").content));
+  expect(icons).toHaveLength(2);
+  expect(icons).not.toContain("none");
+  // A folded callout is closed until its title opens it, with no script.
+  const folded = page.locator("details.callout-ai");
+  await expect(folded.locator("summary")).toHaveText("What the AI did");
+  await expect(folded.locator("p")).toBeHidden();
+  await folded.locator("summary").click();
+  await expect(folded.locator("p")).toBeVisible();
+  await folded.locator("summary").click();
+  await expect(folded.locator("p")).toBeHidden();
   await expect(page.locator(".blog-body ol > li")).toHaveCount(2);
   await expect(page.locator(".blog-body .terms dt")).toHaveText(["Fame", "AI"]);
   await expect(page.locator(".post-card a")).toHaveAttribute("href", "/blog/handhelds");

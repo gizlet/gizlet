@@ -158,6 +158,39 @@ test("blog callouts: GitHub's four kinds, titled in the post's language, holding
   assert.doesNotMatch(renderBlogPost("> [!NOTE]\n> <script>x</script>").html, /<script>/);
 });
 
+test("blog callouts: Obsidian's titles and folding, and the AI kind", () => {
+  const robot = '<span class="ph-icon ph-robot" aria-hidden="true"></span>';
+  // `-` folds it into a <details>, closed until opened; the text after it is its title.
+  assert.equal(renderBlogPost("> [!AI]- AI 做了这些（你不用管）\n> 改了 **gizlet.toml**。\n>\n> - 一\n> - 二").html,
+    `<details class="callout callout-ai"><summary class="callout-title">${robot}AI 做了这些（你不用管）</summary><p>改了 <strong>gizlet.toml</strong>。</p>\n<ul><li>一</li><li>二</li></ul></details>`);
+  // Folded without a title, the kind's own in the post's language, or English without one.
+  const zhCN = { note: "说明", tip: "提示", important: "重要", warning: "注意", ai: "AI 做的事" };
+  assert.equal(renderBlogPost("> [!ai]-\n> x", { callouts: zhCN }).html, `<details class="callout callout-ai"><summary class="callout-title">${robot}AI 做的事</summary><p>x</p></details>`);
+  assert.equal(renderBlogPost("> [!AI]-\n> x").html, `<details class="callout callout-ai"><summary class="callout-title">${robot}Done by AI</summary><p>x</p></details>`);
+  assert.equal(renderBlogPost("> [!AI]\n> x").html, `<aside class="callout callout-ai"><p class="callout-title">${robot}Done by AI</p><p>x</p></aside>`);
+  // Any kind folds, and a title without `-` titles the callout as it was.
+  assert.match(renderBlogPost("> [!Warning]- Before you flash\n> x").html, /^<details class="callout callout-warning"><summary class="callout-title"><span class="ph-icon ph-warning"[^>]*><\/span>Before you flash<\/summary>/);
+  assert.equal(renderBlogPost("> [!TIP] Press [[A]], *not* B\n> x", { callouts: zhCN }).html,
+    '<aside class="callout callout-tip"><p class="callout-title"><span class="ph-icon ph-lightbulb" aria-hidden="true"></span>Press <kbd class="key key-face">A</kbd>, <em>not</em> B</p><p>x</p></aside>');
+  // GitHub's form is as before, byte for byte.
+  assert.equal(renderBlogPost("> [!NOTE]\n> Hold **START**.").html,
+    '<aside class="callout callout-note"><p class="callout-title"><span class="ph-icon ph-info" aria-hidden="true"></span>Note</p><p>Hold <strong>START</strong>.</p></aside>');
+  // Another kind, or anything else after the marker, is a plain quote; about pages have no callouts.
+  assert.equal(renderBlogPost("> [!CAUTION]- Careful\n> x").html, "<blockquote><p>[!CAUTION]- Careful x</p></blockquote>");
+  assert.equal(renderBlogPost("> [!AI]+ Open\n> x").html, "<blockquote><p>[!AI]+ Open x</p></blockquote>");
+  assert.equal(renderBlogPost("> [!AI]-Title\n> x").html, "<blockquote><p>[!AI]-Title x</p></blockquote>");
+  assert.equal(renderMarkdown("> [!AI]- t\n> x"), "<blockquote><p>[!AI]- t x</p></blockquote>");
+  // A title is text: escaped, never HTML.
+  assert.equal(renderBlogPost("> [!AI]- <b>bold</b> & \"q\"\n> x").html,
+    `<details class="callout callout-ai"><summary class="callout-title">${robot}&#60;b&#62;bold&#60;/b&#62; &#38; &#34;q&#34;</summary><p>x</p></details>`);
+  // Long runs of spaces before a title cost linear time, whatever ends the line.
+  for (const rest of [" ".repeat(100_000), `${" ".repeat(100_000)} x`, `-${"  ".repeat(50_000)}!`]) {
+    const started = performance.now();
+    assert.match(renderBlogPost(`> [!AI]${rest}\n> x`).html, /^<(?:aside|details) class="callout callout-ai">/);
+    assert.ok(performance.now() - started < 100, "linear");
+  }
+});
+
 test("blog term lists: every item **term** — description, or a plain list", () => {
   assert.equal(renderBlogPost("- **Fame** — counts downloads.\n- **AI** – needs `key`.").html,
     '<dl class="terms"><div><dt>Fame</dt><dd>counts downloads.</dd></div><div><dt>AI</dt><dd>needs <code>key</code>.</dd></div></dl>');

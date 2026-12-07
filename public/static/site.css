@@ -1191,6 +1191,17 @@ button:disabled { opacity: .6; cursor: progress; }
 .blog-body .callout-tip { background: #dcf7ec; } .blog-body .callout-tip .callout-title { color: #0f7f54; }
 .blog-body .callout-important { background: #e8ebff; } .blog-body .callout-important .callout-title { color: var(--cobalt-deep); }
 .blog-body .callout-warning { background: #ffe9e5; } .blog-body .callout-warning .callout-title { color: #c13a24; }
+.blog-body .callout-ai { background: #ece8fb; } .blog-body .callout-ai .callout-title { color: #5b45c0; }
+/* A folded callout (`> [!AI]-`), a <details>: a pill until opened, then a callout; a chevron at its title's end turns. */
+.blog-body details.callout > summary { cursor: pointer; list-style: none; }
+.blog-body details.callout > summary::-webkit-details-marker { display: none; }
+.blog-body details.callout > summary::after { content: "\e136"; content: "\e136" / ""; margin-inline-start: auto; font: normal 400 15px/1 "Gizlet Phosphor"; font-synthesis: none; transition: transform .15s; }
+.blog-body details.callout[open] > summary::after { transform: rotate(180deg); }
+.blog-body details.callout:has(> summary:focus-visible) { outline: 3px solid var(--cobalt); outline-offset: 2px; }
+.blog-body details.callout > summary:focus-visible { outline: 0; }
+.blog-body details.callout:not([open]) { width: fit-content; max-width: 100%; padding: 8px 16px; border-radius: 999px; }
+.blog-body details.callout:not([open]) > summary { margin: 0; }
+@media (prefers-reduced-motion: reduce) { .blog-body details.callout > summary::after { transition: none; } }
 .blog-body blockquote > :last-child { margin-bottom: 0; }
 .blog-body .table-wrap { margin: 0 0 20px; overflow-x: auto; background: var(--surface); border-radius: 12px; box-shadow: 0 0 0 1px var(--line); }
 .blog-body .table-wrap:focus-visible { outline: 3px solid var(--cobalt); outline-offset: 2px; }
