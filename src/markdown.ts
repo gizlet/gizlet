@@ -6,7 +6,10 @@
  * paths, with an optional "title" that captions an image on its own line, and horizontal rules; and
  * blocks that stay plain Markdown for agents but read better on the page:
  *
- * - callouts, GitHub's `> [!NOTE]`, `[!TIP]`, `[!IMPORTANT]` and `[!WARNING]`, titled in the post's language;
+ * - callouts, GitHub's `> [!NOTE]`, `[!TIP]`, `[!IMPORTANT]` and `[!WARNING]`, and `[!AI]` for what an AI
+ *   did, titled in the post's language; as in Obsidian, text after the kind is the title instead, and a
+ *   `-` right after the kind folds the callout, closed until a reader opens it, with no script:
+ *   `> [!AI]- What the AI did`;
  * - steps: an ordered list (site.css numbers it);
  * - term lists: a list whose every item starts `**term** — `;
  * - menu paths: bold text with `→` between the names, as on screen;
@@ -20,7 +23,7 @@
  */
 const escape = (s: string) => s.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
 
-export type CalloutKind = "note" | "tip" | "important" | "warning";
+export type CalloutKind = "note" | "tip" | "important" | "warning" | "ai";
 
 /** Another published post, as a link card shows it: its title, its section and that section's name and icon. */
 export interface PostCard {
@@ -39,9 +42,13 @@ export interface MarkdownOptions {
   cards?: ReadonlyMap<string, PostCard>;
 }
 
-const CALLOUTS: Record<CalloutKind, string> = { note: "Note", tip: "Tip", important: "Important", warning: "Warning" };
-const CALLOUT_ICONS: Record<CalloutKind, string> = { note: "info", tip: "lightbulb", important: "push-pin", warning: "warning" };
-const CALLOUT = /^\[!(note|tip|important|warning)\]\s*$/i;
+const CALLOUTS: Record<CalloutKind, string> = { note: "Note", tip: "Tip", important: "Important", warning: "Warning", ai: "Done by AI" };
+const CALLOUT_ICONS: Record<CalloutKind, string> = { note: "info", tip: "lightbulb", important: "push-pin", warning: "warning", ai: "robot" };
+/**
+ * A callout's first line, trimmed: `[!KIND]`, then `-` to fold it, then its title after a space. The
+ * space and the title's first character never overlap, so a long run of spaces is read once.
+ */
+const CALLOUT = /^\[!(note|tip|important|warning|ai)\](-?)(?:\s+(\S[\s\S]*))?$/i;
 
 /** A handheld's buttons and a keyboard's keys, as `[[name]]` writes them, and how each is drawn. */
 const KEYS: [RegExp, string][] = [
@@ -272,12 +279,20 @@ function render(src: string, options: MarkdownOptions, headings?: Heading[], dep
       const unquote = (text: string) => text.replace(/^>[^\S\n]?/, "");
       const inner = [unquote(line)];
       while (i + 1 < lines.length && lines[i + 1]!.startsWith(">")) inner.push(unquote(lines[++i]!));
-      const kind = options.blog ? (CALLOUT.exec(inner[0]!.trim())?.[1]?.toLowerCase() as CalloutKind | undefined) : undefined;
-      const quoted = kind ? inner.slice(1) : inner;
+      const callout = options.blog ? CALLOUT.exec(inner[0]!.trim()) : null;
+      const quoted = callout ? inner.slice(1) : inner;
       const body = depth < QUOTE_DEPTH ? render(quoted.join("\n"), options, undefined, depth + 1) : `<p>${span(quoted.join(" "))}</p>`;
-      out.push(kind
-        ? `<aside class="callout callout-${kind}"><p class="callout-title">${icon(CALLOUT_ICONS[kind])}${escape((options.callouts ?? CALLOUTS)[kind])}</p>${body}</aside>`
-        : `<blockquote>${body}</blockquote>`);
+      if (!callout) {
+        out.push(`<blockquote>${body}</blockquote>`);
+        continue;
+      }
+      const kind = callout[1]!.toLowerCase() as CalloutKind;
+      const [, , folded, own] = callout;
+      const title = `${icon(CALLOUT_ICONS[kind])}${own ? span(own) : escape((options.callouts ?? CALLOUTS)[kind])}`;
+      // Folded, a <details>: the browser opens and closes it, so it needs no script.
+      out.push(folded
+        ? `<details class="callout callout-${kind}"><summary class="callout-title">${title}</summary>${body}</details>`
+        : `<aside class="callout callout-${kind}"><p class="callout-title">${title}</p>${body}</aside>`);
       continue;
     }
     if (!line.trim()) {

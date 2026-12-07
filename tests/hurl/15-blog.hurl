@@ -705,7 +705,7 @@ body contains "tags: [\"install-{{run}}\"]"
 # path and buttons, a table, a labelled code block, and another post's card in the page's language.
 POST {{base}}/api/v1/me/blog/posts
 Authorization: Bearer {{writer}}
-{"slug": "blocks-{{run}}", "title": "写法", "category": "users", "source_locale": "zh-CN", "body": "> [!WARNING]\n> 先收好 **TF1** 卡。\n\n1. 打开**设置 → Gizlet 账号**。\n2. 按 [[A]] 确认。\n\n| 字段 | 规则 |\n| --- | ---: |\n| `id` | 不能改 |\n\n```toml gizlet.toml\nid = 1\n```\n\n[支持的掌机](/blog/handhelds)\n\n[没有这篇](/blog/nowhere-{{run}})"}
+{"slug": "blocks-{{run}}", "title": "写法", "category": "users", "source_locale": "zh-CN", "body": "> [!WARNING]\n> 先收好 **TF1** 卡。\n\n1. 打开**设置 → Gizlet 账号**。\n2. 按 [[A]] 确认。\n\n| 字段 | 规则 |\n| --- | ---: |\n| `id` | 不能改 |\n\n```toml gizlet.toml\nid = 1\n```\n\n[支持的掌机](/blog/handhelds)\n\n[没有这篇](/blog/nowhere-{{run}})\n\n> [!AI]- AI 做了这些\n> 改了 `id`。"}
 HTTP 201
 [Captures]
 blocks: jsonpath "$.id"
@@ -726,6 +726,22 @@ Authorization: Bearer {{writer}}
 HTTP 200
 [Asserts]
 jsonpath "$.html" contains "Tip</p>"
+
+# A `-` after the kind folds a callout, closed until opened; the text after it is its title, else the
+# kind's own in the edition's language. AI is a kind.
+POST {{base}}/api/v1/me/blog/preview
+Authorization: Bearer {{writer}}
+{"body": "> [!AI]- AI 做了这些（你不用管）\n> 改了 **gizlet.toml**。\n\n> [!ai]-\n> x\n\n> [!NOTE] <b>Hi</b>\n> y", "locale": "zh-CN"}
+HTTP 200
+[Asserts]
+jsonpath "$.html" == "<details class=\"callout callout-ai\"><summary class=\"callout-title\"><span class=\"ph-icon ph-robot\" aria-hidden=\"true\"></span>AI 做了这些（你不用管）</summary><p>改了 <strong>gizlet.toml</strong>。</p></details>\n<details class=\"callout callout-ai\"><summary class=\"callout-title\"><span class=\"ph-icon ph-robot\" aria-hidden=\"true\"></span>AI 做的事</summary><p>x</p></details>\n<aside class=\"callout callout-note\"><p class=\"callout-title\"><span class=\"ph-icon ph-info\" aria-hidden=\"true\"></span>&#60;b&#62;Hi&#60;/b&#62;</p><p>y</p></aside>"
+
+POST {{base}}/api/v1/me/blog/preview
+Authorization: Bearer {{writer}}
+{"body": "> [!AI]-\n> x", "locale": "en"}
+HTTP 200
+[Asserts]
+jsonpath "$.html" contains "Done by AI</summary>"
 
 POST {{base}}/api/v1/me/blog/posts/{{blocks}}/publish
 Authorization: Bearer {{writer}}
@@ -750,6 +766,10 @@ xpath "normalize-space(//p[@class='post-card']//span[@class='post-card-section']
 xpath "string(//p[@class='post-card']//span[@class='post-card-title'])" contains "Gizlet OS"
 xpath "count(//p[@class='post-card'])" == 1
 xpath "string(//a[@href='/blog/nowhere-{{run}}'])" == "没有这篇"
+# The folded callout is closed: its title shows, its text waits inside.
+xpath "normalize-space(//details[@class='callout callout-ai']/summary[@class='callout-title'])" == "AI 做了这些"
+xpath "string(//details[@class='callout callout-ai']/p/code)" == "id"
+xpath "count(//details[@class='callout callout-ai'][@open])" == 0
 
 # For agents and feeds it stays the Markdown its editor wrote.
 GET {{base}}/blog/blocks-{{run}}.md
@@ -757,11 +777,14 @@ HTTP 200
 [Asserts]
 body contains "> [!WARNING]\n> 先收好 **TF1** 卡。\n\n1. 打开**设置 → Gizlet 账号**。\n2. 按 [[A]] 确认。\n\n| 字段 | 规则 |\n| --- | ---: |"
 body contains "```toml gizlet.toml\nid = 1\n```"
+body contains "\n> [!AI]- AI 做了这些\n> 改了 `id`。\n"
+body not contains "<details"
 
 GET {{base}}/blog/feed.xml?category=users
 HTTP 200
 [Asserts]
 body contains "callout-warning"
+body contains "&#60;details class=&#34;callout callout-ai&#34;&#62;&#60;summary class=&#34;callout-title&#34;&#62;"
 body not contains "&lt;script"
 
 DELETE {{base}}/api/v1/me/blog/posts/{{blocks}}
