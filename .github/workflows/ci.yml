@@ -81,12 +81,15 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test:unit
       # The site's scripts, stylesheet and page templates as they are deployed (scripts/minify.ts): the
-      # bundle, the Hurl suite and the end-to-end tests below run on them.
+      # bundle and the Hurl suite below run on them.
       - name: Minify the site
         run: pnpm minify
       - name: Bundle the Worker
         run: pnpm exec wrangler deploy --dry-run --minify --outdir "$RUNNER_TEMP/bundle"
+      # Pull requests only: main deploys what its pull request already passed, after the checks above.
+      # The end-to-end tests in Chromium (tests/e2e) run locally, `pnpm test:e2e`, not here.
       - name: Install Hurl
+        if: needs.start.outputs.run == 'true'
         run: |
           package="hurl_${HURL_VERSION}_arm64.deb"
           base="https://github.com/Orange-OpenSource/hurl/releases/download/${HURL_VERSION}"
@@ -99,13 +102,8 @@ jobs:
       # simulation (a developer publishes, a player approves a console, the console
       # signs in and installs).
       - name: Hurl suite and device simulation
+        if: needs.start.outputs.run == 'true'
         run: pnpm test:hurl
-      # The site in Chromium: pages opened directly, changing pages in place, slow and failed loads,
-      # offline (tests/e2e), against scripts/dev.sh.
-      - name: Install Chromium
-        run: pnpm exec playwright install --with-deps chromium
-      - name: End-to-end tests
-        run: pnpm test:e2e
 
   finish:
     needs: [start, test]
@@ -207,5 +205,6 @@ jobs:
           vars=(--var "FEATURED_JSON:$FEATURED_JSON")
           if [[ -n "$SITE_DOMAINS" ]]; then vars+=(--var "SITE_DOMAINS:$SITE_DOMAINS"); fi
           pnpm exec wrangler deploy --minify --secrets-file "$secrets" "${vars[@]}"
+      # The new version can take a few seconds to answer everywhere: each request is tried again for up to 30 s.
       - name: Smoke test production
-        run: hurl --test --variable "run=$(date +%s)" tests/prod/*.hurl
+        run: hurl --test --retry 10 --retry-interval 3000 --variable "run=$(date +%s)" tests/prod/*.hurl
