@@ -54,6 +54,7 @@ export function header(ctx) {
   <div class="header-nav">
     <nav class="navlist">${nav(ctx, "/", t.nav.home)}${nav(ctx, "/explore", t.nav.explore)}${nav(ctx, "/install", t.nav.devices)}${nav(ctx, "/blog", t.nav.blog)}</nav>
     ${langMenu(ctx)}
+    <a class="shop-link" href="/shop" aria-label="${t.shop.nav}" title="${t.shop.nav}"${ctx.path === "/shop" ? raw(' aria-current="page"') : ""}>${icon("storefront")}</a>
   </div>
   <div class="header-social">
     <a class="social-link discord-link dialog-opener" href="${DISCORD_URL}" data-dialog="discord-dialog" aria-haspopup="dialog" aria-label="${t.nav.discordTitle}" title="${t.nav.discord}">${icon("discord-logo")}</a>

@@ -10,6 +10,15 @@ export default {
   },
   nav: { home: "ホーム", explore: "Gizlets", devices: "書き込み", blog: "ブログ", account: "アカウント", brand: "Gizlet ホーム", language: "言語", discord: "Discord", discordTitle: "Gizlet の Discord に参加" },
   footer: { source: "ソースコード", os: "Gizlet OS", status: "サービス稼働状況", sound: { on: "効果音：オン", off: "効果音：オフ" }, peetty: { title: "Peetty のキャラクター", random: "再読み込みするたびにランダム", current: "現在のキャラクター：", connection: "チャットと API の設定", failed: "このキャラクターを読み込めませんでした。もう一度試すか、別のキャラクターを選んでください。" } },
+  shop: {
+    nav: "Shop · 地域別の購入先",
+    heading: "地域別の購入先",
+    empty: "現在、掲載店舗はありません。掲載が始まると、地域別に購入先を探せます。",
+    partner: "店舗の掲載について",
+    instructions: "Gizlet 公式 Discord に参加し、販売地域・店舗名・購入先のリンクをサーバーのオーナーにお送りください。",
+    early: "初期に登録される店舗の一部は、無料でリンクを掲載できます。",
+    join: "Discord でオーナーに連絡する",
+  },
   social: {
     comingSoon: "近日公開",
     official: "公式",

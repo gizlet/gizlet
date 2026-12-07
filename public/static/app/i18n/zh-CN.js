@@ -10,6 +10,15 @@ export default {
   },
   nav: { home: "首页", explore: "Gizlets", devices: "刷机", blog: "Blog", account: "账号", brand: "Gizlet 首页", language: "语言", discord: "Discord", discordTitle: "加入 Gizlet 的 Discord" },
   footer: { source: "源代码", os: "质子 OS", status: "服务状态", sound: { on: "音效：开", off: "音效：关" }, peetty: { title: "Peetty 角色", random: "每次刷新随机换一个", current: "当前角色：", connection: "聊天与 API 设置", failed: "这个角色暂时加载不了，请重试或选择其他角色。" } },
+  shop: {
+    nav: "Shop · 地区购买链接",
+    heading: "按地区找购买链接",
+    empty: "暂时还没有商家链接。首批店铺上线后，你可以在这里按地区查看。",
+    partner: "商家入驻",
+    instructions: "加入 Gizlet 官方 Discord，把销售地区、店铺名称和购买链接发给群主。",
+    early: "首批收录的部分商家链接可免费展示。",
+    join: "加入 Discord 联系群主",
+  },
   social: {
     comingSoon: "即将上线",
     official: "官方",

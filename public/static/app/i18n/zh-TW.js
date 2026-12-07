@@ -10,6 +10,15 @@ export default {
   },
   nav: { home: "首頁", explore: "Gizlets", devices: "刷機", blog: "Blog", account: "帳號", brand: "Gizlet 首頁", language: "語言", discord: "Discord", discordTitle: "加入 Gizlet 的 Discord" },
   footer: { source: "原始碼", os: "質子 OS", status: "服務狀態", sound: { on: "音效：開", off: "音效：關" }, peetty: { title: "Peetty 角色", random: "每次重新整理隨機換一個", current: "目前角色：", connection: "聊天與 API 設定", failed: "暫時無法載入這個角色，請重試或選擇其他角色。" } },
+  shop: {
+    nav: "Shop · 各地購買連結",
+    heading: "依地區查看購買連結",
+    empty: "目前還沒有商家連結。首批店家上線後，你就能在這裡依地區查找。",
+    partner: "登錄店家",
+    instructions: "加入 Gizlet 官方 Discord，將銷售地區、店名和購買連結傳給伺服器擁有者。",
+    early: "首批收錄的部分店家可免費刊登連結。",
+    join: "加入 Discord 聯絡群主",
+  },
   social: {
     comingSoon: "即將上線",
     official: "官方",

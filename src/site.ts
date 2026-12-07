@@ -28,6 +28,7 @@ import { ensureGizlet } from "./registry";
 import { currentLink, LINK_MAX, LINK_MIN, resolveLink, shortLinkIn } from "./links";
 import { cardPageData, developerData, exploreData, gizletData, homeData, sheetData } from "./pages";
 import { parseRepoAddress, repoRef } from "./repo";
+import { shopRegions } from "./shop";
 import { siteVersion } from "./version";
 import { WEB_TARGET } from "./check";
 import { playerPage } from "./player-page";
@@ -120,6 +121,8 @@ site.get("/_shell", (c) => {
   c.header("cache-control", "no-cache");
   return respond(c, "shell", {});
 });
+
+site.get("/shop", (c) => respond(c, "shop", { regions: shopRegions }));
 
 site.get("/status", (c) => {
   const destination = new URL("https://status.gizlet.io/");
