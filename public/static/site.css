@@ -128,6 +128,8 @@ header nav a:focus-visible { outline-offset: -3px; }
 header nav a { padding: 8px 14px; font-weight: 600; font-size: 15px; border-radius: 10px; }
 .login { padding: 9px 16px; font-weight: 700; font-size: 15px; text-decoration: none; white-space: nowrap; color: #fff; background: var(--cobalt); border-radius: 10px; }
 .login:hover { background: var(--cobalt-deep); }
+.shop-link { display: grid; place-items: center; flex: none; width: 44px; height: 44px; color: var(--cobalt); font-size: 23px; text-decoration: none; border-radius: 10px; }
+.shop-link:hover, .shop-link[aria-current="page"] { background: var(--cobalt); color: white; }
 .header-social { display: flex; flex: none; }
 .header-social .social-link { display: grid; place-items: center; width: 36px; height: 40px; padding: 0; font-size: 23px; background: transparent; border: 0; border-radius: 10px; text-decoration: none; transition: color .12s; }
 .header-social .social-link:focus-visible { outline-color: currentColor; outline-offset: 0; }
@@ -1339,6 +1341,15 @@ button:disabled { opacity: .6; cursor: progress; }
 /* A gizlet's short link among its facts */
 .gz-facts .gz-short { padding: 4px 11px; font: 650 14px var(--mono); color: var(--ink); text-decoration: none; background: var(--sun); border-radius: 8px; }
 .gz-facts .gz-short:hover { text-decoration: underline; }
+
+/* The Shop directory and its merchant counter, marked by a striped awning. */
+.shop-directory h1 { margin: 0 0 12px; font-size: clamp(28px, 4vw, 42px); }
+.shop-region { margin-top: 10px; padding: 12px 18px; background: var(--surface); border-radius: 10px; }
+.shop-region summary { cursor: pointer; font-weight: 700; }
+.shop-region ul { margin-bottom: 0; padding-inline-start: 22px; }
+.shop-region a { color: var(--cobalt-deep); overflow-wrap: anywhere; }
+.shop-partner { margin-top: 28px; gap: 10px; padding-top: 30px; background: repeating-linear-gradient(90deg, var(--sun) 0 26px, #fff4bc 26px 52px) top / 100% 8px no-repeat var(--surface); }
+.shop-partner .btns { margin-top: 6px; }
 
 /* Small screens */
 @media (max-width: 1100px) {

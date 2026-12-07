@@ -10,6 +10,15 @@ export default {
   },
   nav: { home: "Home", explore: "Gizlets", devices: "Flash", blog: "Blog", account: "Account", brand: "Gizlet home", language: "Language", discord: "Discord", discordTitle: "Join the Gizlet Discord" },
   footer: { source: "Source", os: "Gizlet OS", status: "Status", sound: { on: "Sound effects: on", off: "Sound effects: off" }, peetty: { title: "Peetty character", random: "Random on refresh", current: "Current character:", connection: "Chat & API settings", failed: "This character could not load. Try again or choose another." } },
+  shop: {
+    nav: "Shop · Where to buy",
+    heading: "Where to buy",
+    empty: "No shops are listed yet. Once the first shops join, you’ll find their links here by region.",
+    partner: "List your shop",
+    instructions: "Join the Gizlet Discord and send the server owner your sales region, shop name and purchase link.",
+    early: "Some of the first shops can list their links for free.",
+    join: "Contact the owner on Discord",
+  },
   social: {
     comingSoon: "Coming soon",
     official: "Official",
