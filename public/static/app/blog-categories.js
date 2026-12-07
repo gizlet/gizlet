@@ -20,7 +20,7 @@ export const BLOG_MAP = {
     { group: "handheld", posts: ["handhelds", "launcher-basics"] },
   ],
   developers: [
-    { group: "start", posts: ["create-your-first-gizlet", "your-first-gizlet-in-one-sentence", "how-gizlet-works"] },
+    { group: "start", posts: ["your-first-gizlet-in-one-sentence", "how-gizlet-works"] },
     { group: "make", posts: ["choose-a-stack", "handheld-game-design"] },
     { group: "publish", posts: ["publish-a-playable-gizlet", "publish-to-store"] },
   ],

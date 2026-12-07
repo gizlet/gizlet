@@ -153,6 +153,8 @@ site.get("/devices", (c) => go(c, `/install${new URL(c.req.url).search}`, 301));
 site.get("/devices/:id", (c) => go(c, `/install/${encodeURIComponent(c.req.param("id"))}`, 301));
 
 site.get("/os", (c) => go(c, `/blog/gizlet-os${new URL(c.req.url).search}`, 301));
+/** The create guide was a blog post before it was a page of its own; its address opens the page. */
+site.get("/blog/create-your-first-gizlet", (c) => go(c, `/create${new URL(c.req.url).search}`, 301));
 
 /** `?page=`, counting from 1; 0 when it is not a page number. */
 function pageOf(c: C) {
@@ -249,6 +251,9 @@ site.get("/install/:id", async (c) => {
   if (!data) return notFound(c);
   return respond(c, "handheld", data);
 });
+
+/** Create: five steps from an AI buddy to a game or app on a handheld (views/create.js). */
+site.get("/create", (c) => respond(c, "create", {}));
 
 site.get("/login", (c) => respond(c, "login", { github: Boolean(c.env.GITHUB_CLIENT_ID), x: Boolean(c.env.X_CLIENT_ID && c.env.X_CLIENT_SECRET), discord: Boolean(c.env.DISCORD_CLIENT_ID && c.env.DISCORD_CLIENT_SECRET) }));
 

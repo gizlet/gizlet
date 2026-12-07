@@ -240,6 +240,42 @@ HTTP 200
 [Asserts]
 jsonpath "$.redirect" == "/blog/gizlet-os"
 
+# Create: five steps from an AI buddy to a handheld, a tab of the header beside Flash.
+GET {{base}}/create?lang=en
+HTTP 200
+[Asserts]
+xpath "string(//h1)" == "Create a Gizlet"
+xpath "string(//header//nav/a[@aria-current='page']/@href)" == "/create"
+xpath "count(//header//nav/a)" == 5
+xpath "count(//ol[@class='flash-flow']/li[@class='flow-step'])" == 5
+xpath "count(//ol[contains(@class, 'flow-steps')]/li)" == 5
+xpath "count(//li[@id='step-2']//div[contains(@class, 'create-prompt')]//button[@data-copy])" == 1
+xpath "count(//li[@id='step-3']//figure[@class='mock'])" == 4
+xpath "count(//li[@id='step-4']//figure[@class='mock'])" == 4
+xpath "count(//li[@id='step-5']//a[@href='/install'])" == 1
+
+GET {{base}}/create?lang=ja
+HTTP 200
+[Asserts]
+xpath "string(//h1)" == "Gizlet を作る"
+xpath "string(//header//nav/a[@href='/create'])" == "作る"
+
+# The guide was a blog post first; its address opens the page.
+GET {{base}}/blog/create-your-first-gizlet?lang=zh-CN
+HTTP 301
+Location: /create?lang=zh-CN
+
+GET {{base}}/_data/en/blog/create-your-first-gizlet
+HTTP 200
+[Asserts]
+jsonpath "$.redirect" == "/create"
+
+# Home's developer section starts from scratch on that page.
+GET {{base}}/?lang=en
+HTTP 200
+[Asserts]
+xpath "count(//section[@id='make']//a[@href='/create'])" == 1
+
 GET {{base}}/blog?lang=en
 HTTP 200
 [Asserts]
