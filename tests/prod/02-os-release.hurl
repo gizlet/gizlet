@@ -14,7 +14,7 @@ HTTP 200
 [Asserts]
 jsonpath "$.schema_version" == 1
 jsonpath "$.tag" == "{{os_tag}}"
-# The R36 family's one image (gameconsole.r36 since 0.4.50), which the R36S's and R36MAX2's install pages offer.
+# The R36 family's one image (gameconsole.r36 since 0.4.50), which step 3 of the R36S's and R36MAX2's guides offers.
 jsonpath "$.boards.gameconsole.r36.image.path" exists
 
 GET {{os_signature}}
@@ -43,10 +43,14 @@ HTTP 200
 [Captures]
 os_version: regex "Gizlet OS release <b>(v[0-9]+\\.[0-9]+\\.[0-9]+)</b>"
 [Asserts]
-body contains "/install#desktop"
+# The guide's four steps; step 2 has the desktop downloads, step 3 the image in its details.
+xpath "count(//ol[@class='flash-flow']/li[@class='flow-step'])" == 4
+xpath "count(//li[@id='step-2']//a[@href='/assets/macos/download/arm64'])" == 1
+xpath "count(//li[@id='step-2']//a[@href='/assets/windows/latest/x64'])" == 1
+xpath "count(//a[contains(@href, '.img.gz')])" == 1
 body not contains "flash.sh"
 body not contains "flash.ps1"
-xpath "string(//details[@class='manual']//a[contains(@href, '.img.gz')]/@href)" startsWith "https://gizlet.io/assets/releases/{{os_version}}/"
+xpath "string(//li[@id='step-3']//details[@class='manual']//a[contains(@href, '.img.gz')]/@href)" startsWith "https://gizlet.io/assets/releases/{{os_version}}/"
 xpath "string(//details[@class='manual']//a[contains(@href, 'SHA256SUMS')]/@href)" startsWith "https://gizlet.io/assets/releases/{{os_version}}/"
 
 GET https://gizlet.io/install/r36max2?lang=en
@@ -54,3 +58,11 @@ HTTP 200
 [Asserts]
 xpath "string(//h1)" == "R36MAX2"
 xpath "string(//details[@class='manual']//a[contains(@href, '.img.gz')]/@href)" == "https://gizlet.io/assets/releases/{{os_version}}/boards/gameconsole/r36/gizlet-os-r36.img.gz"
+
+# Install is the first step: a card for each supported handheld, and no image to download.
+GET https://gizlet.io/install?lang=en
+HTTP 200
+[Asserts]
+xpath "count(//a[@class='choose-card'][@href='/install/r36s'])" == 1
+xpath "count(//a[@class='choose-card'][@href='/install/r36max2'])" == 1
+xpath "count(//a[contains(@href, '.img')])" == 0
