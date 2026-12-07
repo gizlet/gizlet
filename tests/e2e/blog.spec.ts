@@ -573,7 +573,7 @@ test("a post's callouts, steps, tables and cards fit a phone, and render the sam
   // The formatting list sits under the post's field.
   await page.click("#blog-new");
   await page.locator(".blog-syntax summary").click();
-  await expect(page.locator(".blog-syntax dl > div")).toHaveCount(9);
+  await expect(page.locator(".blog-syntax dl > div")).toHaveCount(10);
   // Each line of an example on its own, minified as on gizlet.io (CI runs the minified site) or not.
   await expect(page.locator(".blog-syntax dl > div").first().locator("dt code > span")).toHaveText(["> [!TIP]", "> Press A to confirm."]);
   await page.click("#blog-close");
