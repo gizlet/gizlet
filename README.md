@@ -310,7 +310,7 @@ CI follows the [gizlet/.github](https://github.com/gizlet/.github) setup, as in 
 | --- | --- |
 | `triage.yml` | On every pull-request push, gizlet-bot comments `/ci` and `/codex-review` for the head, which starts the two workflows below. A writer's comment with either command runs it again. GitHub-hosted, never checks out PR code. |
 | `codex-review.yml` | The `Codex Code Review` check. GitHub-hosted. |
-| `ci.yml` | The `CI` check: typecheck, unit tests, minifying the site (`scripts/minify.ts`), a minified Worker bundle, the Hurl suite, the device simulation and the end-to-end tests, with no secrets. On `main`, then the deploy: decrypt the credentials, minify the site, apply the D1 and Postgres migrations, deploy the minified Worker with its secrets and run `tests/prod`, which checks that the pages, stylesheet and scripts served are minified. |
+| `ci.yml` | The `CI` check on pull requests: typecheck, unit tests, minifying the site (`scripts/minify.ts`), a minified Worker bundle, the Hurl suite and the device simulation, with no secrets. The end-to-end tests (`pnpm test:e2e`) run locally, not in CI. On `main`, only the typecheck, unit tests and bundle, then the deploy: decrypt the credentials, minify the site, apply the D1 and Postgres migrations, deploy the minified Worker with its secrets and run `tests/prod` (each request retried for up to 30 s while the new version spreads), which checks that the pages, stylesheet and scripts served are minified. |
 
 Build, test and deploy use the ARM64 runner mapped by `linux-arm64` in the `RUNNERS` organization variable and fall back to GitHub's `ubuntu-24.04-arm` runner. Comment-triggered workflows run their copy on `main`, so a pull request that changes them is tested by the old ones.
 
