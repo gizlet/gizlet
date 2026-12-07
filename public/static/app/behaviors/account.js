@@ -3,6 +3,7 @@
 import { api, call, fmt, message, t } from "../auth.js";
 import { router } from "../nav.js";
 import { selectTab } from "../tabs.js";
+import { manageKeys } from "./api-keys.js";
 
 const LINK_ID = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
 
@@ -20,9 +21,15 @@ export function mount(root, signal) {
   // --- Tabs (tabs.js): the hash names the open one, so links and reloads keep it. Panels are
   // `panel-<tab>`, so the browser does not scroll to them. ---------------------------------------------
 
-  const show = (id) => selectTab(tabs[Math.max(0, TABS.indexOf(id))]);
+  const keysActive = manageKeys(root, signal, say);
+  const show = (id) => {
+    selectTab(tabs[Math.max(0, TABS.indexOf(id))]);
+    keysActive(id === "security");
+  };
   root.querySelector(".acct-tabs").addEventListener("tabselect", (e) => {
-    history.replaceState(history.state, "", `${location.pathname}${location.search}${e.target.getAttribute("href")}`);
+    const hash = e.target.getAttribute("href");
+    keysActive(hash === "#security");
+    history.replaceState(history.state, "", `${location.pathname}${location.search}${hash}`);
   }, { signal });
   addEventListener("hashchange", () => show(location.hash.slice(1)), { signal });
   show(location.hash.slice(1));

@@ -27,7 +27,7 @@ const order = (roles: Role[]) => ROLES.filter((r) => roles.includes(r));
 
 /** The account's roles. */
 export async function rolesOf(pool: Pool, userId: string): Promise<Role[]> {
-  const { rows } = await pool.query<{ role: Role }>(`SELECT role FROM "staffRole" WHERE "userId" = $1`, [userId]);
+  const { rows } = await pool.query<{ role: Role }>(`SELECT role FROM "staffRole" WHERE "userId" = $1 FOR SHARE`, [userId]);
   return order(rows.map((r) => r.role));
 }
 

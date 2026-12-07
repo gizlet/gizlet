@@ -641,3 +641,38 @@ test("0041_blog_featured pins the first Gizlet, install and handhelds guides tha
     db.close();
   }
 });
+
+test("0042 publishes a localised user API reference once and respects an editor's claim on its address", async () => {
+  const migration = "0042_blog_agent_user_api.sql";
+  const slug = "agent-user-api";
+  const db = before(migration);
+  try {
+    const addDraft = db.prepare("INSERT INTO blog_posts (slug, title, published_slug, created_by, updated_by, created_at, updated_at) VALUES (?, 'Existing post', ?, 'editor', 'editor', 1, 1)");
+    for (const [draft, live] of [[slug, null], ["draft-at-new-address", slug]] as const) {
+      addDraft.run(draft, live);
+      apply(db, migration);
+      assert.equal(db.prepare("SELECT title FROM blog_posts WHERE slug = ? OR published_slug = ?").get(slug, slug)?.title, "Existing post");
+      assert.equal(db.prepare("SELECT count(*) AS n FROM blog_translations WHERE post_id = (SELECT id FROM blog_posts WHERE slug = ?)").get(draft)?.n, 0);
+      db.prepare("DELETE FROM blog_posts WHERE slug = ?").run(draft);
+    }
+
+    apply(db, migration);
+    const env = { DB: { prepare: (sql: string) => ({ bind: (...args: string[]) => ({ first: () => db.prepare(sql).get(...args) ?? null }) }) } } as never;
+    for (const locale of ["en", "zh-CN", "zh-TW", "ja"] as const) {
+      const post = await publishedPost(env, slug, locale);
+      assert.ok(post);
+      assert.deepEqual([post.locale, post.category], [locale, "agents"]);
+      const { html } = renderBlogPost(post.body);
+      for (const text of ['href="/account#security"', "Authorization: Bearer $GIZLET_API_KEY", "GET /me/fame/history", "DELETE /me/devices/{id}", "POST P/revisions/{revision}/restore", "POST /audio/transcriptions", "openrouter_unlinked"]) {
+        assert.ok(html.includes(text), `${locale}: ${text}`);
+      }
+    }
+    // Re-running the seed must preserve a subsequent editorial change to a translation.
+    db.prepare("UPDATE blog_translations SET title = 'Edited title' WHERE post_id = (SELECT id FROM blog_posts WHERE slug = ?) AND locale = 'ja'").run(slug);
+    apply(db, migration);
+    assert.equal((await publishedPost(env, slug, "ja"))?.title, "Edited title");
+    assert.equal(db.prepare("SELECT count(*) AS n FROM blog_translations WHERE post_id = (SELECT id FROM blog_posts WHERE slug = ?)").get(slug)?.n, 3);
+  } finally {
+    db.close();
+  }
+});

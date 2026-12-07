@@ -2,6 +2,7 @@ import { Hono, type Context } from "hono";
 import { cors } from "hono/cors";
 import { githubAccount, myDevices, myGizlets, myWants, setDeviceInfo, signInMethods, signOutDevice, type AccountUser } from "./account";
 import { createAuth, DEVICE_CLIENTS, DEVICE_ID, devGithubUrl, devOutbox, linkOrigin, siteDomains } from "./auth";
+import { apiKeyName, apiKeyUser, createApiKey, listApiKeys, personalBearer, revokeApiKey } from "./api-keys";
 import { normalizeMapping } from "./input-mapping";
 import { cleanDeletedAccount, deleteVerifiedAccount, deletionStatePrefix, finishDeletionOAuth, startDeletionCheck } from "./account-deletion";
 import { accountKey, connectionDate, finishConnection, inference, startConnection } from "./openrouter";
@@ -210,6 +211,7 @@ api.get("/api/v1", (c) =>
       "POST /api/v1/publish",
       "/api/v1/auth/* (Better Auth: sign-up/email, sign-in/email, sign-in/social, device/code, device/token, ...)",
       "GET /api/v1/me",
+      "GET, POST /api/v1/me/api-keys; DELETE /api/v1/me/api-keys/{id} (browser session)",
       "POST /api/v1/me/deletion/verify",
       "POST /api/v1/me/deletion/confirm",
       "GET /api/v1/ai/docs",
@@ -747,6 +749,13 @@ api.post("/api/v1/publish", async (c) => {
 
 // --- Accounts ----------------------------------------------------------------------------------
 
+// Better Auth and deletion challenges accept sessions only. Never let a personal key
+// presented alongside an ambient cookie act as that cookie in either flow.
+for (const path of ["/api/v1/auth/*", "/api/v1/me/deletion/*"]) {
+  api.use(path, async (c, next) => personalBearer(c.req.raw.headers) !== null
+    ? apiError(c, 403, "browser_required", "A personal API key cannot manage account security.") : next());
+}
+
 api.get("/api/v1/auth/callback/:provider", async (c, next) => {
   const state = c.req.query("state");
   if (!state?.startsWith(deletionStatePrefix)) return next();
@@ -768,18 +777,48 @@ api.on(["GET", "POST"], "/api/v1/auth/*", authHandler);
 type MeUser = AccountUser;
 type AuthPool = ReturnType<typeof createAuth>["pool"];
 /** The session of the request: a console's carries its device flow client id. */
-type MeSession = { id: string; clientId?: string | null };
+type MeSession = { id: string; clientId?: string | null; expiresAt: Date };
 
-/** The signed-in user (session cookie or bearer token), or a 401. */
-async function signedIn(c: C, fn: (user: MeUser, pool: AuthPool, session: MeSession) => Promise<Response>): Promise<Response> {
+/** Resolve one credential. A presented personal key takes precedence over ambient cookies,
+ * even after revocation. Keys have no Better Auth session and carry no cached grants. */
+async function signedIn(c: C, fn: (user: MeUser, pool: AuthPool, session: MeSession | null) => Promise<Response>, headers = c.req.raw.headers): Promise<Response> {
   return withAuth(c, async ({ auth, pool }) => {
-    const session = await auth.api.getSession({ headers: c.req.raw.headers });
+    const key = personalBearer(headers);
+    if (key !== null) {
+      const user = await apiKeyUser(pool, key);
+      return user ? fn(user, pool, null) : apiError(c, 401, "unauthorized", "Invalid Gizlet key.");
+    }
+    const session = await auth.api.getSession({ headers });
     if (!session) return apiError(c, 401, "unauthorized", "sign in first");
     return fn(session.user as MeUser, pool, session.session as MeSession);
   });
 }
 
 const noStore = { "cache-control": "no-store" };
+
+const KEYS = "/api/v1/me/api-keys";
+async function manageKeys(c: C, fn: (user: MeUser, pool: AuthPool) => Promise<Response>): Promise<Response> {
+  c.header("cache-control", "no-store");
+  if (c.req.header("authorization")) return apiError(c, 403, "browser_required", "Use your signed-in browser to manage keys.");
+  if (c.req.method !== "GET") {
+    const origin = c.req.header("origin");
+    if (origin !== linkOrigin(c.env, c.req.raw) && origin !== c.env.SITE_ORIGIN) return apiError(c, 403, "invalid_origin", "Use this site's account settings.");
+  }
+  return signedIn(c, async (u, pool, session) => {
+    if (!session || session.clientId) return apiError(c, 403, "browser_required", "Use your signed-in browser to manage keys.");
+    return fn(u, pool);
+  });
+}
+api.get(KEYS, (c) => manageKeys(c, async (u, pool) => c.json({ keys: await listApiKeys(pool, u.id) }, 200, noStore)));
+api.post(KEYS, (c) => manageKeys(c, async (u, pool) => {
+  const body = await cloudBody<{ name?: unknown }>(c);
+  const name = apiKeyName(body?.name);
+  if (!name) return apiError(c, 400, "bad_name", "Give the key a name of 1 to 64 characters.");
+  const created = await createApiKey(pool, u.id, name);
+  return created ? c.json(created, 201, noStore) : apiError(c, 409, "too_many", "Revoke an existing key before creating another.");
+}));
+api.delete(`${KEYS}/:id`, (c) => manageKeys(c, async (u, pool) => await revokeApiKey(pool, u.id, c.req.param("id"))
+  ? c.body(null, 204, noStore) : apiError(c, 404, "not_found", "No such key.")));
 
 api.use("/api/v1/me/deletion/*", async (c, next) => {
   const origin = c.req.header("origin");
@@ -822,6 +861,7 @@ api.on(["POST", "DELETE"], "/api/v1/me/openrouter", async (c): Promise<Response>
   const caller = c.req.header("origin");
   if (caller !== origin && caller !== c.env.SITE_ORIGIN) return apiError(c, 403, "invalid_origin", "Use this site's account settings.");
   return signedIn(c, async (user, pool, session) => {
+    if (!session) return apiError(c, 403, "browser_required", "Use this site’s account settings.");
     if (c.req.method === "DELETE") {
       await pool.query("DELETE FROM openrouter_connection WHERE user_id=$1", [user.id]);
       return c.body(null, 204, noStore);
@@ -832,6 +872,7 @@ api.on(["POST", "DELETE"], "/api/v1/me/openrouter", async (c): Promise<Response>
 
 api.get("/api/v1/me/openrouter/callback/:attempt", (c) => signedIn(c, async (user, pool, session) => {
   const code = c.req.query("code");
+  if (!session) return apiError(c, 403, "browser_required", "Use this site’s account settings.");
   const connected = code && await finishConnection(c.env, pool, user.id, session.id, linkOrigin(c.env, c.req.raw), c.req.param("attempt"), code).catch((error) => {
     console.error("OpenRouter connection failed", error instanceof Error ? error.name : "unknown error");
     return false;
@@ -842,15 +883,13 @@ api.get("/api/v1/me/openrouter/callback/:attempt", (c) => signedIn(c, async (use
 const aiRequest = async (c: C): Promise<Response> => {
   const bearer = c.req.header("authorization");
   if (!bearer || !/^Bearer \S+$/i.test(bearer)) return apiError(c, 401, "unauthorized", "A Gizlet bearer token is required.");
-  return withAuth(c, async ({ auth, pool }) => {
-    const identity = await auth.api.getSession({ headers: new Headers({ authorization: bearer }) });
-    if (!identity) return apiError(c, 401, "unauthorized", "Invalid Gizlet token.");
+  return signedIn(c, async (user, pool) => {
     // The test model needs only a signed-in account: no provider, no credits (src/ai-test.ts).
     if (await asksForTestModel(c.req.raw)) return testInference(c.req.raw);
-    const key = await accountKey(c.env, pool, identity.user.id);
+    const key = await accountKey(c.env, pool, user.id);
     if (!key) return apiError(c, 403, "openrouter_unlinked", "Connect OpenRouter in your Gizlet account.");
     return inference(c.env, c.req.raw, key).catch(() => apiError(c, 502, "upstream_error", "OpenRouter is unavailable."));
-  });
+  }, new Headers({ authorization: bearer }));
 };
 api.get("/api/v1/models", aiRequest);
 api.get("/api/v1/audio/voices", aiRequest);
@@ -860,10 +899,7 @@ api.post("/api/v1/audio/transcriptions", aiRequest);
 
 /** The signed-in user (session cookie or `Authorization: Bearer <token>`), with linked sign-in methods. */
 api.get("/api/v1/me", (c) =>
-  withAuth(c, async ({ auth, pool }) => {
-    const session = await auth.api.getSession({ headers: c.req.raw.headers });
-    if (!session) return apiError(c, 401, "unauthorized", "sign in first");
-    const u = session.user as MeUser;
+  signedIn(c, async (u, pool, session) => {
     const handle = await ensureHandle(c.env, pool, { id: u.id, githubLogin: u.githubLogin ?? null, handle: u.handle ?? null });
     const [accounts, roles, contribution] = await Promise.all([signInMethods(pool, u.id), rolesOf(pool, u.id), myContributions(c.env, u)]);
     return c.json(
@@ -886,7 +922,7 @@ api.get("/api/v1/me", (c) =>
         sign_in_methods: accounts.map((a) => a.provider),
         accounts: accounts.map(({ id, provider }) => ({ id, provider })),
         contribution,
-        session: { expires_at: new Date(session.session.expiresAt).toISOString() },
+        session: session ? { expires_at: new Date(session.expiresAt).toISOString() } : null,
       },
       200,
       noStore,
@@ -920,7 +956,7 @@ api.delete("/api/v1/me/devices/:id", (c) =>
  */
 api.put("/api/v1/me/device", (c) =>
   signedIn(c, async (_u, pool, session) => {
-    if (!session.clientId || !DEVICE_CLIENTS.includes(session.clientId)) {
+    if (!session?.clientId || !DEVICE_CLIENTS.includes(session.clientId)) {
       return apiError(c, 403, "not_a_device", "only a device signed in at gizlet.io/device says what it is");
     }
     const b = await cloudBody<{ name?: unknown; model?: unknown; os_version?: unknown }>(c);
@@ -1074,7 +1110,7 @@ api.post(`${CLOUD_PROFILE}/revisions`, (c) =>
     const parsed = parseFiles(b.files);
     if ("problem" in parsed) return apiError(c, 400, "bad_manifest", parsed.problem);
     const id = c.req.param("id");
-    const res = await commitRevision(c.env, pool, u.id, id, { base, files: parsed.files, device: deviceName(b.device), clientId: session.clientId ?? null });
+    const res = await commitRevision(c.env, pool, u.id, id, { base, files: parsed.files, device: deviceName(b.device), clientId: session?.clientId ?? null });
     return commitAnswer(c, res);
   }),
 );
@@ -1095,7 +1131,7 @@ api.post(`${CLOUD_PROFILE}/revisions/:revision/restore`, (c) =>
       base: base as number | null,
       files: old.list,
       device: deviceName(b.device),
-      clientId: session.clientId ?? null,
+      clientId: session?.clientId ?? null,
       restoredFrom: old.revision,
     });
     return commitAnswer(c, res);

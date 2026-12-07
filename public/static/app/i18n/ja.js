@@ -384,6 +384,12 @@ export default {
     },
     unlinkText: "GitHub の連携を解除すると、ここに gizlet が表示されなくなります。短縮リンクはそのまま使えます。",
     signOutText: "このブラウザで Gizlet からログアウトします。",
+    apiKeys: {
+      title: "個人用 API キー",
+      access: "キーを持つ人は、あなたとしてクラウドセーブを変更したり、コミュニティに投稿したり、連携した OpenRouter アカウントのクレジットを使ったりできます。キーには常にアカウントの現在の権限が適用されます。作品の管理、ブログの公開、スタッフの権限管理を許可されている場合、キーでも同じ操作ができます。信頼できるツールだけに渡してください。",
+      guide: "ユーザー API ガイドを読む", name: "ツール名", example: "デスクトップアシスタント", create: "キーを作成",
+      once: "このキーを保存してください。キー全体を確認できるのは今回だけです。", done: "保存して閉じる",
+    },
     deletion: {
       title: "アカウントを削除",
       noSocial: "連携アカウントはありません。",
@@ -427,7 +433,7 @@ export default {
         "choose-a-stack": "技術スタックの選び方", "handheld-game-design": "携帯機向けの設計",
         "publish-a-playable-gizlet": "Web・PC・携帯機へ", "publish-to-store": "Gizlet Store へ",
         "skill-for-agents": "Gizlet skill", "agent-repo-map": "リポジトリマップ",
-        "agent-gizlet-toml": "gizlet.toml フィールド", "agent-runtime": "ランタイム契約", "agent-raylib-performance": "raylib パフォーマンス",
+        "agent-gizlet-toml": "gizlet.toml フィールド", "agent-runtime": "ランタイム契約", "agent-raylib-performance": "raylib パフォーマンス", "agent-user-api": "ユーザー API とキー",
       },
     },
     post: {
@@ -617,6 +623,12 @@ export default {
     emailSent: "あと少しです。{email} に送ったリンクを開くと、メールアドレスが変わります。",
     emailChanged: "メールアドレスを変更しました。",
     passwordChanged: "パスワードを変更しました。",
+    apiKeys: {
+      loading: "キーを読み込み中…", loadFailed: "キーを読み込めませんでした。", empty: "有効なキーはありません。", count: "有効なキーは {n} 件です（上限 10 件）。",
+      full: "有効なキーが 10 件あります。新しく作成するには、先にいずれかのキーを無効にしてください。", badName: "ツール名を 1〜64 文字で入力してください。",
+      created: "作成日：{date}", revoke: "無効にする", revokeFor: "「{name}」のキーを無効にする", confirm: "「{name}」のキーを無効にしますか？ このキーを使うツールはすぐにアクセスできなくなります。",
+      writeFailed: "変更を確認できませんでした。キーの一覧を確認してから再度お試しください。",
+    },
     accountDeleted: "Gizlet アカウントを削除しました。メールアドレスと連携していたログイン方法は再び利用できます。",
     deviceSignedOut: "{name} をログアウトしました。",
     cloudRestoreConfirm: "リビジョン {revision} を最新にしますか？携帯機は次の同期でそのファイルを受け取ります。",

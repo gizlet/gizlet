@@ -25,9 +25,9 @@ const NOT_PAGES = /^\/(?:assets|api|static|_[a-z]|status(?:$|[/?])|flash\/|blog\
 
 /** The scripts pages load and render with (public/static/app); the empty page names the rest. */
 const APP_FILES = [
-  "main.js", "router.js", "auth.js", "nav.js", "locales.js", "html.js", "text.js", "theme.js", "ui.js", "components.js", "picker.js", "tabs.js", "menu.js", "copy.js", "dialog.js", "layout.js", "community.js", "sfx.js", "contributors.js",
+  "main.js", "router.js", "auth.js", "nav.js", "locales.js", "html.js", "text.js", "theme.js", "ui.js", "components.js", "picker.js", "tabs.js", "menu.js", "copy.js", "dialog.js", "layout.js", "community.js", "sfx.js", "contributors.js", "staff.js",
   ...["home", "explore", "gizlet", "developer", "install", "handheld", "os", "account", "login", "device", "message", "shell"].map((v) => `views/${v}.js`),
-  ...["ticker", "explore-tags", "sheet", "community", "devices", "flash-steps", "login", "device", "account"].map((b) => `behaviors/${b}.js`),
+  ...["ticker", "explore-tags", "sheet", "community", "devices", "flash-steps", "login", "device", "account", "api-keys"].map((b) => `behaviors/${b}.js`),
 ];
 
 /** Keep the empty page, and this deploy's files: the scripts, and what the empty page links (stylesheet, fonts, its language's strings). */
