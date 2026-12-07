@@ -124,6 +124,7 @@ export default {
     devText: "テンプレートのリポジトリには、リリースのワークフロー、`gizlet.toml`、スターター用のゲームが最初から入っています。名前を変え、ゲームを書き換えて、タグを push するだけ。スキルはエージェントに同じ手順を踏ませるので、Claude Code でも Codex でも Cursor でも同じように使えます。",
     template: "テンプレートを使う",
     skill: "スキルを入手",
+    fromScratch: "ゼロから始める",
     treeCaption: "テンプレートの中身",
     tree: { workflow: "タグごとにビルドして公開", index: "名前、アイコン、パッケージ", icon: "ストアに表示", source: "あなたのゲーム" },
     pillars: [
@@ -429,7 +430,7 @@ export default {
         "flash-gizlet-os-r36s": "インストール", "desktop-launcher": "デスクトップ版ランチャー",
         "device-sign-in": "デバイスログイン", openrouter: "OpenRouter 連携", "earn-fame": "Fame を獲得", "follow-gizlet": "最新情報の追い方",
         handhelds: "対応機種と投票", "launcher-basics": "携帯機ランチャー",
-        "your-first-gizlet-in-one-sentence": "一文ではじめての Gizlet", "how-gizlet-works": "Gizlet の仕組み",
+        "create-your-first-gizlet": "ゼロから Gizlet を作る", "your-first-gizlet-in-one-sentence": "一文ではじめての Gizlet", "how-gizlet-works": "Gizlet の仕組み",
         "choose-a-stack": "技術スタックの選び方", "handheld-game-design": "携帯機向けの設計",
         "publish-a-playable-gizlet": "Web・PC・携帯機へ", "publish-to-store": "Gizlet Store へ",
         "skill-for-agents": "Gizlet skill", "agent-repo-map": "リポジトリマップ",
