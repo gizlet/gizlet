@@ -52,7 +52,7 @@ export function header(ctx) {
   return html`<header class="wrap">
   <a class="brand" href="/" aria-label="${t.nav.brand}">${mark}<span class="brand-name">Gizlet</span></a>
   <div class="header-nav">
-    <nav class="navlist">${nav(ctx, "/", t.nav.home)}${nav(ctx, "/explore", t.nav.explore)}${nav(ctx, "/install", t.nav.devices)}${nav(ctx, "/blog", t.nav.blog)}</nav>
+    <nav class="navlist">${nav(ctx, "/", t.nav.home)}${nav(ctx, "/explore", t.nav.explore)}${nav(ctx, "/install", t.nav.devices)}${nav(ctx, "/create", t.nav.create)}${nav(ctx, "/blog", t.nav.blog)}</nav>
     ${langMenu(ctx)}
     <a class="shop-link" href="/shop" aria-label="${t.shop.nav}" title="${t.shop.nav}"${ctx.path === "/shop" ? raw(' aria-current="page"') : ""}>${icon("storefront")}</a>
   </div>

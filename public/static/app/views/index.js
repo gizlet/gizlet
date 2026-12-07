@@ -6,6 +6,7 @@ import * as blogSection from "./blog-section.js";
 import * as card from "./card.js";
 import * as cloud from "./cloud.js";
 import * as controllers from "./controllers.js";
+import * as create from "./create.js";
 import * as developer from "./developer.js";
 import * as device from "./device.js";
 import * as explore from "./explore.js";
@@ -19,4 +20,4 @@ import * as post from "./post.js";
 import * as shell from "./shell.js";
 import * as shop from "./shop.js";
 
-export const VIEWS = { account, blog, "blog-map": blogMap, "blog-section": blogSection, card, cloud, controllers, developer, device, explore, gizlet, handheld, home, install, login, message, post, shell, shop };
+export const VIEWS = { account, blog, "blog-map": blogMap, "blog-section": blogSection, card, cloud, controllers, create, developer, device, explore, gizlet, handheld, home, install, login, message, post, shell, shop };

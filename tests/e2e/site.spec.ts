@@ -776,7 +776,7 @@ test("signing in while the account page's data is on its way asks for it again, 
 test("the Flash tab opens a handheld's guide, one step at a time", async ({ page, problems }) => {
   await page.goto("/install?lang=zh-CN");
   await ready(page, "install");
-  await expect(page.locator("header nav a")).toHaveText(["首页", "Gizlets", "刷机", "Blog"]);
+  await expect(page.locator("header nav a")).toHaveText(["首页", "Gizlets", "刷机", "创作", "Blog"]);
   await expect(page.locator(".flow-steps [aria-current=step] b")).toHaveText("选择掌机");
   await expect(page.locator('main a[href*=".img"]')).toHaveCount(0);
   await page.click('a.choose-card[href="/install/r36s"]');
@@ -820,6 +820,34 @@ test("the Flash tab opens a handheld's guide, one step at a time", async ({ page
   for (const download of ["/assets/macos/download/arm64", "/assets/macos/download/x86_64", "/assets/windows/latest/x64"]) {
     await expect(page.locator(`.platforms a[href="${download}"]`)).toBeVisible();
   }
+  expect(problems).toEqual([]);
+});
+
+test("the Create tab walks through five steps, one at a time, with the sentence to copy", async ({ page, problems }) => {
+  await page.goto("/install?lang=zh-CN");
+  await ready(page, "install");
+  await page.click("header nav a[href='/create']");
+  await ready(page, "create");
+  await expect(page.locator("header nav a[aria-current=page]")).toHaveText("创作");
+  const shown = page.locator(".flow-step:visible");
+  await expect(shown).toHaveCount(1);
+  await expect(shown).toHaveAttribute("id", "step-1");
+  await shown.locator(".flow-nav a.btn").click();
+  await expect(shown).toHaveAttribute("id", "step-2");
+  // The sentence to paste, word for word as the one-sentence post has it, with its Copy button.
+  await expect(shown.locator(".create-prompt pre")).toContainText("https://gizlet.io/blog/skill-for-agents");
+  await expect(shown.locator(".create-prompt .copy-btn")).toBeVisible();
+  for (const n of [3, 4, 5]) {
+    await shown.locator(".flow-nav a.btn").click();
+    await expect(page).toHaveURL(new RegExp(`/create#step-${n}$`));
+    await expect(shown).toHaveAttribute("id", `step-${n}`);
+  }
+  await expect(shown.locator("a[href='/install']")).toBeVisible();
+  await page.goBack();
+  await expect(shown).toHaveAttribute("id", "step-4");
+  await expect(shown.locator(".mock-screen")).toHaveCount(4);
+  await expect(shown.locator(".mock-title").first()).toHaveText("Device Activation");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   expect(problems).toEqual([]);
 });
 

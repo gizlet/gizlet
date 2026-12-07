@@ -24,7 +24,7 @@ const LINK_ID = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
 export const RESERVED = new Set([
   // Routes of src/site.ts and src/index.ts.
   "account", "assets", "blog", "login", "device", "devices", "explore", "install", "flash", "open", "os", "static", "status", "favicon",
-  "play", "controllers", "sdk", "shop",
+  "play", "controllers", "sdk", "shop", "create",
   // Kept for later.
   "about", "admin", "api", "app", "apps", "auth", "browse", "dashboard", "developer", "developers", "dl", "docs",
   "download", "downloads", "gizlet", "gizlets", "github", "help", "home", "legal", "link", "links", "logout", "mail", "me",

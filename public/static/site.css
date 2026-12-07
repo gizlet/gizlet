@@ -629,6 +629,52 @@ a.flow-link:hover { background: #ffffff26; }
 .flow-done { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px 24px; margin-top: 14px; padding: 22px 26px; color: #b8bcc6; background: var(--ink); border-radius: 22px; }
 .flow-done p { font-size: 17px; }
 .flow-done b { color: #fff; }
+/* Create (views/create.js): five steps on the bar, and GitHub's pages and the terminal drawn small. */
+.flow-steps.five { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.create-page em { font-style: normal; font-weight: 700; color: var(--ink); }
+.create-prompt { margin-bottom: 14px; }
+.create-prompt pre { font-size: 16px; }
+.create-page .flash-aside > .warn { background: #ff6b5714; border-color: #ff6b5755; }
+/* Each drawing spans two rows of the grid, its screen and its caption, so screens line up whatever the captions' length. */
+.mocks { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); column-gap: 14px; margin-top: 14px; }
+.mocks.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.mock { display: grid; grid-row: span 2; grid-template-rows: subgrid; grid-template-columns: minmax(0, 1fr); margin: 0; }
+.mock-screen { display: flex; flex-direction: column; gap: 6px; min-height: 236px; padding: 12px 14px 14px; background: #fff; border: 1px solid var(--line); border-radius: 18px; }
+.mock-bar { display: flex; align-items: center; gap: 30px; margin-bottom: 8px; }
+.mock-bar i { flex: none; width: 7px; height: 7px; background: #c9ccd2; border-radius: 50%; box-shadow: 10px 0 #c9ccd2, 20px 0 #c9ccd2; }
+.mock-bar span { flex: 1; min-width: 0; overflow: hidden; padding: 4px 8px; font: 11.5px/1.2 var(--mono); color: var(--dim); white-space: nowrap; text-overflow: ellipsis; background: var(--bg); border-radius: 7px; }
+.mock-label { font-weight: 700; font-size: 12px; }
+.mock-field { height: 22px; border: 1.5px solid #d3d6db; border-radius: 7px; }
+.mock-btn { margin-top: auto; padding: 9px 6px; font-weight: 800; font-size: 13px; text-align: center; color: #fff; background: var(--ink); border-radius: 9px; }
+.mock-btn.hit { color: var(--ink); background: var(--sky); box-shadow: 0 0 0 4px #5cc6ff59; }
+.mock-puzzle { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; width: 72%; margin: 4px auto 10px; }
+.mock-puzzle i { aspect-ratio: 1; background: #e4e7eb; border-radius: 7px; }
+.mock-puzzle i.on { background: var(--sky); box-shadow: inset 0 0 0 2px var(--ink); }
+.mock-icon { align-self: center; margin: 8px 0 4px; font-size: 42px; line-height: 1; }
+.mock-code { display: flex; justify-content: center; gap: 3px; margin: 6px 0 10px; }
+.mock-code i { display: grid; place-items: center; flex: 0 1 18px; min-width: 0; height: 26px; font: 700 12px/1 var(--mono); font-style: normal; border: 1.5px solid #d3d6db; border-radius: 5px; }
+.mock-code i.dash { flex-basis: 8px; border: 0; }
+.mock-title { margin: 4px 0 6px; font-weight: 800; font-size: 15px; line-height: 1.25; text-align: center; }
+.mock-lines i { display: block; height: 7px; margin-bottom: 7px; background: #e4e7eb; border-radius: 4px; }
+.mock-lines i:nth-child(2) { width: 75%; }
+.mock-lines i:nth-child(3) { width: 50%; }
+.mock-ok { display: grid; place-items: center; width: 56px; height: 56px; margin: 18px auto 8px; font-size: 30px; color: var(--ink); background: var(--sky); border-radius: 50%; }
+.mock-screen.term { color: #e8eaee; background: #15171b; border-color: #15171b; }
+.mock-screen.term .mock-bar i { background: #3a3e46; box-shadow: 10px 0 #3a3e46, 20px 0 #3a3e46; }
+.mock-screen.term .mock-bar span { color: #9aa1ad; background: #22252b; }
+.mock-screen pre { margin: 0; font: 12.5px/1.7 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.mock-screen pre .q { color: #7ee3a0; }
+.mock-screen pre .w { color: #f2c94c; }
+.mock-screen pre b { color: var(--sky); }
+.mock figcaption { display: flex; gap: 8px; align-items: flex-start; margin: 10px 0 16px; font-weight: 650; font-size: 14px; line-height: 1.35; }
+.mock figcaption .num { flex: none; display: grid; place-items: center; width: 22px; height: 22px; font-weight: 800; font-size: 12px; color: #fff; background: var(--ink); border-radius: 50%; }
+@media (max-width: 960px) { .mocks { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 560px) {
+  .mocks.two { grid-template-columns: minmax(0, 1fr); }
+  .mocks { column-gap: 10px; }
+  .mock-screen { padding: 10px 10px 12px; }
+  .mock-bar { gap: 26px; }
+}
 @media (prefers-reduced-motion: reduce) { .choose-card, .flow-link { transition: none; } .choose-card:hover { transform: none; } }
 
 /* A gizlet's page. --g is its colour from gizlet.toml (src/theme.ts), cobalt without one. The band
