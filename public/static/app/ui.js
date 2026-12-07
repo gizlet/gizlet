@@ -84,6 +84,49 @@ export function handheld(screen, body = "", extra = "") {
 
 export const bootScreen = html`<span class="boot">${prompt}GIZLET OS</span>`;
 
+/**
+ * The desktop app's downloads (`t` is the `devices` strings): on /install, and in step 2 of a
+ * handheld's guide, where `how` adds how to install each and a tag behaviors/flash-steps.js shows on
+ * the visitor's own kind of computer.
+ */
+export function desktopDownloads(t, how = null) {
+  const yours = how ? html` <span class="yours" hidden>${how.yours}</span>` : "";
+  return html`<div class="platforms">
+  <div class="platform mac" id="macos">
+    ${icon("laptop")}
+    <div class="txt"><h3>${t.mac}${yours}</h3><p>${t.macNote}</p>${how ? html`<p class="install-how">${how.mac}</p>` : ""}</div>
+    <div class="btns">
+      <a class="btn cobalt" href="/assets/macos/download/arm64">${t.download} · ${t.macAppleSilicon}</a>
+      <a class="btn" href="/assets/macos/download/x86_64">${t.download} · Intel</a>
+    </div>
+  </div>
+  <div class="platform win">
+    ${icon("desktop")}
+    <div class="txt"><h3>${t.win}${yours}</h3><p>${t.winNote}</p>${how ? html`<p class="install-how">${how.win}</p>` : ""}</div>
+    <div class="btns"><a class="btn cobalt" href="/assets/windows/latest/x64">${t.download} x64</a></div>
+  </div>
+</div>`;
+}
+
+/**
+ * The four steps of flashing (`t` is the `devices` strings). On /install the first, choosing a
+ * handheld, is the current one and the others wait for it. Given a handheld's name, they are its
+ * guide's steps, each a link to its own `#step-N`; behaviors/flash-steps.js marks the one shown.
+ */
+export function flashSteps(t, handheldName = null) {
+  return html`<ol class="flow-steps" aria-label="${t.flowLabel}">${t.flow.map((s, i) => {
+    const n = i + 1;
+    const first = n === 1;
+    const name = handheldName && first ? handheldName : s.name;
+    const hint = handheldName ? s.hint : first ? t.flowHere : t.flowLater;
+    const inner = html`<span class="num">${n}</span><span class="txt"><b>${name}</b><small>${hint}</small></span>`;
+    const current = first ? raw(' aria-current="step"') : "";
+    return handheldName
+      ? html`<li><a class="flow-link" href="#step-${n}"${current}>${inner}</a></li>`
+      : html`<li><span class="flow-link${first ? "" : " wait"}"${current}>${inner}</span></li>`;
+  })}</ol>`;
+}
+
 function hash(s, seed) {
   let h = seed;
   for (const ch of s) h = (Math.imul(h, 31) + ch.charCodeAt(0)) >>> 0;

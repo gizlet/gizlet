@@ -1,7 +1,8 @@
 /**
  * Devices: every handheld we know of, and for each supported handheld what writing a released Gizlet
  * OS image to its card needs. Signed-in users press "I want it" on handhelds that are not supported
- * yet (the `wants` table). The pages are public/static/app/views/install.js and handheld.js.
+ * yet (the `wants` table). The pages are public/static/app/views/install.js (pick a handheld, or vote
+ * for one) and handheld.js (that handheld's four-step guide).
  */
 import type { Env } from "./env";
 import catalogData from "./handheld-catalog.json";
@@ -41,6 +42,10 @@ interface Supported extends Handheld {
   panels: string[];
   /** The release manifest's boards (src/os-release.ts) whose card image boots it. */
   boards: string[];
+  /** The image's name in the desktop app's list; handhelds with the same one share it. */
+  image: string;
+  /** The card slot the system card goes in, as printed on the shell. */
+  slot: string;
 }
 
 /**
@@ -67,6 +72,8 @@ export const SUPPORTED: Supported[] = [
     },
     panels: ["v30p4"],
     boards: ["gameconsole.r36", "gameconsole.r36s"],
+    image: "R36",
+    slot: "TF1",
   },
   {
     id: "r36max2",
@@ -86,6 +93,8 @@ export const SUPPORTED: Supported[] = [
     },
     panels: ["max2"],
     boards: ["gameconsole.r36"],
+    image: "R36",
+    slot: "TF1",
   },
 ];
 
@@ -183,27 +192,31 @@ export function listHandhelds(
   return { q, matches, rows, page, pages, total: entries.length };
 }
 
-/** The Install page's list of handhelds (public/static/app/views/install.js). */
-export async function installData(
+/** The views of the Install page's list: the handhelds not supported yet. The supported ones are its cards. */
+type ListView = Exclude<DeviceView, "released">;
+
+/**
+ * The Install page (public/static/app/views/install.js): the supported handhelds, each opening its
+ * guide, and the list of the others to vote for, "voting" unless `?status=` asks for another.
+ */
+export function installData(
   query: { q?: string; status?: string; page?: string },
   wants: ReadonlyMap<string, number>,
   ports: ReadonlyMap<string, Port>,
-  loadRelease: () => Promise<R36Release | null>,
 ) {
-  const view = deviceView(query.status) ?? "released";
+  const asked = deviceView(query.status);
+  const view: ListView = asked && asked !== "released" ? asked : "voting";
   const isCatalog = view === "unpicked";
-  const { q, matches, rows: candidates, page, pages } = listHandhelds(view, query, wants, ports, !isCatalog);
-  const release = needsR36Release(candidates) ? await loadRelease() : null;
-  const rows = view === "released" ? candidates.filter((entry) => handheldImage(entry, release)) : candidates;
+  const { q, matches, rows, page, pages } = listHandhelds(view, query, wants, ports, !isCatalog);
   return {
     view,
     q,
     page,
     pages,
     isCatalog,
-    canVote: view !== "released",
     supported: SUPPORTED.length,
     total: catalog.length,
+    handhelds: SUPPORTED.map(({ id, name, maker, screen, body }) => ({ id, name, maker, screen, body })),
     shown: rows.some(matches),
     rows: rows.map((h) => {
       const reference = references.get(h.id);
@@ -214,7 +227,6 @@ export async function installData(
         estimate: view === "developing" ? (ports.get(h.id)?.estimated_release_date ?? null) : null,
         wiki: reference?.wiki ?? null,
         space: reference?.space ?? null,
-        image: handheldImage(h, release),
         votes: wants.get(h.id) ?? 0,
         search: haystack(h),
         matches: matches(h),
@@ -223,10 +235,14 @@ export async function installData(
   };
 }
 
-/** One supported handheld's page (public/static/app/views/handheld.js); null for any other. */
+/**
+ * One supported handheld's guide (public/static/app/views/handheld.js); null for any other. Its own
+ * words (what it cannot run, its notes) are in the strings, `devices.guides.<id>`.
+ */
 export function handheldData(id: string, release: R36Release | null) {
   const d = SUPPORTED.find((s) => s.id === id);
   if (!d) return null;
+  const reference = references.get(d.id);
   return {
     id: d.id,
     name: d.name,
@@ -235,6 +251,12 @@ export function handheldData(id: string, release: R36Release | null) {
     specs: d.specs,
     panels: d.panels,
     boards: d.boards,
+    image: d.image,
+    slot: d.slot,
+    /** The other handhelds the same image boots. */
+    sharesImage: SUPPORTED.filter((s) => s.id !== d.id && s.image === d.image).map((s) => s.name),
+    wiki: reference?.wiki ?? null,
+    space: reference?.space ?? null,
     release: handheldImage(d, release) ? release : null,
   };
 }

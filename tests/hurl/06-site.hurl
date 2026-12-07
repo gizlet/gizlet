@@ -278,24 +278,36 @@ HTTP 200
 [Asserts]
 header "content-type" == "image/webp"
 
-# Devices: one table of handhelds; ?q= hides rows that do not match, ?status= filters.
+# Install is the first of the four steps, choosing a handheld: each supported one is a card opening
+# its guide, with no image to download here. The others are one list to vote in, "Voting" unless
+# ?status= asks for another; ?q= hides rows that do not match. The desktop downloads come last.
 GET {{base}}/install?lang=en
 HTTP 200
 [Asserts]
-xpath "count(//ul[@class='hh-list']/li[@data-search])" == 2
-xpath "string(//a[@href='/install/r36s'])" contains "R36S"
-xpath "string(//a[@href='/install/r36max2'])" == "R36MAX2"
-xpath "count(//button[@class='want' and @data-device])" == 0
-xpath "count(//li[@class='is-released']//a[@href='/install/r36max2']/ancestor::li//a[@href='https://handhelds.wiki/R36MAX_2'])" == 1
-xpath "count(//li[@class='is-released']//a[@href='https://gizlet.io/assets/releases/v0.2.10/boards/gameconsole/r36/gizlet-os-r36.img.gz'])" == 2
+xpath "string(//main/@data-view)" == "install"
+xpath "count(//ol[@class='flow-steps']/li)" == 4
+xpath "string(//ol[@class='flow-steps']//*[@aria-current='step']//b)" == "Choose a handheld"
+xpath "count(//ol[@class='flow-steps']//span[@class='flow-link wait'])" == 3
+xpath "count(//ol[@class='flow-steps']//a)" == 0
+xpath "count(//ul[@class='choose-cards']/li/a[@class='choose-card'])" == 2
+xpath "string((//a[@class='choose-card'])[1]/@href)" == "/install/r36s"
+xpath "string((//a[@class='choose-card'])[2]/@href)" == "/install/r36max2"
+xpath "string(//a[@href='/install/r36max2']//strong)" == "R36MAX2"
+xpath "count(//a[contains(@href, '.img')])" == 0
+xpath "count(//a[contains(@href, '/assets/releases/')])" == 0
+xpath "count(//li[@class='is-released'])" == 0
+xpath "count(//ul[@class='hh-list']/li[@class='is-voting'])" == 16
+xpath "count(//button[@class='want' and @data-device])" == 16
 xpath "count(//div[@id='handheld-results']//table)" == 0
 xpath "count(//section[@class='catalog-credits']//li)" == 4
-xpath "string(//section[@id='handhelds']//nav[contains(@class,'chips')]/a[1])" == "Released"
-xpath "string(//section[@id='handhelds']//nav[contains(@class,'chips')]/a[1]/@aria-current)" == "page"
-xpath "string(//section[@id='handhelds']//nav[contains(@class,'chips')]/a[2])" == "Developing"
-xpath "string(//section[@id='handhelds']//nav[contains(@class,'chips')]/a[3])" == "Voting"
-xpath "string(//section[@id='handhelds']//nav[contains(@class,'chips')]/a[4])" == "Unpicked"
-xpath "string(//main/@data-view)" == "install"
+xpath "count(//section[@id='handhelds']//nav[contains(@class,'chips')]/a)" == 3
+xpath "string(//section[@id='handhelds']//nav[contains(@class,'chips')]/a[1])" == "Developing"
+xpath "string(//section[@id='handhelds']//nav[contains(@class,'chips')]/a[2])" == "Voting"
+xpath "string(//section[@id='handhelds']//nav[contains(@class,'chips')]/a[2]/@aria-current)" == "page"
+xpath "string(//section[@id='handhelds']//nav[contains(@class,'chips')]/a[2]/@href)" == "/install#handhelds"
+xpath "string(//section[@id='handhelds']//nav[contains(@class,'chips')]/a[3])" == "Unpicked"
+xpath "count(//section[@id='handhelds']//input[@name='status'])" == 0
+xpath "count(//h2[@id='desktop']/following-sibling::div[@class='platforms']//a[@href='/assets/windows/latest/x64'])" == 1
 
 GET {{base}}/install?status=all&q=rg351&lang=en
 HTTP 200
@@ -303,10 +315,13 @@ HTTP 200
 xpath "count(//li[@data-search and not(@hidden)])" == 3
 xpath "count(//button[@class='want' and @data-device])" == 16
 
+# The old Released list is the cards now: asking for it shows them and the default list.
 GET {{base}}/install?status=supported&lang=en
 HTTP 200
 [Asserts]
-xpath "count(//li[@data-search])" == 2
+xpath "count(//a[@class='choose-card'])" == 2
+xpath "count(//li[@data-search])" == 16
+xpath "string(//nav[contains(@class,'chips')]/a[@aria-current='page'])" == "Voting"
 
 GET {{base}}/install?status=catalog&lang=en
 HTTP 200

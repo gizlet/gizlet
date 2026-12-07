@@ -27,7 +27,7 @@ const BEHAVIORS = {
   card: ["card", "sheet", "community"],
   gizlet: ["devices", "community", "code-copy"],
   install: ["devices"],
-  handheld: ["devices"],
+  handheld: ["flash-steps"],
   login: ["login"],
   device: ["device"],
   account: ["account", "blog-admin", "apps-admin", "staff-admin", "code-copy"],

@@ -611,8 +611,8 @@ test("links, forms and Back and Forward change pages in place", async ({ page })
   await ready(page, "blog");
   await page.click('header nav a[href="/install"]');
   await ready(page, "install");
-  await page.click('nav.chips a:has-text("Voting")');
-  await expect(page).toHaveURL(/\/install\?status=voting#handhelds$/);
+  await page.click('nav.chips a:has-text("Developing")');
+  await expect(page).toHaveURL(/\/install\?status=developing#handhelds$/);
 
   await page.goBack();
   await expect(page).toHaveURL(/\/install$/);
@@ -771,22 +771,54 @@ test("signing in while the account page's data is on its way asks for it again, 
   await expect(page.locator("main")).toHaveAttribute("data-view", "account");
 });
 
-test("the Flash tab opens the desktop installation guide and leads back to the downloads", async ({ page }) => {
+test("the Flash tab opens a handheld's guide, one step at a time", async ({ page, problems }) => {
   await page.goto("/install?lang=zh-CN");
   await ready(page, "install");
   await expect(page.locator("header nav a")).toHaveText(["首页", "Gizlets", "刷机", "Blog"]);
-  const guide = page.locator(".install-band a");
-  await expect(guide).toHaveText("安装 Gizlet 桌面程序");
-  await guide.click();
-  await ready(page, "post");
-  await expect(page.locator(".blog-body")).toHaveAttribute("lang", "zh-CN");
-  await expect(page.locator(".blog-body h3")).toHaveText(["安装桌面程序", "首次制作系统卡", "更新已有的系统卡"]);
-  await page.locator(".blog-body a", { hasText: "桌面下载页" }).click();
-  await expect(page).toHaveURL(/\/install#desktop$/);
+  await expect(page.locator(".flow-steps [aria-current=step] b")).toHaveText("选择掌机");
+  await expect(page.locator('main a[href*=".img"]')).toHaveCount(0);
+  await page.click('a.choose-card[href="/install/r36s"]');
+  await ready(page, "handheld");
+
+  // One step shows, the one the address names; its links and the step bar move between them.
+  const shown = page.locator(".flow-step:visible");
+  const current = page.locator(".flow-steps a[aria-current=step]");
+  await expect(shown).toHaveCount(1);
+  await expect(shown).toHaveAttribute("id", "step-1");
+  await expect(shown.locator(".unfit")).toContainText("ST7703");
+  for (const n of [2, 3, 4]) {
+    await shown.locator(".flow-nav a.btn").click();
+    await expect(page).toHaveURL(new RegExp(`/install/r36s#step-${n}$`));
+    await expect(shown).toHaveAttribute("id", `step-${n}`);
+    await expect(current).toHaveAttribute("href", `#step-${n}`);
+    await expect(page.locator(".flow-steps a.done")).toHaveCount(n - 1);
+  }
+  await expect(shown.locator("a[href='/explore']")).toBeVisible();
+  // Back returns to the step before.
+  await page.goBack();
+  await expect(shown).toHaveAttribute("id", "step-3");
+  await expect(shown.locator(".image-pick")).toContainText("R36MAX2");
+  await page.click(".flow-steps a[href='#step-2']");
+  await expect(shown).toHaveAttribute("id", "step-2");
+  for (const download of ["/assets/macos/download/arm64", "/assets/macos/download/x86_64", "/assets/windows/latest/x64"]) {
+    await expect(shown.locator(`.platforms a[href="${download}"]`)).toBeVisible();
+  }
+
+  // The old address of the flashing section opens step 3, with this handheld's own image notes.
+  await page.goto("/install/r36max2?lang=zh-CN#flash");
+  await ready(page, "handheld");
+  await expect(shown).toHaveAttribute("id", "step-3");
+  await expect(shown.locator(".image-pick")).toContainText("R36S");
+  await expect(current).toHaveAttribute("href", "#step-3");
+
+  // The desktop downloads alone are still at the end of the Flash tab.
+  await page.goto("/install#desktop");
+  await ready(page, "install");
   await expect(page.locator("#desktop")).toBeInViewport();
   for (const download of ["/assets/macos/download/arm64", "/assets/macos/download/x86_64", "/assets/windows/latest/x64"]) {
     await expect(page.locator(`.platforms a[href="${download}"]`)).toBeVisible();
   }
+  expect(problems).toEqual([]);
 });
 
 test("the language changes in place", async ({ page }) => {
