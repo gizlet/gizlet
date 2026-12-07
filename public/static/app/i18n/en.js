@@ -124,6 +124,7 @@ export default {
     devText: "The template repository comes with the release workflow, a `gizlet.toml` and a starter game. Rename it, change the game, push a tag. The skill walks your agent through the same steps, so it works the same in Claude Code, Codex or Cursor.",
     template: "Use the template",
     skill: "Get the skill",
+    fromScratch: "Start from scratch",
     treeCaption: "What the template sets up",
     tree: { workflow: "builds and publishes on every tag", index: "name, icon and packages", icon: "shown in the store", source: "your game" },
     pillars: [
@@ -467,7 +468,7 @@ export default {
         "flash-gizlet-os-r36s": "Install the desktop app", "desktop-launcher": "Desktop Launcher manual",
         "device-sign-in": "Device sign-in", openrouter: "AI through OpenRouter", "earn-fame": "Earn Fame", "follow-gizlet": "Stay up to date",
         handhelds: "Supported handhelds and voting", "launcher-basics": "Handheld Launcher manual",
-        "your-first-gizlet-in-one-sentence": "Your first Gizlet in one sentence", "how-gizlet-works": "How Gizlet works",
+        "create-your-first-gizlet": "Create a Gizlet from scratch", "your-first-gizlet-in-one-sentence": "Your first Gizlet in one sentence", "how-gizlet-works": "How Gizlet works",
         "choose-a-stack": "Choosing a stack", "handheld-game-design": "Designing for handhelds",
         "publish-a-playable-gizlet": "To the web, desktop and handhelds", "publish-to-store": "To the Gizlet Store",
         "skill-for-agents": "The Gizlet skill", "agent-repo-map": "Repository map",

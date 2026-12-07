@@ -124,6 +124,7 @@ export default {
     devText: "模板仓库里已经配好了发布工作流、`gizlet.toml` 和一个起步游戏。改个名字，改掉游戏，推一个 tag 就行。skill 会带你的 agent 走同样的步骤，所以在 Claude Code、Codex 还是 Cursor 里都一样。",
     template: "使用模板",
     skill: "获取 skill",
+    fromScratch: "从零开始",
     treeCaption: "模板里有什么",
     tree: { workflow: "每个 tag 自动构建并发布", index: "名称、图标和安装包", icon: "在商店里展示", source: "你的游戏" },
     pillars: [
@@ -429,7 +430,7 @@ export default {
         "flash-gizlet-os-r36s": "安装桌面程序", "desktop-launcher": "桌面程序使用说明",
         "device-sign-in": "设备登录", openrouter: "用 OpenRouter 接入 AI", "earn-fame": "获得 Fame", "follow-gizlet": "获取最新消息",
         handhelds: "支持的掌机与投票", "launcher-basics": "掌机启动器使用说明",
-        "your-first-gizlet-in-one-sentence": "一句话做出第一个 Gizlet", "how-gizlet-works": "Gizlet 怎么运作",
+        "create-your-first-gizlet": "从零创作 Gizlet", "your-first-gizlet-in-one-sentence": "一句话做出第一个 Gizlet", "how-gizlet-works": "Gizlet 怎么运作",
         "choose-a-stack": "选技术栈", "handheld-game-design": "掌机游戏的玩法设计",
         "publish-a-playable-gizlet": "发布到网页、电脑和掌机", "publish-to-store": "发布到 Gizlet Store",
         "skill-for-agents": "Gizlet skill", "agent-repo-map": "仓库地图",
