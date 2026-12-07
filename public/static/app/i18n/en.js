@@ -480,6 +480,7 @@ export default {
       toc: "On this page",
       minutes: (n) => `${n} min read`, keepReading: "Keep reading", previous: "Previous", next: "Next",
       callouts: { note: "Note", tip: "Tip", important: "Important", warning: "Warning", ai: "Done by AI" },
+      interactive: (url) => `This post is interactive. Open ${url} to try it.`,
     },
     account: {
       blog: "Blog posts",
@@ -492,6 +493,7 @@ export default {
       allPosts: "All posts", pin: "Pin", unpin: "Unpin", moveUp: "Move “{title}” up", moveDown: "Move “{title}” down", notShown: "Not published, so not shown",
       pinned: "Pinned to the overview.", unpinned: "Unpinned.", moved: "Order saved.", pinsFull: "At most {max} posts can be pinned. Unpin one first.",
       category: "Section",
+      format: "Format", formatShared: "Shared by every language",
       sourceLanguage: "Original language", editLanguage: "Language to edit", tags: "Tags", tagsHint: "Separate tags with commas",
       edit: "Edit",
       title: "Title",
@@ -513,6 +515,7 @@ export default {
         [["```toml gizlet.toml", "id = \"io.gizlet.example\"", "```"], "A code block labelled with its file"],
         [["![Home](/assets/… \"Home\")", "![Store](/assets/… \"Store\")"], "Two to four images side by side"],
         [["[Install the desktop app](/blog/flash-gizlet-os-r36s)"], "A link to a post on its own: that post's card"],
+        [["```html live", "<canvas id=\"c\"></canvas>", "<script>…</script>", "```"], "HTML and scripts that run in a frame on the page"],
       ],
       image: "Image",
       imageHint: "Add images with Image, or paste or drop them into the post. An image on its own line is shown full width; ![text](address \"Caption\") gives it a caption.",

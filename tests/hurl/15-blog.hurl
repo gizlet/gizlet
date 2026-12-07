@@ -956,6 +956,175 @@ HTTP 409
 [Asserts]
 jsonpath "$.error.code" == "slug_taken"
 
+# --- HTML posts and live blocks, in sandboxed frames ----------------------------------------------
+
+# A post's format is Markdown or HTML, nothing else.
+POST {{base}}/api/v1/me/blog/posts
+Authorization: Bearer {{writer}}
+{"slug": "dpad-{{run}}", "title": "D-pad", "category": "developers", "format": "mdx"}
+HTTP 400
+[Asserts]
+jsonpath "$.error.code" == "bad_value"
+jsonpath "$.error.field" == "format"
+
+POST {{base}}/api/v1/me/blog/posts
+Authorization: Bearer {{writer}}
+{"slug": "dpad-{{run}}", "title": "D-pad", "summary": "Try the pad.", "category": "developers", "format": "html", "body": "<h2>Why four</h2><p>One pad, <a href=\"/blog/handhelds\">four ways</a>.</p><canvas id=\"c\"></canvas><script>document.body.append('drawn-' + 'by-script'); alert('x')</script>"}
+HTTP 201
+[Captures]
+dpad: jsonpath "$.id"
+[Asserts]
+jsonpath "$.format" == "html"
+
+# Unpublished, it has no frame.
+GET {{base}}/blog-frame/en/dpad-{{run}}
+HTTP 404
+
+POST {{base}}/api/v1/me/blog/posts/{{dpad}}/publish
+Authorization: Bearer {{writer}}
+{"revision": 1}
+HTTP 200
+
+# The page holds a frame, never the post's HTML.
+GET {{base}}/blog/dpad-{{run}}?lang=en
+HTTP 200
+[Asserts]
+xpath "count(//iframe[@class='blog-frame'])" == 1
+xpath "string(//iframe[@class='blog-frame']/@src)" == "/blog-frame/en/dpad-{{run}}"
+xpath "string(//iframe[@class='blog-frame']/@title)" == "D-pad"
+xpath "contains(//iframe[@class='blog-frame']/@sandbox, 'allow-scripts')" == true
+xpath "contains(//iframe[@class='blog-frame']/@sandbox, 'allow-same-origin')" == false
+xpath "count(//nav[@class='blog-toc'])" == 0
+xpath "count(//article[contains(@class, 'blog-html')])" == 1
+body not contains "drawn-"
+body not contains "Why four"
+
+GET {{base}}/blog-frame/en/dpad-{{run}}
+HTTP 200
+[Asserts]
+header "content-type" == "text/html; charset=utf-8"
+header "content-security-policy" startsWith "sandbox allow-scripts "
+header "content-security-policy" not contains "allow-same-origin"
+header "content-security-policy" contains "frame-ancestors "
+header "content-security-policy" contains "form-action 'none'"
+header "x-robots-tag" == "noindex"
+header "cache-control" == "no-cache"
+body startsWith "<!doctype html><html lang=\"en\">"
+body contains "document.body.append('drawn-' + 'by-script')"
+body contains "/static/blog-frame.js\"></script></body></html>"
+
+# Another language falls back as the page does; an unknown one, a Markdown post or a block it lacks is not found.
+GET {{base}}/blog-frame/ja/dpad-{{run}}
+HTTP 200
+
+GET {{base}}/blog-frame/fr/dpad-{{run}}
+HTTP 404
+
+GET {{base}}/blog-frame/en/dpad-{{run}}/1
+HTTP 404
+
+GET {{base}}/blog-frame/en/handhelds
+HTTP 404
+
+# For agents and feeds, its text: none of its code.
+GET {{base}}/blog/dpad-{{run}}.md
+HTTP 200
+[Asserts]
+body contains "format: html"
+body contains "This post is interactive. Open {{site}}/blog/dpad-{{run}} to try it."
+body contains "# Why four"
+body contains "One pad, [four ways]({{site}}/blog/handhelds)."
+body not contains "<script"
+body not contains "drawn-"
+
+GET {{base}}/blog/feed.xml?category=developers
+HTTP 200
+[Asserts]
+body contains "Why four"
+body not contains "drawn-"
+body not contains "alert("
+
+# A Markdown post's live blocks: frames, numbered; its .md keeps them as code.
+POST {{base}}/api/v1/me/blog/posts
+Authorization: Bearer {{writer}}
+{"slug": "live-{{run}}", "title": "Live", "category": "developers", "body": "# Live\n\n```html live\n<p id=\"one\">first live</p>\n```\n\n```html\n<p>plain code</p>\n```\n\n```html live\n<p>second live</p>\n```"}
+HTTP 201
+[Captures]
+live: jsonpath "$.id"
+
+POST {{base}}/api/v1/me/blog/posts/{{live}}/publish
+Authorization: Bearer {{writer}}
+{"revision": 1}
+HTTP 200
+
+GET {{base}}/blog/live-{{run}}?lang=en
+HTTP 200
+[Asserts]
+xpath "count(//div[contains(@class, 'blog-body')]//iframe[@class='blog-frame'])" == 2
+xpath "string((//iframe[@class='blog-frame'])[1]/@src)" == "/blog-frame/en/live-{{run}}/1"
+xpath "string((//iframe[@class='blog-frame'])[2]/@src)" == "/blog-frame/en/live-{{run}}/2"
+xpath "count(//div[contains(@class, 'blog-body')]//pre)" == 1
+body not contains "first live"
+
+GET {{base}}/blog-frame/en/live-{{run}}/2
+HTTP 200
+[Asserts]
+header "content-security-policy" startsWith "sandbox allow-scripts "
+body contains "<p>second live</p>"
+
+GET {{base}}/blog-frame/en/live-{{run}}/3
+HTTP 404
+
+GET {{base}}/blog-frame/en/live-{{run}}
+HTTP 404
+
+GET {{base}}/blog/live-{{run}}.md
+HTTP 200
+[Asserts]
+body contains "```html live\n<p id=\"one\">first live</p>\n```"
+
+# The editor's preview: live blocks as numbered preview frames.
+POST {{base}}/api/v1/me/blog/preview
+Authorization: Bearer {{writer}}
+{"body": "```html live\n<p>x</p>\n```"}
+HTTP 200
+[Asserts]
+jsonpath "$.html" contains "src=\"/blog-frame/preview\""
+jsonpath "$.html" contains "data-live=\"1\""
+
+GET {{base}}/blog-frame/preview
+HTTP 200
+[Asserts]
+header "content-security-policy" startsWith "sandbox allow-scripts "
+header "cache-control" == "no-store"
+header "x-robots-tag" == "noindex"
+body contains "data-preview="
+
+POST {{base}}/blog-frame/preview
+HTTP 405
+
+# A sandboxed frame's scripts (Origin: null) change no account, whatever they carry.
+POST {{base}}/api/v1/me/blog/posts
+Origin: null
+Authorization: Bearer {{writer}}
+{"slug": "from-a-frame-{{run}}", "title": "From a frame", "category": "news"}
+HTTP 403
+[Asserts]
+jsonpath "$.error.code" == "invalid_origin"
+
+GET {{base}}/api/v1/me/blog/posts
+Origin: null
+Authorization: Bearer {{writer}}
+HTTP 200
+
+DELETE {{base}}/api/v1/me/blog/posts/{{dpad}}
+Authorization: Bearer {{writer}}
+HTTP 204
+
+DELETE {{base}}/api/v1/me/blog/posts/{{live}}
+Authorization: Bearer {{writer}}
+HTTP 204
+
 # --- Withdrawing and deleting --------------------------------------------------------------------
 
 POST {{base}}/api/v1/me/blog/posts/{{post}}/withdraw

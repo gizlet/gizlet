@@ -442,6 +442,7 @@ export default {
       toc: "本文目錄",
       minutes: (n) => `約 ${n} 分鐘`, keepReading: "繼續閱讀", previous: "上一篇", next: "下一篇",
       callouts: { note: "說明", tip: "提示", important: "重要", warning: "注意", ai: "AI 做的事" },
+      interactive: (url) => `這篇文章有互動內容，打開 ${url} 體驗。`,
     },
     account: {
       blog: "Blog 文章",
@@ -454,6 +455,7 @@ export default {
       allPosts: "全部文章", pin: "置頂", unpin: "取消置頂", moveUp: "把「{title}」上移", moveDown: "把「{title}」下移", notShown: "未發佈，不會顯示",
       pinned: "已置頂到總覽。", unpinned: "已取消置頂。", moved: "順序已儲存。", pinsFull: "最多置頂 {max} 篇，請先取消一篇。",
       category: "分類",
+      format: "格式", formatShared: "所有語言版本共用",
       sourceLanguage: "原文語言", editLanguage: "目前編輯語言", tags: "標籤", tagsHint: "以逗號分隔多個標籤",
       edit: "編輯",
       title: "標題",
@@ -475,6 +477,7 @@ export default {
         [["```toml gizlet.toml", "id = \"io.gizlet.example\"", "```"], "標著檔名的程式碼區塊"],
         [["![首頁](/assets/… \"首頁\")", "![商店](/assets/… \"商店\")"], "兩到四張圖並排"],
         [["[安裝桌面程式](/blog/flash-gizlet-os-r36s)"], "單獨一段的文章連結：顯示成那篇文章的卡片"],
+        [["```html live", "<canvas id=\"c\"></canvas>", "<script>…</script>", "```"], "HTML 和腳本，在頁面上的框架裡執行"],
       ],
       image: "圖片",
       imageHint: "點「圖片」新增，也可以直接貼上或拖入內文。獨立一行的圖片會整寬顯示；寫成 ![文字](網址 \"說明\") 可加圖片說明。",

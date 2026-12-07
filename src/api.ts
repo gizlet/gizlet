@@ -85,6 +85,7 @@ import { latestOsRelease } from "./os-release";
 import { channelState, deleteGizlet, ensureGizlet, indexRelease, isDeletedGizlet, pickInstallRecovering, setVisibility } from "./registry";
 import { renderMarkdown } from "./markdown";
 import { postRendering } from "./blog-page";
+import { PREVIEW_FRAME } from "../public/static/app/frames.js";
 import { DEFAULT_LOCALE, LOCALES as SITE_LOCALES, type Locale } from "./i18n";
 import { card } from "./pages";
 import { can, findStaffUser, GRANTABLE, isRole, rolesOf, setRole, staffMembers, type Ability, type Role } from "./roles";
@@ -175,6 +176,17 @@ const accountCors = cors({
   allowHeaders: ["content-type", "authorization", "range"],
   exposeHeaders: ["set-auth-token"],
   maxAge: 86400,
+});
+// A sandboxed frame's scripts (a blog post's, src/blog-frame.ts; a web game's, src/play.ts) have an
+// opaque origin, which browsers send as `Origin: null`: such a request never changes an account, nor
+// reaches the operators' routes, whatever it carries.
+api.use("*", async (c, next) => {
+  const path = new URL(c.req.url).pathname;
+  const guarded = path === "/api/v1/me" || path.startsWith("/api/v1/me/") || path.startsWith("/api/v1/admin/");
+  if (guarded && c.req.method !== "GET" && c.req.method !== "HEAD" && c.req.header("origin") === "null") {
+    return apiError(c, 403, "invalid_origin", "Requests from a sandboxed frame cannot change an account.");
+  }
+  await next();
 });
 api.use("/api/v1/auth/*", accountCors);
 api.use("/api/v1/me", accountCors);
@@ -1745,6 +1757,8 @@ api.delete(BLOG_POST, (c) =>
 /**
  * Markdown as the blog renders it. Body: {"body": "...", "locale"?}, the edition's language, which
  * titles its callouts and its link cards; answers {"html"}.
+ * Its live blocks are frames of /blog-frame/preview, each with its number (data-live), into which the
+ * editor writes the block; an HTML post's preview is that frame alone, and needs no call here.
  */
 api.post("/api/v1/me/blog/preview", (c) =>
   staff(c, "blog", async () => {
@@ -1753,7 +1767,9 @@ api.post("/api/v1/me/blog/preview", (c) =>
     if (typeof b?.body !== "string") return apiError(c, 400, "bad_request", 'body must be {"body": "<markdown>"}');
     if (b.body.length > 200_000) return apiError(c, 400, "too_long", "body is too long", { field: "body" });
     const locale = (SITE_LOCALES as readonly unknown[]).includes(b.locale) ? (b.locale as Locale) : DEFAULT_LOCALE;
-    return c.json({ html: renderMarkdown(b.body, { ...(await postRendering(c.env, b.body, locale)), blog: true }) }, 200, noStore);
+    // Live blocks as the preview's frames, numbered for the editor to send each its source.
+    const frames = { src: () => PREVIEW_FRAME, title: "Preview", preview: true };
+    return c.json({ html: renderMarkdown(b.body, { ...(await postRendering(c.env, b.body, locale)), blog: true, frames }) }, 200, noStore);
   }),
 );
 

@@ -174,6 +174,102 @@ test("an editor adds an image, and readers see it with the post's contents besid
   expect(problems).toEqual([]);
 });
 
+test("an HTML post's scripts run in a sandboxed frame, in the preview and for readers, and reach nothing outside it", async ({ page, problems }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await blogTab(page);
+  const slug = `e2e-html-${Date.now()}`;
+  // The script writes a line, then tries the site's cookies and storage and the page around it.
+  const body = `<h2>Interactive</h2><div id="out"></div><script>
+    const say = (t) => { const p = document.createElement("p"); p.textContent = t; document.getElementById("out").append(p); };
+    say("written by the post");
+    try { say("cookie:" + JSON.stringify(document.cookie)); } catch (e) { say("cookie:" + e.name); }
+    try { localStorage.getItem("x"); say("storage:read"); } catch (e) { say("storage:" + e.name); }
+    try { parent.document.title; say("parent:read"); } catch (e) { say("parent:" + e.name); }
+  <\/script><button id="grow" type="button" onclick="for (let i = 0; i < 40; i++) say('more ' + i)">Grow</button>`;
+
+  await page.click("#blog-new");
+  await page.fill('#blog-editor input[name="title"]', "Runs in a frame");
+  await page.fill('#blog-editor input[name="slug"]', slug);
+  await page.getByRole("radio", { name: "For developers" }).check();
+  await page.locator("#blog-format label", { hasText: "HTML" }).click();
+  await expect(page.locator(".blog-syntax")).toBeHidden();
+  await page.fill("#blog-body", body);
+  await page.click("#blog-show");
+  const preview = page.frameLocator("#blog-preview iframe.blog-frame");
+  await expect(preview.locator("#out p").first()).toHaveText("written by the post");
+  // Back to Write, the preview's frame and whatever its scripts started are gone.
+  await page.click("#blog-write");
+  await expect(page.locator("#blog-preview iframe")).toHaveCount(0);
+  await page.click("#blog-show");
+  await expect(preview.locator("#out p").first()).toHaveText("written by the post");
+  await page.click("#blog-publish");
+  await expect(page.locator("#blog-state")).toHaveText("Published");
+
+  await page.goto(`/blog/${slug}`);
+  await ready(page, "post");
+  const frame = page.locator(".blog-body iframe.blog-frame");
+  await expect(frame).toHaveAttribute("src", `/blog-frame/en/${slug}`);
+  expect(await frame.getAttribute("sandbox")).not.toContain("allow-same-origin");
+  await expect(page.locator(".blog-toc")).toHaveCount(0);
+  const inside = page.frameLocator(".blog-body iframe.blog-frame");
+  await expect(inside.locator("h2")).toHaveText("Interactive");
+  await expect(inside.locator("#out p").nth(0)).toHaveText("written by the post");
+  // No origin of its own: no cookies to read, no storage, no reaching the page around it.
+  await expect(inside.locator("#out p").nth(1)).toHaveText(/^cookie:(""|SecurityError)$/);
+  await expect(inside.locator("#out p").nth(2)).toHaveText("storage:SecurityError");
+  await expect(inside.locator("#out p").nth(3)).toHaveText("parent:SecurityError");
+  // The frame takes its content's height, and follows it as the post's script adds more.
+  const before = (await frame.boundingBox())!.height;
+  await inside.locator("#grow").click();
+  await expect.poll(async () => (await frame.boundingBox())!.height).toBeGreaterThan(before + 400);
+  // The page holds none of the post's markup, and renders the same in the browser.
+  expect(await page.locator("main #out").count()).toBe(0);
+  const [server, client] = await page.evaluate(async () => {
+    const sent = new DOMParser().parseFromString(await (await fetch(location.href)).text(), "text/html");
+    const root = new URL("./", (document.querySelector('script[type="module"]') as HTMLScriptElement).src).href;
+    const lang = document.documentElement.lang;
+    const data = await (await fetch(`/_data/${lang}${location.pathname}`)).json();
+    const [view, layout, t] = await Promise.all([import(`${root}views/${data.view}.js`), import(`${root}layout.js`), import(`${root}i18n/${lang}.js`)]);
+    const ctx = { lang, t: t.default, path: location.pathname, search: "", origin: location.origin, version: "" };
+    const out = document.createElement("main");
+    out.innerHTML = layout.mainContent(view, view.render(data.data, ctx)).toString();
+    return [sent.querySelector("main")!.innerHTML, out.innerHTML];
+  });
+  expect(client).toBe(server);
+
+  // On a phone the page does not scroll sideways.
+  await page.setViewportSize({ width: 375, height: 800 });
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  expect(problems).toEqual([]);
+});
+
+test("a Markdown post's live blocks run in frames of their own, in the preview and for readers", async ({ page, problems }) => {
+  await blogTab(page);
+  const slug = `e2e-live-${Date.now()}`;
+  await page.click("#blog-new");
+  await page.fill('#blog-editor input[name="title"]', "Live blocks");
+  await page.fill('#blog-editor input[name="slug"]', slug);
+  await page.getByRole("radio", { name: "For developers" }).check();
+  await page.fill("#blog-body", "## Two demos\n\n```html live\n<p id=\"n\"></p><script>document.getElementById('n').textContent = 'one ' + (1 + 1)<\/script>\n```\n\nBetween them.\n\n```html live\n<p id=\"n\"></p><script>document.getElementById('n').textContent = 'two ' + (2 + 2)<\/script>\n```");
+  await page.click("#blog-show");
+  await expect(page.frameLocator("#blog-preview iframe[data-live='1']").locator("#n")).toHaveText("one 2");
+  await expect(page.frameLocator("#blog-preview iframe[data-live='2']").locator("#n")).toHaveText("two 4");
+  await page.click("#blog-publish");
+  await expect(page.locator("#blog-state")).toHaveText("Published");
+  // Closed, the editor keeps no preview frame running.
+  await page.click("#blog-close");
+  await expect(page.locator("#blog-editor")).toBeHidden();
+  await expect(page.locator("#blog-preview iframe")).toHaveCount(0);
+
+  await page.goto(`/blog/${slug}`);
+  await ready(page, "post");
+  await expect(page.locator(".blog-body iframe.blog-frame")).toHaveCount(2);
+  await expect(page.frameLocator(".blog-body iframe.blog-frame >> nth=0").locator("#n")).toHaveText("one 2");
+  await expect(page.frameLocator(".blog-body iframe.blog-frame >> nth=1").locator("#n")).toHaveText("two 4");
+  await expect(page.locator(".blog-body h3")).toHaveText("Two demos");
+  expect(problems).toEqual([]);
+});
+
 test("a post's code blocks wrap and copy whole", async ({ page, context, problems }) => {
   await blogTab(page);
   const slug = `code-${Date.now()}`;
@@ -486,7 +582,7 @@ test("a post's callouts, steps, tables and cards fit a phone, and render the sam
   // The formatting list sits under the post's field.
   await page.click("#blog-new");
   await page.locator(".blog-syntax summary").click();
-  await expect(page.locator(".blog-syntax dl > div")).toHaveCount(9);
+  await expect(page.locator(".blog-syntax dl > div")).toHaveCount(10);
   // Each line of an example on its own, minified as on gizlet.io (CI runs the minified site) or not.
   await expect(page.locator(".blog-syntax dl > div").first().locator("dt code > span")).toHaveText(["> [!TIP]", "> Press A to confirm."]);
   await page.click("#blog-close");

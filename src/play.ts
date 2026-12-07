@@ -122,7 +122,7 @@ const text = (status: number, body: string) => new Response(body, { status, head
  * The origin the browser sees: a mirror's listed in SITE_DOMAINS, which its proxy names in
  * X-Forwarded-Host, else this Worker's own.
  */
-function browserOrigin(request: Request, env: Pick<Env, "SITE_DOMAINS">): string {
+export function browserOrigin(request: Request, env: Pick<Env, "SITE_DOMAINS">): string {
   const forwarded = request.headers.get("x-forwarded-host")?.split(",")[0]?.trim().toLowerCase();
   if (forwarded && siteDomains(env).includes(forwarded)) return `https://${forwarded}`;
   return new URL(request.url).origin;

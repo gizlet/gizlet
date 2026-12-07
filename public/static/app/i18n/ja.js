@@ -442,6 +442,7 @@ export default {
       toc: "目次",
       minutes: (n) => `約 ${n} 分`, keepReading: "続けて読む", previous: "前の記事", next: "次の記事",
       callouts: { note: "メモ", tip: "ヒント", important: "重要", warning: "注意", ai: "AI がやったこと" },
+      interactive: (url) => `この記事はインタラクティブです。${url} を開いて試せます。`,
     },
     account: {
       blog: "ブログ記事",
@@ -454,6 +455,7 @@ export default {
       allPosts: "すべての記事", pin: "固定", unpin: "固定を解除", moveUp: "「{title}」を上へ", moveDown: "「{title}」を下へ", notShown: "未公開のため表示されません",
       pinned: "概要に固定しました。", unpinned: "固定を解除しました。", moved: "順序を保存しました。", pinsFull: "固定できるのは {max} 件までです。先にどれかを解除してください。",
       category: "セクション",
+      format: "形式", formatShared: "すべての言語で共通",
       sourceLanguage: "原文の言語", editLanguage: "編集する言語", tags: "タグ", tagsHint: "複数のタグはコンマで区切ってください",
       edit: "編集",
       title: "タイトル",
@@ -475,6 +477,7 @@ export default {
         [["```toml gizlet.toml", "id = \"io.gizlet.example\"", "```"], "ファイル名付きのコードブロック"],
         [["![ホーム](/assets/… \"ホーム\")", "![ストア](/assets/… \"ストア\")"], "2〜4 枚の画像を横に並べる"],
         [["[デスクトップ版のインストール](/blog/flash-gizlet-os-r36s)"], "単独の段落の記事リンク：その記事のカード"],
+        [["```html live", "<canvas id=\"c\"></canvas>", "<script>…</script>", "```"], "ページ上のフレームで動く HTML とスクリプト"],
       ],
       image: "画像",
       imageHint: "「画像」で追加するか、本文に貼り付け・ドロップしてください。1 行に単独で置いた画像は全幅で表示され、![テキスト](アドレス \"キャプション\") でキャプションを付けられます。",

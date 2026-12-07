@@ -1,12 +1,15 @@
 // A blog post at gizlet.io/blog/<slug>: its section, title, dates, reading time and summary on a panel
 // in its section's colour, its Markdown as the server rendered it (src/markdown.ts escapes everything
 // and lets no HTML through), beside it a list of its headings once it has two (behaviors/blog-toc.js
-// marks the one being read), and after it the posts before and after it in its section. The same
-// post as Markdown, for agents, is at /blog/<slug>.md.
+// marks the one being read), and after it the posts before and after it in its section. An HTML post
+// is a sandboxed frame instead (frames.js, src/blog-frame.ts), as wide as the page, with no contents
+// list; so is each live block of a Markdown post. The same post as Markdown, for agents, is at
+// /blog/<slug>.md.
 // Data: src/blog-page.ts (blogPostData), as src/site.ts sends it.
 import { html, raw } from "../html.js";
 import { day } from "../text.js";
 import { icon } from "../ui.js";
+import { frameHtml } from "../frames.js";
 import { chip, topics } from "./blog.js";
 
 export const wide = true;
@@ -57,7 +60,10 @@ export function render(d, { t: all, lang }) {
     <p><a href="/blog/${d.category}">${chip(d.category, "small")}${section} · ${all.blog.index.count(d.count)}</a><a href="/blog/map">${all.blog.index.map}</a></p>
   </nav>`
     : "";
-  return html`<article class="wrap blog-post cat-${d.category}${contents ? " has-toc" : ""}">
+  const body = d.frame
+    ? html`<div class="blog-body blog-framed">${raw(frameHtml(d.frame, d.title))}</div>`
+    : html`<div class="prose blog-body" lang="${d.locale ?? lang}">${raw(d.html)}</div>`;
+  return html`<article class="wrap blog-post cat-${d.category}${contents ? " has-toc" : ""}${d.frame ? " blog-html" : ""}">
   <a class="blog-back" href="/blog/${d.category}">${icon("arrow-left")}${section}</a>
   <header class="blog-post-head">
     <p class="blog-meta"><a class="blog-cat" href="/blog/${d.category}">${chip(d.category, "small")}${section}</a><span class="blog-date"><time datetime="${d.published_at}">${day(lang, d.published_at)}</time>${revised ? ` · ${t.updated(day(lang, d.revised_at))}` : ""} · ${t.minutes(d.minutes)}</span><a class="blog-md" href="/blog/${d.slug}.md" title="${t.markdownTitle}" type="text/markdown">${icon("file-text")}${t.markdown}</a></p>
@@ -66,7 +72,7 @@ export function render(d, { t: all, lang }) {
     ${topics(d)}
   </header>
   ${contents ? toc(headings, t.toc, d.locale ?? lang) : ""}
-  <div class="prose blog-body" lang="${d.locale ?? lang}">${raw(d.html)}</div>
+  ${body}
   ${keepReading}
 </article>`;
 }

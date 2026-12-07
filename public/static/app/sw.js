@@ -21,7 +21,8 @@ const LIMITS = { [STATIC]: 120, [PAGES]: 60, [DATA]: 200, [ART]: 400 };
 const SHELL = "/_shell";
 /** Requests that are not the site's pages: downloads, the API, redirects elsewhere. */
 // Games' files (/play/github.com/<owner>/<repo>/<tag>/...) are never kept: a blocked gizlet stops at once.
-const NOT_PAGES = /^\/(?:assets|api|static|_[a-z]|status(?:$|[/?])|flash\/|blog\/feed\.xml|blog\/[a-z0-9-]+\.md$|llms\.txt$|sw\.js|favicon\.ico|play\/github\.com\/[^/]+\/[^/]+\/[^/]+\/)/;
+// Nor blog posts' frames (/blog-frame/...), sandboxed documents of their own, not the site's pages.
+const NOT_PAGES = /^\/(?:assets|api|static|blog-frame\/|_[a-z]|status(?:$|[/?])|flash\/|blog\/feed\.xml|blog\/[a-z0-9-]+\.md$|llms\.txt$|sw\.js|favicon\.ico|play\/github\.com\/[^/]+\/[^/]+\/[^/]+\/)/;
 
 /** The scripts pages load and render with (public/static/app); the empty page names the rest. */
 const APP_FILES = [
