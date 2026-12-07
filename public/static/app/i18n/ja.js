@@ -612,6 +612,8 @@ export default {
     toggleSignIn: "アカウントを作成する",
     toggleSignUp: "アカウントをお持ちの方",
     codeUsed: "このコードはすでに使用されています。",
+    deviceApproving: "許可しています…",
+    deviceDenying: "拒否しています…",
     deviceApproved: "デバイスがログインしました。このページは閉じてかまいません。",
     deviceDenied: "リクエストを拒否しました。",
     requestFailed: "エラーが発生しました（{status}）。",

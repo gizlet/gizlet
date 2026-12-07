@@ -7,6 +7,12 @@
 let started;
 let failed = false;
 let pending;
+let release;
+const clearPending = () => {
+  release?.();
+  release = undefined;
+  pending = undefined;
+};
 const start = () =>
   (started ??= import("./router.js").then(
     () => {
@@ -15,14 +21,17 @@ const start = () =>
     },
     () => {
       failed = true;
+      clearPending();
     },
   ));
-const later = (action) => {
+const later = (action, undo) => {
+  clearPending();
   pending = action;
+  release = undo;
   start().then(() => {
     const run = pending;
-    pending = undefined;
-    run?.();
+    clearPending();
+    if (!failed) run?.();
   });
 };
 function hold(e) {
@@ -44,7 +53,17 @@ function hold(e) {
   if (method === "dialog" || (failed && method === "get")) return;
   e.preventDefault();
   if (failed) return;
-  later(method === "get" ? () => (submitter ? form.requestSubmit(submitter) : form.requestSubmit()) : undefined);
+  const buttons = method === "get" ? [] : [...form.querySelectorAll('button[type="submit"]:not(:disabled), button:not([type]):not(:disabled), input[type="submit"]:not(:disabled)')];
+  for (const b of buttons) b.disabled = true;
+  later(
+    () => {
+      if (!form.isConnected || (submitter && !submitter.isConnected)) return;
+      submitter ? form.requestSubmit(submitter) : form.requestSubmit();
+    },
+    () => {
+      for (const b of buttons) b.disabled = false;
+    },
+  );
 }
 document.addEventListener("click", hold);
 document.addEventListener("click", event => {

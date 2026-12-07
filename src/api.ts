@@ -153,7 +153,13 @@ export const authHandler = (c: C) =>
     if (c.req.method === "POST" && new URL(c.req.url).pathname === "/api/v1/auth/device/token") {
       await claimSignedInDevice(c, auth, pool, res).catch((e: unknown) => console.error("device claim failed", e));
     }
-    return c.env.DEV_HOST_OVERRIDE === "1" ? devGithubResponse(c.env, res) : res;
+    const out = c.env.DEV_HOST_OVERRIDE === "1" ? await devGithubResponse(c.env, res) : res;
+    // Auth endpoints (such as GET /device?user_code=...) are per-session and must never pick up the
+    // public API's default 30 s cache header.
+    if (out.headers.has("cache-control")) return out;
+    const uncached = new Response(out.body, out);
+    uncached.headers.set("cache-control", "no-store");
+    return uncached;
   });
 
 /** Who an account is for Fame's log, as it shows itself now. */
