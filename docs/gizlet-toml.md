@@ -71,7 +71,7 @@ entry = "bin/rocket-snail"
 | `icon` | no | Repository path of a square PNG, JPEG or WebP, at least 256×256. Without one the gizlet stays unlisted |
 | `cover` | no | Repository path of a 16:9 image, at least 1280×720: the top of the store page |
 | `pattern` | no | Repository path of a square PNG or WebP tile with transparency, 512×512, repeated over `color` across the top of the gizlet's page (every 256 CSS pixels) and on its cartridge's shell (every 128). Keep it faint and light (a few tens of KB): the page's text sits on the left, over a scrim |
-| `screenshots` | no | Up to 8 repository paths of 4:3 images: real captures of the game, at the handheld's own 640×480 (or 1280×960 from a desktop build). Not renders or key art; that belongs in `cover` |
+| `screenshots` | no | Up to 8 repository paths of 4:3 images: real captures of the game at 1024×768 (or a larger 4:3 size such as 1280×960), which the Store scales down to 640×480 for the R36S. Not renders or key art; that belongs in `cover` |
 | `[names]`, `[descriptions]` | no | `name` and `description` per language tag (`zh-CN`, `ja`, ...) |
 | `[links]` | no | The gizlet's site and accounts, shown on its page before the website and social accounts of its developer's GitHub profile: `website`, `x`, `bluesky`, `mastodon`, `youtube`, `twitch`, `discord`, `bilibili`, `weibo`, `xiaohongshu`, `itch`, `steam`, `patreon`, `kofi`, `afdian`. Each is an `https://` URL of at most 300 characters; except for `website` and `mastodon`, it must be on that service's own domain (`x` on x.com or twitter.com, `discord` on discord.gg or discord.com, ...) |
 | `[about]` | no | Per language tag, the repository path of a Markdown file: the long description on the store page |

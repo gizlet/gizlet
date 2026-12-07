@@ -762,3 +762,63 @@ test("0044_blog_adaptive_screen has agents lay out from the screen's size in two
     db.close();
   }
 });
+
+test("0045_blog_web_play_screenshots asks for 1024×768 screenshots in three posts and a web package in skill-for-agents, keeping editors' text, once", async () => {
+  const migration = "0045_blog_web_play_screenshots.sql";
+  const db = before(migration);
+  try {
+    // skill-for-agents was written on gizlet.io; these are its sentences as 0044 left them.
+    const bodies: Record<string, string> = {
+      en: "- Give the project `./scripts/dev.sh run`. Ship Windows and macOS packages alongside the Gizlet OS package unless the app cannot run there.\n- Art: a full-bleed icon, three to eight real screenshots at 640×480 or 1280×960 in one UI language.\n- Verify the exact release in the Store, then give the user its install link.",
+      "zh-CN": "- 除非应用无法在 Windows 和 macOS 上运行，否则在质子 OS 包之外也提供这两个平台的包。\n- 美术：三到八张 640×480 或 1280×960 的真实截图（界面语言统一）。\n- 在 Store 里核实刚发布的那个版本，然后把安装链接给用户。",
+      "zh-TW": "- 除非應用程式無法在 Windows 和 macOS 上執行，否則在質子 OS 套件之外也提供這兩個平台的套件。\n- 美術：三到八張 640×480 或 1280×960 的真實截圖（介面語言統一）。\n- 在 Store 裡核實剛發布的那個版本，然後把安裝連結給使用者。",
+      ja: "- アプリが動かない場合を除き、Gizlet OS 用のパッケージに加えて Windows と macOS 用も出荷します。\n- アート：UI 言語をそろえた 640×480 または 1280×960 の実際のスクリーンショット 3〜8 枚。\n- 公開したそのリリースを Store で確認し、インストール用のリンクをユーザーに渡します。",
+    };
+    const { id } = db.prepare(`INSERT INTO blog_posts (slug, title, summary, body, source_locale, category, tags, translation_key, published_slug, published_title,
+      published_summary, published_body, published_source_locale, published_category, published_tags, published_translation_key, published_at, revised_at,
+      created_by, updated_by, published_by, created_at, updated_at)
+      VALUES ('skill-for-agents', 'S', '', ?1, 'en', 'agents', '[]', 'k', 'skill-for-agents', 'S', '', ?1, 'en', 'agents', '[]', 'k', 1, 1, 'editor', 'editor', 'editor', 1, 1) RETURNING id`).get(bodies.en!)!;
+    for (const [locale, body] of Object.entries(bodies)) if (locale !== "en") db.prepare("INSERT INTO blog_translations (post_id, translation_key, locale, title, summary, body) VALUES (?, 'k', ?, 'T', '', ?)").run(id, locale, body);
+    // An editor has added a note to the Chinese design guide.
+    const design = { ...db.prepare("SELECT id, published_translation_key AS key FROM blog_posts WHERE slug = 'handheld-game-design'").get()! };
+    db.prepare("UPDATE blog_translations SET body = body || '\n\n编辑注：示例。' WHERE post_id = ? AND translation_key = ? AND locale = 'zh-CN'").run(design.id, design.key);
+    db.prepare("UPDATE blog_posts SET revised_at = 1").run();
+    const state = () => ({
+      posts: db.prepare("SELECT * FROM blog_posts ORDER BY id").all().map((row) => ({ ...row })),
+      translations: db.prepare("SELECT * FROM blog_translations ORDER BY post_id, translation_key, locale").all().map((row) => ({ ...row })),
+    });
+    const env = reader(db);
+    const before0045 = state();
+    apply(db, migration);
+    const after = state();
+
+    const play: Record<string, string> = { en: "**Play online**", "zh-CN": "**在线玩**", "zh-TW": "**線上玩**", ja: "**ブラウザで遊ぶ**" };
+    for (const locale of ["en", "zh-CN", "zh-TW", "ja"] as const) {
+      for (const slug of ["skill-for-agents", "agent-gizlet-toml", "handheld-game-design"]) {
+        const post = await publishedPost(env as never, slug, locale);
+        assert.equal(post?.locale, locale, `${slug} [${locale}]`);
+        assert.ok(post.body.includes("1024×768"), `${slug} [${locale}]: 1024×768`);
+        assert.doesNotMatch(post.body, /640×480 (or|或|または) 1280×960/, `${slug} [${locale}]`);
+      }
+      const skill = (await publishedPost(env as never, "skill-for-agents", locale))!.body;
+      assert.equal(skill.split("wasm32-unknown-emscripten").length - 1, 1, locale);
+      assert.equal(skill.split(play[locale]!).length - 1, 2, `${locale}: ship a web package, then play the release`);
+    }
+    assert.ok((await publishedPost(env as never, "handheld-game-design", "zh-CN"))!.body.includes("编辑注"), "the editor's text stays");
+    const toml = (await publishedPost(env as never, "agent-gizlet-toml", "zh-CN"))!.body;
+    assert.ok(toml.includes("推荐 1024×768"), "agent-gizlet-toml gets its own sentence, not the design guide's");
+
+    const changed = after.posts.filter((p) => JSON.stringify(p) !== JSON.stringify(before0045.posts.find((b) => b.id === p.id))).map((p) => p.slug);
+    assert.deepEqual(changed.sort(), ["agent-gizlet-toml", "handheld-game-design", "skill-for-agents"]);
+    for (const slug of changed) {
+      const [b, a] = [before0045, after].map((s) => s.posts.find((p) => p.slug === slug)!);
+      assert.equal(a.revision, (b.revision as number) + 1, slug);
+      assert.ok((a.revised_at as number) > 1, slug);
+    }
+
+    apply(db, migration);
+    assert.deepEqual(state(), after, "a second run changes nothing");
+  } finally {
+    db.close();
+  }
+});
