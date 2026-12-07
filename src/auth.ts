@@ -208,7 +208,12 @@ function useDevGithub(env: AuthEnv) {
   devEnv = env;
 }
 
-export function authOptions(env: AuthEnv, pool: Pool, request?: Request): BetterAuthOptions {
+export function authOptions(
+  env: AuthEnv,
+  pool: Pool,
+  request?: Request,
+  background?: (promise: Promise<unknown>) => void,
+): BetterAuthOptions {
   const site = new URL(env.SITE_ORIGIN);
   let githubProfile: { id: string; login: string; avatar_url: string } | undefined;
   let xProfile: { data: { id: string; username: string } } | undefined;
@@ -366,7 +371,9 @@ export function authOptions(env: AuthEnv, pool: Pool, request?: Request): Better
         const session = (ctx.context.returned as { session?: { id?: string; clientId?: string | null; updatedAt?: Date | string } } | null)?.session;
         if (!session?.id || !session.clientId || !DEVICE_CLIENTS.includes(session.clientId)) return;
         if (Date.now() - new Date(session.updatedAt ?? 0).valueOf() < LAST_ACTIVE_STEP_MS) return;
-        await pool.query(`UPDATE session SET "updatedAt" = now() WHERE id = $1`, [session.id]).catch(() => {});
+        const update = pool.query(`UPDATE session SET "updatedAt" = now() WHERE id = $1`, [session.id]).catch(() => {});
+        if (background) background(update);
+        else await update;
       }),
     },
     rateLimit: { enabled: true, storage: "database" },
@@ -375,6 +382,12 @@ export function authOptions(env: AuthEnv, pool: Pool, request?: Request): Better
       crossSubDomainCookies: site.hostname === "localhost" || site.hostname === "127.0.0.1" ? { enabled: false } : { enabled: true, domain: site.hostname },
       useSecureCookies: site.protocol === "https:",
       ipAddress: { ipAddressHeaders: ["cf-connecting-ip"] },
+      database: {
+        // Migrations (migrations/pg/*.sql, scripts/pg.ts) own the schema; runtime validation would
+        // introspect pg_catalog on every per-request Better Auth instance.
+        validateSchema: false,
+      },
+      ...(background ? { backgroundTasks: { handler: background } } : {}),
     },
     plugins: [
       bearer(),
@@ -392,7 +405,18 @@ export function authOptions(env: AuthEnv, pool: Pool, request?: Request): Better
 export function createAuth(env: AuthEnv & { HYPERDRIVE: Hyperdrive }, request?: Request) {
   useDevGithub(env);
   const pool = new Pool({ connectionString: env.HYPERDRIVE.connectionString, max: 1 });
-  return { auth: betterAuth(authOptions(env, pool, request)), pool, close: () => pool.end().catch(() => {}) };
+  const background: Promise<unknown>[] = [];
+  const track = (promise: Promise<unknown>) => {
+    background.push(promise.catch(() => {}));
+  };
+  return {
+    auth: betterAuth(authOptions(env, pool, request, track)),
+    pool,
+    close: async () => {
+      while (background.length) await Promise.allSettled(background.splice(0));
+      await pool.end().catch(() => {});
+    },
+  };
 }
 
 export type Auth = ReturnType<typeof createAuth>["auth"];

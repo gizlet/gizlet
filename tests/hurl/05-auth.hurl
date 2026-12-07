@@ -127,6 +127,7 @@ GET {{base}}/api/v1/auth/device?user_code={{user_code}}
 Authorization: Bearer {{web_token}}
 HTTP 200
 [Asserts]
+header "cache-control" == "no-store"
 jsonpath "$.status" == "pending"
 jsonpath "$.client_id" == "gizlet-os"
 

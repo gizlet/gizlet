@@ -138,6 +138,7 @@ xpath "string(//script[@type='module']/@src)" == "/static/v-dev/app/main.js"
 GET {{base}}/device?user_code=ABCD%3Cscript%3E
 HTTP 200
 [Asserts]
+header "cache-control" == "no-store"
 body not contains "ABCD<script>"
 body contains "ABCD&lt;script&gt;"
 

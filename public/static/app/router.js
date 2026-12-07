@@ -51,6 +51,11 @@ let here = location.pathname + location.search;
 let at = history.state?.at ?? 0;
 let seq = 0;
 let mounted = null;
+let pendingSubmit = null;
+function clearPendingSubmit() {
+  pendingSubmit?.undo();
+  pendingSubmit = null;
+}
 const memory = new Map();
 
 // --- Loading ---------------------------------------------------------------------------------------
@@ -203,6 +208,7 @@ function unlinkStyles(hrefs) {
 }
 
 function unmount() {
+  clearPendingSubmit();
   mounted?.abort();
   mounted = null;
   delete main.dataset.ready;
@@ -222,6 +228,11 @@ async function mount(view) {
   }
   if (!controller.signal.aborted) {
     main.dataset.ready = "";
+    const queued = pendingSubmit;
+    clearPendingSubmit();
+    if (queued && queued.form.isConnected && (!queued.submitter || queued.submitter.isConnected)) {
+      queued.submitter ? queued.form.requestSubmit(queued.submitter) : queued.form.requestSubmit();
+    }
     syncCompanion();
   }
 }
@@ -471,10 +482,26 @@ document.addEventListener("submit", (e) => {
   const form = e.target;
   const method = (e.submitter?.getAttribute("formmethod") ?? form.getAttribute("method") ?? "").toLowerCase();
   if (method === "dialog") return;
-  // Only forms that say they are searches open a page. The others (signing in, the account) are sent
-  // by their page scripts; one sent before its script is attached waits for it, and never puts what
-  // was typed into an address.
-  if (method !== "get") return e.preventDefault();
+  // Only forms that say they are searches open a page. The others (signing in, approving a device,
+  // the account) are sent by their page scripts; one sent before its script is attached waits for
+  // it and replays once mounted, and never puts what was typed into an address.
+  if (method !== "get") {
+    e.preventDefault();
+    if (!main.hasAttribute("data-ready") && main.contains(form)) {
+      clearPendingSubmit();
+      const submitter = e.submitter;
+      const buttons = [...form.querySelectorAll('button[type="submit"]:not(:disabled), button:not([type]):not(:disabled), input[type="submit"]:not(:disabled)')];
+      for (const b of buttons) b.disabled = true;
+      pendingSubmit = {
+        form,
+        submitter,
+        undo: () => {
+          for (const b of buttons) b.disabled = false;
+        },
+      };
+    }
+    return;
+  }
   const url = new URL(e.submitter?.getAttribute("formaction") ?? form.getAttribute("action") ?? here, location.href);
   if (!ours(url)) return;
   e.preventDefault();

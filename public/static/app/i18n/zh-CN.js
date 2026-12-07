@@ -612,6 +612,8 @@ export default {
     toggleSignIn: "改为创建账号",
     toggleSignUp: "我已有账号",
     codeUsed: "此代码已被使用。",
+    deviceApproving: "正在允许…",
+    deviceDenying: "正在拒绝…",
     deviceApproved: "设备已登录，可以关闭此页面。",
     deviceDenied: "已拒绝该请求。",
     requestFailed: "出错了（{status}）。",

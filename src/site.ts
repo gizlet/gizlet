@@ -252,7 +252,10 @@ site.get("/install/:id", async (c) => {
 
 site.get("/login", (c) => respond(c, "login", { github: Boolean(c.env.GITHUB_CLIENT_ID), x: Boolean(c.env.X_CLIENT_ID && c.env.X_CLIENT_SECRET), discord: Boolean(c.env.DISCORD_CLIENT_ID && c.env.DISCORD_CLIENT_SECRET) }));
 
-site.get("/device", (c) => respond(c, "device", { userCode: c.req.query("user_code") ?? "" }));
+site.get("/device", (c) => {
+  c.header("cache-control", "no-store");
+  return respond(c, "device", { userCode: c.req.query("user_code") ?? "" });
+});
 
 /** The signed-in user's account (src/account.ts); signed out, the sign-in page comes back here. */
 site.get("/account", async (c) => {

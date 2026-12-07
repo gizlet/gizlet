@@ -57,3 +57,131 @@ test("signed-in devices are listed by the name they report", async ({ page, requ
   expect((await request.get("/api/v1/me", { headers: { authorization: `Bearer ${named}` } })).status()).toBe(401);
   await expect(problems).toEqual([]);
 });
+
+/** Create and verify an email account in the browser context so cookies authenticate /device. */
+async function signInBrowser(page: Page, origin: string, email: string) {
+  const signUp = await page.request.post("/api/v1/auth/sign-up/email", {
+    headers: { origin },
+    data: { email, password: "an e2e password", name: "Device Tester", callbackURL: "/account" },
+  });
+  expect(signUp.status()).toBe(200);
+  const mail = (await (await page.request.get(`/api/v1/dev/mail?to=${encodeURIComponent(email)}`)).json()) as { link: string };
+  await page.goto(mail.link);
+  await ready(page, "account");
+}
+
+test("/device pre-claims a QR code, shows progress while approving, and approves in one request", async ({ page, request, baseURL, problems }) => {
+  const origin = baseURL!;
+  await page.context().setExtraHTTPHeaders({ "cf-connecting-ip": "192.0.2.91" });
+  await signInBrowser(page, origin, `device-ui-${Date.now()}@example.com`);
+  const code = (await (await request.post("/api/v1/auth/device/code", { data: { client_id: "gizlet-os" } })).json()) as {
+    device_code: string;
+    user_code: string;
+  };
+
+  const preClaim = page.waitForResponse((r) => r.url().includes(`/api/v1/auth/device?user_code=${code.user_code}`) && r.status() === 200);
+  await page.goto(`/device?user_code=${encodeURIComponent(code.user_code)}`);
+  await ready(page, "device");
+  const claimResponse = await preClaim;
+  expect(claimResponse.headers()["cache-control"]).toBe("no-store");
+
+  // Hold the approval response long enough to verify instant disabled/status feedback and no repeat GET /device.
+  const deviceRequestsAfterClick: string[] = [];
+  page.on("request", (req) => {
+    const path = new URL(req.url()).pathname;
+    if (path === "/api/v1/auth/device" || path === "/api/v1/auth/device/approve") deviceRequestsAfterClick.push(`${req.method()} ${path}`);
+  });
+  let releaseApprove!: () => void;
+  const approveGate = new Promise<void>((resolve) => {
+    releaseApprove = resolve;
+  });
+  await page.route("**/api/v1/auth/device/approve", async (route) => {
+    await approveGate;
+    await route.continue();
+  });
+
+  const allow = page.locator('#device button[value="approve"]');
+  const deny = page.locator('#device button[value="deny"]');
+  await allow.click();
+  await expect(allow).toBeDisabled();
+  await expect(deny).toBeDisabled();
+  await expect(page.locator("#message")).toHaveText("Approving…");
+
+  releaseApprove();
+  await expect(page.locator("#device")).toBeHidden();
+  await expect(page.locator("#message")).toHaveText("Your device is signed in. You can close this page.");
+  expect(deviceRequestsAfterClick).toEqual(["POST /api/v1/auth/device/approve"]);
+
+  const token = await (
+    await request.post("/api/v1/auth/device/token", {
+      data: { client_id: "gizlet-os", device_code: code.device_code, grant_type: "urn:ietf:params:oauth:grant-type:device_code" },
+    })
+  ).json();
+  expect(typeof token.access_token).toBe("string");
+  await expect(problems).toEqual([]);
+});
+
+test("/device replays an Allow press made before router.js and behaviors/device.js load", async ({ page, request, baseURL, problems }) => {
+  const origin = baseURL!;
+  await page.context().setExtraHTTPHeaders({ "cf-connecting-ip": "192.0.2.92" });
+  await signInBrowser(page, origin, `device-early-${Date.now()}@example.com`);
+  const code = (await (await request.post("/api/v1/auth/device/code", { data: { client_id: "gizlet-os" } })).json()) as {
+    device_code: string;
+    user_code: string;
+  };
+
+  await page.route("**/router.js", async (route) => {
+    await new Promise((r) => setTimeout(r, 500));
+    await route.continue();
+  });
+  await page.route("**/behaviors/device.js", async (route) => {
+    await new Promise((r) => setTimeout(r, 400));
+    await route.continue();
+  });
+
+  await page.goto(`/device?user_code=${encodeURIComponent(code.user_code)}`);
+  await expect(page.locator("main[data-ready]")).toHaveCount(0);
+  const allow = page.locator('#device button[value="approve"]');
+  await allow.click();
+  await expect(allow).toBeDisabled();
+
+  await expect(page.locator("#device")).toBeHidden();
+  await expect(page.locator("#message")).toHaveText("Your device is signed in. You can close this page.");
+  await expect(problems).toEqual([]);
+});
+
+test("/device recovers from an invalid code and supports denying a manually entered code", async ({ page, request, baseURL, problems }) => {
+  const origin = baseURL!;
+  await page.context().setExtraHTTPHeaders({ "cf-connecting-ip": "192.0.2.93" });
+  await signInBrowser(page, origin, `device-deny-${Date.now()}@example.com`);
+  const code = (await (await request.post("/api/v1/auth/device/code", { data: { client_id: "gizlet-os" } })).json()) as {
+    device_code: string;
+    user_code: string;
+  };
+
+  await page.goto("/device");
+  await ready(page, "device");
+
+  const input = page.locator('#device input[name="user_code"]');
+  const allow = page.locator('#device button[value="approve"]');
+  const deny = page.locator('#device button[value="deny"]');
+
+  await input.fill("NOTACODE");
+  await allow.click();
+  await expect(page.locator("#message")).toHaveText("Invalid user code");
+  await expect(allow).toBeEnabled();
+  await expect(deny).toBeEnabled();
+
+  await input.fill(code.user_code);
+  await deny.click();
+  await expect(page.locator("#device")).toBeHidden();
+  await expect(page.locator("#message")).toHaveText("The request was denied.");
+
+  const refused = await (
+    await request.post("/api/v1/auth/device/token", {
+      data: { client_id: "gizlet-os", device_code: code.device_code, grant_type: "urn:ietf:params:oauth:grant-type:device_code" },
+    })
+  ).json();
+  expect(refused.error).toBe("access_denied");
+  await expect(problems).toEqual([]);
+});

@@ -612,6 +612,8 @@ export default {
     toggleSignIn: "改為建立帳號",
     toggleSignUp: "我已經有帳號",
     codeUsed: "此代碼已被使用。",
+    deviceApproving: "正在允許…",
+    deviceDenying: "正在拒絕…",
     deviceApproved: "裝置已登入，可以關閉此頁面。",
     deviceDenied: "已拒絕此請求。",
     requestFailed: "發生錯誤（{status}）。",

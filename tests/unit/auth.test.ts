@@ -160,3 +160,17 @@ test("Discord fixture redirects are limited to local development", async () => {
   const other = "https://discord.com.evil.test/api/oauth2/authorize";
   assert.equal(devGithubUrl(env, other), other);
 });
+
+test("per-request auth skips runtime schema introspection and tracks background tasks", async () => {
+  const { authOptions } = await import("../../src/auth.ts");
+  const env = { SITE_ORIGIN: "https://gizlet.io", GITHUB_API: "https://api.github.com", BETTER_AUTH_SECRET: "x".repeat(32), MAIL_FROM: "Gizlet <hello@gizlet.io>" };
+  const tracked: Promise<unknown>[] = [];
+  const options = authOptions(env, {} as never, undefined, (p) => tracked.push(p));
+  assert.equal(options.advanced?.database?.validateSchema, false);
+  assert.equal(typeof options.advanced?.backgroundTasks?.handler, "function");
+  const task = Promise.resolve("done");
+  options.advanced!.backgroundTasks!.handler(task);
+  assert.equal(tracked.length, 1);
+  assert.equal(await tracked[0], "done");
+  assert.equal(authOptions(env, {} as never).advanced?.backgroundTasks, undefined);
+});
