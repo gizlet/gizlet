@@ -80,3 +80,18 @@ GET https://gizlet.io/_data/en/blog/newsletter-for-the-smoke-test
 HTTP 404
 [Asserts]
 jsonpath "$.view" == "message"
+
+# Blog posts' own HTML runs only in sandboxed frames (src/blog-frame.ts): the editor's preview page
+# has no origin of its own, may be framed only by the site, and is never indexed or kept.
+GET https://gizlet.io/blog-frame/preview
+HTTP 200
+[Asserts]
+header "content-security-policy" startsWith "sandbox allow-scripts "
+header "content-security-policy" not contains "allow-same-origin"
+header "content-security-policy" contains "frame-ancestors https://gizlet.io"
+header "x-robots-tag" == "noindex"
+header "cache-control" == "no-store"
+body contains "/static/blog-frame.js"
+
+GET https://gizlet.io/blog-frame/en/handhelds
+HTTP 404

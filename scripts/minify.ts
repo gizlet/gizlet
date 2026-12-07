@@ -54,8 +54,8 @@ for await (const path of files(ROOT)) {
   if (path.endsWith(".css")) {
     code = (await transform(source, { loader: "css", minify: true, charset: "utf8", legalComments: "none" })).code;
   } else {
-    // The service worker is a classic script; the rest are modules.
-    const format = name === "app/sw.js" ? "iife" : "esm";
+    // The service worker and the end of blog posts' frames are classic scripts; the rest are modules.
+    const format = name === "app/sw.js" || name === "blog-frame.js" ? "iife" : "esm";
     code = squeeze((await transform(source, { loader: "js", format, minify: true, charset: "utf8", legalComments: "none", sourcefile: name })).code);
     await transform(code, { loader: "js", format, sourcefile: name });
   }

@@ -1,6 +1,9 @@
 /**
  * The blog: posts written in Markdown on the account page's Blog tab and read at gizlet.io/blog.
  *
+ * A post is Markdown, rendered by the site (src/markdown.ts), or HTML with its own styles and scripts,
+ * which readers see only in a sandboxed frame (src/blog-frame.ts): its `format`, one for all its languages.
+ *
  * Posts live in D1 (`blog_posts`). Each keeps the draft its editors save and the copy readers see:
  * publishing copies the draft over it and withdrawing clears it, both at once, without a deploy.
  * A post published again keeps its first date. Saving and publishing name the draft's `revision`
@@ -24,6 +27,10 @@ export { CATEGORIES };
 export type Category = (typeof CATEGORIES)[number];
 export const isCategory = (value: unknown): value is Category => typeof value === "string" && (CATEGORIES as readonly string[]).includes(value);
 
+export const FORMATS = ["markdown", "html"] as const;
+export type Format = (typeof FORMATS)[number];
+export const isFormat = (value: unknown): value is Format => typeof value === "string" && (FORMATS as readonly string[]).includes(value);
+
 /** The blog's own pages under /blog/ besides the sections: addresses no post may take. */
 export const BLOG_PAGES = ["map"] as const;
 export const RESERVED_SLUGS: readonly string[] = [...CATEGORIES, ...BLOG_PAGES];
@@ -46,10 +53,12 @@ export interface PostRow {
   translation_key: string;
   category: string;
   tags: string;
+  format: Format;
   published_source_locale: Locale | null;
   published_translation_key: string | null;
   published_category: string | null;
   published_tags: string | null;
+  published_format: Format;
   /** Counts the draft's saves. */
   revision: number;
   published_slug: string | null;
@@ -76,6 +85,7 @@ export interface PublishedPost {
   locale: Locale;
   category: Category;
   tags: string;
+  format: Format;
 }
 
 /** Never published or withdrawn; published as drafted; or published with changes not yet published. */
@@ -85,7 +95,7 @@ export function postState(p: PostRow): PostState {
   if (p.published_slug === null) return "draft";
   const same = p.slug === p.published_slug && p.title === p.published_title && p.summary === p.published_summary && p.body === p.published_body;
   return same && p.source_locale === p.published_source_locale && p.translation_key === p.published_translation_key &&
-    p.category === p.published_category && p.tags === p.published_tags ? "published" : "changed";
+    p.category === p.published_category && p.tags === p.published_tags && p.format === p.published_format ? "published" : "changed";
 }
 
 export interface PostInput extends Copy {
@@ -95,6 +105,8 @@ export interface PostInput extends Copy {
   /** Required for a new post; a save without it keeps the post's. */
   category?: Category;
   tags?: string[];
+  /** A new post's is Markdown without it; a save without it keeps the post's. */
+  format?: Format;
 }
 
 export type PostProblem = { code: "bad_slug" | "no_title" | "too_long" | "bad_value"; field: string };
@@ -141,6 +153,10 @@ export function parsePostInput(b: unknown): PostInput | PostProblem {
   if (o.category !== undefined) {
     if (!isCategory(o.category)) return { code: "bad_value", field: "category" };
     input.category = o.category;
+  }
+  if (o.format !== undefined) {
+    if (!isFormat(o.format)) return { code: "bad_value", field: "format" };
+    input.format = o.format;
   }
   if (o.tags !== undefined) {
     if (!Array.isArray(o.tags) || o.tags.some((tag) => typeof tag !== "string" || /[,，\n\r]/u.test(tag))) return { code: "bad_value", field: "tags" };
@@ -197,10 +213,10 @@ export async function createPost(env: Env, input: PostInput & { category: Catego
   const now = Date.now();
   const key = await translationKey(input.translations);
   const statement = env.DB.prepare(
-    `INSERT INTO blog_posts (slug, title, summary, body, created_by, updated_by, created_at, updated_at, source_locale, category, tags, translation_key)
-       SELECT ?1, ?2, ?3, ?4, ?5, ?5, ?6, ?6, ?8, ?9, ?10, ?11 WHERE ${SLUG_FREE} RETURNING *`,
+    `INSERT INTO blog_posts (slug, title, summary, body, created_by, updated_by, created_at, updated_at, source_locale, category, tags, translation_key, format)
+       SELECT ?1, ?2, ?3, ?4, ?5, ?5, ?6, ?6, ?8, ?9, ?10, ?11, ?12 WHERE ${SLUG_FREE} RETURNING *`,
   )
-    .bind(input.slug, input.title, input.summary, input.body, userId, now, 0, input.source_locale ?? "en", input.category, JSON.stringify(input.tags ?? []), key ?? "");
+    .bind(input.slug, input.title, input.summary, input.body, userId, now, 0, input.source_locale ?? "en", input.category, JSON.stringify(input.tags ?? []), key ?? "", input.format ?? "markdown");
   const post = await withTranslations(env, statement, draftTranslations(env, "slug", input.slug), translationInserts(env, input, key));
   return post ? { post } : { problem: "slug_taken" };
 }
@@ -210,10 +226,11 @@ export async function updatePost(env: Env, id: number, revision: number, input: 
   const key = await translationKey(input.translations);
   const statement = env.DB.prepare(
     `UPDATE blog_posts SET slug = ?1, title = ?2, summary = ?3, body = ?4, updated_by = ?5, updated_at = ?6, revision = revision + 1,
-       source_locale = coalesce(?9, source_locale), category = coalesce(?10, category), tags = coalesce(?11, tags), translation_key = coalesce(?12, translation_key)
+       source_locale = coalesce(?9, source_locale), category = coalesce(?10, category), tags = coalesce(?11, tags), translation_key = coalesce(?12, translation_key),
+       format = coalesce(?13, format)
        WHERE id = ?7 AND revision = ?8 AND ${SLUG_FREE} RETURNING *`,
   )
-    .bind(input.slug, input.title, input.summary, input.body, userId, Date.now(), id, revision, input.source_locale ?? null, input.category ?? null, input.tags ? JSON.stringify(input.tags) : null, key);
+    .bind(input.slug, input.title, input.summary, input.body, userId, Date.now(), id, revision, input.source_locale ?? null, input.category ?? null, input.tags ? JSON.stringify(input.tags) : null, key, input.format ?? null);
   const post = await withTranslations(env, statement, draftTranslations(env, "id", id), translationInserts(env, input, key));
   return post ? { post } : whyNot(env, id, revision);
 }
@@ -224,7 +241,7 @@ export async function publishPost(env: Env, id: number, revision: number, userId
   const statement = env.DB.prepare(
     `UPDATE blog_posts SET published_slug = slug, published_title = title, published_summary = summary, published_body = body,
        published_source_locale = source_locale, published_category = category, published_tags = tags, published_translation_key = translation_key,
-       published_at = coalesce(published_at, ?1), revised_at = ?1, published_by = ?2 WHERE id = ?3 AND revision = ?4 RETURNING *`,
+       published_format = format, published_at = coalesce(published_at, ?1), revised_at = ?1, published_by = ?2 WHERE id = ?3 AND revision = ?4 RETURNING *`,
   )
     .bind(now, userId, id, revision);
   const post = await withTranslations(env, statement, draftTranslations(env, "id", id));
@@ -269,6 +286,7 @@ export function postJson(env: Env, p: PostRow, withBody = true) {
     source_locale: p.source_locale,
     category: p.category,
     tags: JSON.parse(p.tags) as string[],
+    format: p.format,
     ...(withBody ? { body: p.body, translations: p.translations } : {}),
     revision: p.revision,
     state: postState(p),
@@ -283,7 +301,7 @@ export function postJson(env: Env, p: PostRow, withBody = true) {
 
 const published = (withBody: boolean) => `SELECT published_slug AS slug, coalesce(t.title, published_title) AS title,
   coalesce(t.summary, published_summary) AS summary, ${withBody ? "coalesce(t.body, published_body)" : "''"} AS body,
-  coalesce(t.locale, published_source_locale) AS locale, published_category AS category, published_tags AS tags, published_at, revised_at
+  coalesce(t.locale, published_source_locale) AS locale, published_category AS category, published_tags AS tags, published_format AS format, published_at, revised_at
   FROM blog_posts p LEFT JOIN blog_translations t ON t.post_id = p.id AND t.translation_key = p.published_translation_key AND t.locale = ?
   WHERE published_slug IS NOT NULL`;
 

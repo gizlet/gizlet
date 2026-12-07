@@ -21,6 +21,16 @@ function before(name: string): DatabaseSync {
 
 const apply = (db: DatabaseSync, name: string) => db.exec(readFileSync(new URL(name, DIR), "utf8"));
 
+/**
+ * `db` as src/blog.ts reads it: with the columns its queries name that later migrations add, so a
+ * migration's posts can be read as the site reads them.
+ */
+function reader(db: DatabaseSync) {
+  const has = (column: string) => db.prepare("SELECT 1 FROM pragma_table_info('blog_posts') WHERE name = ?").get(column);
+  if (!has("published_format")) apply(db, "0043_blog_format.sql");
+  return { DB: { prepare: (sql: string) => ({ bind: (...values: string[]) => ({ first: async () => db.prepare(sql).get(...values) ?? null }) }) } } as never;
+}
+
 test("the desktop guide replaces the published shell tutorial in every language and keeps an editor's draft", async () => {
   const migration = "0028_desktop_card_guide.sql";
   const db = before(migration);
@@ -28,7 +38,7 @@ test("the desktop guide replaces the published shell tutorial in every language 
   try {
     db.prepare("UPDATE blog_posts SET body = 'Unpublished draft' WHERE slug = ?").run(slug);
     apply(db, migration);
-    const env = { DB: { prepare: (sql: string) => ({ bind: (...values: string[]) => ({ first: async () => db.prepare(sql).get(...values) ?? null }) }) } };
+    const env = reader(db);
     for (const locale of ["en", "zh-CN", "zh-TW", "ja"] as const) {
       const guide = await publishedPost(env as never, slug, locale);
       const os = await publishedPost(env as never, "gizlet-os", locale);
@@ -54,7 +64,7 @@ test("the Fame guide is published in every site language and can be seeded again
     apply(db, migration);
     assert.equal(db.prepare("SELECT count(*) AS total FROM blog_posts WHERE slug = 'earn-fame'").get()!.total, 1);
     assert.equal(db.prepare("SELECT count(*) AS total FROM blog_translations WHERE post_id = (SELECT id FROM blog_posts WHERE slug = 'earn-fame')").get()!.total, 3);
-    const env = { DB: { prepare: (sql: string) => ({ bind: (...values: string[]) => ({ first: async () => db.prepare(sql).get(...values) ?? null }) }) } };
+    const env = reader(db);
     for (const locale of ["en", "zh-CN", "zh-TW", "ja"] as const) {
       const article = await publishedPost(env as never, "earn-fame", locale);
       assert.ok(article);
@@ -298,11 +308,11 @@ test("0017_blog_languages keeps legacy published slugs, dates and original copy 
     UPDATE blog_posts SET published_slug = 'old-address', published_title = '原文', published_summary = '摘要',
     published_body = '正文', published_at = 2, revised_at = 2, revision = 3 WHERE slug = 'next-address'`);
   apply(db, "0017_blog_languages.sql");
-  const env = { DB: { prepare: (sql: string) => ({ bind: (...args: string[]) => ({ first: () => db.prepare(sql).get(...args) ?? null }) }) } } as never;
+  const env = reader(db);
   const post = await publishedPost(env, "old-address", "ja");
   assert.deepEqual({ ...post }, {
     slug: "old-address", title: "原文", summary: "摘要", body: "正文", published_at: 2, revised_at: 2,
-    category: "uncategorized", tags: "[]", locale: "en",
+    category: "uncategorized", tags: "[]", locale: "en", format: "markdown",
   });
   assert.equal(await publishedPost(env, "next-address", "en"), null);
   assert.equal(await publishedPost(env, "never-live", "en"), null);
@@ -355,7 +365,7 @@ test("0032_zhizi_os names Gizlet OS 质子 OS in the Chinese posts only, keeping
     const tags = db.prepare("SELECT tags, published_tags FROM blog_posts WHERE slug = 'gizlet-os'").get();
     db.prepare("UPDATE blog_posts SET body = '一份草稿：在 Gizlet OS 上运行。' WHERE slug = 'flash-gizlet-os-r36s'").run();
     apply(db, migration);
-    const env = { DB: { prepare: (sql: string) => ({ bind: (...values: string[]) => ({ first: async () => db.prepare(sql).get(...values) ?? null }) }) } };
+    const env = reader(db);
 
     for (const [locale, name, title, device] of [
       ["zh-CN", "质子 OS", "质子 OS：装进口袋的掌机 Linux", "arm64 的质子 OS 设备"],
@@ -390,7 +400,7 @@ test("0030_fame_seasons_guide rewrites the seeded Fame guide in every language a
   const migration = "0030_fame_seasons_guide.sql";
   const db = before(migration);
   apply(db, migration);
-  const env = { DB: { prepare: (sql: string) => ({ bind: (...values: string[]) => ({ first: async () => db.prepare(sql).get(...values) ?? null }) }) } };
+  const env = reader(db);
   for (const [locale, title] of [["en", "Earn Fame: seasons, cards and the contributor leaderboard"], ["zh-CN", "获得 Fame：赛季、卡片和贡献榜"], ["zh-TW", "獲得 Fame：賽季、卡片和貢獻榜"], ["ja", "Fame を獲得する：シーズン、カード、貢献ランキング"]] as const) {
     const article = await publishedPost(env as never, "earn-fame", locale);
     assert.ok(article);
@@ -445,7 +455,7 @@ test("0035_r36_family_guide names the R36S and R36MAX2 in the desktop guide, kee
     const untouched = other();
     apply(db, migration);
 
-    const env = { DB: { prepare: (sql: string) => ({ bind: (...values: string[]) => ({ first: async () => db.prepare(sql).get(...values) ?? null }) }) } };
+    const env = reader(db);
     for (const [locale, image, original, slot] of [
       ["en", "download the R36 system image under Updates; the R36S and R36MAX2 use the same image.", "Turn off your R36S or R36MAX2,", "Put the card in TF1."],
       ["zh-CN", "下载 R36 系统镜像（R36S 和 R36MAX2 用同一个镜像）", "将 R36S 或 R36MAX2 关机，", "把卡插入已关机掌机的 TF1 卡槽"],
@@ -487,7 +497,7 @@ test("0036_blog_categories_and_translations moves gizlet-os and earn-fame and ad
       "earn-fame": ["users", "users"],
       "publish-a-playable-gizlet": ["developers", "developers"],
     });
-    const env = { DB: { prepare: (sql: string) => ({ bind: (...values: string[]) => ({ first: async () => db.prepare(sql).get(...values) ?? null }) }) } };
+    const env = reader(db);
     for (const locale of ["en", "zh-CN", "zh-TW", "ja"] as const) {
       const post = await publishedPost(env as never, "publish-a-playable-gizlet", locale);
       assert.ok(post, `missing ${locale}`);
@@ -529,7 +539,7 @@ test("0037–0039 seed user, developer and agent guides in all four locales clea
       "agent-gizlet-toml": "agents",
       "agent-repo-map": "agents",
     };
-    const env = { DB: { prepare: (sql: string) => ({ bind: (...values: string[]) => ({ first: async () => db.prepare(sql).get(...values) ?? null }) }) } };
+    const env = reader(db);
     for (const [slug, category] of Object.entries(expected)) {
       for (const locale of ["en", "zh-CN", "zh-TW", "ja"] as const) {
         const post = await publishedPost(env as never, slug, locale);
@@ -579,10 +589,12 @@ test("0040_r36max2_blog names the R36MAX2 in three posts, keeping editors' text,
       posts: db.prepare("SELECT * FROM blog_posts ORDER BY id").all().map((row) => ({ ...row })),
       translations: db.prepare("SELECT * FROM blog_translations ORDER BY post_id, translation_key, locale").all().map((row) => ({ ...row })),
     });
+    // With the columns later migrations add, which take no part in this one, in every snapshot.
+    const env = reader(db);
     const before0040 = state();
     apply(db, migration);
+    const after = state();
 
-    const env = { DB: { prepare: (sql: string) => ({ bind: (...values: string[]) => ({ first: async () => db.prepare(sql).get(...values) ?? null }) }) } };
     const count = (text: string, part: string) => text.split(part).length - 1;
     for (const locale of ["en", "zh-CN", "zh-TW", "ja"] as const) {
       const guide = await publishedPost(env as never, "gizlet-os", locale);
@@ -600,7 +612,6 @@ test("0040_r36max2_blog names the R36MAX2 in three posts, keeping editors' text,
     }
     assert.ok((await publishedPost(env as never, "gizlet-os", "ja"))!.body.includes("編集者の注記"), "the editor's text stays");
 
-    const after = state();
     const changed = after.posts.filter((p) => JSON.stringify(p) !== JSON.stringify(before0040.posts.find((b) => b.id === p.id))).map((p) => p.slug);
     assert.deepEqual(changed.sort(), ["gizlet-os", "gizlet-os-on-r36max2", "skill-for-agents", "your-first-gizlet-in-one-sentence"]);
     for (const slug of ["gizlet-os", "skill-for-agents", "your-first-gizlet-in-one-sentence"]) {
@@ -657,7 +668,7 @@ test("0042 publishes a localised user API reference once and respects an editor'
     }
 
     apply(db, migration);
-    const env = { DB: { prepare: (sql: string) => ({ bind: (...args: string[]) => ({ first: () => db.prepare(sql).get(...args) ?? null }) }) } } as never;
+    const env = reader(db);
     for (const locale of ["en", "zh-CN", "zh-TW", "ja"] as const) {
       const post = await publishedPost(env, slug, locale);
       assert.ok(post);
@@ -672,6 +683,23 @@ test("0042 publishes a localised user API reference once and respects an editor'
     apply(db, migration);
     assert.equal((await publishedPost(env, slug, "ja"))?.title, "Edited title");
     assert.equal(db.prepare("SELECT count(*) AS n FROM blog_translations WHERE post_id = (SELECT id FROM blog_posts WHERE slug = ?)").get(slug)?.n, 3);
+  } finally {
+    db.close();
+  }
+});
+
+test("0043_blog_format makes every post Markdown, drafted and published, and takes no other format", async () => {
+  const migration = "0043_blog_format.sql";
+  const db = before(migration);
+  try {
+    db.exec(`INSERT INTO blog_posts (slug, title, body, category, published_slug, published_title, published_body, published_category, published_tags, published_translation_key, published_at, revised_at, created_by, updated_by, created_at, updated_at)
+      VALUES ('live', 'Live', '# Hi', 'news', 'live', 'Live', '# Hi', 'news', '[]', '', 1, 1, 'editor', 'editor', 1, 1)`);
+    apply(db, migration);
+    assert.deepEqual({ ...db.prepare("SELECT format, published_format FROM blog_posts WHERE slug = 'live'").get() }, { format: "markdown", published_format: "markdown" });
+    assert.equal((await publishedPost(reader(db), "live", "en"))?.format, "markdown");
+    db.exec("UPDATE blog_posts SET format = 'html' WHERE slug = 'live'");
+    assert.throws(() => db.exec("UPDATE blog_posts SET format = 'mdx' WHERE slug = 'live'"), /CHECK constraint failed/);
+    assert.throws(() => db.exec("UPDATE blog_posts SET published_format = NULL WHERE slug = 'live'"), /NOT NULL constraint failed/);
   } finally {
     db.close();
   }

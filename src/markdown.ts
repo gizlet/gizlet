@@ -17,10 +17,14 @@
  * - tables, GitHub's, with `:---:` alignment;
  * - a code block's label: ```` ```toml gizlet.toml ````, its file name or else its language;
  * - images side by side: two to four images on consecutive lines of one paragraph;
- * - link cards: a link to another post alone in its paragraph, when `cards` has that post.
+ * - link cards: a link to another post alone in its paragraph, when `cards` has that post;
+ * - live blocks: ```` ```html live ```` at the post's top level, its HTML and scripts run in a sandboxed
+ *   frame (public/static/app/frames.js), when `frames` says where; else, as in the .md and RSS, code.
  *
  * `renderBlogPost` also gives each heading an id and returns them as the post's contents.
  */
+import { frameHtml, isLiveFence } from "../public/static/app/frames.js";
+
 const escape = (s: string) => s.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
 
 export type CalloutKind = "note" | "tip" | "important" | "warning" | "ai";
@@ -40,6 +44,11 @@ export interface MarkdownOptions {
   callouts?: Record<CalloutKind, string>;
   /** The posts a link alone in its paragraph may show as a card, by address; plain links without. */
   cards?: ReadonlyMap<string, PostCard>;
+  /**
+   * Where a post's live blocks run: `src` gives the address of its block `n`, from 1, and `title` names
+   * the frames; `preview` marks each with its number for the editor, which sends it the block. Code without.
+   */
+  frames?: { src: (n: number) => string; title: string; preview?: boolean };
 }
 
 const CALLOUTS: Record<CalloutKind, string> = { note: "Note", tip: "Tip", important: "Important", warning: "Warning", ai: "Done by AI" };
@@ -193,6 +202,7 @@ function render(src: string, options: MarkdownOptions, headings?: Heading[], dep
   const out: string[] = [];
   let para: string[] = [];
   let list: { tag: "ul" | "ol"; items: string[] } | null = null;
+  let live = 0;
   const flush = () => {
     if (para.length) out.push(paragraph(para, options) ?? `<p>${span(para.join(" "))}</p>`);
     para = [];
@@ -208,6 +218,14 @@ function render(src: string, options: MarkdownOptions, headings?: Heading[], dep
     const line = lines[i]!;
     if (/^```/.test(line)) {
       flush();
+      // Numbered as frames.js liveBlocks numbers them: at the top level only.
+      const frames = options.blog && depth === 0 && isLiveFence(line) ? options.frames : undefined;
+      if (frames) {
+        while (++i < lines.length && !/^```/.test(lines[i]!));
+        live++;
+        out.push(frameHtml(frames.src(live), frames.title, frames.preview ? live : 0));
+        continue;
+      }
       const info = options.blog ? fenceInfo(line) : null;
       const label = info?.[2] ?? info?.[1];
       const code: string[] = [];

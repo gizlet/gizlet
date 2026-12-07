@@ -340,6 +340,11 @@ function blogPanel(all, host) {
       <legend>${t.category} <span class="req" aria-hidden="true">*</span></legend>
       ${CATEGORIES.map((c) => html`<label class="cat-${c}"><input type="radio" name="category" value="${c}" required>${chip(c, "small")}${b.sections[c].name}</label>`)}
     </fieldset>
+    <fieldset class="blog-format" id="blog-format">
+      <legend>${t.format}</legend>
+      ${[["markdown", "Markdown"], ["html", "HTML"]].map(([value, name]) => html`<label><input type="radio" name="format" value="${value}">${name}</label>`)}
+      <small class="note">${t.formatShared}</small>
+    </fieldset>
     <label>${t.tags}<input name="tags" placeholder="${t.tagsHint}"></label>
     <div class="blog-fields blog-languages">
       ${[["source_locale", t.sourceLanguage], ["edition", t.editLanguage]].map(([name, label]) => html`

@@ -1161,6 +1161,13 @@ button:disabled { opacity: .6; cursor: progress; }
 .blog-body [id] { scroll-margin-top: 24px; }
 .blog-body hr { margin: 32px 0; border: 0; border-top: 1px solid var(--line); }
 .blog-body a { text-underline-offset: 3px; }
+/* A post's own HTML and scripts, in a sandboxed frame (frames.js): an HTML post's, as wide as the page,
+   and a Markdown post's live blocks. Its script gives it its height (behaviors/blog-frame.js); until then,
+   most of a screen. */
+.blog-frame { display: block; width: 100%; height: min(70vh, 640px); margin: 28px 0; border: 0; background: #fff; border-radius: 18px; box-shadow: 0 0 0 1px var(--line); }
+.blog-post.blog-html { max-width: 1200px; }
+.blog-body.blog-framed { max-width: none; }
+.blog-body.blog-framed .blog-frame { margin: 0; }
 /* A post's blocks beyond text (src/markdown.ts), in its section's colour (--cat, set on the post). */
 .blog-body { --accent: var(--cat, var(--sky)); }
 /* The post's first paragraph leads it, a size larger; its top headings carry the section's colour. */
@@ -1297,6 +1304,15 @@ button:disabled { opacity: .6; cursor: progress; }
 .blog-categories label:has(:focus-visible) { outline: 2px solid var(--cobalt); outline-offset: 2px; }
 .blog-categories[aria-invalid="true"] label { border-color: var(--coral); }
 @media (max-width: 720px) { .blog-categories { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+/* The post's format, for every language: Markdown or HTML, chosen like the section. */
+.blog-format { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.blog-format legend { margin-bottom: 6px; padding: 0; font-weight: 650; }
+.blog-format label { position: relative; padding: 7px 16px; font-weight: 650; font-size: 14.5px; background: #fff; border: 1.5px solid var(--field-line); border-radius: 10px; cursor: pointer; }
+.blog-format input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.blog-format label:hover { border-color: #10111466; }
+.blog-format label:has(:checked) { color: #fff; background: var(--ink); border-color: var(--ink); }
+.blog-format label:has(:focus-visible) { outline: 2px solid var(--cobalt); outline-offset: 2px; }
+.blog-format .note { margin-left: 4px; }
 .blog-editor > label > input[name="title"] { font-weight: 700; font-size: 20px; }
 .blog-editor .note { margin: 0; font-weight: 400; }
 .blog-editor [aria-invalid="true"] { border-color: var(--coral); }

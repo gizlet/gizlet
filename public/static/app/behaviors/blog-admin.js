@@ -6,6 +6,7 @@ import { fmt } from "../auth.js";
 import { router } from "../nav.js";
 import { busy, caller, el, say, strings } from "../staff.js";
 import { selectTab } from "../tabs.js";
+import { frameHtml, liveBlocks, PREVIEW_FRAME } from "../frames.js";
 
 const STATE_PILL = { draft: "wait", published: "ok", changed: "warn" };
 
@@ -63,6 +64,7 @@ export async function mount(root, signal) {
   const newPost = root.querySelector("#blog-new");
   const imageButton = root.querySelector("#blog-image");
   const imageFile = root.querySelector("#blog-image-file");
+  const syntax = root.querySelector(".blog-syntax");
 
   let posts = [];
   /** The ids of the posts pinned to the overview, in their order. */
@@ -100,6 +102,12 @@ export async function mount(root, signal) {
   }
 
   const readCopy = () => ({ title: f.title.value, summary: f.summary.value, body: f.body.value });
+  /** The post's format, shared by its languages: Markdown, or HTML that runs in a sandboxed frame. */
+  const isHtml = () => f.format.value === "html";
+  /** Markdown's formatting help is no help with HTML. */
+  const showFormat = () => {
+    syntax.hidden = isHtml();
+  };
   const hasText = (copy) => copy && Object.values(copy).some((value) => value.trim());
 
   function showCopy(locale) {
@@ -118,7 +126,7 @@ export async function mount(root, signal) {
     return {
       ...copies[source], slug: f.slug.value.trim().toLowerCase(), source_locale: source, translations,
       // None chosen yet: a new post is refused (no_category); a saved one keeps its section.
-      category: f.category.value || undefined, tags: f.tags.value.split(/[,，]/).map((tag) => tag.trim()).filter(Boolean),
+      category: f.category.value || undefined, format: f.format.value || "markdown", tags: f.tags.value.split(/[,，]/).map((tag) => tag.trim()).filter(Boolean),
     };
   }
 
@@ -247,6 +255,8 @@ export async function mount(root, signal) {
       f.slug.value = p.slug ?? "";
       // A new post has no section until one is chosen.
       for (const choice of f.category) choice.checked = choice.value === p.category;
+      for (const choice of f.format) choice.checked = choice.value === (p.format ?? "markdown");
+      showFormat();
       f.tags.value = (p.tags ?? []).join(", ");
       slugByHand = Boolean(p.id);
       dirty = false;
@@ -269,6 +279,8 @@ export async function mount(root, signal) {
 
   editor.addEventListener("input", (e) => {
     if (e.target === f.edition || e.target === f.source_locale) return;
+    // Changing the format changes no text: the post is read the other way from then on.
+    if (e.target.name === "format") showFormat();
     if (e.target === f.slug) slugByHand = true;
     if (e.target === f.title && edition === source && !slugByHand) f.slug.value = slugOf(f.title.value);
     edits++;
@@ -361,17 +373,29 @@ export async function mount(root, signal) {
   newPost.addEventListener("click", () => open(null, newPost), { signal });
 
   // Write and Preview (tabs.js): the preview is the server's rendering, exactly as readers will see it,
-  // so its tab waits for it.
+  // so its tab waits for it. HTML, and a Markdown post's live blocks, run as readers' do, in a sandboxed
+  // frame (frames.js): a fresh /blog-frame/preview each time, sent its HTML once it has loaded.
   const showWrite = () => selectTab(write);
+  /** Send `source` to a preview frame when it has loaded; it writes it into itself (/static/blog-frame.js). */
+  const fill = (frame, source) =>
+    frame.addEventListener("load", () => frame.contentWindow?.postMessage({ type: "gizlet:preview", lang: edition, body: source }, "*"), { once: true, signal });
   show.addEventListener("tabselect", (e) => {
     e.preventDefault();
     exclusive(show, async () => {
       const body = f.body.value;
-      // In the edition's language: its callouts' titles, and the posts it links to as cards.
-      const { html } = body.trim() ? await api("POST", "/api/v1/me/blog/preview", { body, locale: edition }) : { html: "" };
-      // The server escapes everything and lets no HTML through (src/markdown.ts).
-      if (html) preview.innerHTML = html;
-      else preview.replaceChildren(el("p", { class: "note" }, t.previewEmpty));
+      if (!body.trim()) preview.replaceChildren(el("p", { class: "note" }, t.previewEmpty));
+      else if (isHtml()) {
+        preview.innerHTML = frameHtml(PREVIEW_FRAME, f.title.value || t.preview);
+        fill(preview.querySelector("iframe"), body);
+      } else {
+        // In the edition's language: its callouts' titles, and the posts it links to as cards.
+        const { html } = await api("POST", "/api/v1/me/blog/preview", { body, locale: edition });
+        // The server escapes everything and lets no HTML through (src/markdown.ts); live blocks are
+        // preview frames, numbered as liveBlocks numbers them.
+        preview.innerHTML = html;
+        const blocks = liveBlocks(body);
+        for (const frame of preview.querySelectorAll("iframe[data-live]")) fill(frame, blocks[Number(frame.dataset.live) - 1] ?? "");
+      }
       preview.style.minHeight = `${f.body.offsetHeight}px`;
       selectTab(show);
     });
@@ -408,7 +432,7 @@ export async function mount(root, signal) {
       for (const file of files) {
         const { path } = await api("POST", "/api/v1/me/blog/images", file);
         const alt = file.name.replace(/\.[a-z0-9]+$/i, "").replace(/[[\]\n]+/g, " ").trim().slice(0, 200) || t.image;
-        at = insertImage(`![${alt}](${path})`, at);
+        at = insertImage(isHtml() ? `<img src="${path}" alt="${alt.replace(/[&<>"]/g, (ch) => `&#${ch.charCodeAt(0)};`)}">` : `![${alt}](${path})`, at);
         edits++;
         dirty = true;
       }
