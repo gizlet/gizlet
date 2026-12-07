@@ -704,3 +704,61 @@ test("0043_blog_format makes every post Markdown, drafted and published, and tak
     db.close();
   }
 });
+
+test("0044_blog_adaptive_screen has agents lay out from the screen's size in two posts, keeping editors' text, once", async () => {
+  const migration = "0044_blog_adaptive_screen.sql";
+  const db = before(migration);
+  try {
+    // skill-for-agents was written on gizlet.io; this holds its R36S sentence as 0040 left it. agent-runtime is 0039's.
+    const bodies: Record<string, string> = {
+      en: "- Unless told otherwise, the target is the R36S handheld: a 640×480 screen, the D-pad, A and B. The same package runs on the R36MAX2, so the layout should also scale to its 1024×768 screen. Follow `GIZLET_SWAP_AB`.",
+      "zh-CN": "- 除非另有说明，目标是 R36S 掌机：640×480 屏幕、十字键、A 和 B。同一个安装包也能在 R36MAX2 上运行，布局还要能放大到它的 1024×768 屏幕。确认与返回遵循 `GIZLET_SWAP_AB`。",
+      "zh-TW": "- 除非另有說明，目標是 R36S 掌機：640×480 螢幕、十字鍵、A 和 B。同一個安裝包也能在 R36MAX2 上執行，版面還要能放大到它的 1024×768 螢幕。確認與返回遵循 `GIZLET_SWAP_AB`。",
+      ja: "- 指定がなければ対象は R36S 携帯機で、640×480 の画面、十字キー、A と B です。同じパッケージが R36MAX2 でも動くため、レイアウトはその 1024×768 の画面にも拡大できるようにします。決定と戻るは `GIZLET_SWAP_AB` に従います。",
+    };
+    const { id } = db.prepare(`INSERT INTO blog_posts (slug, title, summary, body, source_locale, category, tags, translation_key, published_slug, published_title,
+      published_summary, published_body, published_source_locale, published_category, published_tags, published_translation_key, published_at, revised_at,
+      created_by, updated_by, published_by, created_at, updated_at)
+      VALUES ('skill-for-agents', 'S', '', ?1, 'en', 'agents', '[]', 'k', 'skill-for-agents', 'S', '', ?1, 'en', 'agents', '[]', 'k', 1, 1, 'editor', 'editor', 'editor', 1, 1) RETURNING id`).get(bodies.en!)!;
+    for (const [locale, body] of Object.entries(bodies)) if (locale !== "en") db.prepare("INSERT INTO blog_translations (post_id, translation_key, locale, title, summary, body) VALUES (?, 'k', ?, 'T', '', ?)").run(id, locale, body);
+    // An editor has added a note to the Japanese runtime reference.
+    const runtime = { ...db.prepare("SELECT id, published_translation_key AS key FROM blog_posts WHERE slug = 'agent-runtime'").get()! };
+    db.prepare("UPDATE blog_translations SET body = body || '\n\n編集者の注記。' WHERE post_id = ? AND translation_key = ? AND locale = 'ja'").run(runtime.id, runtime.key);
+    db.prepare("UPDATE blog_posts SET revised_at = 1").run();
+    const state = () => ({
+      posts: db.prepare("SELECT * FROM blog_posts ORDER BY id").all().map((row) => ({ ...row })),
+      translations: db.prepare("SELECT * FROM blog_translations ORDER BY post_id, translation_key, locale").all().map((row) => ({ ...row })),
+    });
+    const env = reader(db);
+    const before0044 = state();
+    apply(db, migration);
+    const after = state();
+
+    for (const locale of ["en", "zh-CN", "zh-TW", "ja"] as const) {
+      for (const slug of ["skill-for-agents", "agent-runtime"]) {
+        const post = await publishedPost(env as never, slug, locale);
+        assert.equal(post?.locale, locale, `${slug} [${locale}]`);
+        assert.ok(post.body.includes("640×480") && post.body.includes("1024×768"), `${slug} [${locale}]`);
+      }
+      const skill = (await publishedPost(env as never, "skill-for-agents", locale))!.body;
+      assert.ok(skill.includes("GIZLET_SWAP_AB"), `${locale}: the rest of the sentence stays`);
+      assert.doesNotMatch(skill, /R36S 掌[机機]：640|R36S handheld: a 640|640×480 の画面、十字/, locale);
+    }
+    assert.match((await publishedPost(env as never, "skill-for-agents", "en"))!.body, /Lay out from the screen's actual size/);
+    assert.match((await publishedPost(env as never, "agent-runtime", "en"))!.body, /runs full-screen at the screen's own size/);
+    assert.ok((await publishedPost(env as never, "agent-runtime", "ja"))!.body.includes("編集者の注記"), "the editor's text stays");
+
+    const changed = after.posts.filter((p) => JSON.stringify(p) !== JSON.stringify(before0044.posts.find((b) => b.id === p.id))).map((p) => p.slug);
+    assert.deepEqual(changed.sort(), ["agent-runtime", "skill-for-agents"]);
+    for (const slug of ["agent-runtime", "skill-for-agents"]) {
+      const [b, a] = [before0044, after].map((s) => s.posts.find((p) => p.slug === slug)!);
+      assert.equal(a.revision, (b.revision as number) + 1, slug);
+      assert.ok((a.revised_at as number) > 1, slug);
+    }
+
+    apply(db, migration);
+    assert.deepEqual(state(), after, "a second run changes nothing");
+  } finally {
+    db.close();
+  }
+});
