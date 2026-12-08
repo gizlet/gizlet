@@ -823,30 +823,24 @@ test("the Flash tab opens a handheld's guide, one step at a time", async ({ page
   expect(problems).toEqual([]);
 });
 
-test("the Create tab walks through five steps, one at a time, with the sentence to copy", async ({ page, problems }) => {
+test("the Create tab puts the sentence first, then four steps, and opens the help a link names", async ({ page, problems }) => {
   await page.goto("/install?lang=zh-CN");
   await ready(page, "install");
   await page.click("header nav a[href='/create']");
   await ready(page, "create");
   await expect(page.locator("header nav a[aria-current=page]")).toHaveText("创作");
-  const shown = page.locator(".flow-step:visible");
-  await expect(shown).toHaveCount(1);
-  await expect(shown).toHaveAttribute("id", "step-1");
-  await shown.locator(".flow-nav a.btn").click();
-  await expect(shown).toHaveAttribute("id", "step-2");
   // The sentence to paste, word for word as the one-sentence post has it, with its Copy button.
-  await expect(shown.locator(".create-prompt pre")).toContainText("https://gizlet.io/blog/skill-for-agents");
-  await expect(shown.locator(".create-prompt .copy-btn")).toBeVisible();
-  for (const n of [3, 4, 5]) {
-    await shown.locator(".flow-nav a.btn").click();
-    await expect(page).toHaveURL(new RegExp(`/create#step-${n}$`));
-    await expect(shown).toHaveAttribute("id", `step-${n}`);
-  }
-  await expect(shown.locator("a[href='/install']")).toBeVisible();
-  await page.goBack();
-  await expect(shown).toHaveAttribute("id", "step-4");
-  await expect(shown.locator(".mock-screen")).toHaveCount(4);
-  await expect(shown.locator(".mock-title").first()).toHaveText("Device Activation");
+  await expect(page.locator(".create-prompt pre")).toContainText("https://gizlet.io/blog/skill-for-agents");
+  await expect(page.locator(".create-prompt .copy-btn")).toBeVisible();
+  await expect(page.locator(".create-steps > li")).toHaveCount(4);
+  await expect(page.locator(".create-steps > li").nth(2)).toContainText("允许发布");
+  // The help is folded until a link names it.
+  const account = page.locator("details#account");
+  await expect(account).not.toHaveAttribute("open");
+  await page.goto("/create?lang=zh-CN#account");
+  await ready(page, "create");
+  await expect(account).toHaveAttribute("open", "");
+  await expect(account.locator("a[href='/login']")).toBeInViewport();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   expect(problems).toEqual([]);
 });
