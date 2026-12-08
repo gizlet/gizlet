@@ -52,8 +52,15 @@ export interface AuthEnv {
   DEV_HOST_OVERRIDE?: string;
 }
 
-/** Device flow clients: Gizlet OS and the gizlet CLI. */
-export const DEVICE_CLIENTS = ["gizlet-os", "gizlet-cli"];
+/**
+ * Device flow clients: Gizlet OS, the gizlet CLI, the macOS and Windows Launchers (gizlet-desktop),
+ * and agents publishing hosted gizlets (gizlet-publish, whose sessions reach only that API: src/hosted.ts).
+ */
+export const DEVICE_CLIENTS = ["gizlet-os", "gizlet-cli", "gizlet-desktop", "gizlet-publish"];
+/** The client whose sessions may only publish hosted gizlets. */
+export const PUBLISH_CLIENT = "gizlet-publish";
+/** A gizlet-publish session unused for this long is signed out. */
+export const PUBLISH_IDLE_MS = 90 * 24 * 60 * 60 * 1000;
 
 /** A handheld's own id (X-Gizlet-Device), which its downloads carry before and after it signs in. */
 export const DEVICE_ID = /^[A-Za-z0-9_-]{16,64}$/;

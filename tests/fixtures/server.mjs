@@ -251,7 +251,7 @@ function manifestJson(spec, pkg, manifest = {}) {
  * field renames to the entry) | mismatch (manifest.json says another tier). `manifest` overrides
  * manifest.json fields.
  */
-function gzl(spec, pkg, { problem, files = {}, manifest: fields } = {}) {
+function gzl(spec, pkg, { problem, files = {}, manifest: fields, extra = [] } = {}) {
   const manifest = manifestJson(spec, pkg, fields);
   if (problem === "mismatch") manifest.tier = pkg.tier === "lite" ? "full" : "lite";
   const exeTarget = problem === "wrong-arch" ? "x86_64-unknown-linux-gnu" : pkg.target;
@@ -265,6 +265,7 @@ function gzl(spec, pkg, { problem, files = {}, manifest: fields } = {}) {
     { name: "icon.png", data: files.icon ?? PNG, mode: 0o100644 },
     { name: "assets/", data: Buffer.alloc(0), mode: 0o040755 },
     { name: "assets/level.txt", data: Buffer.from("level 1\n"), mode: 0o100644 },
+    ...extra,
   ];
   if (problem === "symlink") entries.push({ name: "assets/passwd", data: Buffer.from("/etc/passwd"), mode: 0o120777 });
   if (problem === "traversal") entries.push({ name: "assets/../../escape", data: Buffer.from("x"), mode: 0o100644 });
@@ -472,8 +473,8 @@ addRelease("fixture-org/dev-mismatch", "0.4.2", { targets: handheld, prerelease:
   addTag("fixture-org/twin-b", "v1.0.0", new Map(src.assets), new Map(src.files), src.spec);
 }
 
-async function token(repo, ref, visibility = "public") {
-  return new SignJWT({ repository: repo, repository_id: String(repoId(repo.toLowerCase())), repository_owner: repo.split("/")[0], repository_visibility: visibility, ref, event_name: "push" })
+async function token(repo, ref, visibility = "public", event = "push") {
+  return new SignJWT({ repository: repo, repository_id: String(repoId(repo.toLowerCase())), repository_owner: repo.split("/")[0], repository_visibility: visibility, ref, event_name: event, sha: "3f9c2e1d0b7a6c5e4f3a2b1c0d9e8f7a6b5c4d3e" })
     .setProtectedHeader({ alg: "RS256", kid: "fixture" })
     .setIssuer(issuer)
     .setAudience("https://gizlet.io/api")
@@ -495,7 +496,19 @@ const server = createServer(async (req, res) => {
     const repo = url.searchParams.get("repo") ?? "fixture-org/hello-gizlet";
     const ref = url.searchParams.get("ref") ?? "refs/tags/v0.1.0";
     const visibility = url.searchParams.get("visibility") ?? "public";
-    return send(200, JSON.stringify({ value: await token(repo, ref, visibility) }), { "content-type": "application/json" });
+    return send(200, JSON.stringify({ value: await token(repo, ref, visibility, url.searchParams.get("event") ?? "push") }), { "content-type": "application/json" });
+  }
+  // A hosted gizlet's package as a developer's computer builds it (tests/sim/hosted.mjs): any id,
+  // version, target and tier; `pad` adds that many bytes in one more file, to need several upload parts.
+  if (url.pathname === "/_fixture/png") return send(200, PNG, { "content-type": "image/png", "content-length": String(PNG.length) });
+  if (url.pathname === "/_fixture/gzl") {
+    const q = url.searchParams;
+    const spec = { id: q.get("id"), name: q.get("name") ?? "Hosted Fixture", version: q.get("version") ?? "0.0.1", description: "A hosted fixture.", color: "#336699" };
+    const pkg = { target: q.get("target") ?? "aarch64-unknown-linux-gnu", tier: q.get("tier") ?? "lite", entry: q.get("entry") ?? "bin/game" };
+    const pad = Number(q.get("pad") ?? 0);
+    const files = pad > 0 ? { padding: randomBytes(pad) } : {};
+    const body = gzl(spec, pkg, { files, extra: files.padding ? [{ name: "assets/padding.bin", data: files.padding, mode: 0o100644 }] : [] });
+    return send(200, body, { "content-type": "application/octet-stream", "content-length": String(body.length) });
   }
   if (url.pathname === "/healthz") return send(200, "ok");
   const json = (status, body) => send(status, JSON.stringify(body), { "content-type": "application/json" });
@@ -688,7 +701,7 @@ const server = createServer(async (req, res) => {
     const visible = [...repos.keys()].filter((key) => !key.startsWith("_") && !PRIVATE.has(key) && u.perm(key));
     const repoJson = (key) => {
       const [owner, name] = key.split("/");
-      return { id: repoId(key), name, full_name: key, owner: { login: owner }, private: PRIVATE.has(key), permissions: permissions(u.perm(key)) };
+      return { id: repoId(key), name, full_name: key, owner: { login: owner }, private: PRIVATE.has(key), default_branch: "main", permissions: permissions(u.perm(key)) };
     };
     const path = parts.join("/");
     if (path === "user") {
@@ -762,7 +775,7 @@ const server = createServer(async (req, res) => {
       hit(`gone:${key}`);
       return json(404, { message: "Not Found" });
     }
-    if (rest.length === 0 && repo && !PRIVATE.has(key) && !INSTALLED.has(key)) return json(200, { id: repoId(key), name, owner: { login: owner }, private: false });
+    if (rest.length === 0 && repo && !PRIVATE.has(key) && !INSTALLED.has(key)) return json(200, { id: repoId(key), name, owner: { login: owner }, private: false, default_branch: "main" });
     if (!repo || !INSTALLED.has(key)) return json(404, { message: "Not Found" });
     if (rest[0] === "collaborators" && rest[2] === "permission" && rest.length === 3) {
       const role = USERS[rest[1]]?.perm(key);
@@ -771,7 +784,7 @@ const server = createServer(async (req, res) => {
     }
     hit(`api:${key}`);
     const release = (tag) => ({ tag_name: tag, assets: [...repo.tags[tag].ids].map(([n, assetId]) => ({ id: assetId, name: n })) });
-    if (rest.length === 0) return json(200, { id: repoId(key), name, owner: { login: owner }, private: PRIVATE.has(key) });
+    if (rest.length === 0) return json(200, { id: repoId(key), name, owner: { login: owner }, private: PRIVATE.has(key), default_branch: "main" });
     if (rest.join("/") === "releases/latest") {
       hit(`latest:${key}`);
       return repo.latest ? json(200, release(repo.latest)) : json(404, { message: "Not Found" });

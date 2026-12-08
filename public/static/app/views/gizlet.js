@@ -9,7 +9,7 @@ import { commentsSection, developerCard, developerChip, historySection, likeButt
 import { html, raw } from "../html.js";
 import { day, localized, plural, rich } from "../text.js";
 import { gizletStyles, patternClasses, themeClass } from "../theme.js";
-import { art, cart, copyButton, handheld, icon, pill, shell } from "../ui.js";
+import { art, cart, copyButton, handheld, icon, pageOf, pill, shell } from "../ui.js";
 
 export const wide = true;
 
@@ -151,7 +151,7 @@ ${d.screenshots.length
         <div><dt>${s.downloads}</dt><dd>${d.downloads}</dd></div>
         <div><dt>${c.gizlet.fame}</dt><dd class="gz-flame">${icon("fire")}${new Intl.NumberFormat(lang).format(d.flame ?? 0)}</dd></div>
         ${d.tags.length ? html`<div><dt>${s.tags}</dt><dd class="gz-tags">${d.tags.map((tag) => html`<span>${tag}</span>`)}</dd></div>` : ""}
-        <div><dt>${s.source}</dt><dd><a href="${d.github_url}">${d.repo.replace(/^github\.com\//, "")}</a></dd></div>
+        ${d.github_url ? html`<div><dt>${s.source}</dt><dd><a href="${d.github_url}">${d.github_url.replace(/^https:\/\/github\.com\//, "")}</a></dd></div>` : ""}
         ${shortShown ? html`<div><dt>${s.shortLink}</dt><dd><a href="/${d.short}">${shortShown}</a></dd></div>` : ""}
       </dl>
     </section>
@@ -165,7 +165,7 @@ ${d.screenshots.length
 
 ${d.more.length
   ? html`<section class="gz-more">
-  <div class="row-head"><h2>${c.developer.more.replace("{name}", dev.name ?? dev.login)}</h2><a href="/github.com/${dev.login}">${c.developer.seeAll}</a></div>
+  <div class="row-head"><h2>${c.developer.more.replace("{name}", dev.name ?? dev.login)}</h2><a href="${dev.href ?? `/github.com/${dev.login}`}">${c.developer.seeAll}</a></div>
   <div class="carts">${d.more.map((m) => cart(m, t, lang))}</div>
 </section>`
   : ""}
@@ -185,7 +185,7 @@ export function sheet(d, { t, lang }) {
   const category = t.home.category[d.category ?? d.kind] ?? t.home.category.app;
   const theme = themeClass(d.color) ? ` ${themeClass(d.color)}` : "";
   const dev = d.developer;
-  const page = `/${d.repo}`;
+  const page = pageOf(d.repo);
   return html`<article class="sheet-body" data-repo="${d.repo}" aria-labelledby="sheet-title">
   <header class="sheet-head gz-band${theme}${patternClasses(d)}">
     ${d.cover_url ? html`<img class="sheet-cover" src="${d.cover_url}" alt="" loading="lazy" decoding="async">` : ""}

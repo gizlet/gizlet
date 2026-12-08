@@ -11,10 +11,10 @@
 import { entryStream, MAX_WEB_PACKAGE, readDirectory, WEB_TARGET, type Entry } from "./check";
 import { isRemoved } from "./db";
 import type { Env } from "./env";
-import { repoRef } from "./repo";
+import { hostedRef, repoRef } from "./repo";
 import { siteDomains } from "./auth";
 
-const PATH = /^\/play\/github\.com\/([^/]+)\/([^/]+)\/([A-Za-z0-9._+-]{1,100})\/(.*)$/;
+const PATH = /^\/play\/(?:(github\.com)|gizlet\.io)\/([^/]+)\/([^/]+)\/([A-Za-z0-9._+-]{1,100})\/(.*)$/;
 
 /** Whether a path is a web package's file (the player page itself is /play/github.com/<owner>/<repo>). */
 export const isPlayFile = (pathname: string) => PATH.test(pathname);
@@ -139,14 +139,15 @@ export async function playFile(request: Request, env: Env): Promise<Response> {
   if (!m) return text(404, "Not found");
   let path: string;
   try {
-    path = decodeURIComponent(m[4]!);
+    path = decodeURIComponent(m[5]!);
   } catch {
     return text(404, "Not found");
   }
   if (path === "" || path.endsWith("/")) path += "index.html";
-  const ref = repoRef(m[1]!, m[2]!);
+  // github.com/<owner>/<repo>, or a hosted gizlet's gizlet.io/<owner>/<slug>.
+  const ref = m[1] ? repoRef(m[2]!, m[3]!) : hostedRef(m[2]!, m[3]!);
   if (!ref) return text(404, "Not found");
-  const tag = m[3]!;
+  const tag = m[4]!;
   const row = await env.DB.prepare(
     `SELECT g.visibility, g.private, r.status, p.object, p.size, p.sha256 FROM gizlets g
        JOIN releases r ON r.repo = g.repo AND r.tag = ?

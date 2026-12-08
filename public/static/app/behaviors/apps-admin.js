@@ -49,7 +49,7 @@ export async function mount(root, signal) {
       el(
         "div",
         { class: "apps-who" },
-        el("a", { href: `/${g.repo}` }, el("b", {}, name)),
+        el("a", { href: g.repo.startsWith("gizlet.io/") ? `/${g.repo.slice(10)}` : `/${g.repo}` }, el("b", {}, name)),
         el("small", {}, g.repo.replace(/^github\.com\//, "")),
         el("p", { class: "apps-state" }, el("span", { class: `pill ${PILL[g.visibility]}` }, t.states[g.visibility]), g.awesome ? el("span", { class: "pill ok" }, t.awesome) : null, el("span", {}, notes)),
         g.reason ? el("p", { class: "apps-reason" }, g.reason) : null,

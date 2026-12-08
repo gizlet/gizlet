@@ -17,7 +17,8 @@
 import { SignJWT } from "jose";
 import type { Env } from "./env";
 import { importRsaKey } from "./pem";
-import type { RepoRef } from "./repo";
+import { HostedReader } from "./hosted-reader";
+import { isHostedKey, type RepoRef } from "./repo";
 import { IndexError, MAX_TOML_BYTES, parseGizletToml, type GizletToml } from "./schema";
 
 export class NotFound extends Error {}
@@ -59,7 +60,8 @@ export type Download = { url: string } | { response: Response };
 
 /** One repository's releases, read through the app or the public web. */
 export interface Reader {
-  readonly via: "app" | "web";
+  /** GitHub through the app or the public web, or a hosted gizlet's uploads (src/hosted-reader.ts). */
+  readonly via: "app" | "web" | "hosted";
   /** Tag of the latest release, or null when it has none / does not exist / cannot be read. */
   latestTag(): Promise<string | null>;
   /** A release asset; 404 when the release or asset is missing. */
@@ -78,6 +80,7 @@ export interface Reader {
 
 /** The reader for a repository: through the app where it is installed, else the public web. */
 export async function reader(env: Env, ref: RepoRef): Promise<Reader> {
+  if (isHostedKey(ref.key)) return new HostedReader(env, ref);
   const web = new WebReader(env, ref);
   if (!env.GITHUB_APP_CLIENT_ID || !env.GITHUB_APP_PRIVATE_KEY) return web;
   const installation = await installationFor(env, ref).catch((e: unknown) => {
@@ -362,6 +365,51 @@ export async function userRepos(env: Pick<Env, "GITHUB_API">, token: string): Pr
     if (repos.length < 100) break;
   }
   return out;
+}
+
+/** One of a user's repositories as the publish consoles list them (src/hosted.ts). */
+export interface UserRepo {
+  id: number;
+  full_name: string;
+  private: boolean;
+  permission: "admin" | "maintain" | "write" | "triage" | "read";
+}
+
+/** The repositories a user can see as owner, collaborator or organization member, most recently pushed first. Up to 500. */
+export async function userRepoList(env: Pick<Env, "GITHUB_API">, token: string): Promise<UserRepo[]> {
+  const out: UserRepo[] = [];
+  for (let page = 1; page <= 5; page++) {
+    const res = await userFetch(env, token, `/user/repos?per_page=100&page=${page}&sort=pushed&affiliation=owner,collaborator,organization_member`);
+    if (!res.ok) {
+      await res.body?.cancel();
+      throw new UpstreamError(`GitHub answered ${res.status} for the user's repositories`);
+    }
+    const repos = (await res.json()) as { id: number; full_name: string; private: boolean; permissions?: Record<string, boolean> }[];
+    for (const r of repos) {
+      const p = r.permissions ?? {};
+      const permission = p.admin ? "admin" : p.maintain ? "maintain" : p.push ? "write" : p.triage ? "triage" : "read";
+      out.push({ id: r.id, full_name: r.full_name, private: r.private, permission });
+    }
+    if (repos.length < 100) break;
+  }
+  return out;
+}
+
+/**
+ * A repository's id, casing, privacy and default branch: through the app where it is installed (it
+ * sees private ones), else as anyone. Null for a 404, undefined when GitHub did not say.
+ */
+export async function repoDetails(env: Env, ref: RepoRef): Promise<{ id: number; owner: string; name: string; private: boolean; default_branch: string } | null | undefined> {
+  type R = { id: number; name: string; private: boolean; default_branch: string; owner: { login: string } };
+  const installation = appConfigured(env) ? await installationFor(env, ref).catch(() => null) : null;
+  let r: R | null | undefined;
+  if (installation !== null) {
+    const res = await ghFetch(`${env.GITHUB_API}/repos/${ref.owner}/${ref.name}`, { headers: await appHeaders(env, installation) });
+    r = res.ok ? ((await res.json()) as R) : (await res.body?.cancel(), res.status === 404 ? null : undefined);
+  } else {
+    r = await publicGet<R>(env, `/repos/${ref.owner}/${ref.name}`, ref.key);
+  }
+  return r && { id: r.id, owner: r.owner.login, name: r.name, private: r.private, default_branch: r.default_branch };
 }
 
 /** The organizations a user belongs to, by login. */

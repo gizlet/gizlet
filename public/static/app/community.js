@@ -3,7 +3,7 @@
 // liking, commenting and signing in; behaviors/rating.js, rating.
 import { html } from "./html.js";
 import { day, plural } from "./text.js";
-import { icon } from "./ui.js";
+import { icon, pageOf } from "./ui.js";
 
 const LINK_ICONS = {
   website: "globe",
@@ -48,7 +48,8 @@ export function avatar(d, size) {
   return html`<span class="dev-avatar ${size} ini" aria-hidden="true">${[...devName(d)][0]?.toUpperCase() ?? "?"}</span>`;
 }
 
-const developerHref = (d) => (d.page_url ? `/github.com/${d.login}` : d.github_url);
+// A hosted gizlet's developer is a Gizlet account (`href`, its /@<handle> page); others are GitHub accounts.
+const developerHref = (d) => d.href ?? (d.page_url ? `/github.com/${d.login}` : d.github_url);
 
 /** A developer's picture and name, opening their page. */
 export const developerChip = (d) => html`<a class="dev-chip" href="${developerHref(d)}">${avatar(d, "s")}<span>${devName(d)}</span></a>`;
@@ -113,7 +114,7 @@ export function developerCard(t, lang, d, links, repoUrl) {
   <h3>${c.developer.title}</h3>
   <a class="dev-head" href="${developerHref(d)}">${avatar(d, "m")}<span><b>${devName(d)}</b><small>${facts.join(" · ")}</small></span></a>
   ${d.bio ? html`<p class="dev-bio">${d.bio}</p>` : ""}
-  <div class="dev-follow"><a class="btn small" href="${d.github_url}" rel="noopener" target="_blank">${icon("github-logo")}${c.developer.follow}</a>${repoUrl
+  <div class="dev-follow">${d.github_url ? html`<a class="btn small" href="${d.github_url}" rel="noopener" target="_blank">${icon("github-logo")}${c.developer.follow}</a>` : ""}${repoUrl
     ? html`<a class="btn small" href="${repoUrl}" rel="noopener" target="_blank">${icon("star")}${c.developer.star}</a>`
     : ""}</div>
   ${links.length ? html`<h4>${c.developer.findThem}</h4>${linkList(t, links)}` : ""}
@@ -147,7 +148,7 @@ export function commentsSection(t, lang, repo, name, count, page) {
     <textarea class="soft" id="comment-body" name="body" rows="3" maxlength="2000" placeholder="${s.placeholder}" required></textarea>
     <div class="comment-send"><p class="comment-message" role="status"></p><button type="submit" class="btn sun small">${s.post}</button></div>
   </form>
-  <div class="comment-signin"><p>${s.signInText}</p><a class="btn small" href="/login?next=${encodeURIComponent(`/${repo}#comments`)}">${s.signIn}</a></div>
+  <div class="comment-signin"><p>${s.signInText}</p><a class="btn small" href="/login?next=${encodeURIComponent(`${pageOf(repo)}#comments`)}">${s.signIn}</a></div>
   <ol class="comment-list">${page.comments.map((c) => commentItem(t, lang, c))}</ol>
   <p class="comment-empty"${page.comments.length ? html` hidden` : ""}>${s.empty}</p>
   ${page.next_cursor ? html`<p class="comment-more"><button type="button" class="btn small" data-cursor="${page.next_cursor}">${s.more}</button></p>` : ""}

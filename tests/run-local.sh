@@ -60,6 +60,7 @@ pnpm exec wrangler dev --port "${DEV_PORT:-0}" --inspector-port 0 --ip 127.0.0.1
   --var "GITHUB_OAUTH_MIRRORS:mirror.test" \
   --var "REFRESH_AFTER_SECONDS:3" \
   --var "CLOUD_QUOTA_BYTES:32768" \
+  --var "HOSTED_PART_SIZE:5242880" \
   --var "EXPLORE_PAGE_SIZE:2" \
   --var "OIDC_ISSUER:$FIXTURE" \
   --var "OIDC_JWKS_URL:$FIXTURE/.well-known/jwks" \
@@ -87,6 +88,11 @@ fi
 if [[ $status -eq 0 && ( -z $pattern || $pattern == sim ) ]]; then
   echo "--- device simulation (tests/sim/device.mjs) ---"
   BASE="$API" FIXTURE="$FIXTURE" SITE="$SITE" node tests/sim/device.mjs || status=$?
+fi
+# The hosted gizlet simulation runs with the full suite, or alone with `pnpm test:hurl hosted`.
+if [[ $status -eq 0 && ( -z $pattern || $pattern == hosted ) ]]; then
+  echo "--- hosted gizlet simulation (tests/sim/hosted.mjs) ---"
+  BASE="$API" FIXTURE="$FIXTURE" SITE="$SITE" node tests/sim/hosted.mjs || status=$?
 fi
 if [[ $status -ne 0 ]]; then
   echo "--- wrangler dev log (tail) ---"

@@ -4,6 +4,7 @@
  */
 import { parse as parseToml } from "smol-toml";
 import { canonicalCategory, EMULATOR, findGenre, GENRES, inGenre, subcategoryIds } from "./categories.ts";
+import { hostedRef, HOSTED_HOST } from "./repo.ts";
 
 export type Tier = "lite" | "full";
 /** What a gizlet's packages are: `app`, a foreground program (games included), or `service`, a background one. */
@@ -55,6 +56,8 @@ export interface GizletToml {
   /** `publish = false` in gizlet.toml keeps the gizlet out of store discovery; absent means true. */
   publish?: false;
   web_play?: true;
+  /** A hosted gizlet's key (`gizlet.io/<owner>/<slug>`, src/hosted.ts): this project is published by uploading it there. */
+  hosted?: string;
 }
 
 export const BUTTONS = ["dpad", "a", "b", "x", "y", "l", "r", "start", "select"] as const;
@@ -207,7 +210,7 @@ export function isPackagePath(s: string): boolean {
   return s.length > 0 && s.length <= 200 && !/[\\:\0]/.test(s) && s.split("/").every((p) => p !== "" && p !== "." && p !== "..");
 }
 
-const FIELDS = ["id", "name", "names", "version", "description", "descriptions", "kind", "category", "subcategories", "tags", "color", "license", "runtime", "publish", "web_play", "links", "icon", "cover", "pattern", "screenshots", "about", "controls", "packages"] as const;
+const FIELDS = ["id", "name", "names", "version", "description", "descriptions", "kind", "category", "subcategories", "tags", "color", "license", "runtime", "publish", "web_play", "links", "icon", "cover", "pattern", "screenshots", "about", "controls", "packages", "hosted"] as const;
 
 function parseSubcategories(doc: Table, under: string): string[] {
   if (doc.subcategories === undefined) {
@@ -281,6 +284,14 @@ export function parseSpec(o: Table): GizletToml {
   for (const [k, p] of Object.entries(about)) {
     if (!isRepoPath(p) || !/\.md$/i.test(p)) throw new IndexError(`about.${k} must be the repository path of a .md file`);
   }
+  let hosted: string | undefined;
+  if (o.hosted !== undefined) {
+    const value = str(o.hosted, "hosted", 160);
+    const [host, owner, slug, ...rest] = value.split("/");
+    const r = host === HOSTED_HOST && !rest.length ? hostedRef(owner ?? "", slug ?? "") : null;
+    if (!r || r.key !== value) throw new IndexError(`hosted must be a hosted gizlet's address in lower case: ${HOSTED_HOST}/<owner>/<slug>`);
+    hosted = value;
+  }
   const pkgs = list(o.packages, "packages", 32);
   if (!pkgs.length) throw new IndexError("packages must list at least one package");
   const seen = new Set<string>();
@@ -329,7 +340,17 @@ export function parseSpec(o: Table): GizletToml {
     packages,
     ...(publish ? {} : { publish: false as const }),
     ...(o.web_play ? { web_play: true as const } : {}),
+    ...(hosted ? { hosted } : {}),
   };
+}
+
+/** Which of the four platforms a package's target is for: how the publish consoles group a build's packages. */
+export type Platform = "gizlet-os" | "windows" | "macos" | "web";
+export function platformOf(target: string): Platform {
+  if (target === "wasm32-unknown-emscripten") return "web";
+  if (target.includes("-windows")) return "windows";
+  if (target.endsWith("-apple-darwin")) return "macos";
+  return "gizlet-os";
 }
 
 export function storedClassification(spec: Listing, repo?: string) {

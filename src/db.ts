@@ -6,6 +6,7 @@ import { parseFeaturedConfig } from "./featured-config";
 import { channelOf, compareVersions, stableVersionSql, storedClassification, tierRunsOn, type Channel, type Control, type Kind, type Tier } from "./schema";
 import { ratingAverage } from "./score";
 import { WEB_TARGET } from "./check";
+import { isHostedKey, pagePath } from "./repo";
 
 /**
  * Where a gizlet is shown. `published`: its page is on the web, Explore shows it, people like it and
@@ -187,7 +188,9 @@ export function summary(env: Env, g: GizletRow) {
     play_url: !g.private && g.latest_tag && g.web_play
       ? parse<string[]>(g.targets, []).includes(WEB_TARGET)
         ? `/play/${g.repo}`
-        : `https://${g.owner.toLowerCase()}.github.io/${encodeURIComponent(g.name_repo)}/`
+        : isHostedKey(g.repo)
+          ? null
+          : `https://${g.owner.toLowerCase()}.github.io/${encodeURIComponent(g.name_repo)}/`
       : null,
     /** The icon and cover as handhelds draw them: PNG, 128×128 and 640×360. */
     device_icon_url: g.icon && g.latest_tag ? deviceArtUrl(env, g.repo, g.latest_tag, "icon.png") : null,
@@ -209,8 +212,10 @@ export function summary(env: Env, g: GizletRow) {
     visibility: shownVisibility(g),
     /** False when its gizlet.toml says `publish = false`: served, but out of every list. */
     publish: g.publish !== 0,
-    share_url: `${env.SITE_ORIGIN}/${g.repo}`,
+    share_url: `${env.SITE_ORIGIN}${pagePath(g.repo)}`,
     api_url: `${env.SITE_ORIGIN}/api/v1/gizlets/${g.repo}`,
+    /** A hosted gizlet (docs/hosted-publish.md): published by uploading, not from GitHub. */
+    hosted: isHostedKey(g.repo),
   };
 }
 
@@ -238,13 +243,19 @@ export async function getPackages(env: Env, repo: string, tag: string): Promise<
 }
 
 export async function gizletDetail(env: Env, g: GizletRow) {
-  const [packages, channels] = await Promise.all([g.latest_tag ? getPackages(env, g.repo, g.latest_tag) : [], releaseChannels(env, [g.repo])]);
+  const hosted = isHostedKey(g.repo);
+  const [packages, channels, bound] = await Promise.all([
+    g.latest_tag ? getPackages(env, g.repo, g.latest_tag) : [],
+    releaseChannels(env, [g.repo]),
+    hosted ? env.DB.prepare("SELECT github_repo FROM hosted_gizlets WHERE repo = ?").bind(g.repo).first<{ github_repo: string | null }>() : null,
+  ]);
   const shots = parse<string[]>(g.screenshots, []);
   const tag = g.latest_tag;
   return {
     ...summary(env, g),
     owner: g.owner,
-    github_url: `https://github.com/${g.owner}/${g.name_repo}`,
+    // A hosted gizlet's source is the GitHub repository bound to it, if any.
+    github_url: hosted ? (bound?.github_repo ? `https://github.com/${bound.github_repo}` : null) : `https://github.com/${g.owner}/${g.name_repo}`,
     screenshots: tag ? shots.map((s) => dlUrl(env, g.repo, tag, s)) : [],
     /** The screenshots as handhelds draw them: PNG, 640×480. */
     device_screenshots: tag ? shots.map((_, i) => deviceArtUrl(env, g.repo, tag, `screenshot-${i + 1}.png`)) : [],
@@ -252,7 +263,7 @@ export async function gizletDetail(env: Env, g: GizletRow) {
     controls: parse<Control[]>(g.controls, []),
     links: parse<Record<string, string>>(g.links, {}),
     // A private repository's files are not public on GitHub.
-    readme_url: tag && !g.private ? `${env.GITHUB_RAW}/${g.owner}/${g.name_repo}/${tag}/README.md` : null,
+    readme_url: tag && !g.private && !hosted ? `${env.GITHUB_RAW}/${g.owner}/${g.name_repo}/${tag}/README.md` : null,
     packages: packages.map((p) => packageJson(env, p)),
     /** The other fields describe the shown release: the newest stable one, else the newest development release. */
     channels: channels.get(g.repo)!,
@@ -363,6 +374,12 @@ export interface ListQuery {
   scope?: "device" | "web" | "developer";
   /** The API's channel (listChannel); unset on the site, which lists every gizlet by its shown release. */
   channel?: Channel;
+  /** False leaves out hosted gizlets (DeviceFilter). */
+  hosted?: boolean;
+  /** Only gizlets with this host in their key: an owner's GitHub repositories, or a handle's hosted gizlets. */
+  host?: "github.com" | "gizlet.io";
+  /** Only the hosted gizlets of this account. */
+  ownerUserId?: string;
   limit: number;
   offset: number;
 }
@@ -433,6 +450,11 @@ export interface DeviceFilter {
   kind?: Kind;
   target?: string;
   tier?: string;
+  /**
+   * False leaves out hosted gizlets (gizlet.io/<owner>/<slug>): the API lists them only to clients
+   * that ask with `hosted=1`, so older handhelds and Launchers never list what they cannot install.
+   */
+  hosted?: boolean;
 }
 
 /**
@@ -441,6 +463,7 @@ export interface DeviceFilter {
  */
 function deviceConditions(g: string, f: DeviceFilter, bind: (v: unknown) => string, channel?: Channel): string[] {
   const where: string[] = [];
+  if (f.hosted === false) where.push(`${g}.repo NOT LIKE 'gizlet.io/%'`);
   if (f.kind) where.push(`${g}.kind = ${bind(f.kind)}`);
   // One package of the shown release must fit both: its target, and a tier that runs here (a lite device runs only lite).
   const fits = [
@@ -474,6 +497,8 @@ export async function listGizlets(env: Env, query: ListQuery): Promise<GizletRow
   if (query.category === "learning") where.push(genreCondition(LEARNING, bind));
   else if (query.category) where.push(appCategoryCondition(query.category, bind));
   if (query.owner) where.push(`owner = ${bind(query.owner)} COLLATE NOCASE`);
+  if (query.host) where.push(`repo LIKE ${bind(`${query.host}/%`)}`);
+  if (query.ownerUserId) where.push(`repo IN (SELECT repo FROM hosted_gizlets WHERE owner_user_id = ${bind(query.ownerUserId)} AND deleted_at IS NULL)`);
   if (query.mark) where.push(`EXISTS (SELECT 1 FROM json_each(gizlets.marks) WHERE value = ${bind(query.mark)})`);
   if (query.genres) {
     where.push(query.genres.length ? `(${query.genres.map((genre) => genreCondition(genre, bind)).join(" OR ")})` : "0");

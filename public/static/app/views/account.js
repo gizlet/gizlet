@@ -7,7 +7,7 @@ import { html, raw } from "../html.js";
 import { LOCALES, LOCALE_NAMES } from "../locales.js";
 import { bytes, day, fmt, localized, moment, rich } from "../text.js";
 import { gizletStyles, patternClasses } from "../theme.js";
-import { art, copyButton, count, dropdown, empty, ghostCart, handheld, icon, pill, shell, tablist } from "../ui.js";
+import { art, copyButton, count, dropdown, empty, ghostCart, handheld, icon, pageOf, pill, shell, tablist } from "../ui.js";
 import { CATEGORIES } from "../blog-categories.js";
 import { chip } from "./blog.js";
 import { amount, madeBy } from "./cloud.js";
@@ -142,7 +142,7 @@ ${store.profiles.length < store.max_profiles
         ? html`<p class="acct-note warn">${t.githubDown}</p>`
         : "";
 
-  const cartOf = (g) => html`<a class="cart acct-cart ${shell(g)}${patternClasses(g)}" href="/${g.repo}">
+  const cartOf = (g) => html`<a class="cart acct-cart ${shell(g)}${patternClasses(g)}" href="${pageOf(g.repo)}">
   <span class="grip" aria-hidden="true"></span>
   <span class="label">${art(g)}</span>
   <span class="name">${nameOf(g)}</span>
@@ -288,7 +288,7 @@ function famePanel(all, lang, fame, host) {
   const card = fame.card;
   const number = (n) => new Intl.NumberFormat(lang).format(n);
   const row = (e) => html`<li class="fame-row outcome-${e.outcome}">
-  <div><b>${t.actions[e.action] ?? e.action} <a href="/${e.repo}">${e.name ?? e.repo.replace(/^github\.com\//, "")}</a></b>
+  <div><b>${t.actions[e.action] ?? e.action} <a href="${pageOf(e.repo)}">${e.name ?? e.repo.replace(/^(?:github\.com|gizlet\.io)\//, "")}</a></b>
     <small>${[moment(lang, e.at), e.device ? t.device(e.device) : null, e.reply ? t.reply : null, e.stars ? "★".repeat(e.stars) : null].filter(Boolean).join(" · ")}</small></div>
   <span class="fame-outcome">${t.outcomes[e.outcome] ?? e.outcome}</span>
   <span class="fame-points">${e.points ? `+${number(e.points)}` : ""}</span>

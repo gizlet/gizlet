@@ -5,7 +5,7 @@ import { signInDialog } from "../community.js";
 import { html, raw } from "../html.js";
 import { localized, rich } from "../text.js";
 import { gizletStyles, patternClasses } from "../theme.js";
-import { art, bootScreen, cart, DISCORD_URL, empty, ghostCart, handheld, icon, nameOf, shell, STORE_HOST } from "../ui.js";
+import { art, bootScreen, cart, DISCORD_URL, empty, ghostCart, handheld, icon, nameOf, pageOf, shell, STORE_HOST } from "../ui.js";
 
 export const wide = true;
 
@@ -67,10 +67,10 @@ export function render(d, { t, lang }) {
     </div>
     <div class="rig">
       <span class="foothold" data-peetty="perch"><span class="stop" data-peetty="avoid"></span><span class="stop" data-peetty="avoid"></span>${star
-        ? html`<a class="rig-cart cart ${shell(star)}${patternClasses(star)}" href="/${star.repo}" tabindex="-1" aria-hidden="true"><span class="grip"></span><span class="label">${art(star)}</span></a>`
+        ? html`<a class="rig-cart cart ${shell(star)}${patternClasses(star)}" href="${pageOf(star.repo)}" tabindex="-1" aria-hidden="true"><span class="grip"></span><span class="label">${art(star)}</span></a>`
         : html`<span class="rig-cart cart s1" aria-hidden="true"><span class="grip"></span><span class="label"><span class="pic p1"></span></span></span>`}</span>
       ${handheld(screen, "body-sun", "big")}
-      ${star ? html`<a class="caption" href="/${star.repo}">${t.home.featured(nameOf(star, lang))}</a>` : ""}
+      ${star ? html`<a class="caption" href="${pageOf(star.repo)}">${t.home.featured(nameOf(star, lang))}</a>` : ""}
     </div>
   </div>
 </section>

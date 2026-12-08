@@ -27,7 +27,7 @@ import { DEFAULT_LOCALE, LOCALES, matchLocale, MESSAGES, requestLocale, type Loc
 import { ensureGizlet } from "./registry";
 import { currentLink, LINK_MAX, LINK_MIN, resolveLink, shortLinkIn } from "./links";
 import { cardPageData, developerData, exploreData, gizletData, homeData, sheetData } from "./pages";
-import { parseRepoAddress, repoRef } from "./repo";
+import { HOSTED_HOST, hostedRef, pagePath, parseRepoAddress, repoRef, type RepoRef } from "./repo";
 import { shopRegions } from "./shop";
 import { siteVersion } from "./version";
 import { WEB_TARGET } from "./check";
@@ -134,12 +134,12 @@ site.get("/status", (c) => {
 /** The home page's "Got a link?" box: any way of writing a GitHub repository opens its share page. */
 site.get("/open", async (c) => {
   const url = c.req.query("url") ?? "";
-  const r = parseRepoAddress(url);
-  if (r) return go(c, `/${r.key}`);
+  const r = parseRepoAddress(url, siteHosts(c.env));
+  if (r) return go(c, pagePath(r.key));
   // A short link to a gizlet: gizlet.io/<id>.
   const short = shortLinkIn(url, siteHosts(c.env));
   const found = short ? await resolveLink(c.env, short) : null;
-  if (found) return go(c, `/${found.gizlet.repo}`);
+  if (found) return go(c, pagePath(found.gizlet.repo));
   return respond(c, "home", await homeData(c.env, url), 400);
 });
 
@@ -302,8 +302,8 @@ site.get("/account/cloud/:id", async (c) => {
  * case of its own (src/player-page.ts); the game's files come from this host under
  * /play/github.com/<owner>/<repo>/<tag>/ (src/play.ts), in a sandboxed frame.
  */
-site.get("/play/github.com/:owner/:repo", async (c) => {
-  const r = repoRef(c.req.param("owner"), c.req.param("repo"));
+site.get("/play/:host{github\\.com|gizlet\\.io}/:owner/:repo", async (c) => {
+  const r = c.req.param("host") === HOSTED_HOST ? hostedRef(c.req.param("owner"), c.req.param("repo")) : repoRef(c.req.param("owner"), c.req.param("repo"));
   if (!r) return respond(c, "message", { kind: "notRepo" }, 404);
   const g = await ensureGizlet(c.env, r, c.executionCtx);
   if (!g) return respond(c, "message", { kind: "noIndex", key: r.key }, 404);
@@ -333,9 +333,18 @@ site.get("/controllers", (c) => respond(c, "controllers", {}));
  * `?view=sheet`, the gizlet in short, which Explore, the home page and developer pages show over
  * themselves; its comments link adds `?view=page`, which is the page.
  */
-site.get("/github.com/:owner/:repo", async (c) => {
+site.get("/github.com/:owner/:repo", (c) => gizletPage(c, repoRef(c.req.param("owner"), c.req.param("repo"))));
+
+/** A hosted gizlet's page is its key's path (gizlet.io/<owner>/<slug>): the key in full leads there. */
+site.get("/gizlet.io/:owner/:repo", (c) => {
+  const r = hostedRef(c.req.param("owner"), c.req.param("repo"));
+  if (!r) return notFound(c);
+  const url = new URL(c.req.url);
+  return c.redirect(`${pagePath(r.key)}${url.search}`, 301);
+});
+
+async function gizletPage(c: Context<App>, r: RepoRef | null) {
   const isSheet = c.req.query("view") === "sheet";
-  const r = repoRef(c.req.param("owner"), c.req.param("repo"));
   if (!r) return respond(c, "message", { kind: "notRepo" }, 404);
   const g = await ensureGizlet(c.env, r, c.executionCtx);
   if (!g) return respond(c, "message", { kind: "noIndex", key: r.key }, 404);
@@ -348,7 +357,7 @@ site.get("/github.com/:owner/:repo", async (c) => {
     return c.html(gizletSheet(data, viewContext(c)).toString());
   }
   return respond(c, "gizlet", await gizletData(c.env, g, langOf(c), await currentLink(c.env, g), c.executionCtx));
-});
+}
 
 /** A developer's page: their GitHub profile and links, and their gizlets. Only developers with a gizlet on the site have one. */
 site.get("/github.com/:owner", async (c) => {
@@ -447,7 +456,18 @@ site.get(`/:id{[A-Za-z][A-Za-z0-9-]{${LINK_MIN - 1},${LINK_MAX - 1}}}`, async (c
   const r = await resolveLink(c.env, c.req.param("id").toLowerCase());
   if (!r) return notFound(c);
   const { search } = new URL(c.req.url);
-  return go(c, `/${r.gizlet.repo}${search}`);
+  return go(c, `${pagePath(r.gizlet.repo)}${search}`);
+});
+
+/**
+ * A hosted gizlet's page: gizlet.io/<owner>/<slug>, its key's path (src/hosted.ts). Registered last,
+ * so every two-part path of the site's own wins; handles never take the site's reserved words.
+ */
+site.get("/:owner/:repo", async (c) => {
+  const r = hostedRef(c.req.param("owner"), c.req.param("repo"));
+  if (!r) return notFound(c);
+  const known = await c.env.DB.prepare("SELECT 1 FROM hosted_gizlets WHERE repo = ? UNION ALL SELECT 1 FROM gizlets WHERE repo = ? LIMIT 1").bind(r.key, r.key).first();
+  return known ? gizletPage(c, r) : notFound(c);
 });
 
 const notFound = (c: C) => respond(c, "message", { kind: "notFound" }, 404);

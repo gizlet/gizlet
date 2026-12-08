@@ -107,7 +107,7 @@ Create one. The account needs a verified email or a linked GitHub, X or Discord 
 {"slug": "rocket-snail", "id": "io.gizlet.rocket-snail", "name": "Rocket Snail", "version": "0.1.0"}
 ```
 
-`name` is shown until the first build; `version` is the first next version (`0.1.0` if left out). 201 with the state below. Errors: 400 `bad_slug`, `bad_id`, `bad_version`; 403 `unverified`; 409 `exists` (the caller has that slug), `id_taken` (any gizlet has that id), `too_many_gizlets`.
+`name` is shown until the first build; `version` is the first next version (`0.1.0` if left out). 201 with the state below. Errors: 400 `bad_slug`, `bad_id`, `bad_version`; 403 `unverified`, `handle_required` (the account has no handle yet: it chooses one in Account → Profile, or `PUT /api/v1/me/handle`); 409 `exists` (the caller has that slug), `id_taken` (any gizlet has that id), `too_many_gizlets`.
 
 ### `GET H/builds`
 
