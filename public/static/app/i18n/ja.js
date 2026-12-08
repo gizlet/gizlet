@@ -527,7 +527,7 @@ export default {
       updated: (date) => `${date} 更新`,
       toc: "目次",
       minutes: (n) => `約 ${n} 分`, keepReading: "続けて読む", previous: "前の記事", next: "次の記事",
-      callouts: { note: "メモ", tip: "ヒント", important: "重要", warning: "注意", ai: "AI がやったこと" },
+      callouts: { note: "メモ", tip: "ヒント", important: "重要", warning: "注意", ai: "AI がやったこと", you: "AI に言うこと" },
       interactive: (url) => `この記事はインタラクティブです。${url} を開いて試せます。`,
     },
     account: {
@@ -554,7 +554,7 @@ export default {
       preview: "プレビュー",
       previewEmpty: "プレビューする内容がまだありません。",
       syntax: "書き方", syntaxItems: [
-        [["> [!TIP]", "> A で決定します。"], "注記：NOTE・TIP・IMPORTANT・WARNING・AI"],
+        [["> [!TIP]", "> A で決定します。"], "注記：NOTE・TIP・IMPORTANT・WARNING・AI・YOU（AI に言うこと）"],
         [["> [!AI]- AI がやったこと", "> ファイル名を変えました。"], "折りたたみ（開くと表示）：種類の後に -、その後の文字が見出し"],
         [["1. **設定 → Gizlet アカウント**を開きます。", "2. ログインを選びます。"], "手順。太字の中の → はメニューの経路"],
         [["- **Fame** — ダウンロードが加算されます。", "- **AI** — OpenRouter の連携が必要です。"], "用語リスト：どの項目も「**語** —」で始める"],

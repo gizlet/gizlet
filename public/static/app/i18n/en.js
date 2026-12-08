@@ -565,7 +565,7 @@ export default {
       updated: (date) => `Updated ${date}`,
       toc: "On this page",
       minutes: (n) => `${n} min read`, keepReading: "Keep reading", previous: "Previous", next: "Next",
-      callouts: { note: "Note", tip: "Tip", important: "Important", warning: "Warning", ai: "Done by AI" },
+      callouts: { note: "Note", tip: "Tip", important: "Important", warning: "Warning", ai: "Done by AI", you: "You say" },
       interactive: (url) => `This post is interactive. Open ${url} to try it.`,
     },
     account: {
@@ -592,7 +592,7 @@ export default {
       preview: "Preview",
       previewEmpty: "Nothing to preview yet.",
       syntax: "Formatting", syntaxItems: [
-        [["> [!TIP]", "> Press A to confirm."], "A callout: NOTE, TIP, IMPORTANT, WARNING or AI"],
+        [["> [!TIP]", "> Press A to confirm."], "A callout: NOTE, TIP, IMPORTANT, WARNING, AI, or YOU (what you say to an AI)"],
         [["> [!AI]- What the AI did", "> Renamed the files."], "Folded until opened: - after the kind; text after it is the title"],
         [["1. Open **Settings → Gizlet account**.", "2. Choose Sign in."], "Steps, with a menu path in bold"],
         [["- **Fame** — counts your downloads.", "- **AI** — needs OpenRouter."], "A term list: every item starts **term** —"],

@@ -764,6 +764,14 @@ HTTP 200
 [Asserts]
 jsonpath "$.html" contains "Done by AI</summary>"
 
+# YOU is what a person says to an AI, titled in the edition's language without its own title.
+POST {{base}}/api/v1/me/blog/preview
+Authorization: Bearer {{writer}}
+{"body": "> [!YOU]\n> 可以，开工吧。\n\n> [!YOU] Paste this\n> Read the page.", "locale": "zh-CN"}
+HTTP 200
+[Asserts]
+jsonpath "$.html" == "<aside class=\"callout callout-you\"><p class=\"callout-title\"><span class=\"ph-icon ph-chat-circle\" aria-hidden=\"true\"></span>你对 AI 说</p><p>可以，开工吧。</p></aside>\n<aside class=\"callout callout-you\"><p class=\"callout-title\"><span class=\"ph-icon ph-chat-circle\" aria-hidden=\"true\"></span>Paste this</p><p>Read the page.</p></aside>"
+
 POST {{base}}/api/v1/me/blog/posts/{{blocks}}/publish
 Authorization: Bearer {{writer}}
 {"revision": 1}

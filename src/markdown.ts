@@ -6,7 +6,8 @@
  * paths, with an optional "title" that captions an image on its own line, and horizontal rules; and
  * blocks that stay plain Markdown for agents but read better on the page:
  *
- * - callouts, GitHub's `> [!NOTE]`, `[!TIP]`, `[!IMPORTANT]` and `[!WARNING]`, and `[!AI]` for what an AI
+ * - callouts, GitHub's `> [!NOTE]`, `[!TIP]`, `[!IMPORTANT]` and `[!WARNING]`, `[!YOU]` for what a person says to an
+ *   AI (a prompt a reader can send), and `[!AI]` for what an AI
  *   did, titled in the post's language; as in Obsidian, text after the kind is the title instead, and a
  *   `-` right after the kind folds the callout, closed until a reader opens it, with no script:
  *   `> [!AI]- What the AI did`;
@@ -27,7 +28,7 @@ import { frameHtml, isLiveFence } from "../public/static/app/frames.js";
 
 const escape = (s: string) => s.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
 
-export type CalloutKind = "note" | "tip" | "important" | "warning" | "ai";
+export type CalloutKind = "note" | "tip" | "important" | "warning" | "ai" | "you";
 
 /** Another published post, as a link card shows it: its title, its section and that section's name and icon. */
 export interface PostCard {
@@ -51,13 +52,13 @@ export interface MarkdownOptions {
   frames?: { src: (n: number) => string; title: string; preview?: boolean };
 }
 
-const CALLOUTS: Record<CalloutKind, string> = { note: "Note", tip: "Tip", important: "Important", warning: "Warning", ai: "Done by AI" };
-const CALLOUT_ICONS: Record<CalloutKind, string> = { note: "info", tip: "lightbulb", important: "push-pin", warning: "warning", ai: "robot" };
+const CALLOUTS: Record<CalloutKind, string> = { note: "Note", tip: "Tip", important: "Important", warning: "Warning", ai: "Done by AI", you: "You say" };
+const CALLOUT_ICONS: Record<CalloutKind, string> = { note: "info", tip: "lightbulb", important: "push-pin", warning: "warning", ai: "robot", you: "chat-circle" };
 /**
  * A callout's first line, trimmed: `[!KIND]`, then `-` to fold it, then its title after a space. The
  * space and the title's first character never overlap, so a long run of spaces is read once.
  */
-const CALLOUT = /^\[!(note|tip|important|warning|ai)\](-?)(?:\s+(\S[\s\S]*))?$/i;
+const CALLOUT = /^\[!(note|tip|important|warning|ai|you)\](-?)(?:\s+(\S[\s\S]*))?$/i;
 
 /** A handheld's buttons and a keyboard's keys, as `[[name]]` writes them, and how each is drawn. */
 const KEYS: [RegExp, string][] = [

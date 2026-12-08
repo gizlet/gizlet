@@ -1248,6 +1248,9 @@ button:disabled { opacity: .6; cursor: progress; }
 .blog-body .callout-important { background: #e8ebff; } .blog-body .callout-important .callout-title { color: var(--cobalt-deep); }
 .blog-body .callout-warning { background: #ffe9e5; } .blog-body .callout-warning .callout-title { color: #c13a24; }
 .blog-body .callout-ai { background: #ece8fb; } .blog-body .callout-ai .callout-title { color: #5b45c0; }
+/* What a person says to an AI (`> [!YOU]`): warm, with an edge, so it reads apart from the AI's violet and from plain quotes. */
+.blog-body .callout-you { background: #fff1d0; box-shadow: inset 4px 0 0 #f0a535; } .blog-body .callout-you .callout-title { color: #8a4b00; }
+.blog-body .callout-you > :not(.callout-title) { color: var(--ink); font-weight: 600; }
 /* A folded callout (`> [!AI]-`), a <details>: a pill until opened, then a callout; a chevron at its title's end turns. */
 .blog-body details.callout > summary { cursor: pointer; list-style: none; }
 .blog-body details.callout > summary::-webkit-details-marker { display: none; }

@@ -180,6 +180,12 @@ test("blog callouts: Obsidian's titles and folding, and the AI kind", () => {
   assert.equal(renderBlogPost("> [!AI]+ Open\n> x").html, "<blockquote><p>[!AI]+ Open x</p></blockquote>");
   assert.equal(renderBlogPost("> [!AI]-Title\n> x").html, "<blockquote><p>[!AI]-Title x</p></blockquote>");
   assert.equal(renderMarkdown("> [!AI]- t\n> x"), "<blockquote><p>[!AI]- t x</p></blockquote>");
+  // YOU is what a person says to an AI: titled by its text, else in the post's language.
+  const chat = '<span class="ph-icon ph-chat-circle" aria-hidden="true"></span>';
+  assert.equal(renderBlogPost("> [!YOU] 你对 AI 说\n> 可以，开工吧。").html,
+    `<aside class="callout callout-you"><p class="callout-title">${chat}你对 AI 说</p><p>可以，开工吧。</p></aside>`);
+  assert.equal(renderBlogPost("> [!you]\n> Go ahead.").html, `<aside class="callout callout-you"><p class="callout-title">${chat}You say</p><p>Go ahead.</p></aside>`);
+  assert.equal(renderBlogPost("> [!YOU]\n> x", { callouts: { ...zhCN, you: "你对 AI 说" } }).html, `<aside class="callout callout-you"><p class="callout-title">${chat}你对 AI 说</p><p>x</p></aside>`);
   // A title is text: escaped, never HTML.
   assert.equal(renderBlogPost("> [!AI]- <b>bold</b> & \"q\"\n> x").html,
     `<details class="callout callout-ai"><summary class="callout-title">${robot}&#60;b&#62;bold&#60;/b&#62; &#38; &#34;q&#34;</summary><p>x</p></details>`);
