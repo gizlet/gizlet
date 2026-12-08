@@ -527,7 +527,7 @@ export default {
       updated: (date) => `更新于 ${date}`,
       toc: "本文目录",
       minutes: (n) => `约 ${n} 分钟`, keepReading: "继续阅读", previous: "上一篇", next: "下一篇",
-      callouts: { note: "说明", tip: "提示", important: "重要", warning: "注意", ai: "AI 做的事" },
+      callouts: { note: "说明", tip: "提示", important: "重要", warning: "注意", ai: "AI 做的事", you: "你对 AI 说" },
       interactive: (url) => `这篇文章有交互内容，打开 ${url} 体验。`,
     },
     account: {
@@ -554,7 +554,7 @@ export default {
       preview: "预览",
       previewEmpty: "还没有可以预览的内容。",
       syntax: "写法速查", syntaxItems: [
-        [["> [!TIP]", "> 按 A 确认。"], "提示框：NOTE、TIP、IMPORTANT、WARNING 或 AI"],
+        [["> [!TIP]", "> 按 A 确认。"], "提示框：NOTE、TIP、IMPORTANT、WARNING、AI，或 YOU（你对 AI 说的话）"],
         [["> [!AI]- AI 做了这些", "> 重命名了文件。"], "折叠，点开才看到：类型后加 -，后面的文字是标题"],
         [["1. 打开**设置 → Gizlet 账号**。", "2. 选择登录。"], "步骤，粗体里带 → 是菜单路径"],
         [["- **Fame** — 计入你的下载。", "- **AI** — 需要连好 OpenRouter。"], "术语表：每一项都以「**词** —」开头"],
