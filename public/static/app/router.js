@@ -28,7 +28,7 @@ const BEHAVIORS = {
   gizlet: ["devices", "community", "code-copy"],
   install: ["devices"],
   handheld: ["flash-steps"],
-  create: ["flash-steps"],
+  create: ["details-target"],
   login: ["login"],
   device: ["device"],
   account: ["account", "blog-admin", "blog-frame", "apps-admin", "staff-admin", "code-copy"],

@@ -240,19 +240,24 @@ HTTP 200
 [Asserts]
 jsonpath "$.redirect" == "/blog/gizlet-os"
 
-# Create: five steps from an AI buddy to a handheld, a tab of the header beside Flash.
+# Create: the sentence to send, four steps and folded help, a tab of the header beside Flash.
+# The steps need no GitHub: the buddy publishes from this computer once the user allows it.
 GET {{base}}/create?lang=en
 HTTP 200
 [Asserts]
 xpath "string(//h1)" == "Create a Gizlet"
 xpath "string(//header//nav/a[@aria-current='page']/@href)" == "/create"
 xpath "count(//header//nav/a)" == 5
-xpath "count(//ol[@class='flash-flow']/li[@class='flow-step'])" == 5
-xpath "count(//ol[contains(@class, 'flow-steps')]/li)" == 5
-xpath "count(//li[@id='step-2']//div[contains(@class, 'create-prompt')]//button[@data-copy])" == 1
-xpath "count(//li[@id='step-3']//figure[@class='mock'])" == 4
-xpath "count(//li[@id='step-4']//figure[@class='mock'])" == 4
-xpath "count(//li[@id='step-5']//a[@href='/install'])" == 1
+xpath "count(//div[contains(@class, 'create-prompt')]//button[@data-copy])" == 1
+xpath "string(//div[contains(@class, 'create-prompt')]//pre)" contains "https://gizlet.io/blog/skill-for-agents"
+xpath "count(//ol[@class='create-steps']/li)" == 4
+xpath "string((//ol[@class='create-steps']/li)[3])" contains "Allow publishing"
+xpath "count(//ol[@class='create-steps']//a[@href='/install'])" == 1
+xpath "count(//details[@id='account']//a[@href='/login'])" == 1
+xpath "count(//details[@id='buttons']//a[@href='/publish'])" == 1
+xpath "count(//details[@id='github']//a[@href='/blog/publish-to-store'])" == 1
+xpath "count(//details[@open])" == 0
+body not contains "github.com/signup"
 
 GET {{base}}/create?lang=ja
 HTTP 200
