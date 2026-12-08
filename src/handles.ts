@@ -60,6 +60,9 @@ async function availableTo(env: Env, db: Db, handle: string, user: Pick<HandleUs
     [handle, user.id],
   );
   if (rows[0]?.taken || rows[0]?.held) return "taken";
+  // A handle that owns hosted gizlets (gizlet.io/<owner>/<slug>) stays its account's for good.
+  const owner = await env.DB.prepare("SELECT 1 FROM hosted_gizlets WHERE owner = ? COLLATE NOCASE AND owner_user_id != ? LIMIT 1").bind(handle, user.id).first();
+  if (owner) return "taken";
   if (handle.toLowerCase() !== user.githubLogin?.toLowerCase() && (await isDeveloperLogin(env, handle))) return "protected";
   return null;
 }

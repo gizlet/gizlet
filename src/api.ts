@@ -1,8 +1,30 @@
 import { Hono, type Context } from "hono";
 import { cors } from "hono/cors";
 import { githubAccount, myDevices, myGizlets, myWants, setDeviceInfo, signInMethods, signOutDevice, type AccountUser } from "./account";
-import { createAuth, DEVICE_CLIENTS, DEVICE_ID, devGithubUrl, devOutbox, linkOrigin, siteDomains } from "./auth";
-import { apiKeyName, apiKeyUser, createApiKey, listApiKeys, personalBearer, revokeApiKey } from "./api-keys";
+import { createAuth, DEVICE_CLIENTS, DEVICE_ID, devGithubUrl, devOutbox, linkOrigin, PUBLISH_CLIENT, PUBLISH_IDLE_MS, siteDomains } from "./auth";
+import { apiKeyAccount, apiKeyName, apiKeyScopes, apiKeyUser, createApiKey, listApiKeys, personalBearer, revokeApiKey } from "./api-keys";
+import {
+  actionsMayUpload,
+  bindGithub,
+  createHosted,
+  deleteHosted,
+  getHosted,
+  githubRepos,
+  hostedState,
+  HostedProblem,
+  inspect,
+  listHosted,
+  openBuild,
+  ownHosted,
+  publishStable,
+  putPart,
+  setVersion,
+  SOURCES,
+  submitBuild,
+  unbindGithub,
+  type HostedRow,
+  type Source,
+} from "./hosted";
 import { normalizeMapping } from "./input-mapping";
 import { cleanDeletedAccount, deleteVerifiedAccount, deletionStatePrefix, finishDeletionOAuth, startDeletionCheck } from "./account-deletion";
 import { accountKey, connectionDate, finishConnection, inference, startConnection } from "./openrouter";
@@ -80,7 +102,7 @@ import { appCanManage, canManage, githubUser, NotFound, repositoryIdAt, reader, 
 import { adoptRepositoryId, claimLink, getLink, LINK_MAX, LINK_MIN, linkProblem, minLengthOf, normalizeLinkId, releaseLink, resolveLink, shortLinkIn, shortUrl, type LinkProblem } from "./links";
 import { reportInfected } from "./mirror";
 import { availableR36Release } from "./os-release";
-import { AuthError, verifyActionsToken } from "./oidc";
+import { AuthError, verifyActionsToken, type ActionsClaims } from "./oidc";
 import { latestOsRelease } from "./os-release";
 import { channelState, deleteGizlet, ensureGizlet, indexRelease, isDeletedGizlet, pickInstallRecovering, setVisibility } from "./registry";
 import { renderMarkdown } from "./markdown";
@@ -90,7 +112,7 @@ import { DEFAULT_LOCALE, LOCALES as SITE_LOCALES, type Locale } from "./i18n";
 import { card } from "./pages";
 import { can, findStaffUser, GRANTABLE, isRole, rolesOf, setRole, staffMembers, type Ability, type Role } from "./roles";
 import { ADMIN_MARKS, MARKS, ratingAverage, rescore, type Mark } from "./score";
-import { parseRepoAddress, repoRef, type RepoRef } from "./repo";
+import { HOSTED_HOST, hostedRef, isHostedKey, pagePath, parseRepoAddress, repoRef, type RepoRef } from "./repo";
 import { canonicalCategory, GENRES } from "./categories";
 import { CATEGORIES, channelOf, CHANNELS, compareVersions, IndexError, KINDS, type Category, type Channel, type Kind, type Tier } from "./schema";
 
@@ -106,9 +128,15 @@ export function apiError(c: C, status: 400 | 401 | 403 | 404 | 409 | 410 | 411 |
 const TARGET = /^[a-z0-9_]+(-[a-z0-9_.]+){2,3}$/;
 const TAG = /^[A-Za-z0-9._+-]{1,100}$/;
 
+/** The gizlet a route names: `:host` is github.com (the default) or gizlet.io, for hosted gizlets. */
 function ref(c: C): RepoRef | null {
-  return repoRef(c.req.param("owner") ?? "", c.req.param("repo") ?? "");
+  const owner = c.req.param("owner") ?? "";
+  const repo = c.req.param("repo") ?? "";
+  return c.req.param("host") === HOSTED_HOST ? hostedRef(owner, repo) : repoRef(owner, repo);
 }
+
+/** A gizlet's key in a route: `github.com/<owner>/<repo>` or `gizlet.io/<owner>/<slug>`. */
+const KEY = ":host{github\\.com|gizlet\\.io}/:owner/:repo";
 
 /** Run `fn` with a per-request Better Auth instance, closing its connection afterwards. */
 export async function withAuth<T>(c: Pick<C, "env" | "req" | "executionCtx">, fn: (a: ReturnType<typeof createAuth>) => Promise<T>): Promise<T> {
@@ -143,6 +171,7 @@ async function claimSignedInDevice(c: C, auth: ReturnType<typeof createAuth>["au
   const token = ((await res.clone().json().catch(() => null)) as { access_token?: unknown } | null)?.access_token;
   if (typeof token !== "string") return;
   const session = await auth.api.getSession({ headers: new Headers({ authorization: `Bearer ${token}` }) }).catch(() => null);
+  if ((session?.session as MeSession | undefined)?.clientId === PUBLISH_CLIENT) return;
   const user = session?.user as AccountUser | undefined;
   if (user) await claimDevice(c.env, device, user, authorCheck(c.env, pool));
 }
@@ -227,6 +256,16 @@ api.get("/api/v1", (c) =>
       "GET /api/v1/handhelds?status=&q=&page=",
       "GET /api/v1/os/releases/latest?channel=",
       "POST /api/v1/publish",
+      "POST /api/v1/hosted/inspect",
+      "GET, POST /api/v1/hosted",
+      "GET, POST /api/v1/gizlets/gizlet.io/{owner}/{slug}/builds",
+      "PUT /api/v1/gizlets/gizlet.io/{owner}/{slug}/blobs/{sha256}/{part}",
+      "POST /api/v1/gizlets/gizlet.io/{owner}/{slug}/builds/{build}/submit",
+      "POST /api/v1/gizlets/gizlet.io/{owner}/{slug}/stable",
+      "PUT /api/v1/gizlets/gizlet.io/{owner}/{slug}/version",
+      "PUT|DELETE /api/v1/gizlets/gizlet.io/{owner}/{slug}/github",
+      "DELETE /api/v1/gizlets/gizlet.io/{owner}/{slug}",
+      "GET /api/v1/me/github/repos?q=",
       "/api/v1/auth/* (Better Auth: sign-up/email, sign-in/email, sign-in/social, device/code, device/token, ...)",
       "GET /api/v1/me",
       "GET, POST /api/v1/me/api-keys; DELETE /api/v1/me/api-keys/{id} (browser session)",
@@ -340,7 +379,7 @@ api.get("/api/v1/featured", async (c) => {
   if ("error" in filter) return filter.error;
   const channel = channelQuery(c);
   if (channel instanceof Response) return channel;
-  const lists = await featured(c.env, filter, listChannel(channel));
+  const lists = await featured(c.env, { ...filter, hosted: c.req.query("hosted") === "1" }, listChannel(channel));
   if (channel !== "dev") return c.json(lists);
   const add = await addChannels(c.env, [...lists.hero, ...lists.sections.flatMap((s) => s.gizlets)]);
   return c.json({ hero: lists.hero.map(add), sections: lists.sections.map((s) => ({ ...s, gizlets: s.gizlets.map(add) })) });
@@ -366,7 +405,7 @@ api.get("/api/v1/gizlets", async (c) => {
   const limit = Math.min(Math.max(Number.parseInt(c.req.query("limit") ?? "24", 10) || 24, 1), 100);
   const offset = Math.max(Number.parseInt(c.req.query("cursor") ?? "0", 10) || 0, 0);
   const genres = tag ? GENRES.filter((genre) => genre.tags.includes(tag)) : undefined;
-  const rows = await listGizlets(c.env, { q, kind, category, target, tier, mark, sort, scope, genres, channel: listChannel(channel), limit: limit + 1, offset });
+  const rows = await listGizlets(c.env, { q, kind, category, target, tier, mark, sort, scope, genres, channel: listChannel(channel), hosted: c.req.query("hosted") === "1", limit: limit + 1, offset });
   const cards = rows.slice(0, limit).map((g) => summary(c.env, g));
   return c.json({ gizlets: channel === "dev" ? cards.map(await addChannels(c.env, cards)) : cards, next_cursor: rows.length > limit ? String(offset + limit) : null });
 });
@@ -391,7 +430,7 @@ async function gizletOr404(c: C): Promise<{ gizlet: GizletRow } | { error: Respo
   return { gizlet: g };
 }
 
-const GIZLET = "/api/v1/gizlets/github.com/:owner/:repo";
+const GIZLET = `/api/v1/gizlets/${KEY}`;
 
 api.get(GIZLET, async (c) => {
   const r = await gizletOr404(c);
@@ -412,7 +451,7 @@ api.get(`${GIZLET}/comments`, async (c) => {
 /** A developer, as GitHub describes them, and their gizlets that have a page. */
 api.get("/api/v1/developers/github.com/:owner", async (c) => {
   const owner = c.req.param("owner");
-  const rows = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(owner) ? await listGizlets(c.env, { owner, scope: "developer", sort: "likes", limit: 100, offset: 0 }) : [];
+  const rows = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(owner) ? await listGizlets(c.env, { owner, host: "github.com", scope: "developer", sort: "likes", limit: 100, offset: 0 }) : [];
   if (!rows.length) return apiError(c, 404, "not_found", `${owner} has no gizlets`);
   const developer = developerJson(c.env, rows[0]!.owner, await developerFor(c.env, rows[0]!.owner, c.executionCtx));
   return c.json({ developer, gizlets: rows.map((g) => summary(c.env, g)) });
@@ -608,7 +647,7 @@ api.post("/api/v1/updates", async (c) => {
   }
   const gizlets = [];
   for (const one of installed) {
-    const r = parseRepoAddress(one.repo);
+    const r = parseRepoAddress(one.repo, siteHosts(c.env));
     const base = { repo: r?.key ?? one.repo, repository_id: one.repository_id, id: one.id, installed: one.version, ...(one.channel ? { channel: one.channel } : {}) };
     // Only gizlets the registry knows: a device installed each from one, so nothing is indexed here.
     const known = r ? await getGizlet(c.env, r.key) : null;
@@ -664,7 +703,7 @@ export const siteHosts = (env: Env) => [new URL(env.SITE_ORIGIN).host.toLowerCas
 /** Any way of writing a repository, or a short link to a gizlet (gizlet.io/<id>). */
 api.get("/api/v1/resolve", async (c) => {
   const url = c.req.query("url") ?? "";
-  let r = parseRepoAddress(url);
+  let r = parseRepoAddress(url, siteHosts(c.env));
   const short = r ? null : shortLinkIn(url, siteHosts(c.env));
   if (short) {
     const found = await resolveLink(c.env, short);
@@ -677,8 +716,8 @@ api.get("/api/v1/resolve", async (c) => {
     owner: r.owner,
     name: r.name,
     api_url: `${c.env.SITE_ORIGIN}/api/v1/gizlets/${r.key}`,
-    share_url: `${c.env.SITE_ORIGIN}/${r.key}`,
-    github_url: `https://github.com/${r.owner}/${r.name}`,
+    share_url: `${c.env.SITE_ORIGIN}${pagePath(r.key)}`,
+    github_url: isHostedKey(r.key) ? null : `https://github.com/${r.owner}/${r.name}`,
     ...(short ? { short_link: short } : {}),
   });
 });
@@ -765,6 +804,194 @@ api.post("/api/v1/publish", async (c) => {
   );
 });
 
+// --- Hosted gizlets (src/hosted.ts, docs/hosted-publish.md) --------------------------------------
+
+/** Who calls the hosted API: an account, through one of its credentials, or a bound repository's GitHub Actions. */
+type HostedCaller =
+  | { kind: "user"; user: MeUser; pool: AuthPool; via: "browser" | "desktop" | "publish" | "key"; source: Source }
+  | { kind: "actions"; claims: ActionsClaims };
+
+const looksLikeJwt = (token: string) => !token.startsWith("gzk_") && /^eyJ[\w-]*\.[\w-]+\.[\w-]+$/.test(token);
+
+/**
+ * Run `fn` for a caller allowed to `manage` (bind a repository, delete: the site's session or a
+ * Launcher's), `publish` (also agents' publish-only device tokens and keys with the publish scope)
+ * or `upload` (also the bound repository's GitHub Actions). Refusals are `{"error": ...}` answers.
+ */
+async function hostedCall(c: C, allow: "manage" | "publish" | "upload", fn: (caller: HostedCaller) => Promise<Response>): Promise<Response> {
+  c.header("cache-control", "no-store");
+  const told = c.req.header("x-gizlet-client");
+  const asked = SOURCES.includes(told as Source) && told !== "github-actions" && told !== "api-key" ? (told as Source) : null;
+  try {
+    const bearer = /^Bearer\s+(\S+)$/i.exec(c.req.header("authorization") ?? "")?.[1];
+    if (bearer && looksLikeJwt(bearer)) {
+      if (allow !== "upload") throw new HostedProblem(403, "scope", "GitHub Actions can only upload development builds; publish stable releases from the publish console");
+      let claims: ActionsClaims;
+      try {
+        claims = await verifyActionsToken(c.env, bearer);
+      } catch (e) {
+        if (e instanceof AuthError) return apiError(c, 401, "unauthorized", e.message);
+        throw e;
+      }
+      return await fn({ kind: "actions", claims });
+    }
+    return await withAuth(c, async ({ auth, pool }) => {
+      const key = personalBearer(c.req.raw.headers);
+      if (key !== null) {
+        const found = await apiKeyAccount(pool, key);
+        if (!found) return apiError(c, 401, "unauthorized", "Invalid Gizlet key.");
+        if (!found.scopes.includes("publish")) throw new HostedProblem(403, "scope", "this API key cannot publish; create one with the publish scope in Account → Security");
+        if (allow === "manage") throw new HostedProblem(403, "browser_required", "use the publish console on gizlet.io or in the Launcher for this");
+        return fn({ kind: "user", user: found.user, pool, via: "key", source: "api-key" });
+      }
+      const session = await auth.api.getSession({ headers: c.req.raw.headers });
+      if (!session) return apiError(c, 401, "unauthorized", "sign in first");
+      const s = session.session as MeSession & { updatedAt?: Date | string };
+      const user = session.user as MeUser;
+      if (!s.clientId) {
+        // The site's session: changes come from the site's own pages only.
+        if (c.req.method !== "GET" && c.req.method !== "HEAD") {
+          const origin = c.req.header("origin");
+          if (origin !== linkOrigin(c.env, c.req.raw) && origin !== c.env.SITE_ORIGIN) return apiError(c, 403, "invalid_origin", "Use this site's publish console.");
+        }
+        return fn({ kind: "user", user, pool, via: "browser", source: "web" });
+      }
+      if (s.clientId === "gizlet-desktop") return fn({ kind: "user", user, pool, via: "desktop", source: asked === "windows" ? "windows" : "macos" });
+      if (s.clientId === PUBLISH_CLIENT) {
+        if (Date.now() - new Date(s.updatedAt ?? 0).valueOf() > PUBLISH_IDLE_MS) {
+          await pool.query("DELETE FROM session WHERE id = $1", [s.id]);
+          return apiError(c, 401, "unauthorized", "This authorization went unused for 90 days and has ended; sign in again.");
+        }
+        if (allow === "manage") throw new HostedProblem(403, "browser_required", "use the publish console on gizlet.io or in the Launcher for this");
+        await pool.query(`UPDATE session SET "updatedAt" = now() WHERE id = $1 AND "updatedAt" < now() - interval '1 day'`, [s.id]).catch(() => {});
+        return fn({ kind: "user", user, pool, via: "publish", source: "script" });
+      }
+      throw new HostedProblem(403, "scope", "this sign-in cannot publish gizlets");
+    });
+  } catch (e) {
+    if (e instanceof HostedProblem) return apiError(c, e.status, e.code, e.message, e.extra);
+    throw e;
+  }
+}
+
+const userOf = (caller: HostedCaller) => {
+  if (caller.kind !== "user") throw new HostedProblem(403, "scope", "GitHub Actions can only upload development builds");
+  return caller;
+};
+
+/** The hosted gizlet the route names, for this caller: its owner, or the GitHub Actions of the repository bound to it. */
+async function hostedFor(c: C, caller: HostedCaller, { freshBranch = false } = {}): Promise<HostedRow> {
+  if (caller.kind === "user") return ownHosted(c.env, ref(c), caller.user.id);
+  const r = ref(c);
+  const row = r ? await getHosted(c.env, r.key) : null;
+  if (!row) throw new HostedProblem(404, "not_found", "no such hosted gizlet");
+  await actionsMayUpload(c.env, row, caller.claims, { fresh: freshBranch });
+  return row;
+}
+
+const HOSTED = "/api/v1/gizlets/:host{gizlet\\.io}/:owner/:repo";
+
+/** What a gizlet.toml says, so a client needs no TOML parser. No credential needed. */
+api.post("/api/v1/hosted/inspect", async (c) => {
+  const body = await jsonBody(c);
+  try {
+    return c.json(inspect(body?.gizlet_toml), 200, noStore);
+  } catch (e) {
+    if (e instanceof HostedProblem) return apiError(c, e.status, e.code, e.message, e.extra);
+    throw e;
+  }
+});
+
+api.get("/api/v1/hosted", (c) => hostedCall(c, "publish", async (caller) => c.json(await listHosted(c.env, userOf(caller).user.id), 200, noStore)));
+
+api.post("/api/v1/hosted", (c) =>
+  hostedCall(c, "publish", async (caller) => {
+    const { user, pool } = userOf(caller);
+    const handle = await ensureHandle(c.env, pool, { id: user.id, githubLogin: user.githubLogin ?? null, handle: user.handle ?? null });
+    if (!handle) throw new HostedProblem(403, "handle_required", "choose a handle in your account first: it is the first part of your gizlets' addresses");
+    const row = await createHosted(c.env, user, handle, await jsonBody(c));
+    return c.json(await hostedState(c.env, row), 201, noStore);
+  }),
+);
+
+api.get(`${HOSTED}/builds`, (c) => hostedCall(c, "publish", async (caller) => c.json(await hostedState(c.env, await hostedFor(c, userOf(caller))), 200, noStore)));
+
+api.post(`${HOSTED}/builds`, (c) =>
+  hostedCall(c, "upload", async (caller) => {
+    const row = await hostedFor(c, caller, { freshBranch: true });
+    const opener = caller.kind === "actions"
+      ? { source: "github-actions" as const, commit: typeof caller.claims.sha === "string" ? caller.claims.sha : null, by: `github:${caller.claims.repository_id}` }
+      : { source: caller.source, by: caller.user.id };
+    return c.json(await openBuild(c.env, row, opener, await jsonBody(c)), 201, noStore);
+  }),
+);
+
+api.put(`${HOSTED}/blobs/:sha256/:part`, (c) =>
+  hostedCall(c, "upload", async (caller) => {
+    const row = await hostedFor(c, caller);
+    const done = await putPart(c.env, row, c.req.param("sha256"), c.req.param("part"), c.req.raw);
+    return done.complete ? c.json({ sha256: c.req.param("sha256"), size: done.size }, 201, noStore) : c.body(null, 204, noStore);
+  }),
+);
+
+api.post(`${HOSTED}/builds/:build/submit`, (c) =>
+  hostedCall(c, "upload", async (caller) => {
+    const row = await hostedFor(c, caller);
+    const n = /^\d{1,9}$/.test(c.req.param("build")) ? Number(c.req.param("build")) : -1;
+    if (caller.kind === "actions") {
+      // Actions submit only builds they opened.
+      const mine = await c.env.DB.prepare("SELECT 1 FROM hosted_builds WHERE repo = ? AND build = ? AND created_by = ?").bind(row.repo, n, `github:${caller.claims.repository_id}`).first();
+      if (!mine) throw new HostedProblem(403, "not_bound", "GitHub Actions can only submit the builds they opened");
+    }
+    return c.json(await submitBuild(c.env, row, n), 202, noStore);
+  }),
+);
+
+api.post(`${HOSTED}/stable`, (c) =>
+  hostedCall(c, "publish", async (caller) => {
+    const row = await hostedFor(c, userOf(caller));
+    return c.json(await publishStable(c.env, row, (await jsonBody(c))?.build), 202, noStore);
+  }),
+);
+
+api.put(`${HOSTED}/version`, (c) =>
+  hostedCall(c, "publish", async (caller) => {
+    const row = await hostedFor(c, userOf(caller));
+    return c.json(await setVersion(c.env, row, (await jsonBody(c))?.version), 200, noStore);
+  }),
+);
+
+api.put(`${HOSTED}/github`, (c) =>
+  hostedCall(c, "manage", async (caller) => {
+    const { user, pool } = userOf(caller);
+    const row = await hostedFor(c, caller);
+    return c.json(await bindGithub(c.env, pool, user, row, (await jsonBody(c))?.repo), 200, noStore);
+  }),
+);
+
+api.delete(`${HOSTED}/github`, (c) =>
+  hostedCall(c, "manage", async (caller) => {
+    await unbindGithub(c.env, await hostedFor(c, userOf(caller)));
+    return c.body(null, 204, noStore);
+  }),
+);
+
+api.delete(HOSTED, (c) =>
+  hostedCall(c, "manage", async (caller) => {
+    const row = await hostedFor(c, userOf(caller));
+    if ((await jsonBody(c))?.confirm !== row.slug) throw new HostedProblem(400, "bad_request", `to delete it, send {"confirm": "${row.slug}"}`);
+    await deleteHosted(c.env, row);
+    return c.body(null, 204, noStore);
+  }),
+);
+
+api.get("/api/v1/me/github/repos", (c) =>
+  hostedCall(c, "manage", async (caller) => {
+    const { user, pool } = userOf(caller);
+    return c.json(await githubRepos(c.env, pool, user.id, c.req.query("q") ?? ""), 200, noStore);
+  }),
+);
+
 // --- Accounts ----------------------------------------------------------------------------------
 
 // Better Auth and deletion challenges accept sessions only. Never let a personal key
@@ -774,6 +1001,17 @@ for (const path of ["/api/v1/auth/*", "/api/v1/me/deletion/*"]) {
     ? apiError(c, 403, "browser_required", "A personal API key cannot manage account security.") : next());
 }
 
+const PUBLISH_AUTH_PATHS = new Set(["/api/v1/auth/device/code", "/api/v1/auth/device/token", "/api/v1/auth/get-session", "/api/v1/auth/sign-out"]);
+api.use("/api/v1/auth/*", async (c, next) => {
+  const bearer = /^Bearer\s+(\S+)$/i.exec(c.req.header("authorization") ?? "")?.[1];
+  if (!bearer || PUBLISH_AUTH_PATHS.has(new URL(c.req.url).pathname)) return next();
+  const clientId = await withAuth(c, async ({ auth }) => {
+    const found = await auth.api.getSession({ headers: new Headers({ authorization: `Bearer ${bearer}` }) }).catch(() => null);
+    return (found?.session as MeSession | undefined)?.clientId ?? null;
+  });
+  return clientId === PUBLISH_CLIENT ? apiError(c, 403, "scope", "This authorization can only publish hosted gizlets.") : next();
+});
+
 api.get("/api/v1/auth/callback/:provider", async (c, next) => {
   const state = c.req.query("state");
   if (!state?.startsWith(deletionStatePrefix)) return next();
@@ -782,7 +1020,7 @@ api.get("/api/v1/auth/callback/:provider", async (c, next) => {
   return withAuth(c, async ({ auth, pool }) => {
     const identity = await auth.api.getSession({ headers: c.req.raw.headers });
     const code = c.req.query("code");
-    if (identity && code && !c.req.query("error")) {
+    if (identity && (identity.session as MeSession).clientId !== PUBLISH_CLIENT && code && !c.req.query("error")) {
       const result = await finishDeletionOAuth(c.env, auth, pool, identity, c.req.param("provider"), state, code).catch(() => null);
       if (result && "proof" in result) return c.redirect(`/account#security/delete/${result.proof}`);
     }
@@ -808,6 +1046,7 @@ async function signedIn(c: C, fn: (user: MeUser, pool: AuthPool, session: MeSess
     }
     const session = await auth.api.getSession({ headers });
     if (!session) return apiError(c, 401, "unauthorized", "sign in first");
+    if ((session.session as MeSession).clientId === PUBLISH_CLIENT) return apiError(c, 403, "scope", "This authorization can only publish hosted gizlets.");
     return fn(session.user as MeUser, pool, session.session as MeSession);
   });
 }
@@ -832,7 +1071,9 @@ api.post(KEYS, (c) => manageKeys(c, async (u, pool) => {
   const body = await cloudBody<{ name?: unknown }>(c);
   const name = apiKeyName(body?.name);
   if (!name) return apiError(c, 400, "bad_name", "Give the key a name of 1 to 64 characters.");
-  const created = await createApiKey(pool, u.id, name);
+  const scopes = apiKeyScopes((body as { scopes?: unknown } | null)?.scopes);
+  if (!scopes) return apiError(c, 400, "bad_scopes", 'scopes must name at least one of "account" and "publish".');
+  const created = await createApiKey(pool, u.id, name, scopes);
   return created ? c.json(created, 201, noStore) : apiError(c, 409, "too_many", "Revoke an existing key before creating another.");
 }));
 api.delete(`${KEYS}/:id`, (c) => manageKeys(c, async (u, pool) => await revokeApiKey(pool, u.id, c.req.param("id"))
@@ -848,6 +1089,7 @@ api.use("/api/v1/me/deletion/*", async (c, next) => {
 api.post("/api/v1/me/deletion/verify", (c) => withAuth(c, async ({ auth, pool }) => {
   const identity = await auth.api.getSession({ headers: c.req.raw.headers });
   if (!identity) return apiError(c, 401, "unauthorized", "Sign in first.");
+  if ((identity.session as MeSession).clientId === PUBLISH_CLIENT) return apiError(c, 403, "scope", "This authorization can only publish hosted gizlets.");
   const body = await c.req.json<{ accountId?: unknown; password?: unknown }>().catch(() => null);
   if (typeof body?.accountId !== "string") return apiError(c, 400, "delete_verify_failed", "Choose a linked sign-in method.");
   const result = await startDeletionCheck(c.env, auth, pool, identity, c.req.raw, body.accountId, typeof body.password === "string" ? body.password : undefined);
@@ -858,6 +1100,7 @@ api.post("/api/v1/me/deletion/verify", (c) => withAuth(c, async ({ auth, pool })
 api.post("/api/v1/me/deletion/confirm", (c) => withAuth(c, async ({ auth, pool }) => {
   const identity = await auth.api.getSession({ headers: c.req.raw.headers });
   if (!identity) return apiError(c, 401, "unauthorized", "Sign in first.");
+  if ((identity.session as MeSession).clientId === PUBLISH_CLIENT) return apiError(c, 403, "scope", "This authorization can only publish hosted gizlets.");
   const body = await c.req.json<{ proof?: unknown; confirm?: unknown }>().catch(() => null);
   if (body?.confirm !== true || typeof body.proof !== "string" || !await deleteVerifiedAccount(pool, identity, body.proof)) {
     return apiError(c, 403, "delete_verify_failed", "Verify this account again before deleting it.");
@@ -1279,7 +1522,7 @@ api.get("/api/v1/links/:id", async (c) => {
   return c.json({ ...linkJson(c, id, r.gizlet), current: expires === null, expires_at: expires ? new Date(expires).toISOString() : null }, 200, noStore);
 });
 
-const MY_LINK = "/api/v1/me/gizlets/github.com/:owner/:repo/link";
+const MY_LINK = `/api/v1/me/gizlets/${KEY}/link`;
 
 /**
  * The gizlet the route names, if the user may set its link now: admin or maintain on GitHub, asked
@@ -1293,6 +1536,10 @@ async function managedGizlet(c: C, u: MeUser, pool: AuthPool): Promise<{ gizlet:
   const g = await getGizlet(c.env, r.key);
   if (!g) return { error: apiError(c, 404, "not_found", `${r.key} is not a gizlet`) };
   if (isRemoved(g.visibility)) return { error: removedError(c, g) };
+  if (isHostedKey(r.key)) {
+    const hosted = await getHosted(c.env, r.key);
+    return hosted?.owner_user_id === u.id ? { gizlet: g } : { error: apiError(c, 403, "forbidden", `only the owner of ${r.key} can set its short link`) };
+  }
   const account = u.githubLogin ? await githubAccount(pool, u.id) : null;
   if (!account) return { error: apiError(c, 403, "github_not_linked", "link GitHub first") };
   let id: number | null;
@@ -1356,7 +1603,7 @@ api.get("/api/v1/me/ratings", (c) =>
   }),
 );
 
-const RATING = "/api/v1/me/ratings/github.com/:owner/:repo";
+const RATING = `/api/v1/me/ratings/${KEY}`;
 
 /** The gizlet a rating is for: indexed, released and not blocked. */
 async function rateable(c: C): Promise<{ gizlet: GizletRow } | { error: Response }> {
@@ -1385,7 +1632,12 @@ api.put(RATING, (c) =>
     const b = await c.req.json<{ stars?: unknown }>().catch(() => null);
     const stars = b?.stars;
     if (typeof stars !== "number" || !Number.isInteger(stars) || stars < 1 || stars > 5) return apiError(c, 400, "bad_request", 'body must be {"stars": 1-5}');
-    if (u.githubLogin && u.githubLogin.toLowerCase() === r.gizlet.owner.toLowerCase()) return apiError(c, 403, "own_gizlet", "you cannot rate your own gizlet");
+    if (isHostedKey(r.gizlet.repo)) {
+      const h = await c.env.DB.prepare("SELECT owner_user_id FROM hosted_gizlets WHERE repo = ?").bind(r.gizlet.repo).first<{ owner_user_id: string }>();
+      if (h?.owner_user_id === u.id) return apiError(c, 403, "own_gizlet", "you cannot rate your own gizlet");
+    } else if (u.githubLogin && u.githubLogin.toLowerCase() === r.gizlet.owner.toLowerCase()) {
+      return apiError(c, 403, "own_gizlet", "you cannot rate your own gizlet");
+    }
     const now = Date.now();
     const [before] = await c.env.DB.batch<{ stars: number }>([
       c.env.DB.prepare("SELECT stars FROM ratings WHERE repo = ? AND user_id = ?").bind(r.gizlet.repo, u.id),
@@ -1421,7 +1673,7 @@ api.delete(RATING, (c) =>
 /** The user's likes, newest first: the repositories. */
 api.get("/api/v1/me/likes", (c) => signedIn(c, async (u) => c.json({ likes: await myLikes(c.env, u.id) }, 200, noStore)));
 
-const LIKE = "/api/v1/me/likes/github.com/:owner/:repo";
+const LIKE = `/api/v1/me/likes/${KEY}`;
 
 /** Like a gizlet that is not taken down; liking it again changes nothing. Answered with its likes. */
 api.put(LIKE, (c) =>
@@ -1447,7 +1699,7 @@ api.delete(LIKE, (c) =>
   }),
 );
 
-const MY_COMMENTS = "/api/v1/me/comments/github.com/:owner/:repo";
+const MY_COMMENTS = `/api/v1/me/comments/${KEY}`;
 
 /** Ids of the user's comments on a gizlet, which they may delete. */
 api.get(MY_COMMENTS, (c) =>
@@ -1868,7 +2120,7 @@ api.get("/api/v1/me/apps", (c) =>
   }),
 );
 
-api.delete("/api/v1/me/apps/github.com/:owner/:repo", (c) =>
+api.delete(`/api/v1/me/apps/${KEY}`, (c) =>
   staff(c, "apps", async (_, __, roles) => {
     if (!roles.includes("admin")) return apiError(c, 403, "not_admin", "only admins can delete a gizlet");
     const repo = ref(c);
@@ -1881,7 +2133,7 @@ api.delete("/api/v1/me/apps/github.com/:owner/:repo", (c) =>
  * A gizlet's visibility, set by a curator. Body: {"visibility": "listed" | "published" | "unpublished"
  * | "auto", "reason"?}. Blocking (for malware: it deletes the gizlet's files) and unblocking are for admins.
  */
-api.post("/api/v1/me/apps/github.com/:owner/:repo/visibility", (c) =>
+api.post(`/api/v1/me/apps/${KEY}/visibility`, (c) =>
   staff(c, "apps", async (user, pool, roles) => {
     if (notJson(c)) return apiError(c, 400, "bad_request", "send application/json");
     const r = ref(c);
@@ -1914,8 +2166,8 @@ const setAwesome = (on: boolean) => (c: C) =>
     const gizlet = (await getGizlet(c.env, r.key))!;
     return c.json({ gizlet: appJson(c.env, gizlet) }, 200, noStore);
   });
-api.put("/api/v1/me/apps/github.com/:owner/:repo/marks/awesome", setAwesome(true));
-api.delete("/api/v1/me/apps/github.com/:owner/:repo/marks/awesome", setAwesome(false));
+api.put(`/api/v1/me/apps/${KEY}/marks/awesome`, setAwesome(true));
+api.delete(`/api/v1/me/apps/${KEY}/marks/awesome`, setAwesome(false));
 
 /** Set or clear a gizlet's awesome mark, logging the change for Fame; whether it changed. */
 async function markAwesome(c: C, repo: string, on: boolean, note: string | null, actor: Actor | null): Promise<boolean> {
@@ -1985,7 +2237,7 @@ const VISIBILITY_ALIASES: Record<string, Visibility> = { listing: "listed", unli
  * Body: {"visibility": "published" | "listed" | "unpublished" | "blocked" | "auto", "reason"?: string}.
  * Unpublishing takes a gizlet down for its content; blocking, for malware, also deletes its files.
  */
-api.post("/api/v1/admin/gizlets/github.com/:owner/:repo/visibility", async (c) => {
+api.post(`/api/v1/admin/gizlets/${KEY}/visibility`, async (c) => {
   const r = ref(c);
   if (!r || !(await getGizlet(c.env, r.key))) return apiError(c, 404, "not_found", "gizlet is not indexed");
   const b = await c.req.json<{ visibility?: string; reason?: unknown }>().catch(() => null);
@@ -1997,7 +2249,7 @@ api.post("/api/v1/admin/gizlets/github.com/:owner/:repo/visibility", async (c) =
   return c.json({ repo: g.repo, visibility: shownVisibility(g), visibility_reason: shownReason(g), locked: g.visibility_locked === 1, publish: g.publish !== 0 });
 });
 
-const ADMIN_GIZLET = "/api/v1/admin/gizlets/github.com/:owner/:repo";
+const ADMIN_GIZLET = `/api/v1/admin/gizlets/${KEY}`;
 
 /** Delete anyone's comment. */
 api.delete("/api/v1/admin/comments/:id", async (c) => {

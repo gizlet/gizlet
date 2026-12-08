@@ -8,13 +8,14 @@ import type { CardData } from "./card";
 import { listComments } from "./community";
 import { exploreFacets, featured, getPackages, gizletDetail, listGizlets, packageJson, parse, summary, type GizletRow, type ListSort } from "./db";
 import { webArtUrl } from "./device-art";
-import { developerFor, developerJson, gizletLinks, mergeLinks } from "./developers";
+import { developerFor, developerJson, gizletLinks, mergeLinks, type Developer } from "./developers";
 import type { Env, Waiter } from "./env";
 import { gizletHistory, publicActivity } from "./fame";
 import type { Locale } from "./i18n";
 import { artKey } from "./mirror";
 import { renderMarkdown } from "./markdown";
 import { AWAITING_APPROVAL } from "./registry";
+import { isHostedKey } from "./repo";
 import { BUTTONS, CATEGORIES, channelOf, KINDS, type Category, type Control, type Kind } from "./schema";
 import { localized } from "../public/static/app/text.js";
 import { SORTS } from "../public/static/app/views/explore.js";
@@ -122,8 +123,28 @@ async function aboutHtml(env: Env, g: GizletRow, lang: Locale): Promise<string |
 
 /** Who made a gizlet, and the gizlet's links then theirs. */
 async function around(env: Env, g: GizletRow, d: Detail, ctx: Waiter) {
-  const developer = developerJson(env, g.owner, await developerFor(env, g.owner, ctx), g.private === 1);
+  const developer = isHostedKey(g.repo) ? hostedDeveloper(env, g) : developerJson(env, g.owner, await developerFor(env, g.owner, ctx), g.private === 1);
   return { developer, links: mergeLinks(gizletLinks(d.links), developer.links) };
+}
+
+/**
+ * Who made a hosted gizlet: the Gizlet account whose handle is its owner, whose page is
+ * gizlet.io/@<handle>. Never a GitHub profile, which a GitHub user of the same name has.
+ */
+function hostedDeveloper(env: Env, g: GizletRow): Developer & { href: string } {
+  return {
+    login: g.owner,
+    kind: "user",
+    name: null,
+    bio: null,
+    location: null,
+    followers: null,
+    github_url: null as unknown as string,
+    page_url: `${env.SITE_ORIGIN}/@${g.owner}`,
+    href: `/@${g.owner}`,
+    avatar_url: null,
+    links: [],
+  };
 }
 
 /** What a gizlet's page and its sheet both show. */
@@ -163,7 +184,7 @@ export async function gizletData(env: Env, g: GizletRow, lang: Locale, short: st
   const [who, thread, mine, about, history, devPackages] = await Promise.all([
     around(env, g, d, ctx),
     listComments(env, g.repo, null),
-    listGizlets(env, { owner: g.owner, scope: "web", sort: "likes", limit: 5, offset: 0 }),
+    listGizlets(env, { owner: g.owner, host: isHostedKey(g.repo) ? "gizlet.io" : "github.com", scope: "web", sort: "likes", limit: 5, offset: 0 }),
     aboutHtml(env, g, lang),
     gizletHistory(env, g.repo),
     dev ? getPackages(env, g.repo, dev.tag) : Promise.resolve([]),
@@ -200,17 +221,19 @@ export async function gizletData(env: Env, g: GizletRow, lang: Locale, short: st
  */
 export async function cardPageData(env: Env, shown: CardData & { png: Record<string, string | null>; page_url: string | null }, userId: string, side: "front" | "back") {
   const login = shown.github_login;
-  const [rows, activity] = await Promise.all([
-    login ? listGizlets(env, { owner: login, scope: "developer", sort: "likes", limit: 12, offset: 0 }) : Promise.resolve([] as GizletRow[]),
+  const [rows, hosted, activity] = await Promise.all([
+    login ? listGizlets(env, { owner: login, host: "github.com", scope: "developer", sort: "likes", limit: 12, offset: 0 }) : Promise.resolve([] as GizletRow[]),
+    // The gizlets they publish from their computer (src/hosted.ts).
+    listGizlets(env, { ownerUserId: userId, scope: "developer", sort: "likes", limit: 12, offset: 0 }),
     publicActivity(env, userId, login),
   ]);
-  return { card: shown, side, seasons: shown.seasons, works: rows.map((g) => card(env, summary(env, g))), activity };
+  return { card: shown, side, seasons: shown.seasons, works: [...hosted, ...rows].slice(0, 12).map((g) => card(env, summary(env, g))), activity };
 }
 
 /** A developer's page: their GitHub profile and links, and their gizlets; null for one without a gizlet on the site. */
 export async function developerData(env: Env, owner: string, ctx: Waiter) {
   if (!/^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(owner)) return null;
-  const rows = await listGizlets(env, { owner, scope: "developer", sort: "likes", limit: 96, offset: 0 });
+  const rows = await listGizlets(env, { owner, host: "github.com", scope: "developer", sort: "likes", limit: 96, offset: 0 });
   if (!rows.length) return null;
   const developer = developerJson(env, rows[0]!.owner, await developerFor(env, rows[0]!.owner, ctx));
   return { developer, gizlets: rows.map((g) => card(env, summary(env, g))) };

@@ -35,6 +35,8 @@ export interface Env {
   /** Override for the issuer's JWKS URL (local tests only). */
   OIDC_JWKS_URL?: string;
   KEEP_MIRRORED_RELEASES: string;
+  /** Bytes in each part of a hosted gizlet's upload but the last (src/hosted.ts); 64 MiB when unset. Tests make it small. */
+  HOSTED_PART_SIZE?: string;
   /** "1" uses local fixtures for development and tests. */
   DEV_HOST_OVERRIDE: string;
 

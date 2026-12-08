@@ -2,6 +2,7 @@
 import { Hono, type Context } from "hono";
 import type { AccountUser } from "./account";
 import { withAuth } from "./api";
+import { PUBLISH_CLIENT } from "./auth";
 import { dlUrl, isRemoved, packageUrl, type ReleaseRow } from "./db";
 import { deviceArt, deviceArtKey, storeDeviceArt, WEB_DIR, webArt, webArtKey } from "./device-art";
 import type { Env } from "./env";
@@ -13,7 +14,7 @@ import { artKey, contentType, indexedFiles, MAX_ART_BYTES } from "./mirror";
 import { OS_DEV_TAG, OS_FILE, OS_TAG } from "./os-release";
 import { latestMacosRelease, MACOS_FILE, MACOS_LATEST, macosKey } from "./macos-release";
 import { channelState, ensureGizlet, pickInstallRecovering } from "./registry";
-import { repoRef } from "./repo";
+import { HOSTED_HOST, hostedRef, pagePath, repoRef } from "./repo";
 import { CHANNELS, isAssetName, isRepoPath, TARGET, type Channel, type GizletToml, type Tier } from "./schema";
 
 type App = { Bindings: Env };
@@ -39,7 +40,7 @@ async function logDownload(c: Context<App>, repo: string, tag: string, file: str
   }
   await withAuth(c, async ({ auth, pool }) => {
     const session = await auth.api.getSession({ headers: c.req.raw.headers }).catch(() => null);
-    const u = session?.user as AccountUser | undefined;
+    const u = (session?.session as { clientId?: string | null } | undefined)?.clientId === PUBLISH_CLIENT ? undefined : (session?.user as AccountUser | undefined);
     if (!u) {
       await recordEvent(c.env, { action: "download", repo, actor: null, deviceId, detail });
       return;
@@ -195,17 +196,22 @@ dl.get("/windows/latest/:arch", async (c) => {
   return c.redirect(`${c.env.SITE_ORIGIN}/assets/windows/releases/${tag}/${path}`, 302);
 });
 
+/** A gizlet's key in a path: github.com/<owner>/<repo>, or gizlet.io/<owner>/<slug> for a hosted gizlet. */
+const KEY = ":host{github\\.com|gizlet\\.io}/:owner/:repo";
+const keyRef = (c: Context<App>) =>
+  c.req.param("host") === HOSTED_HOST ? hostedRef(c.req.param("owner") ?? "", c.req.param("repo") ?? "") : repoRef(c.req.param("owner") ?? "", c.req.param("repo") ?? "");
+
 /**
  * Redirect to the newest compatible package, given ?target= (and ?tier=) or X-Gizlet-Target, on
  * ?channel= (`stable` by default, or `dev`).
  */
-dl.get("/github.com/:owner/:repo", async (c) => {
-  const r = repoRef(c.req.param("owner"), c.req.param("repo"));
+dl.get(`/${KEY}`, async (c) => {
+  const r = keyRef(c);
   if (!r) return c.text("Not a GitHub repository", 400);
   const target = c.req.query("target") ?? c.req.header("x-gizlet-target");
   const tier = (c.req.query("tier") ?? c.req.header("x-gizlet-tier") ?? "full") as Tier;
   const channel = (c.req.query("channel") || "stable") as Channel;
-  if (!target) return c.redirect(`${c.env.SITE_ORIGIN}/${r.key}`, 302);
+  if (!target) return c.redirect(`${c.env.SITE_ORIGIN}${pagePath(r.key)}`, 302);
   if (!TARGET.test(target) || (tier !== "lite" && tier !== "full")) return c.text("target or tier is invalid", 400);
   if (!CHANNELS.includes(channel)) return c.text("channel must be stable or dev", 400);
   const g = await ensureGizlet(c.env, r, c.executionCtx);
@@ -252,7 +258,7 @@ dl.on(["GET", "HEAD"], "/blog/images/:file", async (c) => {
  * art that cannot be made sends the browser to the art itself, so a page never misses a picture.
  */
 async function resizedArt(c: Context<App>, web: boolean) {
-  const r = repoRef(c.req.param("owner")!, c.req.param("repo")!);
+  const r = keyRef(c);
   const tag = c.req.param("tag")!;
   const name = c.req.param("name")!;
   if (!r || !TAG.test(tag)) return c.text("Not found", 404);
@@ -302,12 +308,12 @@ async function resizedArt(c: Context<App>, web: boolean) {
   c.header("cache-control", "public, max-age=300");
   return c.redirect(dlUrl(c.env, r.key, tag, art.source), 302);
 }
-dl.on(["GET", "HEAD"], "/github.com/:owner/:repo/:tag/~device/:name", (c) => resizedArt(c, false));
-dl.on(["GET", "HEAD"], `/github.com/:owner/:repo/:tag/${WEB_DIR}/:name`, (c) => resizedArt(c, true));
+dl.on(["GET", "HEAD"], `/${KEY}/:tag/~device/:name`, (c) => resizedArt(c, false));
+dl.on(["GET", "HEAD"], `/${KEY}/:tag/${WEB_DIR}/:name`, (c) => resizedArt(c, true));
 
 /** A package (a release asset name) or store art (a repository path) of a release. */
-dl.on(["GET", "HEAD"], "/github.com/:owner/:repo/:tag/:file{.+}", async (c) => {
-  const r = repoRef(c.req.param("owner"), c.req.param("repo"));
+dl.on(["GET", "HEAD"], `/${KEY}/:tag/:file{.+}`, async (c) => {
+  const r = keyRef(c);
   const tag = c.req.param("tag");
   let file: string;
   try {
@@ -363,6 +369,8 @@ dl.on(["GET", "HEAD"], "/github.com/:owner/:repo/:tag/:file{.+}", async (c) => {
   };
   const res = await fromR2(c, key, file, cacheControl, isPackage ? rel.sha256 : null, countDownload, edgeCache);
   if (res) return res;
+  // A hosted gizlet's files are only ever in R2.
+  if (r.key.startsWith(`${HOSTED_HOST}/`)) return c.text("Not found", 404);
   // Not mirrored (an older ready release, pruned from R2): hand off to GitHub. The client
   // checks the package against the sha256 the API gave it. A private repository's assets have
   // no public URL, so the GitHub App asks for a short-lived one, which is never cached; when

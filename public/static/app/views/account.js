@@ -7,7 +7,7 @@ import { html, raw } from "../html.js";
 import { LOCALES, LOCALE_NAMES } from "../locales.js";
 import { bytes, day, fmt, localized, moment, rich } from "../text.js";
 import { gizletStyles, patternClasses } from "../theme.js";
-import { art, copyButton, count, dropdown, empty, ghostCart, handheld, icon, pill, shell, tablist } from "../ui.js";
+import { art, copyButton, count, dropdown, empty, ghostCart, handheld, icon, pageOf, pill, shell, tablist } from "../ui.js";
 import { CATEGORIES } from "../blog-categories.js";
 import { chip } from "./blog.js";
 import { amount, madeBy } from "./cloud.js";
@@ -142,7 +142,7 @@ ${store.profiles.length < store.max_profiles
         ? html`<p class="acct-note warn">${t.githubDown}</p>`
         : "";
 
-  const cartOf = (g) => html`<a class="cart acct-cart ${shell(g)}${patternClasses(g)}" href="/${g.repo}">
+  const cartOf = (g) => html`<a class="cart acct-cart ${shell(g)}${patternClasses(g)}" href="${pageOf(g.repo)}">
   <span class="grip" aria-hidden="true"></span>
   <span class="label">${art(g)}</span>
   <span class="name">${nameOf(g)}</span>
@@ -151,11 +151,13 @@ ${store.profiles.length < store.max_profiles
   <span class="check check-${g.checks}"${g.release?.error ? html` title="${g.release.error}"` : ""}>${icon("circle")}${t.status[g.checks]}</span>
 </a>`;
 
-  const gizlets = mine.github_login
+  // Hosted gizlets (src/hosted.ts) need no GitHub, so their console is offered either way.
+  const publishCard = html`<section class="acct-card acct-publish"><div><h2>${t.publishTitle}</h2><p class="note">${t.publishText}</p></div><a class="btn small cobalt" href="/publish">${icon("upload-simple")}${t.publishOpen}</a></section>`;
+  const gizlets = html`${publishCard}${mine.github_login
     ? html`<div class="acct-head"><h2>${t.gizlets}</h2><p>${t.gizletsText(mine.github_login)}</p></div>
 ${githubNote}
 ${mine.gizlets.length ? html`<div class="carts">${mine.gizlets.map(cartOf)}</div>` : empty(ghostCart, rich(t.noGizlets))}`
-    : html`<div class="empty acct-link">${ghostCart}<div><h2>${t.linkTitle}</h2><p>${t.linkText}</p>${linkButton(t.linkGithub)}</div></div>`;
+    : html`<div class="empty acct-link">${ghostCart}<div><h2>${t.linkTitle}</h2><p>${t.linkText}</p>${linkButton(t.linkGithub)}</div></div>`}`;
 
   const linkRow = (g, i) => {
     const name = nameOf(g);
@@ -214,6 +216,10 @@ ${!mine.github_login
     <p class="note">${t.apiKeys.access} <a href="/blog/agent-user-api">${t.apiKeys.guide}</a></p>
     <form id="api-key-create" class="acct-form" method="post">
       <label>${t.apiKeys.name}<input name="name" autocomplete="off" placeholder="${t.apiKeys.example}" required disabled></label>
+      <fieldset class="api-key-scopes"><legend>${t.apiKeys.scopes}</legend>
+        <label><input type="checkbox" name="scope" value="account" checked disabled>${t.apiKeys.scopeAccount}</label>
+        <label><input type="checkbox" name="scope" value="publish" disabled>${t.apiKeys.scopePublish}</label>
+      </fieldset>
       <button type="submit" disabled>${t.apiKeys.create}</button>
     </form>
     <div id="api-key-reveal" class="acct-form" hidden>
@@ -288,7 +294,7 @@ function famePanel(all, lang, fame, host) {
   const card = fame.card;
   const number = (n) => new Intl.NumberFormat(lang).format(n);
   const row = (e) => html`<li class="fame-row outcome-${e.outcome}">
-  <div><b>${t.actions[e.action] ?? e.action} <a href="/${e.repo}">${e.name ?? e.repo.replace(/^github\.com\//, "")}</a></b>
+  <div><b>${t.actions[e.action] ?? e.action} <a href="${pageOf(e.repo)}">${e.name ?? e.repo.replace(/^(?:github\.com|gizlet\.io)\//, "")}</a></b>
     <small>${[moment(lang, e.at), e.device ? t.device(e.device) : null, e.reply ? t.reply : null, e.stars ? "★".repeat(e.stars) : null].filter(Boolean).join(" · ")}</small></div>
   <span class="fame-outcome">${t.outcomes[e.outcome] ?? e.outcome}</span>
   <span class="fame-points">${e.points ? `+${number(e.points)}` : ""}</span>

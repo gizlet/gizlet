@@ -8,9 +8,11 @@ const LIMIT = 10;
 
 export function manageKeys(root, signal, say) {
   const s = t.apiKeys;
-  const api = caller({ requestFailed: t.requestFailed, errors: { bad_name: s.badName, too_many: s.full } });
+  const api = caller({ requestFailed: t.requestFailed, errors: { bad_name: s.badName, too_many: s.full, bad_scopes: s.noScope } });
   const form = root.querySelector("#api-key-create");
   const input = form.elements.name;
+  // What the key may do (src/api-keys.ts KEY_SCOPES): the user's own APIs, publishing hosted gizlets, or both.
+  const scopes = [...form.querySelectorAll('input[name="scope"]')];
   const create = form.querySelector("button");
   const reveal = root.querySelector("#api-key-reveal");
   const secret = reveal.querySelector("input");
@@ -34,12 +36,13 @@ export function manageKeys(root, signal, say) {
 
   function controls() {
     create.disabled = input.disabled = !loaded || !!pendingWrite || list.children.length >= LIMIT;
+    for (const box of scopes) box.disabled = input.disabled;
     for (const button of list.querySelectorAll("button")) button.disabled = !loaded || !!pendingWrite;
   }
 
-  function row({ id, name, prefix, created_at }) {
+  function row({ id, name, prefix, scopes: can = ["account"], created_at }) {
     return el("li", { "data-id": id },
-      el("div", {}, el("b", {}, name), el("small", {}, el("code", {}, `${prefix}…`)),
+      el("div", {}, el("b", {}, name), el("small", {}, el("code", {}, `${prefix}…`), ` · ${can.map((x) => s.scopeNames[x] ?? x).join(" · ")}`),
         el("small", {}, fmt(s.created, { date: moment(lang, created_at) }))),
       el("button", { type: "button", class: "secondary small", "aria-label": fmt(s.revokeFor, { name }) }, s.revoke));
   }
@@ -90,7 +93,7 @@ export function manageKeys(root, signal, say) {
     pendingWrite = api(method, path, body).then((data) => {
       if (visit === here) success(data);
     }).catch((err) => {
-      if (visit === here) say(err.code === "too_many" ? s.full : err.code === "bad_name" ? s.badName : s.writeFailed);
+      if (visit === here) say(err.code === "too_many" ? s.full : err.code === "bad_name" ? s.badName : err.code === "bad_scopes" ? s.noScope : s.writeFailed);
     }).finally(() => {
       pendingWrite = null;
       if (visit === here) load(here);
@@ -100,6 +103,7 @@ export function manageKeys(root, signal, say) {
 
   retry.addEventListener("click", () => load(visit), { signal });
   input.addEventListener("input", () => input.setCustomValidity(""), { signal });
+  for (const box of scopes) box.addEventListener("change", () => scopes[0].setCustomValidity(""), { signal });
   form.addEventListener("submit", (e) => {
     e.preventDefault();
     if (create.disabled || !reveal.hidden) return;
@@ -109,7 +113,13 @@ export function manageKeys(root, signal, say) {
       input.reportValidity();
       return;
     }
-    write("POST", PATH, { name }, ({ key, id }) => {
+    const chosen = scopes.filter((box) => box.checked).map((box) => box.value);
+    if (!chosen.length) {
+      scopes[0].setCustomValidity(s.noScope);
+      scopes[0].reportValidity();
+      return;
+    }
+    write("POST", PATH, { name, scopes: chosen }, ({ key, id }) => {
       revealedId = id;
       form.reset();
       form.hidden = true;

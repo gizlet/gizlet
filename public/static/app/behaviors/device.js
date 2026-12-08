@@ -5,6 +5,16 @@ const normalize = (value) => value.replace(/[^a-zA-Z0-9]/g, "").toUpperCase();
 
 export function mount(root, signal) {
   const form = root.querySelector("#device");
+  const about = root.querySelector("#device-about");
+  const allow = form.querySelector('button[value="approve"]');
+  const allowText = allow.textContent;
+  /** What a launcher or an agent asks for (src/auth.ts DEVICE_CLIENTS); handhelds need no words. */
+  const describe = (status) => {
+    const text = t.deviceAbout?.[status?.client_id];
+    about.textContent = text ?? "";
+    about.hidden = !text;
+    allow.textContent = status?.client_id === "gizlet-publish" ? t.deviceAllowPublish : allowText;
+  };
   const buttons = [...form.querySelectorAll('button[type="submit"]')];
   let busy = false;
   let redirected = false;
@@ -27,7 +37,10 @@ export function mount(root, signal) {
   function claim(userCode) {
     if (claimedCode === userCode && claimedPromise) return claimedPromise;
     claimedCode = userCode;
-    const pending = call(`/device?user_code=${encodeURIComponent(userCode)}`).catch((err) => {
+    const pending = call(`/device?user_code=${encodeURIComponent(userCode)}`).then((status) => {
+      if (!signal.aborted && claimedCode === userCode) describe(status);
+      return status;
+    }).catch((err) => {
       if (claimedPromise === pending) {
         claimedCode = null;
         claimedPromise = null;
@@ -50,6 +63,18 @@ export function mount(root, signal) {
     const initialCode = normalize(form.user_code.value);
     if (initialCode) claim(initialCode).catch(() => {});
   });
+
+  // A code typed in full is claimed too, so the page can say what asks before Allow is pressed.
+  let typing = 0;
+  form.user_code.addEventListener("input", () => {
+    clearTimeout(typing);
+    describe(null);
+    const code = normalize(form.user_code.value);
+    if (code.length < 8) return;
+    typing = setTimeout(() => sessionPromise.then((session) => {
+      if (session && !signal.aborted && normalize(form.user_code.value) === code) claim(code).catch(() => {});
+    }), 400);
+  }, { signal });
 
   form.addEventListener("submit", async (e) => {
     e.preventDefault();

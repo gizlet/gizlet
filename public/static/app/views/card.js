@@ -5,7 +5,7 @@
 import { html, raw } from "../html.js";
 import { day, fmt, plural } from "../text.js";
 import { gizletStyles } from "../theme.js";
-import { cart, empty, icon, pill } from "../ui.js";
+import { cart, empty, icon, pageOf, pill } from "../ui.js";
 
 export const wide = true;
 
@@ -43,7 +43,7 @@ const seasonLink = (d, t, n) =>
 
 function activityItem(t, lang, a) {
   const what = fmt(t.card.activity[a.action] ?? a.action, { name: a.name ?? a.repo.replace(/^github\.com\//, "") });
-  return html`<li><a href="/${a.repo}">${what}</a>${a.points ? html`<span class="card-points">+${number(lang, a.points)}</span>` : ""}<time datetime="${a.at}">${day(lang, a.at)}</time></li>`;
+  return html`<li><a href="${pageOf(a.repo)}">${what}</a>${a.points ? html`<span class="card-points">+${number(lang, a.points)}</span>` : ""}<time datetime="${a.at}">${day(lang, a.at)}</time></li>`;
 }
 
 export function render(d, { t, lang }) {

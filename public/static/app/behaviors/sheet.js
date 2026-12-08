@@ -14,8 +14,11 @@ const FRESH_MS = 15_000;
 
 /** The cartridge an event is on, if it opens its gizlet in the sheet. */
 function cartOf(e) {
-  const a = e.target.closest?.('a.cart[href^="/github.com/"]');
-  return a && a.getAttribute("href").split("/").length === 4 ? a : null;
+  // A GitHub gizlet's page is /github.com/<owner>/<repo>; a hosted one's, /<owner>/<slug> (its cart says so with data-sheet).
+  const a = e.target.closest?.('a.cart[href^="/github.com/"], a.cart[data-sheet^="gizlet.io/"]');
+  if (!a) return null;
+  const parts = a.getAttribute("href").split("/").length;
+  return parts === 4 || (parts === 3 && a.dataset.sheet?.startsWith("gizlet.io/")) ? a : null;
 }
 
 export function mount(root, signal) {

@@ -34,6 +34,7 @@ const BEHAVIORS = {
   account: ["account", "blog-admin", "blog-frame", "apps-admin", "staff-admin", "code-copy"],
   cloud: ["cloud"],
   controllers: ["controllers"],
+  publish: ["publish"],
   post: ["blog-toc", "blog-frame", "code-copy"],
 };
 /** Paths that are not pages of this site: downloads, the API, files, redirects elsewhere. */

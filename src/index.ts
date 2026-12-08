@@ -4,6 +4,7 @@ import { retryAccountCleanup } from "./account-deletion";
 import { sweepCloud, withCloudPool } from "./cloud";
 import { dl } from "./dl";
 import type { Env, MirrorJob } from "./env";
+import { sweepHosted } from "./hosted";
 import { maintainFame } from "./fame";
 import { authorCheck } from "./fame-authors";
 import { mirrorRelease, requeueStuck } from "./mirror";
@@ -91,6 +92,7 @@ export default {
     // profiles and unused uploads (src/cloud.ts), and keep Fame's seasons and log (src/fame.ts).
     // Every 6 hours: new releases.
     ctx.waitUntil(requeueStuck(env));
+    ctx.waitUntil(sweepHosted(env).catch((e: unknown) => console.error("hosted sweep failed", e)));
     ctx.waitUntil(retryDeletedFiles(env));
     ctx.waitUntil(withCloudPool(env, (pool) => sweepCloud(env, pool)));
     ctx.waitUntil(withCloudPool(env, (pool) => retryAccountCleanup(env, pool)));

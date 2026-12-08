@@ -12,6 +12,7 @@ import { Hono, type Context } from "hono";
 import type { ContentfulStatusCode, RedirectStatusCode } from "hono/utils/http-status";
 import { accountData, accountPageData, type AccountUser } from "./account";
 import { siteHosts, withAuth } from "./api";
+import { PUBLISH_CLIENT } from "./auth";
 import { CATEGORIES, isCategory, postUrl } from "./blog";
 import { blogFeed, blogMapData, blogMarkdown, blogOverviewData, blogPostData, blogSectionData, llmsTxt } from "./blog-page";
 import { CARD_FRAMES, cardData, cardImage, cardJson, cardUrl, parseCardQuery, RenderUnavailable } from "./card";
@@ -27,7 +28,7 @@ import { DEFAULT_LOCALE, LOCALES, matchLocale, MESSAGES, requestLocale, type Loc
 import { ensureGizlet } from "./registry";
 import { currentLink, LINK_MAX, LINK_MIN, resolveLink, shortLinkIn } from "./links";
 import { cardPageData, developerData, exploreData, gizletData, homeData, sheetData } from "./pages";
-import { parseRepoAddress, repoRef } from "./repo";
+import { HOSTED_HOST, hostedRef, pagePath, parseRepoAddress, repoRef, type RepoRef } from "./repo";
 import { shopRegions } from "./shop";
 import { siteVersion } from "./version";
 import { WEB_TARGET } from "./check";
@@ -134,12 +135,12 @@ site.get("/status", (c) => {
 /** The home page's "Got a link?" box: any way of writing a GitHub repository opens its share page. */
 site.get("/open", async (c) => {
   const url = c.req.query("url") ?? "";
-  const r = parseRepoAddress(url);
-  if (r) return go(c, `/${r.key}`);
+  const r = parseRepoAddress(url, siteHosts(c.env));
+  if (r) return go(c, pagePath(r.key));
   // A short link to a gizlet: gizlet.io/<id>.
   const short = shortLinkIn(url, siteHosts(c.env));
   const found = short ? await resolveLink(c.env, short) : null;
-  if (found) return go(c, `/${found.gizlet.repo}`);
+  if (found) return go(c, pagePath(found.gizlet.repo));
   return respond(c, "home", await homeData(c.env, url), 400);
 });
 
@@ -262,13 +263,21 @@ site.get("/device", (c) => {
   return respond(c, "device", { userCode: c.req.query("user_code") ?? "" });
 });
 
+const scopeDenied = (c: C) => {
+  c.header("cache-control", "private, no-store");
+  return c.json({ error: { code: "scope", message: "This authorization can only publish hosted gizlets." } }, 403);
+};
+
 /** The signed-in user's account (src/account.ts); signed out, the sign-in page comes back here. */
 site.get("/account", async (c) => {
   const data = await withAuth(c, async ({ auth, pool }) => {
     const session = await auth.api.getSession({ headers: c.req.raw.headers });
-    return session ? accountData(c.env, pool, session.user as AccountUser) : null;
+    if (!session) return "signed out" as const;
+    if ((session.session as { clientId?: string | null }).clientId === PUBLISH_CLIENT) return "forbidden" as const;
+    return accountData(c.env, pool, session.user as AccountUser);
   });
-  if (!data) return go(c, "/login?next=%2Faccount");
+  if (data === "forbidden") return scopeDenied(c);
+  if (data === "signed out") return go(c, "/login?next=%2Faccount");
   c.header("cache-control", "private, no-store");
   return respond(c, "account", accountPageData(c.env, data, Boolean(c.env.GITHUB_CLIENT_ID)));
 });
@@ -282,6 +291,7 @@ site.get("/account/cloud/:id", async (c) => {
   const data = await withAuth(c, async ({ auth, pool }) => {
     const session = await auth.api.getSession({ headers: c.req.raw.headers });
     if (!session) return "signed out" as const;
+    if ((session.session as { clientId?: string | null }).clientId === PUBLISH_CLIENT) return "forbidden" as const;
     const profile = await getProfile(pool, (session.user as AccountUser).id, id);
     if (!profile) return null;
     const asked = c.req.query("revision");
@@ -291,6 +301,7 @@ site.get("/account/cloud/:id", async (c) => {
     const shown = revision ? (({ list, ...meta }) => ({ ...meta, files: list }))(revision) : null;
     return { profile, revisions, revision: valid ? n : profile.revision, shown, keep_revisions: KEEP_REVISIONS };
   });
+  if (data === "forbidden") return scopeDenied(c);
   if (data === "signed out") return go(c, `/login?next=${encodeURIComponent(`/account/cloud/${id}`)}`);
   if (!data) return notFound(c);
   c.header("cache-control", "private, no-store");
@@ -302,8 +313,8 @@ site.get("/account/cloud/:id", async (c) => {
  * case of its own (src/player-page.ts); the game's files come from this host under
  * /play/github.com/<owner>/<repo>/<tag>/ (src/play.ts), in a sandboxed frame.
  */
-site.get("/play/github.com/:owner/:repo", async (c) => {
-  const r = repoRef(c.req.param("owner"), c.req.param("repo"));
+site.get("/play/:host{github\\.com|gizlet\\.io}/:owner/:repo", async (c) => {
+  const r = c.req.param("host") === HOSTED_HOST ? hostedRef(c.req.param("owner"), c.req.param("repo")) : repoRef(c.req.param("owner"), c.req.param("repo"));
   if (!r) return respond(c, "message", { kind: "notRepo" }, 404);
   const g = await ensureGizlet(c.env, r, c.executionCtx);
   if (!g) return respond(c, "message", { kind: "noIndex", key: r.key }, 404);
@@ -328,14 +339,29 @@ site.get("/play/github.com/:owner/:repo", async (c) => {
 /** Which keys are each Gizlet button in games on the web: the account's, or this browser's. */
 site.get("/controllers", (c) => respond(c, "controllers", {}));
 
+/** The publish console for hosted gizlets (views/publish.js, src/hosted.ts): the page fills itself from the API, signed in. */
+site.get("/publish", (c) => {
+  c.header("cache-control", "private, no-store");
+  return respond(c, "publish", { site: new URL(c.env.SITE_ORIGIN).host });
+});
+
 /**
  * Share page: github.com/<owner>/<repo>. Opening it on a device installs the gizlet. With
  * `?view=sheet`, the gizlet in short, which Explore, the home page and developer pages show over
  * themselves; its comments link adds `?view=page`, which is the page.
  */
-site.get("/github.com/:owner/:repo", async (c) => {
+site.get("/github.com/:owner/:repo", (c) => gizletPage(c, repoRef(c.req.param("owner"), c.req.param("repo"))));
+
+/** A hosted gizlet's page is its key's path (gizlet.io/<owner>/<slug>): the key in full leads there. */
+site.get("/gizlet.io/:owner/:repo", (c) => {
+  const r = hostedRef(c.req.param("owner"), c.req.param("repo"));
+  if (!r) return notFound(c);
+  const url = new URL(c.req.url);
+  return c.redirect(`${pagePath(r.key)}${url.search}`, 301);
+});
+
+async function gizletPage(c: Context<App>, r: RepoRef | null) {
   const isSheet = c.req.query("view") === "sheet";
-  const r = repoRef(c.req.param("owner"), c.req.param("repo"));
   if (!r) return respond(c, "message", { kind: "notRepo" }, 404);
   const g = await ensureGizlet(c.env, r, c.executionCtx);
   if (!g) return respond(c, "message", { kind: "noIndex", key: r.key }, 404);
@@ -348,7 +374,7 @@ site.get("/github.com/:owner/:repo", async (c) => {
     return c.html(gizletSheet(data, viewContext(c)).toString());
   }
   return respond(c, "gizlet", await gizletData(c.env, g, langOf(c), await currentLink(c.env, g), c.executionCtx));
-});
+}
 
 /** A developer's page: their GitHub profile and links, and their gizlets. Only developers with a gizlet on the site have one. */
 site.get("/github.com/:owner", async (c) => {
@@ -422,9 +448,9 @@ site.get("/:at{@[A-Za-z0-9][A-Za-z0-9-]{0,38}}", async (c) => {
   });
 });
 
-/** Pattern tiles (gizlet.toml `pattern`) of the gizlets a page shows: ?r=github.com/<owner>/<repo>, repeated (src/theme.ts). */
+/** Pattern tiles (gizlet.toml `pattern`) of the gizlets a page shows: ?r=github.com/<owner>/<repo> or gizlet.io/<owner>/<slug>, repeated (src/theme.ts). */
 site.get("/_patterns.css", async (c) => {
-  const repos = [...new Set(c.req.queries("r") ?? [])].filter((r) => /^github\.com\/[a-z0-9_.-]+\/[a-z0-9_.-]+$/.test(r)).slice(0, MAX_THEMES);
+  const repos = [...new Set(c.req.queries("r") ?? [])].filter((r) => /^(?:github\.com|gizlet\.io)\/[a-z0-9_.-]+\/[a-z0-9_.-]+$/.test(r)).slice(0, MAX_THEMES);
   if (!repos.length) return c.notFound();
   const { results } = await c.env.DB.prepare(
     `SELECT repo, latest_tag, pattern FROM gizlets WHERE repo IN (${repos.map(() => "?").join(", ")}) AND visibility NOT IN ('unpublished', 'blocked') AND pattern IS NOT NULL AND latest_tag IS NOT NULL`,
@@ -447,7 +473,18 @@ site.get(`/:id{[A-Za-z][A-Za-z0-9-]{${LINK_MIN - 1},${LINK_MAX - 1}}}`, async (c
   const r = await resolveLink(c.env, c.req.param("id").toLowerCase());
   if (!r) return notFound(c);
   const { search } = new URL(c.req.url);
-  return go(c, `/${r.gizlet.repo}${search}`);
+  return go(c, `${pagePath(r.gizlet.repo)}${search}`);
+});
+
+/**
+ * A hosted gizlet's page: gizlet.io/<owner>/<slug>, its key's path (src/hosted.ts). Registered last,
+ * so every two-part path of the site's own wins; handles never take the site's reserved words.
+ */
+site.get("/:owner/:repo", async (c) => {
+  const r = hostedRef(c.req.param("owner"), c.req.param("repo"));
+  if (!r) return notFound(c);
+  const known = await c.env.DB.prepare("SELECT 1 FROM hosted_gizlets WHERE repo = ? UNION ALL SELECT 1 FROM gizlets WHERE repo = ? LIMIT 1").bind(r.key, r.key).first();
+  return known ? gizletPage(c, r) : notFound(c);
 });
 
 const notFound = (c: C) => respond(c, "message", { kind: "notFound" }, 404);

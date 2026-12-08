@@ -11,6 +11,9 @@ export const DISCORD_URL = "https://discord.gg/G4yxaAPPfa";
 
 export const GITHUB_URL = "https://github.com/gizlet";
 
+/** A gizlet's page on the site: /github.com/<owner>/<repo>, or a hosted gizlet's key's path, /<owner>/<slug>. */
+export const pageOf = (repo) => (repo.startsWith("gizlet.io/") ? `/${repo.slice("gizlet.io/".length)}` : `/${repo}`);
+
 /** The Gizlet QQ group, for people in mainland China. */
 export const QQ_GROUP = "1101220160";
 
@@ -150,7 +153,7 @@ export function art(g, big = false) {
 }
 
 export function cart(g, t, lang) {
-  return html`<a class="cart ${shell(g)}${patternClasses(g)}" href="/${g.repo}">
+  return html`<a class="cart ${shell(g)}${patternClasses(g)}" href="${pageOf(g.repo)}" data-sheet="${g.repo}">
   <span class="grip" aria-hidden="true"></span>
   <span class="label">${art(g)}${g.play_url ? html`<span class="cart-play" role="img" aria-label="${t.community.gizlet.playWeb}" title="${t.community.gizlet.playWeb}">${icon("play")}</span>` : ""}</span>
   <span class="name">${nameOf(g, lang)}</span>

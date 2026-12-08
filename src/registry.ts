@@ -9,8 +9,8 @@ import type { Pool } from "pg";
 import { bindLinks } from "./links";
 import { queueMirror } from "./mirror";
 import { deletePrefix } from "./r2";
-import { repoRef, type RepoRef } from "./repo";
-import { channelOf, compareVersions, IndexError, sameSpec, storedSpec, tagVersion, tierRunsOn, withVersion, type Channel, type Tier } from "./schema";
+import { isHostedKey, repoRef, type RepoRef } from "./repo";
+import { channelOf, compareVersions, IndexError, sameSpec, storedSpec, tagVersion, tierRunsOn, withVersion, type Channel, type GizletToml, type Tier } from "./schema";
 import { releasesSnapshot, releasesSnapshotSql } from "./release-snapshot";
 import { rescore } from "./score";
 
@@ -37,12 +37,16 @@ export interface IndexOptions {
   reader?: Reader;
   /** What the GitHub API says about the repository (through the app only). */
   info?: RepoInfo | null;
+  /** The gizlet.toml to index, instead of reading it at the tag: a hosted build's (src/hosted.ts). */
+  toml?: GizletToml;
 }
 
 /** Record a release from its gizlet.toml, point the gizlet at its newest release and queue mirroring. */
 export async function indexRelease(env: Env, ref: RepoRef, tag: string, opts: IndexOptions = {}): Promise<ReleaseRow> {
   const src = opts.reader ?? (await reader(env, ref));
-  const toml = await fetchGizletToml(src, ref, tag);
+  const toml = opts.toml ?? (await fetchGizletToml(src, ref, tag));
+  // `hosted` says the project is published by uploading it to that hosted gizlet, never from GitHub.
+  if (toml.hosted && !isHostedKey(ref.key)) throw new IndexError(`gizlet.toml says hosted = "${toml.hosted}": this project is published by uploading it there, not from GitHub`);
   if (!/^v?\d/.test(tag)) throw new IndexError(`tag ${tag} must be v<version>`);
   // A stable release's tag is v<version>; a development release's adds a prerelease part, which
   // only its tag carries (CI writes it into the packages, not into the committed gizlet.toml).
@@ -322,6 +326,8 @@ export async function retryDeletedFiles(env: Env) {
  */
 export async function ensureGizlet(env: Env, ref: RepoRef, ctx?: Waiter): Promise<GizletRow | null> {
   const g = await env.DB.prepare("SELECT * FROM gizlets WHERE repo = ?").bind(ref.key).first<GizletRow>();
+  // A hosted gizlet changes only when its developer submits a build: there is nothing to look up.
+  if (isHostedKey(ref.key)) return g && (g.latest_tag || isRemoved(g.visibility)) ? g : null;
   if (g?.latest_tag) {
     if (ctx && !isRemoved(g.visibility) && Date.now() - g.checked_at >= refreshAfterMs(env)) {
       ctx.waitUntil(refreshGizlet(env, ref, refreshAfterMs(env)).catch((e: unknown) => console.error("refresh failed", ref.key, e)));
@@ -371,6 +377,11 @@ export async function refreshGizlet(env: Env, ref: RepoRef, olderThanMs: number)
     .bind(now, ref.key, now - olderThanMs)
     .run();
   if (!claim.meta.changes) return false;
+  if (isHostedKey(ref.key)) {
+    // Nothing to read again; downloads still move its score.
+    await rescore(env, ref.key);
+    return true;
+  }
   try {
     const src = await reader(env, ref);
     const [tag, info] = await Promise.all([src.latestTag(), src.info()]);

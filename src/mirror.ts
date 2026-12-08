@@ -9,6 +9,9 @@
  * other's files, and a revision's objects are deleted once a newer one is decided.
  */
 import { checkPackage } from "./check";
+import { HostedRejected } from "./hosted-reader";
+import { hostedSettled, KEEP_HOSTED } from "./hosted-keep";
+import { isHostedKey } from "./repo";
 import type { PackageRow, ReleaseRow } from "./db";
 import { deviceArt, deviceArtKey, deviceRoot, storeDeviceArt, webRoot } from "./device-art";
 import type { Env, MirrorJob } from "./env";
@@ -288,7 +291,7 @@ export async function mirrorRelease(env: Env, job: MirrorJob, attempt: number): 
       if (attempt >= MAX_ATTEMPTS) return;
       throw e;
     }
-    if (e instanceof Rejected || attempt >= MAX_ATTEMPTS) {
+    if (e instanceof Rejected || e instanceof HostedRejected || attempt >= MAX_ATTEMPTS) {
       if (!(await setStatus(env, job, "failed", e instanceof Error ? e.message : String(e)))) return;
       return settle(env, job, "failed");
     }
@@ -365,6 +368,8 @@ async function settle(env: Env, job: MirrorJob, status: "ready" | "failed"): Pro
   }
   await pruneRevisions(env, job.repo, job.tag, job.revision);
   await removeSupersededDev(env, job.repo);
+  // A hosted gizlet's next version moves on once a stable release of it is ready.
+  if (isHostedKey(job.repo)) await hostedSettled(env, job.repo, job.tag, status);
   await refreshLatest(env, job.repo);
   if (status === "ready") await pruneMirrors(env, job.repo);
 }
@@ -382,15 +387,18 @@ export async function removeSupersededDev(env: Env, repo: string): Promise<void>
     .bind(repo)
     .all<Pick<ReleaseRow, "tag" | "version" | "revision" | "status" | "published_at">>();
   const dev = results.filter((r) => channelOf(r.version) === "dev").sort((a, b) => compareVersions(b.version, a.version) || b.published_at - a.published_at);
-  const keep = dev.find((r) => r.status === "ready");
+  // A hosted gizlet keeps a second ready one, which its developer can still publish as stable.
+  const kept = dev.filter((r) => r.status === "ready").slice(0, isHostedKey(repo) ? KEEP_HOSTED.dev : 1);
+  const keep = kept.at(-1);
   if (!keep) return;
   for (const r of dev) {
-    if (r === keep || (r.status !== "ready" && r.status !== "failed") || compareVersions(r.version, keep.version) > 0) continue;
+    if (kept.includes(r) || (r.status !== "ready" && r.status !== "failed") || compareVersions(r.version, keep.version) > 0) continue;
     await deletePrefix(env, `${repo}/${r.tag}/`);
     // Only the revision that was decided: a tag published again meanwhile is being indexed anew.
     await env.DB.batch([
       env.DB.prepare("DELETE FROM releases WHERE repo = ? AND tag = ? AND revision = ? AND status IN ('ready', 'failed')").bind(repo, r.tag, r.revision),
       env.DB.prepare("DELETE FROM packages WHERE repo = ?1 AND tag = ?2 AND NOT EXISTS (SELECT 1 FROM releases WHERE repo = ?1 AND tag = ?2)").bind(repo, r.tag),
+      ...(isHostedKey(repo) ? [env.DB.prepare("DELETE FROM hosted_tags WHERE repo = ?1 AND tag = ?2 AND NOT EXISTS (SELECT 1 FROM releases WHERE repo = ?1 AND tag = ?2)").bind(repo, r.tag)] : []),
     ]);
   }
 }
@@ -421,16 +429,26 @@ export async function requeueStuck(env: Env): Promise<void> {
  * R2; older stable downloads redirect to GitHub (src/dl.ts).
  */
 export async function pruneMirrors(env: Env, repo: string): Promise<void> {
-  const keep = Math.max(1, Number.parseInt(env.KEEP_MIRRORED_RELEASES, 10) || 2);
+  const hosted = isHostedKey(repo);
+  const keep = hosted ? KEEP_HOSTED.stable : Math.max(1, Number.parseInt(env.KEEP_MIRRORED_RELEASES, 10) || 2);
   const { results } = await env.DB.prepare("SELECT * FROM releases WHERE repo = ? AND status = 'ready' AND mirrored = 1").bind(repo).all<ReleaseRow>();
   const newestFirst = results.sort((a, b) => compareVersions(b.version, a.version));
   const old = [
     ...newestFirst.filter((r) => channelOf(r.version) === "stable").slice(keep),
-    ...newestFirst.filter((r) => channelOf(r.version) === "dev").slice(1),
+    ...newestFirst.filter((r) => channelOf(r.version) === "dev").slice(hosted ? KEEP_HOSTED.dev : 1),
   ];
   for (const r of old) {
     await deletePrefix(env, `${repo}/${r.tag}/`);
-    await env.DB.prepare("UPDATE releases SET mirrored = 0 WHERE repo = ? AND tag = ? AND revision = ?").bind(repo, r.tag, r.revision).run();
+    if (hosted) {
+      // Nowhere else to download it from: an older hosted release leaves the registry too.
+      await env.DB.batch([
+        env.DB.prepare("DELETE FROM releases WHERE repo = ? AND tag = ? AND revision = ?").bind(repo, r.tag, r.revision),
+        env.DB.prepare("DELETE FROM packages WHERE repo = ?1 AND tag = ?2 AND NOT EXISTS (SELECT 1 FROM releases WHERE repo = ?1 AND tag = ?2)").bind(repo, r.tag),
+        env.DB.prepare("DELETE FROM hosted_tags WHERE repo = ?1 AND tag = ?2 AND NOT EXISTS (SELECT 1 FROM releases WHERE repo = ?1 AND tag = ?2)").bind(repo, r.tag),
+      ]);
+    } else {
+      await env.DB.prepare("UPDATE releases SET mirrored = 0 WHERE repo = ? AND tag = ? AND revision = ?").bind(repo, r.tag, r.revision).run();
+    }
   }
 }
 

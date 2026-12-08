@@ -1,6 +1,6 @@
 # gizlet.toml and manifest.json
 
-A gizlet is described by one file its developer writes, `gizlet.toml` at the root of its repository. Its build generates `manifest.json` inside each `.gzl` package from it. Nothing else describes a gizlet: the registry reads `gizlet.toml` at the release's tag, and a device reads only the package's `manifest.json`.
+A gizlet is described by one file its developer writes, `gizlet.toml` at the root of its repository (or of its project folder, for a [hosted gizlet](hosted-publish.md) published from a computer). Its build generates `manifest.json` inside each `.gzl` package from it. Nothing else describes a gizlet: the registry reads `gizlet.toml` at the release's tag, and a device reads only the package's `manifest.json`.
 
 | File | Written by | Where | Read by |
 | --- | --- | --- | --- |
@@ -77,6 +77,7 @@ entry = "bin/rocket-snail"
 | `[about]` | no | Per language tag, the repository path of a Markdown file: the long description on the store page |
 | `[[controls]]` | no | Up to 12: `button` (`dpad`, `a`, `b`, `x`, `y`, `l`, `r`, `start`, `select`), `action` (at most 60 characters) and `actions` per language |
 | `[[packages]]` | yes | 1 to 32 packages, below |
+| `hosted` | no | `gizlet.io/<owner>/<slug>`, in lower case: this project is a [hosted gizlet](hosted-publish.md), published by uploading it to that address rather than from GitHub. A build uploaded there must have it or leave it out; a GitHub release that has it fails to index. Its `version` is the one Gizlet keeps (the publishing tools write it back), and the uploaded value is ignored. It is not written into `manifest.json` |
 | `web_play` | no | A public app without a web package can set `true` to add **Play online** to its cartridge, opening the repository's GitHub Pages game (`https://OWNER.github.io/REPO/`) in a separate window. An app whose release has a [web package](#web-packages) gets **Play online** for the gizlet.io player instead, and needs no `web_play`. |
 
 Unknown keys are refused, so a misspelt field is an error rather than silently ignored.
@@ -208,6 +209,8 @@ A service, schema 2:
 The registry fails a package whose `manifest.json` is missing, is not a JSON object, has a schema or kind it cannot read (above), differs from the release's tag in `version` (the tag without its `v`, `0.4.2-dev.17` for `v0.4.2-dev.17`), or differs from `gizlet.toml` in `kind`, `id`, `name`, `runtime`, `target`, `tier`, `entry` or `settings`, one whose `entry` is not an executable for its target, and one without its `settings` file.
 
 ## Channels
+
+A [hosted gizlet](hosted-publish.md#versions-and-builds) has the same two channels. Each upload is a development release `v<next>-dev.<build>`, and publishing one as stable makes `v<next>` from the same packages; Gizlet keeps the next version and build number, and keeps 2 stable and 2 development releases.
 
 The Store offers each gizlet on two channels, by the release's version. A version with a prerelease part (after `-`) is on `dev`; one without is on `stable`. Devices, the API and download links that name no channel get `stable`.
 
