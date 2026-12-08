@@ -35,7 +35,13 @@ async function call(method, path, { body, token, cookie, origin, raw, headers = 
   if (token) h.authorization = `Bearer ${token}`;
   if (cookie) h.cookie = `better-auth.session_token=${cookie}`;
   if (origin) h.origin = origin;
-  return fetch(`${BASE}${path}`, { method, headers: h, body: raw ?? (body === undefined ? undefined : JSON.stringify(body)), redirect: "manual" });
+  // Account endpoints are rate limited per address; the Hurl suite before this used up the window.
+  for (let attempt = 1; ; attempt++) {
+    const res = await fetch(`${BASE}${path}`, { method, headers: h, body: raw ?? (body === undefined ? undefined : JSON.stringify(body)), redirect: "manual" });
+    if (res.status !== 429 || attempt >= 8) return res;
+    await res.body?.cancel();
+    await sleep(10_000);
+  }
 }
 async function json(res, want, what = res.url) {
   const data = res.status === 204 ? null : await res.json().catch(() => null);

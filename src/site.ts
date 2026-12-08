@@ -328,6 +328,12 @@ site.get("/play/:host{github\\.com|gizlet\\.io}/:owner/:repo", async (c) => {
 /** Which keys are each Gizlet button in games on the web: the account's, or this browser's. */
 site.get("/controllers", (c) => respond(c, "controllers", {}));
 
+/** The publish console for hosted gizlets (views/publish.js, src/hosted.ts): the page fills itself from the API, signed in. */
+site.get("/publish", (c) => {
+  c.header("cache-control", "private, no-store");
+  return respond(c, "publish", { site: new URL(c.env.SITE_ORIGIN).host });
+});
+
 /**
  * Share page: github.com/<owner>/<repo>. Opening it on a device installs the gizlet. With
  * `?view=sheet`, the gizlet in short, which Explore, the home page and developer pages show over
