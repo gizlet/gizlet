@@ -182,13 +182,13 @@ export default {
         items: [
           "Answer its questions: what to make, who it is for, how it should feel and how long one session lasts. Not sure? Say *you decide* or *pitch me three ideas*.",
           "Read the goal it writes. Reply *yes* if you are happy, or say what to change. It builds nothing until you confirm.",
-          "It starts building and checks your GitHub access at the same time. When it needs you, it stops and says so: steps 3 and 4 show what to do.",
+          "It starts building at once. Before it publishes, it asks how: with GitHub, or straight from this computer. Straight from this computer needs no GitHub account: skip steps 3 and 4, and when your browser opens gizlet.io, press *Allow publishing*. With GitHub, it stops when it needs you: steps 3 and 4 show what to do.",
         ],
         more: { title: "What your buddy does", text: "The questions it asks, the project it sets up and the Store page it prepares: [Your first Gizlet in one sentence](/blog/your-first-gizlet-in-one-sentence)." },
       },
       signup: {
         title: "Sign up for GitHub",
-        lede: "Your work's code lives on GitHub, and every release goes from there to the Gizlet Store. If you have no account, your buddy opens GitHub's sign-up page. Already have one? Tell your buddy your username and go on to step 4.",
+        lede: "Only for publishing with GitHub; publishing straight from this computer skips this step and the next. Your work's code lives on GitHub, and every release goes from there to the Gizlet Store. If you have no account, your buddy opens GitHub's sign-up page. Already have one? Tell your buddy your username and go on to step 4.",
         items: [
           "Fill in *Email*, *Password* and *Username*, choose your country under *Your Country/Region* and click *Continue*. The password needs 15 characters, or 8 with a number and a lowercase letter.",
           "Solve GitHub's verification puzzle.",
@@ -222,9 +222,9 @@ export default {
         lede: "Try your work on your computer first. When it is ready, your buddy publishes it, and your handheld installs it from the Store.",
         items: [
           "Run the first version on your computer as your buddy says. The arrow keys, Enter and Esc stand in for the D-pad, A and B. Tell it anything that feels wrong.",
-          "Say *publish*. Your buddy pushes the code to GitHub, GitHub publishes a dev release to the Gizlet Store, and your buddy sends you your work's page.",
+          "Say *publish*. Straight from this computer, your buddy uploads it to the Gizlet Store; with GitHub, it pushes the code and GitHub publishes it. Either way it is a dev release, and your buddy sends you your work's page.",
           "[Sign in to gizlet.io](/login) with *Continue with GitHub*. *Account → Gizlets* lists your work, and it counts toward your Fame.",
-          "On your handheld, open *Store*: press Y to search for your work, or X to enter `username/repository`, and install it. Work with only dev releases carries a *DEV* badge and installs from the Dev channel.",
+          "On your handheld, open *Store*: press Y to search for your work, or X to enter its address (`username/repository`, or `gizlet.io/name/work` for work published from your computer), and install it. Work with only dev releases carries a *DEV* badge and installs from the Dev channel.",
           "Share your work's page, or give it a short link like `gizlet.io/name` under *Account → Short links*.",
         ],
         flash: { title: "No Gizlet OS on your handheld yet?", text: "[Flash it first](/install): four steps and a spare microSD card." },
@@ -415,6 +415,9 @@ export default {
     cloudFull: (max) => `You have ${max} cloud profiles, the most an account can have. Delete one to make another.`,
     gizlets: "Your gizlets",
     gizletsText: (login) => `Gizlets in the repositories of @${login} and its organizations.`,
+    publishTitle: "Publish from this computer",
+    publishText: "Upload packages you built on your computer straight to the Store, with no GitHub repository: create a hosted gizlet, upload builds and publish them as stable.",
+    publishOpen: "Open the publish console",
     linkTitle: "Link GitHub to see your gizlets",
     linkText: "Gizlet finds the gizlets in your repositories and your organizations', shows how their checks went, and lets you give the ones you manage a short link.",
     githubOff: "GitHub sign-in is not available on this site yet.",
@@ -560,7 +563,7 @@ export default {
         "choose-a-stack": "Choosing a stack", "handheld-game-design": "Designing for handhelds",
         "publish-a-playable-gizlet": "To the web, desktop and handhelds", "publish-to-store": "To the Gizlet Store",
         "skill-for-agents": "The Gizlet skill", "agent-repo-map": "Repository map",
-        "agent-gizlet-toml": "gizlet.toml fields", "agent-runtime": "Runtime contract", "agent-raylib-performance": "raylib performance", "agent-user-api": "User API and keys",
+        "agent-gizlet-toml": "gizlet.toml fields", "agent-runtime": "Runtime contract", "agent-raylib-performance": "raylib performance", "agent-user-api": "User API and keys", "agent-local-publish": "Publish from this computer",
       },
     },
     post: {

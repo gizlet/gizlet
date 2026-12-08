@@ -182,13 +182,13 @@ export default {
         items: [
           "質問に答えます。何を作るか、誰のためか、どんな気分にしたいか、1 回のプレイはどれくらいか。決めていなければ *任せる* や *アイデアを 3 つ出して* と伝えます。",
           "バディが書いた目標を読みます。よければ *はい* と返し、直したいところがあればそう伝えます。確認するまで、バディは作り始めません。",
-          "確認すると、バディは作り始めると同時に GitHub の状態を確かめます。あなたの操作が必要になると手を止めて知らせるので、手順 3、4 に従います。",
+          "確認すると、バディはすぐに作り始めます。公開の前に、GitHub で公開するか、このパソコンから直接公開するかを聞いてきます。このパソコンから直接公開するなら GitHub アカウントは不要です。手順 3、4 は飛ばし、ブラウザで gizlet.io が開いたら *公開を許可* を押します。GitHub を使う場合は、あなたの操作が必要になると手を止めて知らせるので、手順 3、4 に従います。",
         ],
         more: { title: "バディがすること", text: "どんな質問をし、どうプロジェクトを作り、Store のページをどう整えるかは [一文で、はじめての Gizlet を作る](/blog/your-first-gizlet-in-one-sentence) で紹介しています。" },
       },
       signup: {
         title: "GitHub に登録する",
-        lede: "作品のコードは GitHub に置かれ、公開のたびに GitHub から Gizlet Store へ自動で届きます。アカウントがなければ、バディがブラウザで GitHub の登録ページを開きます。すでにあれば、ユーザー名をバディに伝えて手順 4 に進みます。",
+        lede: "この手順と次の手順は GitHub で公開する場合だけです。このパソコンから直接公開するなら飛ばしてかまいません。作品のコードは GitHub に置かれ、公開のたびに GitHub から Gizlet Store へ自動で届きます。アカウントがなければ、バディがブラウザで GitHub の登録ページを開きます。すでにあれば、ユーザー名をバディに伝えて手順 4 に進みます。",
         items: [
           "*Email*、*Password*、*Username* を入力し、*Your Country/Region* で国または地域を選んで *Continue* をクリックします。パスワードは 15 文字以上、または数字と小文字を含む 8 文字以上にします。",
           "GitHub の認証パズルを解きます。",
@@ -222,9 +222,9 @@ export default {
         lede: "まずパソコンで試遊します。仕上がったらバディが Gizlet Store に公開し、携帯機はストアからインストールします。",
         items: [
           "バディの指示どおりに最初の版をパソコンで動かします。矢印キー、Enter、Esc が十字キー、A、B の代わりです。気になるところはそのまま伝えます。",
-          "*公開して* と伝えます。バディがコードを GitHub に送り、GitHub が開発版を Gizlet Store に公開し、バディが作品ページのアドレスを教えてくれます。",
+          "*公開して* と伝えます。このパソコンから直接公開する場合はバディが Gizlet Store にアップロードし、GitHub を使う場合はコードを GitHub に送って GitHub が公開します。どちらもまず開発版になり、バディが作品ページのアドレスを教えてくれます。",
           "*GitHub で続ける* で [gizlet.io にサインイン](/login) します。*アカウント → Gizlets* に作品が表示され、Fame にも数えられます。",
-          "携帯機をインターネットにつないで *ストア* を開き、Y で作品名を検索するか、X で `ユーザー名/リポジトリ名` を入力してインストールします。開発版しかない作品には *DEV* バッジが付き、開発版チャンネルで入ります。",
+          "携帯機をインターネットにつないで *ストア* を開き、Y で作品名を検索するか、X で作品のアドレス（`ユーザー名/リポジトリ名`、パソコンから直接公開した作品は `gizlet.io/ハンドル/作品名`）を入力してインストールします。開発版しかない作品には *DEV* バッジが付き、開発版チャンネルで入ります。",
           "作品ページのアドレスを友だちに送るか、*アカウント → 短縮リンク* で `gizlet.io/名前` の短縮リンクを付けます。",
         ],
         flash: { title: "携帯機に Gizlet OS がまだなら", text: "[先に書き込みます](/install)。4 つの手順と予備の microSD カードで済みます。" },
@@ -415,6 +415,9 @@ export default {
     cloudFull: (max) => `クラウドプロファイルは ${max} 件あり、上限に達しています。作成するにはひとつ削除してください。`,
     gizlets: "あなたの gizlet",
     gizletsText: (login) => `@${login} とその組織のリポジトリにある gizlet です。`,
+    publishTitle: "このパソコンから公開",
+    publishText: "GitHub リポジトリは不要です。ホスト型 gizlet を作り、パソコンでビルドしたパッケージを Store に直接アップロードし、準備ができたら安定版として公開します。",
+    publishOpen: "公開コンソールを開く",
     linkTitle: "GitHub を連携して gizlet を表示",
     linkText: "あなたと所属組織のリポジトリにある gizlet を見つけ、チェックの結果を表示します。管理している gizlet には短縮リンクを付けられます。",
     githubOff: "このサイトではまだ GitHub でのログインを利用できません。",
@@ -522,7 +525,7 @@ export default {
         "choose-a-stack": "技術スタックの選び方", "handheld-game-design": "携帯機向けの設計",
         "publish-a-playable-gizlet": "Web・PC・携帯機へ", "publish-to-store": "Gizlet Store へ",
         "skill-for-agents": "Gizlet skill", "agent-repo-map": "リポジトリマップ",
-        "agent-gizlet-toml": "gizlet.toml フィールド", "agent-runtime": "ランタイム契約", "agent-raylib-performance": "raylib パフォーマンス", "agent-user-api": "ユーザー API とキー",
+        "agent-gizlet-toml": "gizlet.toml フィールド", "agent-runtime": "ランタイム契約", "agent-raylib-performance": "raylib パフォーマンス", "agent-user-api": "ユーザー API とキー", "agent-local-publish": "パソコンから直接公開",
       },
     },
     post: {

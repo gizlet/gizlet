@@ -182,13 +182,13 @@ export default {
         items: [
           "回答它的问题：做什么、给谁玩、想要什么感觉、一局玩多久。没想好就说 *你来定* 或 *给我三个点子*。",
           "读它写的目标。满意就回复 *可以*，想改就直接说。你确认之前，它不会动手。",
-          "确认之后，它一边开始做，一边检查你的 GitHub。需要你动手时，它会停下来告诉你，照第 3、4 步操作。",
+          "确认之后，它马上开始做。发布之前，它会问你怎么发布：用 GitHub，还是从这台电脑直接发布。从这台电脑直接发布不需要 GitHub 账号：跳过第 3、4 步，浏览器打开 gizlet.io 时点 *允许发布*。用 GitHub 的话，需要你动手时它会停下来告诉你，照第 3、4 步操作。",
         ],
         more: { title: "搭档会做什么", text: "它会问哪些问题、怎么建项目、怎么准备商店页，见 [一句话，做出你的第一个 Gizlet](/blog/your-first-gizlet-in-one-sentence)。" },
       },
       signup: {
         title: "注册 GitHub 账号",
-        lede: "作品的代码存在 GitHub 上，每次发布都由 GitHub 自动送进 Gizlet Store。你还没有账号时，搭档会在浏览器里打开 GitHub 的注册页。已经有账号？把用户名告诉搭档，直接看第 4 步。",
+        lede: "这一步和下一步只在用 GitHub 发布时需要；从这台电脑直接发布可以跳过。作品的代码存在 GitHub 上，每次发布都由 GitHub 自动送进 Gizlet Store。你还没有账号时，搭档会在浏览器里打开 GitHub 的注册页。已经有账号？把用户名告诉搭档，直接看第 4 步。",
         items: [
           "填写 *Email*、*Password* 和 *Username*，在 *Your Country/Region* 选择你所在的国家或地区，点 *Continue*。密码至少 15 位，或者至少 8 位并且包含数字和小写字母。",
           "完成 GitHub 出的验证题。",
@@ -222,9 +222,9 @@ export default {
         lede: "先在电脑上试玩。满意了，搭档把它发布到 Gizlet Store，掌机从商店安装。",
         items: [
           "按搭档说的在电脑上运行第一版。方向键、回车和 Esc 代替掌机的方向键、A 和 B。哪里不对，直接告诉它。",
-          "跟它说 *发布*。它把代码推到 GitHub，GitHub 自动把开发版发布到 Gizlet Store，它再把作品页地址发给你。",
+          "跟它说 *发布*。从这台电脑直接发布时，它把作品上传到 Gizlet Store；用 GitHub 时，它把代码推到 GitHub，由 GitHub 发布。两种都先出开发版，它再把作品页地址发给你。",
           "用 *使用 GitHub 继续* [登录 gizlet.io](/login)。*账号 → Gizlets* 里会列出你的作品，作品也计入你的 Fame。",
-          "掌机连上网，打开 *商店*：按 Y 搜索作品名，或按 X 输入 `用户名/仓库名`，然后安装。只有开发版的作品带 *DEV* 标记，从开发版通道安装。",
+          "掌机连上网，打开 *商店*：按 Y 搜索作品名，或按 X 输入作品地址（`用户名/仓库名`，从电脑直接发布的作品是 `gizlet.io/账号名/作品名`），然后安装。只有开发版的作品带 *DEV* 标记，从开发版通道安装。",
           "把作品页地址发给朋友，或者在 *账号 → 短链接* 给它设一个 `gizlet.io/名字` 的短链接。",
         ],
         flash: { title: "掌机还没装质子 OS？", text: "[先刷机](/install)：四步，准备一张备用 microSD 卡。" },
@@ -415,6 +415,9 @@ export default {
     cloudFull: (max) => `你已有 ${max} 份云端 Profile，已达上限。删除一份后才能再建。`,
     gizlets: "我的 gizlet",
     gizletsText: (login) => `@${login} 及其所属组织的仓库中的 gizlet。`,
+    publishTitle: "从这台电脑发布",
+    publishText: "不需要 GitHub 仓库：建立托管 gizlet，把在电脑上打好的包直接上传到 Store，准备好了再发成正式版。",
+    publishOpen: "打开发布台",
     linkTitle: "关联 GitHub，查看你的 gizlet",
     linkText: "Gizlet 会找出你和你所属组织的仓库里的 gizlet，显示检查结果，你还可以为自己管理的 gizlet 设置短链接。",
     githubOff: "本站暂未开放 GitHub 登录。",
@@ -522,7 +525,7 @@ export default {
         "choose-a-stack": "选技术栈", "handheld-game-design": "掌机游戏的玩法设计",
         "publish-a-playable-gizlet": "发布到网页、电脑和掌机", "publish-to-store": "发布到 Gizlet Store",
         "skill-for-agents": "Gizlet skill", "agent-repo-map": "仓库地图",
-        "agent-gizlet-toml": "gizlet.toml 字段", "agent-runtime": "运行环境约定", "agent-raylib-performance": "raylib 性能参考", "agent-user-api": "用户 API 与密钥",
+        "agent-gizlet-toml": "gizlet.toml 字段", "agent-runtime": "运行环境约定", "agent-raylib-performance": "raylib 性能参考", "agent-user-api": "用户 API 与密钥", "agent-local-publish": "从电脑直接发布",
       },
     },
     post: {

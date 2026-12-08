@@ -182,13 +182,13 @@ export default {
         items: [
           "回答它的問題：做什麼、給誰玩、想要什麼感覺、一局玩多久。還沒想好就說 *你來決定* 或 *給我三個點子*。",
           "讀它寫的目標。滿意就回覆 *可以*，想改就直接說。你確認之前，它不會動手。",
-          "確認之後，它一邊開始做，一邊檢查你的 GitHub。需要你動手時，它會停下來告訴你，照第 3、4 步操作。",
+          "確認之後，它馬上開始做。發布之前，它會問你怎麼發布：用 GitHub，還是從這台電腦直接發布。從這台電腦直接發布不需要 GitHub 帳號：跳過第 3、4 步，瀏覽器開啟 gizlet.io 時點 *允許發布*。用 GitHub 的話，需要你動手時它會停下來告訴你，照第 3、4 步操作。",
         ],
         more: { title: "夥伴會做什麼", text: "它會問哪些問題、怎麼建立專案、怎麼準備商店頁，請看 [一句話，做出你的第一個 Gizlet](/blog/your-first-gizlet-in-one-sentence)。" },
       },
       signup: {
         title: "註冊 GitHub 帳號",
-        lede: "作品的程式碼存放在 GitHub 上，每次發布都由 GitHub 自動送進 Gizlet Store。你還沒有帳號時，夥伴會在瀏覽器裡開啟 GitHub 的註冊頁。已經有帳號？把使用者名稱告訴夥伴，直接看第 4 步。",
+        lede: "這一步和下一步只在用 GitHub 發布時需要；從這台電腦直接發布可以跳過。作品的程式碼存放在 GitHub 上，每次發布都由 GitHub 自動送進 Gizlet Store。你還沒有帳號時，夥伴會在瀏覽器裡開啟 GitHub 的註冊頁。已經有帳號？把使用者名稱告訴夥伴，直接看第 4 步。",
         items: [
           "填寫 *Email*、*Password* 和 *Username*，在 *Your Country/Region* 選擇你所在的國家或地區，點 *Continue*。密碼至少 15 個字元，或至少 8 個字元並包含數字和小寫字母。",
           "完成 GitHub 出的驗證題。",
@@ -222,9 +222,9 @@ export default {
         lede: "先在電腦上試玩。滿意了，夥伴把它發布到 Gizlet Store，掌機從商店安裝。",
         items: [
           "照夥伴說的在電腦上執行第一版。方向鍵、Enter 和 Esc 代替掌機的方向鍵、A 和 B。哪裡不對，直接告訴它。",
-          "跟它說 *發布*。它把程式碼推到 GitHub，GitHub 自動把開發版發布到 Gizlet Store，它再把作品頁網址傳給你。",
+          "跟它說 *發布*。從這台電腦直接發布時，它把作品上傳到 Gizlet Store；用 GitHub 時，它把程式碼推到 GitHub，由 GitHub 發布。兩種都先出開發版，它再把作品頁網址傳給你。",
           "用 *使用 GitHub 繼續* [登入 gizlet.io](/login)。*帳號 → Gizlets* 裡會列出你的作品，作品也計入你的 Fame。",
-          "掌機連上網路，開啟 *商店*：按 Y 搜尋作品名稱，或按 X 輸入 `使用者名稱/儲存庫名稱`，然後安裝。只有開發版的作品帶 *DEV* 標記，從開發版通道安裝。",
+          "掌機連上網路，開啟 *商店*：按 Y 搜尋作品名稱，或按 X 輸入作品網址（`使用者名稱/儲存庫名稱`，從電腦直接發布的作品是 `gizlet.io/帳號名/作品名`），然後安裝。只有開發版的作品帶 *DEV* 標記，從開發版通道安裝。",
           "把作品頁網址傳給朋友，或在 *帳號 → 短連結* 替它設一個 `gizlet.io/名字` 的短連結。",
         ],
         flash: { title: "掌機還沒裝質子 OS？", text: "[先刷機](/install)：四個步驟，準備一張備用 microSD 卡。" },
@@ -415,6 +415,9 @@ export default {
     cloudFull: (max) => `你已有 ${max} 份雲端 Profile，已達上限。刪除一份後才能再建立。`,
     gizlets: "我的 gizlet",
     gizletsText: (login) => `@${login} 及其所屬組織的儲存庫中的 gizlet。`,
+    publishTitle: "從這台電腦發布",
+    publishText: "不需要 GitHub 儲存庫：建立託管 gizlet，把在電腦上打好的包直接上傳到 Store，準備好了再發成正式版。",
+    publishOpen: "開啟發布台",
     linkTitle: "連結 GitHub，查看你的 gizlet",
     linkText: "Gizlet 會找出你和你所屬組織的儲存庫裡的 gizlet，顯示檢查結果，你也可以為自己管理的 gizlet 設定短連結。",
     githubOff: "本站尚未開放 GitHub 登入。",
@@ -522,7 +525,7 @@ export default {
         "choose-a-stack": "選技術棧", "handheld-game-design": "掌機遊戲的玩法設計",
         "publish-a-playable-gizlet": "發佈到網頁、電腦和掌機", "publish-to-store": "發佈到 Gizlet Store",
         "skill-for-agents": "Gizlet skill", "agent-repo-map": "倉庫地圖",
-        "agent-gizlet-toml": "gizlet.toml 欄位", "agent-runtime": "執行環境約定", "agent-raylib-performance": "raylib 效能參考", "agent-user-api": "使用者 API 與金鑰",
+        "agent-gizlet-toml": "gizlet.toml 欄位", "agent-runtime": "執行環境約定", "agent-raylib-performance": "raylib 效能參考", "agent-user-api": "使用者 API 與金鑰", "agent-local-publish": "從電腦直接發布",
       },
     },
     post: {

@@ -9,7 +9,7 @@ export const title = (d, t) => `${t.js.publish.title} · Gizlet`;
 
 export function render(d, { t: all }) {
   const t = all.js.publish;
-  return html`<div class="pub" id="publish" data-site="${d.site}">
+  return html`<div class="wrap pub" id="publish" data-site="${d.site}">
   <div class="pub-head">
     <div>
       <p class="kicker">${t.kicker}</p>
@@ -22,8 +22,7 @@ export function render(d, { t: all }) {
     <header class="pub-gizlet">
       <div class="pub-icon" id="pub-icon" aria-hidden="true"></div>
       <div class="pub-name">
-        <label class="visually-hidden" for="pub-switch">${t.switchLabel}</label>
-        <select id="pub-switch"></select>
+        <span class="pub-switch" id="pub-switch-slot"></span>
         <code id="pub-key"></code>
       </div>
       <span class="pill" id="pub-visibility"></span>
@@ -40,5 +39,6 @@ export function render(d, { t: all }) {
   </section>
   <dialog class="modal pub-dialog" id="pub-dialog"></dialog>
   <input type="file" id="pub-folder" webkitdirectory multiple hidden>
-</div>`;
+</div>
+<p id="message" class="toast" role="status"></p>`;
 }

@@ -426,9 +426,9 @@ xpath "string((//article[contains(@class, 'blog-pick')])[1]//h3/a)" == "Hello, h
 xpath "string((//article[contains(@class, 'blog-pick')])[1]//p[@class='blog-summary'])" == "The first post."
 xpath "string((//article[contains(@class, 'blog-pick')])[1]/a[@class='blog-cat']/@href)" == "/blog/news"
 xpath "string((//article[contains(@class, 'blog-pick')])[2]//h3/a/@href)" == "/blog/handhelds"
-# The newest of the rest, the install guide among them now, and not the pinned ones.
+# The newest of the rest, the guide to publishing from a computer among them now, and not the pinned ones.
 xpath "count(//ol[@class='blog-latest']//a[@href='/blog/hello-{{run}}'])" == 0
-xpath "count(//ol[@class='blog-latest']//a[@href='/blog/flash-gizlet-os-r36s'])" == 1
+xpath "count(//ol[@class='blog-latest']//a[@href='/blog/agent-local-publish'])" == 1
 xpath "string(//link[@type='application/rss+xml']/@href)" == "/blog/feed.xml"
 
 # The map, a tab of its own: the sections in order, the news with its newest posts, each guide with

@@ -142,7 +142,8 @@ async function droppedFiles(items) {
   return out;
 }
 
-const fileSize = (lang, bytes) => new Intl.NumberFormat(lang, { maximumFractionDigits: 1 }).format(bytes / 1e6) + " MB";
+const fileSize = (lang, bytes) =>
+  bytes < 1e6 ? `${new Intl.NumberFormat(lang, { maximumFractionDigits: 0 }).format(Math.max(1, bytes / 1e3))} KB` : `${new Intl.NumberFormat(lang, { maximumFractionDigits: 1 }).format(bytes / 1e6)} MB`;
 
 export function mount(root, signal) {
   const s = t.publish;
@@ -151,7 +152,8 @@ export function mount(root, signal) {
   const page = root.querySelector("#publish");
   const stateLine = root.querySelector("#pub-state");
   const body = root.querySelector("#pub-body");
-  const switcher = root.querySelector("#pub-switch");
+  // The switcher is made whole each time, so the site's drop-down (picker.js) is built with its options.
+  const switchSlot = root.querySelector("#pub-switch-slot");
   const dialog = root.querySelector("#pub-dialog");
   const folderInput = root.querySelector("#pub-folder");
   const panel = (name) => root.querySelector(`[data-panel="${name}"]`);
@@ -210,7 +212,20 @@ export function mount(root, signal) {
     }
     const wanted = select ?? new URLSearchParams(location.search).get("gizlet") ?? current;
     current = list.some((g) => g.repo === wanted) ? wanted : list[0].repo;
-    switcher.replaceChildren(...list.map((g) => el("option", { value: g.repo, selected: g.repo === current }, g.name)), el("option", { value: "" }, `＋ ${s.create}`));
+    const switcher = el("select", { id: "pub-switch", "aria-label": s.switchLabel },
+      ...list.map((g) => el("option", { value: g.repo, selected: g.repo === current }, g.name)), el("option", { value: "" }, `＋ ${s.create}`));
+    switcher.addEventListener("change", () => {
+      if (!switcher.value) {
+        switcher.value = current;
+        return newGizlet();
+      }
+      current = switcher.value;
+      project = null;
+      repos = null;
+      tab = "builds";
+      loadState();
+    }, { signal });
+    switchSlot.replaceChildren(switcher);
     await loadState();
   }
 
@@ -455,14 +470,15 @@ export function mount(root, signal) {
         await send(open.missing);
         await api("POST", `${H()}/builds/${open.build}/submit`);
       }
-      say(fmt(s.submitted, { n: open.build }));
       project = null;
+      say(fmt(s.submitted, { n: open.build }));
     } catch (err) {
       say(err.message);
     } finally {
       uploading = null;
+      // Whatever happened, show the builds as the server has them now.
+      await loadList(current);
     }
-    await loadList(current);
   }
 
   function renderUpload() {
@@ -667,17 +683,6 @@ export function mount(root, signal) {
       renderTab();
     }, { signal });
   }
-  switcher.addEventListener("change", () => {
-    if (!switcher.value) {
-      switcher.value = current;
-      return newGizlet();
-    }
-    current = switcher.value;
-    project = null;
-    repos = null;
-    tab = "builds";
-    loadState();
-  }, { signal });
   page.dataset.ready = "1";
   start();
 }

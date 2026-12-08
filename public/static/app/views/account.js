@@ -151,11 +151,13 @@ ${store.profiles.length < store.max_profiles
   <span class="check check-${g.checks}"${g.release?.error ? html` title="${g.release.error}"` : ""}>${icon("circle")}${t.status[g.checks]}</span>
 </a>`;
 
-  const gizlets = mine.github_login
+  // Hosted gizlets (src/hosted.ts) need no GitHub, so their console is offered either way.
+  const publishCard = html`<section class="acct-card acct-publish"><div><h2>${t.publishTitle}</h2><p class="note">${t.publishText}</p></div><a class="btn small cobalt" href="/publish">${icon("upload-simple")}${t.publishOpen}</a></section>`;
+  const gizlets = html`${publishCard}${mine.github_login
     ? html`<div class="acct-head"><h2>${t.gizlets}</h2><p>${t.gizletsText(mine.github_login)}</p></div>
 ${githubNote}
 ${mine.gizlets.length ? html`<div class="carts">${mine.gizlets.map(cartOf)}</div>` : empty(ghostCart, rich(t.noGizlets))}`
-    : html`<div class="empty acct-link">${ghostCart}<div><h2>${t.linkTitle}</h2><p>${t.linkText}</p>${linkButton(t.linkGithub)}</div></div>`;
+    : html`<div class="empty acct-link">${ghostCart}<div><h2>${t.linkTitle}</h2><p>${t.linkText}</p>${linkButton(t.linkGithub)}</div></div>`}`;
 
   const linkRow = (g, i) => {
     const name = nameOf(g);
