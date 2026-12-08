@@ -12,6 +12,7 @@ import { Hono, type Context } from "hono";
 import type { ContentfulStatusCode, RedirectStatusCode } from "hono/utils/http-status";
 import { accountData, accountPageData, type AccountUser } from "./account";
 import { siteHosts, withAuth } from "./api";
+import { PUBLISH_CLIENT } from "./auth";
 import { CATEGORIES, isCategory, postUrl } from "./blog";
 import { blogFeed, blogMapData, blogMarkdown, blogOverviewData, blogPostData, blogSectionData, llmsTxt } from "./blog-page";
 import { CARD_FRAMES, cardData, cardImage, cardJson, cardUrl, parseCardQuery, RenderUnavailable } from "./card";
@@ -262,13 +263,21 @@ site.get("/device", (c) => {
   return respond(c, "device", { userCode: c.req.query("user_code") ?? "" });
 });
 
+const scopeDenied = (c: C) => {
+  c.header("cache-control", "private, no-store");
+  return c.json({ error: { code: "scope", message: "This authorization can only publish hosted gizlets." } }, 403);
+};
+
 /** The signed-in user's account (src/account.ts); signed out, the sign-in page comes back here. */
 site.get("/account", async (c) => {
   const data = await withAuth(c, async ({ auth, pool }) => {
     const session = await auth.api.getSession({ headers: c.req.raw.headers });
-    return session ? accountData(c.env, pool, session.user as AccountUser) : null;
+    if (!session) return "signed out" as const;
+    if ((session.session as { clientId?: string | null }).clientId === PUBLISH_CLIENT) return "forbidden" as const;
+    return accountData(c.env, pool, session.user as AccountUser);
   });
-  if (!data) return go(c, "/login?next=%2Faccount");
+  if (data === "forbidden") return scopeDenied(c);
+  if (data === "signed out") return go(c, "/login?next=%2Faccount");
   c.header("cache-control", "private, no-store");
   return respond(c, "account", accountPageData(c.env, data, Boolean(c.env.GITHUB_CLIENT_ID)));
 });
@@ -282,6 +291,7 @@ site.get("/account/cloud/:id", async (c) => {
   const data = await withAuth(c, async ({ auth, pool }) => {
     const session = await auth.api.getSession({ headers: c.req.raw.headers });
     if (!session) return "signed out" as const;
+    if ((session.session as { clientId?: string | null }).clientId === PUBLISH_CLIENT) return "forbidden" as const;
     const profile = await getProfile(pool, (session.user as AccountUser).id, id);
     if (!profile) return null;
     const asked = c.req.query("revision");
@@ -291,6 +301,7 @@ site.get("/account/cloud/:id", async (c) => {
     const shown = revision ? (({ list, ...meta }) => ({ ...meta, files: list }))(revision) : null;
     return { profile, revisions, revision: valid ? n : profile.revision, shown, keep_revisions: KEEP_REVISIONS };
   });
+  if (data === "forbidden") return scopeDenied(c);
   if (data === "signed out") return go(c, `/login?next=${encodeURIComponent(`/account/cloud/${id}`)}`);
   if (!data) return notFound(c);
   c.header("cache-control", "private, no-store");
@@ -437,9 +448,9 @@ site.get("/:at{@[A-Za-z0-9][A-Za-z0-9-]{0,38}}", async (c) => {
   });
 });
 
-/** Pattern tiles (gizlet.toml `pattern`) of the gizlets a page shows: ?r=github.com/<owner>/<repo>, repeated (src/theme.ts). */
+/** Pattern tiles (gizlet.toml `pattern`) of the gizlets a page shows: ?r=github.com/<owner>/<repo> or gizlet.io/<owner>/<slug>, repeated (src/theme.ts). */
 site.get("/_patterns.css", async (c) => {
-  const repos = [...new Set(c.req.queries("r") ?? [])].filter((r) => /^github\.com\/[a-z0-9_.-]+\/[a-z0-9_.-]+$/.test(r)).slice(0, MAX_THEMES);
+  const repos = [...new Set(c.req.queries("r") ?? [])].filter((r) => /^(?:github\.com|gizlet\.io)\/[a-z0-9_.-]+\/[a-z0-9_.-]+$/.test(r)).slice(0, MAX_THEMES);
   if (!repos.length) return c.notFound();
   const { results } = await c.env.DB.prepare(
     `SELECT repo, latest_tag, pattern FROM gizlets WHERE repo IN (${repos.map(() => "?").join(", ")}) AND visibility NOT IN ('unpublished', 'blocked') AND pattern IS NOT NULL AND latest_tag IS NOT NULL`,

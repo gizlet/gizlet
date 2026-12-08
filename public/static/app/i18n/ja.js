@@ -344,6 +344,7 @@ export default {
     unlistedWhy: "ストアにはまだ掲載されていません：",
     install: "インストール",
     installText: "Gizlet のデバイスで開く：GitHub を選んで続きを入力",
+    installHostedText: "Gizlet のデバイスで開く：このアドレスを入力（Gizlet OS 0.5.3 またはランチャー 0.3.0 以降が必要）",
     checking: "最新のリリースはチェック中です。チェックに通るとインストールできます。",
     packages: "パッケージ",
     packagesText: "パッケージを携帯機にコピーして `gizlet install` を実行することもできます。",

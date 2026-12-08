@@ -34,6 +34,9 @@ const MANIFEST = "manifest.json";
 const CHECKSUMS = "CHECKSUMS";
 /** Both rewritten entries are small: refuse to inflate anything bigger. */
 const MAX_SMALL = 4 * 1024 * 1024;
+/** Match src/check.ts: refuse an oversized central directory before buffering it in memory. */
+const MAX_ENTRIES = 20_000;
+const MAX_DIRECTORY_BYTES = 8 * 1024 * 1024;
 
 interface CentralEntry {
   name: string;
@@ -255,7 +258,8 @@ export async function rewriteVersion(src: ZipSource, version: string): Promise<R
   if (count === 0xffff || dirSize === 0xffffffff || dirOffset === 0xffffffff) throw new ZipRewriteError("uses ZIP64, which is not supported");
   if (t.getUint16(at + 4, true) !== 0 || t.getUint16(at + 6, true) !== 0) throw new ZipRewriteError("spans several disks");
   const eocdOffset = src.size - tailLength + at;
-  if (dirOffset + dirSize > eocdOffset) throw new ZipRewriteError("has a damaged central directory");
+  if (count > MAX_ENTRIES) throw new ZipRewriteError(`has more than ${MAX_ENTRIES} files`);
+  if (dirSize > MAX_DIRECTORY_BYTES || dirOffset + dirSize > eocdOffset) throw new ZipRewriteError("has a damaged central directory");
   const entries = parseCentral(await src.read(dirOffset, dirSize), count);
 
   const manifestEntry = entries.find((e) => e.name === MANIFEST);

@@ -171,6 +171,7 @@ async function claimSignedInDevice(c: C, auth: ReturnType<typeof createAuth>["au
   const token = ((await res.clone().json().catch(() => null)) as { access_token?: unknown } | null)?.access_token;
   if (typeof token !== "string") return;
   const session = await auth.api.getSession({ headers: new Headers({ authorization: `Bearer ${token}` }) }).catch(() => null);
+  if ((session?.session as MeSession | undefined)?.clientId === PUBLISH_CLIENT) return;
   const user = session?.user as AccountUser | undefined;
   if (user) await claimDevice(c.env, device, user, authorCheck(c.env, pool));
 }
@@ -879,12 +880,12 @@ const userOf = (caller: HostedCaller) => {
 };
 
 /** The hosted gizlet the route names, for this caller: its owner, or the GitHub Actions of the repository bound to it. */
-async function hostedFor(c: C, caller: HostedCaller): Promise<HostedRow> {
+async function hostedFor(c: C, caller: HostedCaller, { freshBranch = false } = {}): Promise<HostedRow> {
   if (caller.kind === "user") return ownHosted(c.env, ref(c), caller.user.id);
   const r = ref(c);
   const row = r ? await getHosted(c.env, r.key) : null;
   if (!row) throw new HostedProblem(404, "not_found", "no such hosted gizlet");
-  await actionsMayUpload(c.env, row, caller.claims);
+  await actionsMayUpload(c.env, row, caller.claims, { fresh: freshBranch });
   return row;
 }
 
@@ -917,7 +918,7 @@ api.get(`${HOSTED}/builds`, (c) => hostedCall(c, "publish", async (caller) => c.
 
 api.post(`${HOSTED}/builds`, (c) =>
   hostedCall(c, "upload", async (caller) => {
-    const row = await hostedFor(c, caller);
+    const row = await hostedFor(c, caller, { freshBranch: true });
     const opener = caller.kind === "actions"
       ? { source: "github-actions" as const, commit: typeof caller.claims.sha === "string" ? caller.claims.sha : null, by: `github:${caller.claims.repository_id}` }
       : { source: caller.source, by: caller.user.id };
@@ -1019,7 +1020,7 @@ api.get("/api/v1/auth/callback/:provider", async (c, next) => {
   return withAuth(c, async ({ auth, pool }) => {
     const identity = await auth.api.getSession({ headers: c.req.raw.headers });
     const code = c.req.query("code");
-    if (identity && code && !c.req.query("error")) {
+    if (identity && (identity.session as MeSession).clientId !== PUBLISH_CLIENT && code && !c.req.query("error")) {
       const result = await finishDeletionOAuth(c.env, auth, pool, identity, c.req.param("provider"), state, code).catch(() => null);
       if (result && "proof" in result) return c.redirect(`/account#security/delete/${result.proof}`);
     }
@@ -1088,6 +1089,7 @@ api.use("/api/v1/me/deletion/*", async (c, next) => {
 api.post("/api/v1/me/deletion/verify", (c) => withAuth(c, async ({ auth, pool }) => {
   const identity = await auth.api.getSession({ headers: c.req.raw.headers });
   if (!identity) return apiError(c, 401, "unauthorized", "Sign in first.");
+  if ((identity.session as MeSession).clientId === PUBLISH_CLIENT) return apiError(c, 403, "scope", "This authorization can only publish hosted gizlets.");
   const body = await c.req.json<{ accountId?: unknown; password?: unknown }>().catch(() => null);
   if (typeof body?.accountId !== "string") return apiError(c, 400, "delete_verify_failed", "Choose a linked sign-in method.");
   const result = await startDeletionCheck(c.env, auth, pool, identity, c.req.raw, body.accountId, typeof body.password === "string" ? body.password : undefined);
@@ -1098,6 +1100,7 @@ api.post("/api/v1/me/deletion/verify", (c) => withAuth(c, async ({ auth, pool })
 api.post("/api/v1/me/deletion/confirm", (c) => withAuth(c, async ({ auth, pool }) => {
   const identity = await auth.api.getSession({ headers: c.req.raw.headers });
   if (!identity) return apiError(c, 401, "unauthorized", "Sign in first.");
+  if ((identity.session as MeSession).clientId === PUBLISH_CLIENT) return apiError(c, 403, "scope", "This authorization can only publish hosted gizlets.");
   const body = await c.req.json<{ proof?: unknown; confirm?: unknown }>().catch(() => null);
   if (body?.confirm !== true || typeof body.proof !== "string" || !await deleteVerifiedAccount(pool, identity, body.proof)) {
     return apiError(c, 403, "delete_verify_failed", "Verify this account again before deleting it.");
@@ -1629,7 +1632,12 @@ api.put(RATING, (c) =>
     const b = await c.req.json<{ stars?: unknown }>().catch(() => null);
     const stars = b?.stars;
     if (typeof stars !== "number" || !Number.isInteger(stars) || stars < 1 || stars > 5) return apiError(c, 400, "bad_request", 'body must be {"stars": 1-5}');
-    if (u.githubLogin && u.githubLogin.toLowerCase() === r.gizlet.owner.toLowerCase()) return apiError(c, 403, "own_gizlet", "you cannot rate your own gizlet");
+    if (isHostedKey(r.gizlet.repo)) {
+      const h = await c.env.DB.prepare("SELECT owner_user_id FROM hosted_gizlets WHERE repo = ?").bind(r.gizlet.repo).first<{ owner_user_id: string }>();
+      if (h?.owner_user_id === u.id) return apiError(c, 403, "own_gizlet", "you cannot rate your own gizlet");
+    } else if (u.githubLogin && u.githubLogin.toLowerCase() === r.gizlet.owner.toLowerCase()) {
+      return apiError(c, 403, "own_gizlet", "you cannot rate your own gizlet");
+    }
     const now = Date.now();
     const [before] = await c.env.DB.batch<{ stars: number }>([
       c.env.DB.prepare("SELECT stars FROM ratings WHERE repo = ? AND user_id = ?").bind(r.gizlet.repo, u.id),

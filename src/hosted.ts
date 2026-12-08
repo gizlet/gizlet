@@ -26,6 +26,10 @@ const BUILD_TTL_MS = 24 * 60 * 60 * 1000;
 export const MAX_HOSTED = 20;
 const MAX_BUILDS_PER_DAY = 50;
 const MAX_ART_BYTES = 10 * 1024 * 1024;
+/** How long an abandoned stable-promotion reservation (whose worker died before indexing) lasts. */
+const PROMOTION_RESERVE_TTL_MS = 2 * 60 * 1000;
+/** Bounded cache for revalidating a bound GitHub repository's default branch during a multi-part upload. */
+const BRANCH_CACHE_MS = 60 * 1000;
 /** Hosted gizlets' repository ids start here, far above GitHub's. */
 const REPOSITORY_ID_BASE = 1_000_000_000_000;
 const ID = /^[a-z0-9]+(?:[.-][a-z0-9]+)+$/;
@@ -45,10 +49,13 @@ export interface HostedRow {
   repository_id: number;
   version: string;
   next_build: number;
+  promoting_tag: string | null;
+  promoting_at: number | null;
   github_repository_id: number | null;
   github_repo: string | null;
   github_private: number | null;
   github_default_branch: string | null;
+  github_branch_checked_at: number | null;
   github_bound_by: string | null;
   github_bound_at: number | null;
   created_at: number;
@@ -256,7 +263,8 @@ export async function hostedState(env: Env, row: HostedRow) {
     return order.filter((p) => have.has(p));
   };
   const source = (b: BuildRow | undefined) => (b ? { kind: b.source, ...(b.commit_sha ? { commit: b.commit_sha } : {}) } : { kind: "web" as Source });
-  const stableBusy = rels.some((r) => channelOf(r.version) === "stable" && RELEASE_STATUS[r.status] === "checking");
+  const activePromotion = Boolean(row.promoting_tag && now - (row.promoting_at ?? 0) < PROMOTION_RESERVE_TTL_MS);
+  const stableBusy = activePromotion || rels.some((r) => channelOf(r.version) === "stable" && RELEASE_STATUS[r.status] === "checking");
 
   const entries: Record<string, unknown>[] = [];
   for (const b of builds) {
@@ -544,10 +552,20 @@ export async function submitBuild(env: Env, row: HostedRow, n: number) {
   const build = await env.DB.prepare("SELECT * FROM hosted_builds WHERE repo = ? AND build = ?").bind(row.repo, n).first<BuildRow>();
   if (!build) throw new HostedProblem(404, "not_found", `${row.repo} has no build ${n}`);
   const tag = `v${build.version}-dev.${n}`;
+  const version = `${build.version}-dev.${n}`;
   const answer = (status: string) => ({ build: n, tag, status, status_url: statusUrl(env, row.repo, tag), share_url: shareUrl(env, row.repo) });
   if (build.status === "submitted") {
     const rel = await env.DB.prepare("SELECT status FROM releases WHERE repo = ? AND tag = ?").bind(row.repo, tag).first<{ status: ReleaseLite["status"] }>();
-    return answer(rel ? RELEASE_STATUS[rel.status] : "checking");
+    if (rel) return answer(RELEASE_STATUS[rel.status]);
+    // If a previous submit marked the build submitted but died before creating its release, recover
+    // it here as long as it is still mapped and has not been superseded and pruned by newer dev builds.
+    const mapped = await env.DB.prepare("SELECT build FROM hosted_tags WHERE repo = ? AND tag = ?").bind(row.repo, tag).first<{ build: number }>();
+    if (mapped?.build === n) {
+      const rels = (await releasesOf(env, [row.repo])).get(row.repo)!;
+      const newerReadyDev = rels.filter((r) => r.status === "ready" && channelOf(r.version) === "dev" && compareVersions(r.version, version) > 0).length;
+      if (newerReadyDev < KEEP_HOSTED.dev) return answer((await indexTag(env, row, build, tag)).status);
+    }
+    return answer("checking");
   }
   if (build.status === "expired" || build.expires_at <= Date.now()) throw new HostedProblem(410, "build_expired", `build ${n} was not submitted within 24 hours; upload it again`);
   const { results: missing } = await env.DB.prepare(
@@ -557,17 +575,42 @@ export async function submitBuild(env: Env, row: HostedRow, n: number) {
     .bind(row.repo, n)
     .all<{ sha256: string }>();
   if (missing.length) throw new HostedProblem(409, "incomplete", `${missing.length} file${missing.length > 1 ? "s are" : " is"} not uploaded whole yet`, { missing: missing.map((m) => m.sha256) });
+  const now = Date.now();
   const [claimed] = (await env.DB.batch([
-    env.DB.prepare("UPDATE hosted_builds SET status = 'submitted', submitted_at = ? WHERE repo = ? AND build = ? AND status = 'uploading'").bind(Date.now(), row.repo, n),
-    env.DB.prepare("INSERT OR IGNORE INTO hosted_tags (repo, tag, build, created_at) VALUES (?, ?, ?, ?)").bind(row.repo, tag, n, Date.now()),
+    env.DB.prepare("UPDATE hosted_builds SET status = 'submitted', submitted_at = ? WHERE repo = ? AND build = ? AND status = 'uploading'").bind(now, row.repo, n),
+    env.DB.prepare("INSERT OR IGNORE INTO hosted_tags (repo, tag, build, created_at) VALUES (?, ?, ?, ?)").bind(row.repo, tag, n, now),
   ])) as D1Result[];
-  if (!claimed!.meta.changes) return answer("checking");
-  return answer((await indexTag(env, row, build, tag)).status);
+  if (!claimed!.meta.changes) {
+    const rel = await env.DB.prepare("SELECT status FROM releases WHERE repo = ? AND tag = ?").bind(row.repo, tag).first<{ status: ReleaseLite["status"] }>();
+    return answer(rel ? RELEASE_STATUS[rel.status] : "checking");
+  }
+  try {
+    return answer((await indexTag(env, row, build, tag)).status);
+  } catch (e) {
+    // Indexing failed before a release row existed: reopen the build so a retry indexes it cleanly.
+    await env.DB.prepare(
+      `UPDATE hosted_builds SET status = 'uploading', submitted_at = NULL
+        WHERE repo = ?1 AND build = ?2 AND status = 'submitted'
+          AND NOT EXISTS (SELECT 1 FROM releases WHERE repo = ?1 AND tag = ?3)`,
+    ).bind(row.repo, n, tag).run().catch(() => {});
+    throw e;
+  }
+}
+
+/** Clear an abandoned promotion reservation whose worker died before creating its release row. */
+async function releaseStalePromotion(env: Env, repo: string, now: number): Promise<void> {
+  await env.DB.prepare(
+    `UPDATE hosted_gizlets SET promoting_tag = NULL, promoting_at = NULL
+      WHERE repo = ?1 AND promoting_tag IS NOT NULL AND coalesce(promoting_at, 0) < ?2
+        AND NOT EXISTS (SELECT 1 FROM releases WHERE repo = ?1 AND tag = hosted_gizlets.promoting_tag AND status IN ('pending', 'mirroring', 'checking'))`,
+  ).bind(repo, now - PROMOTION_RESERVE_TTL_MS).run();
 }
 
 /** POST H/stable: publish a kept dev build, unchanged but for its version, as v<next>. */
 export async function publishStable(env: Env, row: HostedRow, n: unknown) {
   if (typeof n !== "number" || !Number.isSafeInteger(n)) throw new HostedProblem(400, "bad_request", 'body must be {"build": <number>}');
+  const now = Date.now();
+  await releaseStalePromotion(env, row.repo, now);
   const rels = (await releasesOf(env, [row.repo])).get(row.repo)!;
   if (rels.some((r) => channelOf(r.version) === "stable" && RELEASE_STATUS[r.status] === "checking")) {
     throw new HostedProblem(409, "stable_in_progress", "a stable release is still being checked; wait for it");
@@ -580,40 +623,92 @@ export async function publishStable(env: Env, row: HostedRow, n: unknown) {
     throw new HostedProblem(409, "not_promotable", `build ${n} is not a ready development build of ${row.version}; publish one of the kept builds of the next version`);
   }
   const tag = `v${row.version}`;
-  await env.DB.prepare("INSERT OR REPLACE INTO hosted_tags (repo, tag, build, created_at) VALUES (?, ?, ?, ?)").bind(row.repo, tag, n, Date.now()).run();
-  const { status } = await indexTag(env, row, build, tag);
-  return { tag, status, from: devTag, next_version: nextPatch(row.version) };
+  // Atomically reserve this stable tag before touching hosted_tags so concurrent promotions cannot
+  // race on the build mapping or overwrite a stable release that already succeeded.
+  const reserved = await env.DB.prepare(
+    `UPDATE hosted_gizlets SET promoting_tag = ?1, promoting_at = ?2
+      WHERE repo = ?3 AND deleted_at IS NULL AND version = ?4 AND promoting_tag IS NULL
+        AND NOT EXISTS (SELECT 1 FROM releases WHERE repo = ?3 AND tag = ?1 AND status = 'ready')
+        AND NOT EXISTS (SELECT 1 FROM releases WHERE repo = ?3 AND status IN ('pending', 'mirroring', 'checking') AND version NOT LIKE '%-%')`,
+  ).bind(tag, now, row.repo, row.version).run();
+  if (!reserved.meta.changes) {
+    const fresh = await getHosted(env, row.repo);
+    if (!fresh) throw new HostedProblem(404, "not_found", "no such hosted gizlet");
+    if (fresh.version !== row.version) {
+      throw new HostedProblem(409, "not_promotable", `the next version is now ${fresh.version}; publish one of the kept builds of ${fresh.version}`);
+    }
+    throw new HostedProblem(409, "stable_in_progress", "a stable release is still being checked; wait for it");
+  }
+  try {
+    await env.DB.prepare("INSERT OR REPLACE INTO hosted_tags (repo, tag, build, created_at) VALUES (?, ?, ?, ?)").bind(row.repo, tag, n, now).run();
+    const { status } = await indexTag(env, row, build, tag);
+    return { tag, status, from: devTag, next_version: nextPatch(row.version) };
+  } catch (e) {
+    await env.DB.prepare(
+      `UPDATE hosted_gizlets SET promoting_tag = NULL, promoting_at = NULL
+        WHERE repo = ?1 AND promoting_tag = ?2
+          AND NOT EXISTS (SELECT 1 FROM releases WHERE repo = ?1 AND tag = ?2 AND status IN ('pending', 'mirroring', 'checking'))`,
+    ).bind(row.repo, tag).run().catch(() => {});
+    throw e;
+  }
 }
 
 /** PUT H/version: raise the next version. */
 export async function setVersion(env: Env, row: HostedRow, version: unknown) {
   if (typeof version !== "string" || !NEXT_VERSION.test(version)) throw new HostedProblem(400, "bad_version", "version must be X.Y.Z, such as 0.3.0");
   if (compareVersions(version, row.version) <= 0) throw new HostedProblem(409, "version_not_higher", `the next version is ${row.version}; choose a higher one`);
+  await releaseStalePromotion(env, row.repo, Date.now());
   const stable = await env.DB.prepare("SELECT version, status FROM releases WHERE repo = ? AND status IN ('pending', 'mirroring', 'checking')").bind(row.repo).all<{ version: string }>();
   if (stable.results.some((r) => channelOf(r.version) === "stable")) throw new HostedProblem(409, "stable_in_progress", "a stable release is still being checked; wait for it");
-  const res = await env.DB.prepare("UPDATE hosted_gizlets SET version = ? WHERE repo = ? AND version = ?").bind(version, row.repo, row.version).run();
-  if (!res.meta.changes) throw new HostedProblem(409, "version_not_higher", "the next version changed meanwhile; look again");
+  const res = await env.DB.prepare(
+    `UPDATE hosted_gizlets SET version = ?1
+      WHERE repo = ?2 AND version = ?3 AND promoting_tag IS NULL
+        AND NOT EXISTS (SELECT 1 FROM releases WHERE repo = ?2 AND status IN ('pending', 'mirroring', 'checking') AND version NOT LIKE '%-%')`,
+  ).bind(version, row.repo, row.version).run();
+  if (!res.meta.changes) {
+    const fresh = await getHosted(env, row.repo);
+    if (fresh?.promoting_tag) throw new HostedProblem(409, "stable_in_progress", "a stable release is still being checked; wait for it");
+    throw new HostedProblem(409, "version_not_higher", "the next version changed meanwhile; look again");
+  }
   return { version, next_build: row.next_build };
 }
 
 // --- GitHub binding ------------------------------------------------------------------------------
 
 /**
- * GitHub Actions of the bound repository may upload: a push to its default branch. The branch is the
- * one GitHub names now, asked again when the token names another.
+ * GitHub Actions of the bound repository may upload: a push to its default branch. The branch is
+ * revalidated against GitHub whenever a build is opened (or the cached check is older than
+ * BRANCH_CACHE_MS), so renaming or switching the default branch stops uploads from the old branch.
  */
-export async function actionsMayUpload(env: Env, row: HostedRow, claims: { repository_id: string; event_name?: string; ref: string }): Promise<void> {
+export async function actionsMayUpload(
+  env: Env,
+  row: HostedRow,
+  claims: { repository_id: string; event_name?: string; ref: string },
+  { fresh = false } = {},
+): Promise<void> {
   if (!row.github_repository_id || String(row.github_repository_id) !== claims.repository_id) {
     throw new HostedProblem(403, "not_bound", `this repository is not bound to ${row.repo}; bind it in the publish console`);
   }
   if (claims.event_name !== "push") throw new HostedProblem(403, "not_bound", "only a push to the default branch uploads builds");
-  if (claims.ref === `refs/heads/${row.github_default_branch}`) return;
+  const nowMs = Date.now();
+  const cacheFresh = !fresh && row.github_branch_checked_at != null && nowMs - row.github_branch_checked_at < BRANCH_CACHE_MS;
+  if (cacheFresh && claims.ref === `refs/heads/${row.github_default_branch}`) return;
   const ref = row.github_repo ? repoRef(...(row.github_repo.split("/") as [string, string])) : null;
-  const now = ref ? await repoDetails(env, ref).catch(() => undefined) : undefined;
-  if (now && now.id === row.github_repository_id && now.default_branch !== row.github_default_branch) {
-    await env.DB.prepare("UPDATE hosted_gizlets SET github_default_branch = ?, github_repo = ? WHERE repo = ?").bind(now.default_branch, `${now.owner}/${now.name}`, row.repo).run();
-    if (claims.ref === `refs/heads/${now.default_branch}`) return;
+  let details: Awaited<ReturnType<typeof repoDetails>>;
+  try {
+    details = ref ? await repoDetails(env, ref) : null;
+  } catch (e) {
+    if (e instanceof UpstreamError) throw new HostedProblem(502, "upstream_error", e.message);
+    throw e;
   }
+  if (details === undefined) throw new HostedProblem(502, "upstream_error", "GitHub did not confirm the repository's default branch; try again");
+  if (!details || details.id !== row.github_repository_id) {
+    throw new HostedProblem(403, "not_bound", `this repository is not bound to ${row.repo}; bind it in the publish console`);
+  }
+  await env.DB.prepare("UPDATE hosted_gizlets SET github_default_branch = ?, github_repo = ?, github_branch_checked_at = ? WHERE repo = ?")
+    .bind(details.default_branch, `${details.owner}/${details.name}`, nowMs, row.repo)
+    .run();
+  if (claims.ref === `refs/heads/${details.default_branch}`) return;
   throw new HostedProblem(403, "not_bound", "only a push to the default branch uploads builds");
 }
 
@@ -656,10 +751,10 @@ export async function bindGithub(env: Env, pool: Pool, user: AccountUser, row: H
   if (store) throw new HostedProblem(409, "repo_taken", `${details.owner}/${details.name} is already published to the Store from GitHub`);
   const now = Date.now();
   const res = await env.DB.prepare(
-    `UPDATE hosted_gizlets SET github_repository_id = ?, github_repo = ?, github_private = ?, github_default_branch = ?, github_bound_by = ?, github_bound_at = ?
+    `UPDATE hosted_gizlets SET github_repository_id = ?, github_repo = ?, github_private = ?, github_default_branch = ?, github_branch_checked_at = ?, github_bound_by = ?, github_bound_at = ?
       WHERE repo = ? AND deleted_at IS NULL`,
   )
-    .bind(details.id, `${details.owner}/${details.name}`, details.private ? 1 : 0, details.default_branch, user.handle ?? user.githubLogin ?? user.name, now, row.repo)
+    .bind(details.id, `${details.owner}/${details.name}`, details.private ? 1 : 0, details.default_branch, now, user.handle ?? user.githubLogin ?? user.name, now, row.repo)
     .run()
     .catch((e: unknown) => {
       if (String(e).includes("UNIQUE")) throw new HostedProblem(409, "repo_taken", `${details.owner}/${details.name} is already bound to another hosted gizlet`);
@@ -671,7 +766,7 @@ export async function bindGithub(env: Env, pool: Pool, user: AccountUser, row: H
 
 export async function unbindGithub(env: Env, row: HostedRow): Promise<void> {
   await env.DB.prepare(
-    `UPDATE hosted_gizlets SET github_repository_id = NULL, github_repo = NULL, github_private = NULL, github_default_branch = NULL, github_bound_by = NULL, github_bound_at = NULL
+    `UPDATE hosted_gizlets SET github_repository_id = NULL, github_repo = NULL, github_private = NULL, github_default_branch = NULL, github_branch_checked_at = NULL, github_bound_by = NULL, github_bound_at = NULL
       WHERE repo = ?`,
   )
     .bind(row.repo)
@@ -740,7 +835,31 @@ export async function deleteHosted(env: Env, row: HostedRow): Promise<void> {
  */
 export async function sweepHosted(env: Env): Promise<void> {
   const now = Date.now();
+  // Recover submitted builds whose worker died before indexTag created their release row.
+  const { results: unindexed } = await env.DB.prepare(
+    `SELECT b.* FROM hosted_builds b
+      JOIN hosted_tags t ON t.repo = b.repo AND t.build = b.build AND t.tag = ('v' || b.version || '-dev.' || b.build)
+      JOIN hosted_gizlets g ON g.repo = b.repo AND g.deleted_at IS NULL
+      WHERE b.status = 'submitted' AND coalesce(b.submitted_at, b.created_at) < ?1
+        AND NOT EXISTS (SELECT 1 FROM releases r WHERE r.repo = b.repo AND r.tag = t.tag)
+      LIMIT 20`,
+  ).bind(now - 60_000).all<BuildRow>();
+  for (const b of unindexed) {
+    const row = await getHosted(env, b.repo);
+    if (!row) continue;
+    const rels = (await releasesOf(env, [b.repo])).get(b.repo)!;
+    const version = `${b.version}-dev.${b.build}`;
+    const newerReadyDev = rels.filter((r) => r.status === "ready" && channelOf(r.version) === "dev" && compareVersions(r.version, version) > 0).length;
+    if (newerReadyDev < KEEP_HOSTED.dev) {
+      await indexTag(env, row, b, `v${version}`).catch((e) => console.error("hosted submit recovery failed", b.repo, b.build, e));
+    }
+  }
   await env.DB.batch([
+    env.DB.prepare(
+      `UPDATE hosted_gizlets SET promoting_tag = NULL, promoting_at = NULL
+        WHERE promoting_tag IS NOT NULL AND coalesce(promoting_at, 0) < ?1
+          AND NOT EXISTS (SELECT 1 FROM releases r WHERE r.repo = hosted_gizlets.repo AND r.tag = hosted_gizlets.promoting_tag AND r.status IN ('pending', 'mirroring', 'checking'))`,
+    ).bind(now - PROMOTION_RESERVE_TTL_MS),
     env.DB.prepare("UPDATE hosted_builds SET status = 'expired' WHERE status = 'uploading' AND expires_at <= ?").bind(now),
     env.DB.prepare("DELETE FROM hosted_tags WHERE created_at < ?1 AND NOT EXISTS (SELECT 1 FROM releases r WHERE r.repo = hosted_tags.repo AND r.tag = hosted_tags.tag)").bind(now - 3_600_000),
     env.DB.prepare(

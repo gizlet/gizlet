@@ -344,6 +344,7 @@ export default {
     unlistedWhy: "Not yet listed in the store:",
     install: "Install",
     installText: "Open it on any Gizlet device: choose GitHub and enter the rest",
+    installHostedText: "Open it on a Gizlet device: enter this address (requires Gizlet OS 0.5.3 or Launcher 0.3.0+)",
     checking: "Its newest release is still being checked. It can be installed once the checks pass.",
     packages: "Packages",
     packagesText: "Or copy a package to the handheld and run `gizlet install`.",

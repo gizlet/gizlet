@@ -30,7 +30,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const sha = (b) => createHash("sha256").update(b).digest("hex");
 
 async function call(method, path, { body, token, cookie, origin, raw, headers = {} } = {}) {
-  const h = { "x-gizlet-client": "script", ...headers };
+  const h = { "x-gizlet-client": "script", "cf-connecting-ip": "192.0.2.157", ...headers };
   if (body !== undefined) h["content-type"] = "application/json";
   if (token) h.authorization = `Bearer ${token}`;
   if (cookie) h.cookie = `better-auth.session_token=${cookie}`;
@@ -81,6 +81,10 @@ log("agent", "got a publish-only token through the device flow");
 await refused(await call("GET", "/api/v1/me", { token: agent }), 403, "scope", "a publish token reading /me");
 await refused(await call("GET", "/api/v1/me/cloud", { token: agent }), 403, "scope", "a publish token reading cloud saves");
 await refused(await call("POST", "/api/v1/auth/device/approve", { token: agent, origin: SITE, body: { userCode: "AAAA-BBBB" } }), 403, "scope", "a publish token approving a device");
+await refused(await call("GET", "/account", { token: agent, headers: { "x-gizlet-host": new URL(SITE).host } }), 403, "scope", "a publish token opening /account");
+await refused(await call("GET", "/_data/en/account", { token: agent, headers: { "x-gizlet-host": new URL(SITE).host } }), 403, "scope", "a publish token reading /_data/en/account");
+await refused(await call("GET", "/account/cloud/fake", { token: agent, headers: { "x-gizlet-host": new URL(SITE).host } }), 403, "scope", "a publish token opening /account/cloud");
+await refused(await call("GET", "/_data/en/account/cloud/fake", { token: agent, headers: { "x-gizlet-host": new URL(SITE).host } }), 403, "scope", "a publish token reading /_data/en/account/cloud");
 log("agent", "the token reaches nothing but publishing");
 
 // --- inspect and create --------------------------------------------------------------------------
@@ -228,10 +232,21 @@ await refused(await call("GET", `${H}/builds`, { token: peer }), 403, "not_owner
 log("developer", "every refusal answers its code");
 
 // --- stable --------------------------------------------------------------------------------------
-const promoted = await json(await call("POST", `${H}/stable`, { token: agent, body: { build: 2 } }), 202, "publishing build 2 as stable");
+const [promoA, promoB] = await Promise.all([
+  call("POST", `${H}/stable`, { token: agent, body: { build: 2 } }),
+  call("POST", `${H}/stable`, { token: agent, body: { build: 2 } }),
+]);
+const [won, lost] = promoA.status === 202 ? [promoA, promoB] : [promoB, promoA];
+const promoted = await json(won, 202, "publishing build 2 as stable");
 if (promoted.tag !== "v0.1.0" || promoted.from !== "v0.1.0-dev.2" || promoted.next_version !== "0.1.1") fail(`stable: ${JSON.stringify(promoted)}`);
+const lostData = await json(lost, 409, "a competing concurrent promotion");
+if (!["stable_in_progress", "not_promotable"].includes(lostData?.error?.code)) fail(`competing promotion: ${JSON.stringify(lostData)}`);
 await waitFor("v0.1.0");
 await installed("stable", "0.1.0");
+// Email-only hosted owner cannot rate their own gizlet; another account can.
+await refused(await call("PUT", `/api/v1/me/ratings/${KEY}`, { token: web, origin: SITE, body: { stars: 5 } }), 403, "own_gizlet", "hosted owner rating their own gizlet");
+const peerRated = await json(await call("PUT", `/api/v1/me/ratings/${KEY}`, { token: peer, origin: SITE, body: { stars: 5 } }), 200, "peer rating hosted gizlet");
+if (peerRated.stars !== 5) fail(`peer rating: ${JSON.stringify(peerRated)}`);
 state = await json(await call("GET", `${H}/builds`, { token: agent }), 200);
 if (state.version !== "0.1.1" || state.stable !== "v0.1.0") fail(`after stable: ${JSON.stringify({ version: state.version, stable: state.stable })}`);
 if (state.builds.some((b) => b.promotable)) fail("no build of 0.1.1 exists, so none can be published");

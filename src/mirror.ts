@@ -398,6 +398,7 @@ export async function removeSupersededDev(env: Env, repo: string): Promise<void>
     await env.DB.batch([
       env.DB.prepare("DELETE FROM releases WHERE repo = ? AND tag = ? AND revision = ? AND status IN ('ready', 'failed')").bind(repo, r.tag, r.revision),
       env.DB.prepare("DELETE FROM packages WHERE repo = ?1 AND tag = ?2 AND NOT EXISTS (SELECT 1 FROM releases WHERE repo = ?1 AND tag = ?2)").bind(repo, r.tag),
+      ...(isHostedKey(repo) ? [env.DB.prepare("DELETE FROM hosted_tags WHERE repo = ?1 AND tag = ?2 AND NOT EXISTS (SELECT 1 FROM releases WHERE repo = ?1 AND tag = ?2)").bind(repo, r.tag)] : []),
     ]);
   }
 }
@@ -443,6 +444,7 @@ export async function pruneMirrors(env: Env, repo: string): Promise<void> {
       await env.DB.batch([
         env.DB.prepare("DELETE FROM releases WHERE repo = ? AND tag = ? AND revision = ?").bind(repo, r.tag, r.revision),
         env.DB.prepare("DELETE FROM packages WHERE repo = ?1 AND tag = ?2 AND NOT EXISTS (SELECT 1 FROM releases WHERE repo = ?1 AND tag = ?2)").bind(repo, r.tag),
+        env.DB.prepare("DELETE FROM hosted_tags WHERE repo = ?1 AND tag = ?2 AND NOT EXISTS (SELECT 1 FROM releases WHERE repo = ?1 AND tag = ?2)").bind(repo, r.tag),
       ]);
     } else {
       await env.DB.prepare("UPDATE releases SET mirrored = 0 WHERE repo = ? AND tag = ? AND revision = ?").bind(repo, r.tag, r.revision).run();

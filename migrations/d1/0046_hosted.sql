@@ -12,10 +12,13 @@ CREATE TABLE hosted_gizlets (
   repository_id INTEGER NOT NULL UNIQUE,      -- 10^12 and up, so never a GitHub repository's
   version TEXT NOT NULL,                      -- the next stable version, X.Y.Z
   next_build INTEGER NOT NULL DEFAULT 1,
+  promoting_tag TEXT,                         -- set while a stable release of this tag is being reserved/checked
+  promoting_at INTEGER,
   github_repository_id INTEGER UNIQUE,        -- a bound GitHub repository
   github_repo TEXT,                           -- owner/name as GitHub last named it
   github_private INTEGER,
   github_default_branch TEXT,                 -- whose pushes may upload builds
+  github_branch_checked_at INTEGER,
   github_bound_by TEXT,
   github_bound_at INTEGER,
   created_at INTEGER NOT NULL,

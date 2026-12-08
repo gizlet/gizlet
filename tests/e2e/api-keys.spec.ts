@@ -36,7 +36,7 @@ test("create, dismiss and revoke a personal key from Security", async ({ page, b
   const list = page.locator("#api-key-list");
   await expect(list.getByText(tool, { exact: true })).toBeVisible();
   const { keys } = await (await page.request.get(path)).json();
-  expect(Object.keys(keys[0]).sort()).toEqual(["created_at", "id", "name", "prefix"]);
+  expect(Object.keys(keys[0]).sort()).toEqual(["created_at", "id", "name", "prefix", "scopes"]);
   expect(key.startsWith(keys[0].prefix) && key.length > keys[0].prefix.length).toBe(true);
   await expect(list).toContainText(`${keys[0].prefix}…`);
   await expect(list).toContainText("Created");

@@ -35,8 +35,9 @@ function glyph(b, t) {
 /** What to type on a device: the repository address; the launcher's GitHub source fills in github.com/. */
 function installBox(d, t) {
   const [source, path] = [d.repo.slice(0, d.repo.indexOf("/")), d.repo.slice(d.repo.indexOf("/") + 1)];
+  const label = source === "gizlet.io" ? t.share.installHostedText : t.share.installText;
   return html`<div class="cmd gz-get">
-        <div class="cmd-head"><span>${t.share.installText}</span>${copyButton(d.repo, t.devices.copy, t.devices.copied)}</div>
+        <div class="cmd-head"><span>${label}</span>${copyButton(d.repo, t.devices.copy, t.devices.copied)}</div>
         <pre><code><span class="p">${source}/</span>${path}</code></pre>
       </div>`;
 }

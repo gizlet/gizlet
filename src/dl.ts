@@ -2,6 +2,7 @@
 import { Hono, type Context } from "hono";
 import type { AccountUser } from "./account";
 import { withAuth } from "./api";
+import { PUBLISH_CLIENT } from "./auth";
 import { dlUrl, isRemoved, packageUrl, type ReleaseRow } from "./db";
 import { deviceArt, deviceArtKey, storeDeviceArt, WEB_DIR, webArt, webArtKey } from "./device-art";
 import type { Env } from "./env";
@@ -39,7 +40,7 @@ async function logDownload(c: Context<App>, repo: string, tag: string, file: str
   }
   await withAuth(c, async ({ auth, pool }) => {
     const session = await auth.api.getSession({ headers: c.req.raw.headers }).catch(() => null);
-    const u = session?.user as AccountUser | undefined;
+    const u = (session?.session as { clientId?: string | null } | undefined)?.clientId === PUBLISH_CLIENT ? undefined : (session?.user as AccountUser | undefined);
     if (!u) {
       await recordEvent(c.env, { action: "download", repo, actor: null, deviceId, detail });
       return;

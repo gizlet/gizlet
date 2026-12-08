@@ -169,3 +169,39 @@ test("packages that cannot be rewritten are refused", async () => {
   await assert.rejects(rewriteVersion(source(noLine), "1.0.0"), /exactly one line/);
   await assert.rejects(rewriteVersion(source(enc("hello, not a zip at all")), "1.0.0"), /not a ZIP/);
 });
+
+test("oversized central directory and entry count are refused before reading the directory", async () => {
+  const eocd = (count: number, dirSize: number, dirOffset: number) => {
+    const buf = new Uint8Array(22);
+    const v = new DataView(buf.buffer);
+    v.setUint32(0, 0x06054b50, true);
+    v.setUint16(8, count, true);
+    v.setUint16(10, count, true);
+    v.setUint32(12, dirSize, true);
+    v.setUint32(16, dirOffset, true);
+    return buf;
+  };
+  const tailOnly = (size: number, tail: Uint8Array) => {
+    const tailLength = Math.min(size, 22 + 0xffff);
+    const tailBuf = new Uint8Array(tailLength);
+    tailBuf.set(tail, tailLength - tail.length);
+    let dirRead = false;
+    return {
+      size,
+      read: async (offset: number, length: number) => {
+        if (offset === size - tailLength && length === tailLength) return tailBuf;
+        dirRead = true;
+        throw new Error(`unexpected read at ${offset}+${length}`);
+      },
+      stream: async () => new ReadableStream<Uint8Array>(),
+      wasDirRead: () => dirRead,
+    };
+  };
+  const hugeDir = tailOnly(20 * 1024 * 1024, eocd(2, 9 * 1024 * 1024, 0));
+  await assert.rejects(rewriteVersion(hugeDir, "1.0.0"), (e) => e instanceof ZipRewriteError && /central directory/.test(e.message));
+  assert.equal(hugeDir.wasDirRead(), false);
+
+  const tooMany = tailOnly(4 * 1024 * 1024, eocd(20_001, 1024, 0));
+  await assert.rejects(rewriteVersion(tooMany, "1.0.0"), (e) => e instanceof ZipRewriteError && /20000/.test(e.message));
+  assert.equal(tooMany.wasDirRead(), false);
+});

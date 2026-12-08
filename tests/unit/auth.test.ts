@@ -174,3 +174,41 @@ test("per-request auth skips runtime schema introspection and tracks background 
   assert.equal(await tracked[0], "done");
   assert.equal(authOptions(env, {} as never).advanced?.backgroundTasks, undefined);
 });
+
+test("gizlet-publish sessions expire after 90 idle days on /get-session without refreshing updatedAt", async () => {
+  const { authOptions, PUBLISH_CLIENT, PUBLISH_IDLE_MS } = await import("../../src/auth.ts");
+  const env = { SITE_ORIGIN: "https://gizlet.io", GITHUB_API: "https://api.github.com", BETTER_AUTH_SECRET: "x".repeat(32), MAIL_FROM: "Gizlet <hello@gizlet.io>" };
+  const queries: { sql: string; values: unknown[] }[] = [];
+  const options = authOptions(env, {
+    query: async (sql: string, values: unknown[]) => { queries.push({ sql, values }); },
+  } as never);
+  const after = options.hooks!.after!;
+
+  const expiredCtx = {
+    path: "/get-session",
+    context: { returned: { session: { id: "s-expired", clientId: PUBLISH_CLIENT, updatedAt: new Date(Date.now() - PUBLISH_IDLE_MS - 60_000) } } },
+  };
+  await after(expiredCtx as never);
+  assert.equal(expiredCtx.context.returned, null);
+  assert.equal(queries.length, 1);
+  assert.match(queries[0]!.sql, /DELETE FROM session/);
+  assert.deepEqual(queries[0]!.values, ["s-expired"]);
+
+  // An active publish session is kept, and /get-session itself does not bump its updatedAt.
+  const activeCtx = {
+    path: "/get-session",
+    context: { returned: { session: { id: "s-active", clientId: PUBLISH_CLIENT, updatedAt: new Date(Date.now() - 3 * 86_400_000) } } },
+  };
+  await after(activeCtx as never);
+  assert.ok(activeCtx.context.returned);
+  assert.equal(queries.length, 1);
+
+  // Regular console sessions still refresh updatedAt after a day.
+  const consoleCtx = {
+    path: "/get-session",
+    context: { returned: { session: { id: "s-os", clientId: "gizlet-os", updatedAt: new Date(Date.now() - 3 * 86_400_000) } } },
+  };
+  await after(consoleCtx as never);
+  assert.equal(queries.length, 2);
+  assert.match(queries[1]!.sql, /UPDATE session SET "updatedAt"/);
+});

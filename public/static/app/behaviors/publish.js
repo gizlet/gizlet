@@ -280,7 +280,7 @@ export function mount(root, signal) {
     if (uploading) {
       return el("div", { class: "pub-upload" },
         el("p", { class: "pub-upload-head" }, uploading.label),
-        ...uploading.rows.map((r) => el("div", { class: "pub-prog" }, el("b", {}, r.name), el("span", { class: "pub-bar" }, el("i", { style: `width:${Math.round(r.done * 100)}%` })), el("small", {}, `${Math.round(r.done * 100)}%`))),
+        ...uploading.rows.map((r) => el("div", { class: "pub-prog" }, el("b", {}, r.name), el("progress", { class: "pub-bar", max: "100", value: String(Math.round(r.done * 100)) }), el("small", {}, `${Math.round(r.done * 100)}%`))),
         el("p", { class: "note" }, s.keepOpen));
     }
     if (!project) {
@@ -386,6 +386,7 @@ export function mount(root, signal) {
     for (const [path, file] of candidates) {
       try {
         const m = await manifestOf(file);
+        if (m.id && m.id !== state.id) continue;
         const key = `${m.target} ${m.tier}`;
         if (!found.has(key) || found.get(key).file.lastModified < file.lastModified) found.set(key, { path, file });
       } catch {

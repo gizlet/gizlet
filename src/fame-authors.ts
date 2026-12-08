@@ -10,6 +10,7 @@ import type { Env } from "./env";
 import type { AuthorCheck, Someone } from "./fame";
 import { DAY_MS } from "./fame-rules";
 import { appCanManage, canManage, githubUser } from "./github";
+import { isHostedKey } from "./repo";
 
 type GizletRef = Pick<GizletRow, "owner" | "name_repo" | "repo" | "repository_id" | "private">;
 
@@ -43,6 +44,10 @@ const AUTHOR_CHECK_MS = DAY_MS;
  * Without a database connection, only what is known already.
  */
 export async function authorOf(env: Env, pool: Pool | null, user: Someone, repo: string, { fresh = false } = {}): Promise<boolean> {
+  if (isHostedKey(repo)) {
+    const h = await env.DB.prepare("SELECT owner_user_id FROM hosted_gizlets WHERE repo = ?").bind(repo).first<{ owner_user_id: string }>();
+    return h?.owner_user_id === user.id;
+  }
   const g = await env.DB.prepare("SELECT owner, name_repo, repo, repository_id, private FROM gizlets WHERE repo = ?").bind(repo).first<GizletRef>();
   if (!g) return false;
   if (!fresh && user.githubLogin && user.githubLogin.toLowerCase() === g.owner.toLowerCase()) return true;

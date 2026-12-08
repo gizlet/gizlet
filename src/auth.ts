@@ -377,7 +377,17 @@ export function authOptions(
         if (ctx.path !== "/get-session") return;
         const session = (ctx.context.returned as { session?: { id?: string; clientId?: string | null; updatedAt?: Date | string } } | null)?.session;
         if (!session?.id || !session.clientId || !DEVICE_CLIENTS.includes(session.clientId)) return;
-        if (Date.now() - new Date(session.updatedAt ?? 0).valueOf() < LAST_ACTIVE_STEP_MS) return;
+        const idleMs = Date.now() - new Date(session.updatedAt ?? 0).valueOf();
+        if (session.clientId === PUBLISH_CLIENT) {
+          // Enforce the 90-day idle expiry before anything can touch updatedAt; only actual publish
+          // API calls (hostedCall in src/api.ts) refresh a publish token's last-active time.
+          if (idleMs > PUBLISH_IDLE_MS) {
+            await pool.query("DELETE FROM session WHERE id = $1", [session.id]).catch(() => {});
+            ctx.context.returned = null;
+          }
+          return;
+        }
+        if (idleMs < LAST_ACTIVE_STEP_MS) return;
         const update = pool.query(`UPDATE session SET "updatedAt" = now() WHERE id = $1`, [session.id]).catch(() => {});
         if (background) background(update);
         else await update;
