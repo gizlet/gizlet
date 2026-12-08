@@ -214,6 +214,10 @@ ${!mine.github_login
     <p class="note">${t.apiKeys.access} <a href="/blog/agent-user-api">${t.apiKeys.guide}</a></p>
     <form id="api-key-create" class="acct-form" method="post">
       <label>${t.apiKeys.name}<input name="name" autocomplete="off" placeholder="${t.apiKeys.example}" required disabled></label>
+      <fieldset class="api-key-scopes"><legend>${t.apiKeys.scopes}</legend>
+        <label><input type="checkbox" name="scope" value="account" checked disabled>${t.apiKeys.scopeAccount}</label>
+        <label><input type="checkbox" name="scope" value="publish" disabled>${t.apiKeys.scopePublish}</label>
+      </fieldset>
       <button type="submit" disabled>${t.apiKeys.create}</button>
     </form>
     <div id="api-key-reveal" class="acct-form" hidden>

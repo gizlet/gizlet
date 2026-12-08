@@ -48,6 +48,8 @@ One Cloudflare Worker serves every host:
 
 ## API
 
+Every route with a gizlet's key takes `github.com/{owner}/{repo}` and, for a [hosted gizlet](docs/hosted-publish.md) published from a computer, `gizlet.io/{owner}/{slug}`. Hosted gizlets' own API (creating them, builds, uploads, stable releases, versions, binding a GitHub repository) is in [docs/hosted-publish.md](docs/hosted-publish.md); `featured` and `gizlets` include them only with `hosted=1`, which clients that can install them send.
+
 | Request | Answer |
 | --- | --- |
 | `GET /api/v1/featured?kind=&target=&tier=&channel=` | Hand-picked collections and automatic sections, listed gizlets only; a device passes what it can install. Without `channel` (or `stable`), only gizlets with a ready stable release; with `channel=dev`, those with only development releases too, each with `channels` |
@@ -200,7 +202,7 @@ Gizlet OS and the macOS and Windows Launchers query `sites.gizlet.io` for its DN
 
 In **Account → Security**, create a named key for each tool and copy it once. Use `Authorization: Bearer $GIZLET_API_KEY` with the account and AI APIs. A personal key acts with the account’s current roles, repository permissions and quotas. This includes staff blog and Store actions for accounts with those roles, and inference charged to the linked OpenRouter account. Role changes take effect on the next request. See the [user API guide](https://gizlet.io/blog/agent-user-api) or its [Markdown edition](https://gizlet.io/blog/agent-user-api.md).
 
-`GET /api/v1/me/api-keys` lists key metadata. `POST` to the same path with `{"name":"Desktop agent"}` returns the new key once. `DELETE /api/v1/me/api-keys/{id}` revokes it. Key management requires a browser session and writes require the site's origin. Each account can have up to ten keys. Postgres stores a SHA-256 digest for verification and deletes keys when their account is deleted. A key's `GET /api/v1/me` response has `session: null`.
+`GET /api/v1/me/api-keys` lists key metadata, with each key's `scopes`. `POST` to the same path with `{"name":"Desktop agent", "scopes":["account"]}` returns the new key once. A key's scopes are `account` (the account and AI APIs, every key made before scopes) and `publish` (hosted gizlets' publishing API, [docs/hosted-publish.md](docs/hosted-publish.md)); `account` alone when `scopes` is left out. `DELETE /api/v1/me/api-keys/{id}` revokes it. Key management requires a browser session and writes require the site's origin. Each account can have up to ten keys. Postgres stores a SHA-256 digest for verification and deletes keys when their account is deleted. A key's `GET /api/v1/me` response has `session: null`.
 
 ## Deleting an account
 
