@@ -114,6 +114,17 @@ test("narrow viewports render one scrollable tab row with zero page overflow and
       expect(strip.groupsHidden, `groups hidden at ${width}px`).toBe(true);
       expect(strip.singleRow, `single row at ${width}px`).toBe(true);
       expect(strip.selectedInView, `selected tab in view at ${width}px`).toBe(true);
+      await expect(page.locator(".acct-tabs .tablist.rail")).toHaveAttribute("aria-orientation", "horizontal");
+      // Horizontal strip uses ArrowLeft/ArrowRight and ignores ArrowDown.
+      await page.locator("#tab-security").focus();
+      await page.keyboard.press("ArrowDown");
+      await expect(page.locator("#tab-security")).toHaveAttribute("aria-selected", "true");
+      await page.keyboard.press("ArrowLeft");
+      await expect(page.locator("#tab-links")).toHaveAttribute("aria-selected", "true");
+      await page.keyboard.press("ArrowRight");
+      await expect(page.locator("#tab-security")).toHaveAttribute("aria-selected", "true");
+    } else {
+      await expect(page.locator(".acct-tabs .tablist.rail")).toHaveAttribute("aria-orientation", "vertical");
     }
 
     // Check every other tab for horizontal page overflow too.

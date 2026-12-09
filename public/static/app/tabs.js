@@ -9,6 +9,12 @@
 
 const tabsIn = (list) => [...list.querySelectorAll('[role="tab"]')];
 
+function keepVisible(list, tab) {
+  if (list.scrollWidth <= list.clientWidth) return;
+  const left = tab.getBoundingClientRect().left - list.getBoundingClientRect().left + list.scrollLeft;
+  if (left < list.scrollLeft || left + tab.offsetWidth > list.scrollLeft + list.clientWidth) list.scrollLeft = left - 16;
+}
+
 /** Show `tab`'s panel and select it, as if it had been chosen. */
 export function selectTab(tab, focus = false) {
   const list = tab.closest(".tablist");
@@ -20,10 +26,7 @@ export function selectTab(tab, focus = false) {
     if (panel) panel.hidden = !on;
   }
   if (focus) tab.focus();
-  if (list.scrollWidth > list.clientWidth) {
-    const left = tab.getBoundingClientRect().left - list.getBoundingClientRect().left + list.scrollLeft;
-    if (left < list.scrollLeft || left + tab.offsetWidth > list.scrollLeft + list.clientWidth) list.scrollLeft = left - 16;
-  }
+  keepVisible(list, tab);
 }
 
 function choose(tab, focus) {
@@ -32,6 +35,20 @@ function choose(tab, focus) {
 }
 
 export function tabs(list) {
+  if (list.classList.contains("rail")) {
+    const mq = matchMedia("(max-width: 959px)");
+    const sync = () => {
+      list.setAttribute("aria-orientation", mq.matches ? "horizontal" : "vertical");
+      const current = list.querySelector('[role="tab"][aria-selected="true"]');
+      if (current) keepVisible(list, current);
+    };
+    const onChange = () => {
+      if (!list.isConnected) return mq.removeEventListener("change", onChange);
+      sync();
+    };
+    sync();
+    mq.addEventListener("change", onChange);
+  }
   list.addEventListener("click", (e) => {
     const tab = e.target.closest('[role="tab"]');
     if (!tab) return;
