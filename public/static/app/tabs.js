@@ -9,6 +9,12 @@
 
 const tabsIn = (list) => [...list.querySelectorAll('[role="tab"]')];
 
+function keepVisible(list, tab) {
+  if (list.scrollWidth <= list.clientWidth) return;
+  const left = tab.getBoundingClientRect().left - list.getBoundingClientRect().left + list.scrollLeft;
+  if (left < list.scrollLeft || left + tab.offsetWidth > list.scrollLeft + list.clientWidth) list.scrollLeft = left - 16;
+}
+
 /** Show `tab`'s panel and select it, as if it had been chosen. */
 export function selectTab(tab, focus = false) {
   const list = tab.closest(".tablist");
@@ -20,8 +26,7 @@ export function selectTab(tab, focus = false) {
     if (panel) panel.hidden = !on;
   }
   if (focus) tab.focus();
-  const left = tab.getBoundingClientRect().left - list.getBoundingClientRect().left + list.scrollLeft;
-  if (left < list.scrollLeft || left + tab.offsetWidth > list.scrollLeft + list.clientWidth) list.scrollLeft = left - 16;
+  keepVisible(list, tab);
 }
 
 function choose(tab, focus) {
@@ -30,6 +35,20 @@ function choose(tab, focus) {
 }
 
 export function tabs(list) {
+  if (list.classList.contains("rail")) {
+    const mq = matchMedia("(max-width: 959px)");
+    const sync = () => {
+      list.setAttribute("aria-orientation", mq.matches ? "horizontal" : "vertical");
+      const current = list.querySelector('[role="tab"][aria-selected="true"]');
+      if (current) keepVisible(list, current);
+    };
+    const onChange = () => {
+      if (!list.isConnected) return mq.removeEventListener("change", onChange);
+      sync();
+    };
+    sync();
+    mq.addEventListener("change", onChange);
+  }
   list.addEventListener("click", (e) => {
     const tab = e.target.closest('[role="tab"]');
     if (!tab) return;
@@ -39,7 +58,10 @@ export function tabs(list) {
   list.addEventListener("keydown", (e) => {
     const all = tabsIn(list);
     const i = all.indexOf(e.target);
-    const to = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: all.length - 1 }[e.key];
+    const keys = list.getAttribute("aria-orientation") === "vertical"
+      ? { ArrowDown: i + 1, ArrowUp: i - 1 }
+      : { ArrowRight: i + 1, ArrowLeft: i - 1 };
+    const to = { ...keys, Home: 0, End: all.length - 1 }[e.key];
     if (i < 0 || to === undefined) return;
     e.preventDefault();
     choose(all[(to + all.length) % all.length], true);

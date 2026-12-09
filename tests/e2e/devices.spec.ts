@@ -20,7 +20,7 @@ test("signed-in devices are listed by the name they report", async ({ page, requ
   const email = `devices-${Date.now()}@example.com`;
   const signUp = await page.request.post("/api/v1/auth/sign-up/email", {
     headers: { origin },
-    data: { email, password: "an e2e password", name: "Devices", callbackURL: "/account#handhelds" },
+    data: { email, password: "an e2e password", name: "Devices", callbackURL: "/account#security" },
   });
   expect(signUp.status()).toBe(200);
   const mail = (await (await page.request.get(`/api/v1/dev/mail?to=${encodeURIComponent(email)}`)).json()) as { link: string };
@@ -39,8 +39,8 @@ test("signed-in devices are listed by the name they report", async ({ page, requ
   // The page shows the devices signed in when it loaded.
   await page.reload();
   await ready(page, "account");
-  await expect(page.locator("#panel-handhelds")).toBeVisible();
-  const devices = page.locator("#devices li");
+  await expect(page.locator("#panel-security")).toBeVisible();
+  const devices = page.locator("#panel-security #devices li");
   await expect(devices).toHaveCount(2);
   const mine = devices.filter({ hasText: "gizlet-a1b2" });
   await expect(mine.locator("b")).toHaveText("gizlet-a1b2");

@@ -40,16 +40,69 @@ export const empty = (picture, text, { action = "", cls = "", id, hidden = false
   html`<div class="empty${cls ? ` ${cls}` : ""}"${id ? html` id="${id}"` : ""}${hidden ? html` hidden` : ""}>${typeof picture === "string" ? icon(picture) : picture}<p>${text}</p>${action}</div>`;
 
 /**
- * Tabs, which tabs.js switches: `items` are `{ id, text, panel, href? }`, where `panel` is the id of
- * what the tab shows. Tabs with an `href` are links (an address keeps the tab), others buttons.
- * `variant` is "folder" (cut into the page below a band) or "segmented" (switches one field's view).
+ * Tabs, which tabs.js switches: `items` are `{ id, text, panel, href?, group? }`, where `panel` is
+ * the id of what the tab shows. Tabs with an `href` are links (an address keeps the tab), others
+ * buttons. `variant` is "folder" (cut into the page below a band), "segmented" (switches one field's
+ * view), or "rail" (a vertical sidebar with optional groups that becomes a folder strip when narrow).
  */
-export const tablist = (label, items, { variant = "", selected = items[0]?.id } = {}) =>
-  html`<div class="tablist ${variant}" role="tablist" aria-label="${label}">${items.map(({ id, text, panel, href }) => {
+export const tablist = (label, items, { variant = "", selected = items[0]?.id } = {}) => {
+  let prevGroup;
+  const body = items.map(({ id, text, panel, href, group }) => {
     const on = id === selected;
     const attrs = html` role="tab" id="${id}" aria-controls="${panel}" aria-selected="${String(on)}" tabindex="${on ? "0" : "-1"}"`;
-    return href ? html`<a href="${href}"${attrs}>${text}</a>` : html`<button type="button"${attrs}>${text}</button>`;
-  })}</div>`;
+    const tab = href ? html`<a href="${href}"${attrs}>${text}</a>` : html`<button type="button"${attrs}>${text}</button>`;
+    if (!group || group === prevGroup) return tab;
+    const sep = prevGroup === undefined ? "" : raw('<span class="tablist-sep" role="presentation"></span>');
+    prevGroup = group;
+    return html`${sep}<span class="tablist-group" role="presentation">${group}</span>${tab}`;
+  });
+  return html`<div class="tablist${variant ? ` ${variant}` : ""}" role="tablist" aria-label="${label}"${variant === "rail" ? raw(' aria-orientation="vertical"') : ""}>${body}</div>`;
+};
+
+/** A leading icon tile for a settings row: `[name, tone]` (or `"name"` for `"grey"`), or custom markup. */
+const setLeading = (tile) => {
+  if (!tile) return "";
+  if (Array.isArray(tile)) return html`<span class="set-icon ${tile[1] || "grey"}">${icon(tile[0])}</span>`;
+  return typeof tile === "string" ? html`<span class="set-icon grey">${icon(tile)}</span>` : tile;
+};
+
+/**
+ * A settings group: heading, optional lede and right-side action, and a white panel (or bare content
+ * when `panel: false`) holding rows. `tone: "danger"` omits the heading and rims the panel red.
+ */
+export function setGroup(title, { lede = "", note = "", action = "", tone = "", id = "", titleId = id && title ? `${id}-title` : "", panel = true } = {}, rows = "") {
+  const head = title || lede || note || action
+    ? html`<div class="set-head"><div class="set-head-txt">${title ? html`<h2${titleId ? html` id="${titleId}"` : ""}>${title}</h2>` : ""}${lede ? html`<p>${lede}</p>` : ""}${note ? html`<p class="note">${note}</p>` : ""}</div>${action ? html`<div class="set-head-act">${action}</div>` : ""}</div>`
+    : "";
+  return html`<section class="set${tone ? ` ${tone}` : ""}"${id ? html` id="${id}"` : ""}${titleId ? html` aria-labelledby="${titleId}"` : ""}>${head}${panel ? html`<div class="set-panel">${rows}</div>` : rows}</section>`;
+}
+
+/**
+ * One row inside a settings panel: an icon tile (or custom visual), title with optional sub-line and
+ * helper note, and right-side controls. `off: true` dims an unavailable option.
+ */
+export function setRow({ icon: tile, title, sub = "", note = "", end = "", off = false, id = "", tag = "div", cls = "", attrs = "" } = {}) {
+  const classes = `set-row${tile ? "" : " plain"}${off ? " off" : ""}${cls ? ` ${cls}` : ""}`;
+  const content = html`${setLeading(tile)}<span class="set-lab"><b>${title}</b>${sub ? html`<small>${sub}</small>` : ""}${note ? html`<small${sub ? raw(' class="help"') : ""}>${note}</small>` : ""}</span>${end ? html`<span class="set-ctl">${end}</span>` : ""}`;
+  return tag === "li"
+    ? html`<li class="${classes}"${id ? html` id="${id}"` : ""}${attrs}>${content}</li>`
+    : html`<div class="${classes}"${id ? html` id="${id}"` : ""}${attrs}>${content}</div>`;
+}
+
+/**
+ * An expandable row (`<details>`) inside a settings panel: its summary is a `.set-row` whose right-side
+ * control is styled like a button with a turning caret (not a `<button>`), so the row opens without scripts.
+ */
+export function setFold({ icon: tile, title, sub = "", button, buttonCls = "", id = "", open = false } = {}, body = "") {
+  return html`<details class="set-fold"${id ? html` id="${id}"` : ""}${open ? raw(" open") : ""}>
+  <summary class="set-row${tile ? "" : " plain"}">${setLeading(tile)}<span class="set-lab"><b>${title}</b>${sub ? html`<small>${sub}</small>` : ""}</span><span class="set-ctl"><span class="set-toggle${buttonCls ? ` ${buttonCls}` : ""}">${button}${icon("caret-down")}</span></span></summary>
+  <div class="set-body">${body}</div>
+</details>`;
+}
+
+/** A muted footer strip at the bottom of a settings panel. */
+export const setFoot = (text, { id = "", hidden = false } = {}) =>
+  html`<p class="set-foot"${id ? html` id="${id}"` : ""}${hidden ? raw(" hidden") : ""}>${text}</p>`;
 
 /**
  * A drop-down, which the router gives the site's own menu (picker.js). `options` are

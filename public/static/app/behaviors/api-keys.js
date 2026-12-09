@@ -9,6 +9,7 @@ const LIMIT = 10;
 export function manageKeys(root, signal, say) {
   const s = t.apiKeys;
   const api = caller({ requestFailed: t.requestFailed, errors: { bad_name: s.badName, too_many: s.full, bad_scopes: s.noScope } });
+  const fold = root.querySelector("#api-key-fold");
   const form = root.querySelector("#api-key-create");
   const input = form.elements.name;
   // What the key may do (src/api-keys.ts KEY_SCOPES): the user's own APIs, publishing hosted gizlets, or both.
@@ -41,10 +42,15 @@ export function manageKeys(root, signal, say) {
   }
 
   function row({ id, name, prefix, scopes: can = ["account"], created_at }) {
-    return el("li", { "data-id": id },
-      el("div", {}, el("b", {}, name), el("small", {}, el("code", {}, `${prefix}…`), ` · ${can.map((x) => s.scopeNames[x] ?? x).join(" · ")}`),
-        el("small", {}, fmt(s.created, { date: moment(lang, created_at) }))),
-      el("button", { type: "button", class: "secondary small", "aria-label": fmt(s.revokeFor, { name }) }, s.revoke));
+    return el("li", { class: "set-row", "data-id": id },
+      el("span", { class: "set-icon grey" }, el("span", { class: "ph-icon ph-key", "aria-hidden": "true" })),
+      el("span", { class: "set-lab" },
+        el("span", { class: "set-title" },
+          el("b", {}, name),
+          ...can.map((x) => el("span", { class: "set-chip" }, s.scopeNames[x] ?? x))),
+        el("small", {}, el("code", {}, `${prefix}…`), ` · ${fmt(s.created, { date: moment(lang, created_at) })}`)),
+      el("span", { class: "set-ctl" },
+        el("button", { type: "button", class: "secondary small", "aria-label": fmt(s.revokeFor, { name }) }, s.revoke)));
   }
 
   async function load(here) {
@@ -60,6 +66,7 @@ export function manageKeys(root, signal, say) {
       if (visit !== here) return;
       list.replaceChildren(...keys.map(row));
       list.hidden = keys.length === 0;
+      if (fold && keys.length === 0) fold.open = true;
       status.textContent = keys.length >= LIMIT ? s.full : keys.length ? fmt(s.count, { n: keys.length }) : s.empty;
       loaded = true;
       controls();
