@@ -324,8 +324,8 @@ export default {
       onlyText: "还没有稳定版：Gizlet 设备安装的是它最新的开发版。",
     },
   },
-  login: { title: "登录", email: "邮箱", password: "密码", name: "昵称", submit: "登录", toggle: "改为创建账号", github: "使用 GitHub 继续", x: "使用已关联的 X 登录", discord: "使用已关联的 Discord 登录" },
-  device: { title: "连接设备", text: "输入掌机上显示的代码。", code: "代码", allow: "允许", deny: "拒绝" },
+  login: { title: "登录", forDevice: "请先登录以连接设备，登录后会返回授权页面。", email: "邮箱", password: "密码", name: "昵称", submit: "登录", toggle: "改为创建账号", github: "使用 GitHub 继续", x: "使用已关联的 X 登录", discord: "使用已关联的 Discord 登录" },
+  device: { title: "连接设备", text: "输入掌机上显示的代码。", as: (name) => `当前登录账号：${name}`, code: "代码", allow: "允许", deny: "拒绝" },
   account: {
     title: "账号",
     since: (date) => `${date} 加入`,

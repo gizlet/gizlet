@@ -21,10 +21,10 @@ export function mount(root, signal) {
   let claimedCode = null;
   let claimedPromise = null;
 
-  const requireSignIn = () => {
+  const requireSignIn = (userCode) => {
     if (redirected || signal.aborted) return;
     redirected = true;
-    signIn(location.pathname + location.search);
+    signIn(userCode ? `/device?${new URLSearchParams({ user_code: userCode })}` : "/device");
   };
 
   const setBusy = (on) => {
@@ -38,6 +38,12 @@ export function mount(root, signal) {
     if (claimedCode === userCode && claimedPromise) return claimedPromise;
     claimedCode = userCode;
     const pending = call(`/device?user_code=${encodeURIComponent(userCode)}`).then((status) => {
+      // Better Auth omits `client_id` when the session is gone or another account already claimed
+      // the code; do not keep that as a successful claim so a later submit re-checks after sign-in.
+      if (!status?.client_id && claimedPromise === pending) {
+        claimedCode = null;
+        claimedPromise = null;
+      }
       if (!signal.aborted && claimedCode === userCode) describe(status);
       return status;
     }).catch((err) => {
@@ -51,18 +57,11 @@ export function mount(root, signal) {
     return pending;
   }
 
-  const sessionPromise = call("/get-session").catch(() => null);
-  sessionPromise.then((session) => {
-    if (signal.aborted) return;
-    if (!session) {
-      requireSignIn();
-      return;
-    }
-    // Pre-claim a pre-filled code (from a console's QR link) while the user reads the page,
-    // so pressing Allow only needs the approval request.
-    const initialCode = normalize(form.user_code.value);
-    if (initialCode) claim(initialCode).catch(() => {});
-  });
+  // The Worker only sends this page when signed in: pre-claim a pre-filled code (from a console's
+  // QR link or the desktop Launcher) while the user reads it, so pressing Allow only needs the
+  // approval request.
+  const initialCode = normalize(form.user_code.value);
+  if (initialCode) claim(initialCode).catch(() => {});
 
   // A code typed in full is claimed too, so the page can say what asks before Allow is pressed.
   let typing = 0;
@@ -71,25 +70,20 @@ export function mount(root, signal) {
     describe(null);
     const code = normalize(form.user_code.value);
     if (code.length < 8) return;
-    typing = setTimeout(() => sessionPromise.then((session) => {
-      if (session && !signal.aborted && normalize(form.user_code.value) === code) claim(code).catch(() => {});
-    }), 400);
+    typing = setTimeout(() => {
+      if (!signal.aborted && normalize(form.user_code.value) === code) claim(code).catch(() => {});
+    }, 400);
   }, { signal });
 
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     if (busy) return;
     const action = e.submitter?.value === "deny" ? "deny" : "approve";
-    const userCode = normalize(form.user_code.value);
+    const rawCode = form.user_code.value.trim();
+    const userCode = normalize(rawCode);
     setBusy(true);
     message(action === "approve" ? t.deviceApproving : t.deviceDenying);
     try {
-      const session = await sessionPromise;
-      if (signal.aborted) return;
-      if (!session) {
-        requireSignIn();
-        return;
-      }
       // Opening the code claims it for this account; only then can it be approved or denied.
       const status = await claim(userCode);
       if (signal.aborted) return;
@@ -107,9 +101,14 @@ export function mount(root, signal) {
       form.hidden = true;
       message(action === "approve" ? t.deviceApproved : t.deviceDenied);
     } catch (err) {
-      if (!signal.aborted) message(err.message);
+      if (signal.aborted) return;
+      if (err?.status === 401) {
+        requireSignIn(rawCode);
+        return;
+      }
+      message(err.message);
     } finally {
-      if (!signal.aborted) setBusy(false);
+      if (!signal.aborted && !redirected) setBusy(false);
     }
   }, { signal });
 }

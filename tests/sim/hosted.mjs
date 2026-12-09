@@ -85,6 +85,8 @@ await refused(await call("GET", "/account", { token: agent, headers: { "x-gizlet
 await refused(await call("GET", "/_data/en/account", { token: agent, headers: { "x-gizlet-host": new URL(SITE).host } }), 403, "scope", "a publish token reading /_data/en/account");
 await refused(await call("GET", "/account/cloud/fake", { token: agent, headers: { "x-gizlet-host": new URL(SITE).host } }), 403, "scope", "a publish token opening /account/cloud");
 await refused(await call("GET", "/_data/en/account/cloud/fake", { token: agent, headers: { "x-gizlet-host": new URL(SITE).host } }), 403, "scope", "a publish token reading /_data/en/account/cloud");
+await refused(await call("GET", "/device?user_code=AAAA-BBBB", { token: agent, headers: { "x-gizlet-host": new URL(SITE).host } }), 403, "scope", "a publish token opening /device");
+await refused(await call("GET", "/_data/en/device?user_code=AAAA-BBBB", { token: agent, headers: { "x-gizlet-host": new URL(SITE).host } }), 403, "scope", "a publish token reading /_data/en/device");
 log("agent", "the token reaches nothing but publishing");
 
 // --- inspect and create --------------------------------------------------------------------------

@@ -185,3 +185,104 @@ test("/device recovers from an invalid code and supports denying a manually ente
   expect(refused.error).toBe("access_denied");
   await expect(problems).toEqual([]);
 });
+
+test("signed-out /device redirects to /login with context and returns to approve after sign-in", async ({ page, request, playwright, baseURL, problems }) => {
+  const origin = baseURL!;
+  const email = `device-redirect-${Date.now()}@example.com`;
+  const password = "an e2e password";
+  await page.context().setExtraHTTPHeaders({ "cf-connecting-ip": "192.0.2.94" });
+
+  // Create and confirm the account in an isolated request context so both the browser and `request` stay signed out.
+  const outOfBand = await playwright.request.newContext({ baseURL: origin });
+  try {
+    const signUp = await outOfBand.post("/api/v1/auth/sign-up/email", {
+      headers: { origin, "cf-connecting-ip": "192.0.2.94" },
+      data: { email, password, name: "Device Redirect", callbackURL: "/account" },
+    });
+    expect(signUp.status()).toBe(200);
+    const mail = (await (await outOfBand.get(`/api/v1/dev/mail?to=${encodeURIComponent(email)}`)).json()) as { link: string };
+    const verified = await outOfBand.get(mail.link, { maxRedirects: 0 });
+    expect(verified.status()).toBe(302);
+  } finally {
+    await outOfBand.dispose();
+  }
+
+  const codeRes = await request.post("/api/v1/auth/device/code", { data: { client_id: "gizlet-desktop" } });
+  expect(codeRes.status()).toBe(200);
+  const code = (await codeRes.json()) as {
+    device_code: string;
+    user_code: string;
+  };
+  expect(typeof code.user_code).toBe("string");
+
+  // Opening /device signed out redirects on the server before rendering the approval form.
+  const deviceStatuses: number[] = [];
+  page.on("response", (res) => {
+    if (new URL(res.url()).pathname === "/device") deviceStatuses.push(res.status());
+  });
+  await page.goto(`/device?user_code=${encodeURIComponent(code.user_code)}`);
+  await ready(page, "login");
+  expect(deviceStatuses).toEqual([302]);
+  await expect(page).toHaveURL(new RegExp(`/login\\?next=${encodeURIComponent(`/device?user_code=${code.user_code}`).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`));
+  await expect(page.locator("#login-context")).toHaveText("Sign in to connect your device. You will return to approve the code.");
+
+  // Signing in brings the user back to /device with their account shown and the code pre-claimed.
+  const preClaim = page.waitForResponse((r) => r.url().includes(`/api/v1/auth/device?user_code=${code.user_code}`) && r.status() === 200);
+  await page.fill('#signin input[name="email"]', email);
+  await page.fill('#signin input[name="password"]', password);
+  await page.click('#signin button[type="submit"]');
+  await ready(page, "device");
+  await preClaim;
+
+  await expect(page.locator("#device-account")).toHaveText("Signed in as Device Redirect.");
+  await expect(page.locator("#device-about")).toContainText("Gizlet Launcher");
+  await expect(page.locator('#device input[name="user_code"]')).toHaveValue(code.user_code);
+
+  await page.click('#device button[value="approve"]');
+  await expect(page.locator("#device")).toBeHidden();
+  await expect(page.locator("#message")).toHaveText("Your device is signed in. You can close this page.");
+
+  const token = await (
+    await request.post("/api/v1/auth/device/token", {
+      data: { client_id: "gizlet-desktop", device_code: code.device_code, grant_type: "urn:ietf:params:oauth:grant-type:device_code" },
+    })
+  ).json();
+  expect(typeof token.access_token).toBe("string");
+  await expect(problems).toEqual([]);
+});
+
+test("/device keeps the user on page on server errors and redirects to /login if signed out mid-flow", async ({ page, request, baseURL, problems }) => {
+  const origin = baseURL!;
+  await page.context().setExtraHTTPHeaders({ "cf-connecting-ip": "192.0.2.95" });
+  await signInBrowser(page, origin, `device-midout-${Date.now()}@example.com`);
+  const code = (await (await request.post("/api/v1/auth/device/code", { data: { client_id: "gizlet-desktop" } })).json()) as {
+    device_code: string;
+    user_code: string;
+  };
+
+  const preClaim = page.waitForResponse((r) => r.url().includes(`/api/v1/auth/device?user_code=${code.user_code}`) && r.status() === 200);
+  await page.goto(`/device?user_code=${encodeURIComponent(code.user_code)}`);
+  await ready(page, "device");
+  await preClaim;
+
+  // A transient 500 on approve displays the error without kicking the user out to /login.
+  await page.route("**/api/v1/auth/device/approve", (route) =>
+    route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ message: "Temporary server error" }) }),
+  );
+  const allow = page.locator('#device button[value="approve"]');
+  await allow.click();
+  await expect(page.locator("#message")).toHaveText("Temporary server error");
+  await expect(allow).toBeEnabled();
+  await expect(page).toHaveURL(/\/device\?user_code=/);
+  await page.unroute("**/api/v1/auth/device/approve");
+
+  // Signing out in another tab while /device stays open redirects to /login on submit, keeping the code.
+  const signedOut = await page.request.post("/api/v1/auth/sign-out", { headers: { origin }, data: {} });
+  expect(signedOut.status()).toBe(200);
+
+  await allow.click();
+  await ready(page, "login");
+  await expect(page).toHaveURL(new RegExp(`/login\\?next=${encodeURIComponent(`/device?user_code=${code.user_code}`).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`));
+  await expect(page.locator("#login-context")).toBeVisible();
+  await expect(problems).toEqual([]);
+});

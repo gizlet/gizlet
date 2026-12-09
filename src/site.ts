@@ -12,7 +12,7 @@ import { Hono, type Context } from "hono";
 import type { ContentfulStatusCode, RedirectStatusCode } from "hono/utils/http-status";
 import { accountData, accountPageData, type AccountUser } from "./account";
 import { siteHosts, withAuth } from "./api";
-import { PUBLISH_CLIENT } from "./auth";
+import { deviceAccountLabel, deviceNextPath, isDeviceNext, PUBLISH_CLIENT } from "./auth";
 import { CATEGORIES, isCategory, postUrl } from "./blog";
 import { blogFeed, blogMapData, blogMarkdown, blogOverviewData, blogPostData, blogSectionData, llmsTxt } from "./blog-page";
 import { CARD_FRAMES, cardData, cardImage, cardJson, cardUrl, parseCardQuery, RenderUnavailable } from "./card";
@@ -256,17 +256,36 @@ site.get("/install/:id", async (c) => {
 /** Create: five steps from an AI buddy to a game or app on a handheld (views/create.js). */
 site.get("/create", (c) => respond(c, "create", {}));
 
-site.get("/login", (c) => respond(c, "login", { github: Boolean(c.env.GITHUB_CLIENT_ID), x: Boolean(c.env.X_CLIENT_ID && c.env.X_CLIENT_SECRET), discord: Boolean(c.env.DISCORD_CLIENT_ID && c.env.DISCORD_CLIENT_SECRET) }));
-
-site.get("/device", (c) => {
-  c.header("cache-control", "no-store");
-  return respond(c, "device", { userCode: c.req.query("user_code") ?? "" });
-});
-
 const scopeDenied = (c: C) => {
   c.header("cache-control", "private, no-store");
   return c.json({ error: { code: "scope", message: "This authorization can only publish hosted gizlets." } }, 403);
 };
+
+site.get("/login", (c) => {
+  const forDevice = isDeviceNext(c.req.query("next"));
+  if (forDevice) c.header("cache-control", "no-store");
+  return respond(c, "login", {
+    github: Boolean(c.env.GITHUB_CLIENT_ID),
+    x: Boolean(c.env.X_CLIENT_ID && c.env.X_CLIENT_SECRET),
+    discord: Boolean(c.env.DISCORD_CLIENT_ID && c.env.DISCORD_CLIENT_SECRET),
+    forDevice,
+  });
+});
+
+/** Approve a device code: signed out, go straight to sign-in and come back with the code. */
+site.get("/device", async (c) => {
+  const userCode = c.req.query("user_code") ?? "";
+  const result = await withAuth(c, async ({ auth }) => {
+    const session = await auth.api.getSession({ headers: c.req.raw.headers });
+    if (!session) return "signed out" as const;
+    if ((session.session as { clientId?: string | null }).clientId === PUBLISH_CLIENT) return "forbidden" as const;
+    return { account: deviceAccountLabel(session.user as AccountUser) };
+  });
+  if (result === "forbidden") return scopeDenied(c);
+  c.header("cache-control", "private, no-store");
+  if (result === "signed out") return go(c, `/login?${new URLSearchParams({ next: deviceNextPath(userCode) })}`);
+  return respond(c, "device", { userCode, account: result.account });
+});
 
 /** The signed-in user's account (src/account.ts); signed out, the sign-in page comes back here. */
 site.get("/account", async (c) => {

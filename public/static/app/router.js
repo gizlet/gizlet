@@ -582,10 +582,10 @@ router.reload = () => (router.mayLeave() ? go(location.href, { history: "none", 
 router.forget = async () => {
   signedInAs++;
   asking.clear();
-  for (const key of memory.keys()) if (/^\/_data\/[^/]+\/account\b/.test(key)) memory.delete(key);
+  for (const key of memory.keys()) if (/^\/_data\/[^/]+\/(?:account|device)\b/.test(key)) memory.delete(key);
   try {
     const cache = await caches.open(DATA_CACHE);
-    for (const req of await cache.keys()) if (/^\/_data\/[^/]+\/account\b/.test(new URL(req.url).pathname)) await cache.delete(req);
+    for (const req of await cache.keys()) if (/^\/_data\/[^/]+\/(?:account|device)\b/.test(new URL(req.url).pathname)) await cache.delete(req);
   } catch {
     // No Cache API.
   }

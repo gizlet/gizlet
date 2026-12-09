@@ -134,13 +134,27 @@ HTTP 200
 [Asserts]
 xpath "string(//main/@data-view)" == "login"
 xpath "string(//script[@type='module']/@src)" == "/static/v-dev/app/main.js"
+xpath "count(//p[@id='login-context'])" == 0
 
-GET {{base}}/device?user_code=ABCD%3Cscript%3E
+GET {{base}}/login?next=%2Fdevice%3Fuser_code%3DABCD
 HTTP 200
 [Asserts]
 header "cache-control" == "no-store"
-body not contains "ABCD<script>"
-body contains "ABCD&lt;script&gt;"
+xpath "string(//main/@data-view)" == "login"
+xpath "count(//p[@id='login-context'])" == 1
+
+# Signed out, /device redirects straight to /login keeping only user_code (never caching or flashing the form).
+GET {{base}}/device?user_code=ABCD%3Cscript%3E&extra=1
+HTTP 302
+[Asserts]
+header "cache-control" == "private, no-store"
+header "location" == "/login?next=%2Fdevice%3Fuser_code%3DABCD%253Cscript%253E"
+
+GET {{base}}/device
+HTTP 302
+[Asserts]
+header "cache-control" == "private, no-store"
+header "location" == "/login?next=%2Fdevice"
 
 GET {{base}}/static/app/behaviors/device.js
 HTTP 200
@@ -473,6 +487,12 @@ GET {{base}}/_data/en/account
 HTTP 200
 [Asserts]
 jsonpath "$.redirect" == "/login?next=%2Faccount"
+
+GET {{base}}/_data/en/device?user_code=ABCD&extra=1
+HTTP 200
+[Asserts]
+header "cache-control" == "private, no-store"
+jsonpath "$.redirect" == "/login?next=%2Fdevice%3Fuser_code%3DABCD"
 
 GET {{base}}/_data/en/no-such-page-here
 HTTP 404
