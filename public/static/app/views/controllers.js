@@ -8,7 +8,8 @@ export const title = (_d, t) => `${t.player.settingsTitle} · Gizlet`;
 
 export function render(_d, { t }) {
   const p = t.player;
-  return html`<div class="acct-head"><h1>${p.settingsTitle}</h1><p>${p.settingsLede}</p><p class="note" id="ctl-where" aria-live="polite"></p></div>
+  return html`<div class="ctl-page">
+<div class="acct-head"><h1>${p.settingsTitle}</h1><p>${p.settingsLede}</p><p class="note" id="ctl-where" aria-live="polite"></p></div>
 <section class="acct-card ctl-test">
   <h2>${p.test}</h2>
   <p class="note">${p.testText}</p>
@@ -24,5 +25,6 @@ export function render(_d, { t }) {
   <div class="ctl-dead" id="ctl-dead"></div>
 </section>
 <script type="application/json" id="player-i18n">${raw(JSON.stringify({ ...p, title: undefined, reserved: p.reserved("{key}"), remove: p.remove("{key}") }).replace(/</g, "\\u003c"))}</script>
-<p class="ctl-actions"><button type="button" class="btn" id="ctl-restore">${p.restore}</button> <span id="ctl-status" class="note" role="status"></span></p>`;
+<p class="ctl-actions"><button type="button" class="btn" id="ctl-restore">${p.restore}</button> <span id="ctl-status" class="note" role="status"></span></p>
+</div>`;
 }

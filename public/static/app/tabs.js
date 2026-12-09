@@ -20,8 +20,10 @@ export function selectTab(tab, focus = false) {
     if (panel) panel.hidden = !on;
   }
   if (focus) tab.focus();
-  const left = tab.getBoundingClientRect().left - list.getBoundingClientRect().left + list.scrollLeft;
-  if (left < list.scrollLeft || left + tab.offsetWidth > list.scrollLeft + list.clientWidth) list.scrollLeft = left - 16;
+  if (list.scrollWidth > list.clientWidth) {
+    const left = tab.getBoundingClientRect().left - list.getBoundingClientRect().left + list.scrollLeft;
+    if (left < list.scrollLeft || left + tab.offsetWidth > list.scrollLeft + list.clientWidth) list.scrollLeft = left - 16;
+  }
 }
 
 function choose(tab, focus) {
@@ -39,7 +41,10 @@ export function tabs(list) {
   list.addEventListener("keydown", (e) => {
     const all = tabsIn(list);
     const i = all.indexOf(e.target);
-    const to = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: all.length - 1 }[e.key];
+    const keys = list.getAttribute("aria-orientation") === "vertical"
+      ? { ArrowDown: i + 1, ArrowUp: i - 1 }
+      : { ArrowRight: i + 1, ArrowLeft: i - 1 };
+    const to = { ...keys, Home: 0, End: all.length - 1 }[e.key];
     if (i < 0 || to === undefined) return;
     e.preventDefault();
     choose(all[(to + all.length) % all.length], true);
