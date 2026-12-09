@@ -324,8 +324,8 @@ export default {
       onlyText: "No stable release yet: Gizlet devices install its newest development build.",
     },
   },
-  login: { title: "Sign in", email: "Email", password: "Password", name: "Name", submit: "Sign in", toggle: "Create an account instead", github: "Continue with GitHub", x: "Continue with linked X", discord: "Continue with linked Discord" },
-  device: { title: "Connect a device", text: "Enter the code shown on your handheld.", code: "Code", allow: "Allow", deny: "Deny" },
+  login: { title: "Sign in", forDevice: "Sign in to connect your device. You will return to approve the code.", email: "Email", password: "Password", name: "Name", submit: "Sign in", toggle: "Create an account instead", github: "Continue with GitHub", x: "Continue with linked X", discord: "Continue with linked Discord" },
+  device: { title: "Connect a device", text: "Enter the code shown on your handheld.", as: (name) => `Signed in as ${name}.`, code: "Code", allow: "Allow", deny: "Deny" },
   account: {
     title: "Account",
     since: (date) => `Member since ${date}`,

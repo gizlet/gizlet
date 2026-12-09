@@ -26,7 +26,12 @@ export async function call(path, body) {
     credentials: "same-origin",
   });
   const data = await res.json().catch(() => null);
-  if (!res.ok) throw new Error(t.errors?.[data?.code] ?? data?.message ?? data?.error_description ?? fmt(t.requestFailed, { status: res.status }));
+  if (!res.ok) {
+    const err = new Error(t.errors?.[data?.code] ?? data?.message ?? data?.error_description ?? fmt(t.requestFailed, { status: res.status }));
+    err.status = res.status;
+    err.code = data?.code ?? data?.error ?? null;
+    throw err;
+  }
   return data;
 }
 

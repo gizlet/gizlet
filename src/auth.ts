@@ -62,6 +62,24 @@ export const PUBLISH_CLIENT = "gizlet-publish";
 /** A gizlet-publish session unused for this long is signed out. */
 export const PUBLISH_IDLE_MS = 90 * 24 * 60 * 60 * 1000;
 
+/** Return path for /device after sign-in: keeps only `user_code`, dropping stray query parameters. */
+export function deviceNextPath(userCode: string): string {
+  return userCode ? `/device?${new URLSearchParams({ user_code: userCode })}` : "/device";
+}
+
+/** Whether `?next=` on /login returns to device authorization (`/device`, `/device?...`, or `/device#...`). */
+export function isDeviceNext(next: string | undefined): boolean {
+  return next === "/device" || Boolean(next && (next.startsWith("/device?") || next.startsWith("/device#")));
+}
+
+/** Short label for the signed-in account shown on /device; avoids placeholder emails. */
+export function deviceAccountLabel(user: { handle?: string | null; name?: string | null; githubLogin?: string | null }): string {
+  if (user.handle) return `@${user.handle}`;
+  const name = user.name?.trim();
+  if (name) return name;
+  return user.githubLogin ? `@${user.githubLogin}` : "";
+}
+
 /** A handheld's own id (X-Gizlet-Device), which its downloads carry before and after it signs in. */
 export const DEVICE_ID = /^[A-Za-z0-9_-]{16,64}$/;
 

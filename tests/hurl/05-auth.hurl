@@ -122,7 +122,26 @@ HTTP 400
 [Asserts]
 jsonpath "$.error" == "authorization_pending"
 
-# The user opens gizlet.io/device signed in: opening the code claims it, then they allow it.
+# The user opens gizlet.io/device signed in: the page shows who is signed in and escapes user_code.
+GET {{base}}/device?user_code=ABCD%3Cscript%3E
+Authorization: Bearer {{web_token}}
+HTTP 200
+[Asserts]
+header "cache-control" == "private, no-store"
+body not contains "ABCD<script>"
+body contains "ABCD&lt;script&gt;"
+xpath "string(//p[@id='device-account'])" == "Signed in as Player."
+
+GET {{base}}/_data/en/device?user_code={{user_code}}
+Authorization: Bearer {{web_token}}
+HTTP 200
+[Asserts]
+header "cache-control" == "private, no-store"
+jsonpath "$.view" == "device"
+jsonpath "$.data.userCode" == "{{user_code}}"
+jsonpath "$.data.account" == "Player"
+
+# Opening the code claims it, then they allow it.
 GET {{base}}/api/v1/auth/device?user_code={{user_code}}
 Authorization: Bearer {{web_token}}
 HTTP 200

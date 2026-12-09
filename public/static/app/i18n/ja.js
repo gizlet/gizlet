@@ -324,8 +324,8 @@ export default {
       onlyText: "まだ安定版がありません。Gizlet デバイスには最新の開発版がインストールされます。",
     },
   },
-  login: { title: "ログイン", email: "メールアドレス", password: "パスワード", name: "名前", submit: "ログイン", toggle: "アカウントを作成する", github: "GitHub で続ける", x: "連携済みの X でログイン", discord: "連携済みの Discord でログイン" },
-  device: { title: "デバイスを接続", text: "携帯機に表示されたコードを入力してください。", code: "コード", allow: "許可", deny: "拒否" },
+  login: { title: "ログイン", forDevice: "デバイスを接続するにはログインしてください。ログイン後、コードの許可画面に戻ります。", email: "メールアドレス", password: "パスワード", name: "名前", submit: "ログイン", toggle: "アカウントを作成する", github: "GitHub で続ける", x: "連携済みの X でログイン", discord: "連携済みの Discord でログイン" },
+  device: { title: "デバイスを接続", text: "携帯機に表示されたコードを入力してください。", as: (name) => `${name} としてログイン中`, code: "コード", allow: "許可", deny: "拒否" },
   account: {
     title: "アカウント",
     since: (date) => `${date} に登録`,

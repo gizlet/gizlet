@@ -324,8 +324,8 @@ export default {
       onlyText: "還沒有穩定版：Gizlet 裝置安裝的是它最新的開發版。",
     },
   },
-  login: { title: "登入", email: "電子郵件", password: "密碼", name: "名稱", submit: "登入", toggle: "改為建立帳號", github: "使用 GitHub 繼續", x: "使用已連結的 X 登入", discord: "使用已連結的 Discord 登入" },
-  device: { title: "連接裝置", text: "輸入掌機上顯示的代碼。", code: "代碼", allow: "允許", deny: "拒絕" },
+  login: { title: "登入", forDevice: "請先登入以連接裝置，登入後會返回授權頁面。", email: "電子郵件", password: "密碼", name: "名稱", submit: "登入", toggle: "改為建立帳號", github: "使用 GitHub 繼續", x: "使用已連結的 X 登入", discord: "使用已連結的 Discord 登入" },
+  device: { title: "連接裝置", text: "輸入掌機上顯示的代碼。", as: (name) => `目前登入帳號：${name}`, code: "代碼", allow: "允許", deny: "拒絕" },
   account: {
     title: "帳號",
     since: (date) => `${date} 加入`,

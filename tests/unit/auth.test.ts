@@ -18,6 +18,48 @@ test("login return paths stay on this site", async () => {
   }
 });
 
+test("device page helpers keep only user_code, detect device next paths, and pick safe account labels", async () => {
+  const { deviceAccountLabel, deviceNextPath, isDeviceNext } = await import("../../src/auth.ts");
+  assert.equal(deviceNextPath(""), "/device");
+  assert.equal(deviceNextPath("ABCD-EFGH"), "/device?user_code=ABCD-EFGH");
+  assert.equal(deviceNextPath("ABCD<script>"), "/device?user_code=ABCD%3Cscript%3E");
+
+  for (const good of ["/device", "/device?user_code=ABCD", "/device#top"]) assert.equal(isDeviceNext(good), true, good);
+  for (const bad of [undefined, "", "/account", "/devices", "/device-extra", "//evil.example/device"]) {
+    assert.equal(isDeviceNext(bad), false, String(bad));
+  }
+
+  assert.equal(deviceAccountLabel({ handle: "idy", name: "Idy", githubLogin: "idy-gh" }), "@idy");
+  assert.equal(deviceAccountLabel({ handle: null, name: "  Device Tester  ", githubLogin: "idy-gh" }), "Device Tester");
+  assert.equal(deviceAccountLabel({ handle: null, name: "   ", githubLogin: "idy-gh" }), "@idy-gh");
+  assert.equal(deviceAccountLabel({ handle: null, name: "", githubLogin: null }), "");
+});
+
+test("browser auth call attaches HTTP status and code on failure", async () => {
+  const prevFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify({ error: "unauthorized", error_description: "Authentication required" }), {
+        status: 401,
+        headers: { "content-type": "application/json" },
+      })) as typeof fetch;
+    // @ts-expect-error: the browser module has no type declarations.
+    const { call } = (await import("../../public/static/app/auth.js")) as { call: (path: string, body?: unknown) => Promise<unknown> };
+    await assert.rejects(
+      () => call("/device/approve", { userCode: "ABCDEFGH" }),
+      (err: unknown) => {
+        assert.ok(err instanceof Error);
+        assert.equal((err as Error & { status?: number; code?: string | null }).status, 401);
+        assert.equal((err as Error & { status?: number; code?: string | null }).code, "unauthorized");
+        assert.equal(err.message, "Authentication required");
+        return true;
+      },
+    );
+  } finally {
+    globalThis.fetch = prevFetch;
+  }
+});
+
 test("account mail needs the MAIL binding, except on local runs", async () => {
   const { authOptions } = await import("../../src/auth.ts");
   const env = { SITE_ORIGIN: "https://gizlet.io", GITHUB_API: "https://api.github.com", BETTER_AUTH_SECRET: "x", MAIL_FROM: "Gizlet <hello@gizlet.io>" };
