@@ -35,6 +35,7 @@ import { cleanDeletedAccount, deleteVerifiedAccount, deletionStatePrefix, finish
 import { accountKey, connectionDate, finishConnection, inference, startConnection } from "./openrouter";
 import { aiDocs, aiSpec } from "./ai-docs";
 import { asksForTestModel, testInference } from "./ai-test";
+import { minUnprivileged } from "./no-root";
 import {
   createPost,
   deletePost,
@@ -637,6 +638,10 @@ const MAX_UPDATES = 200;
  * channels. With one, a newer release of the channel is an `update`; on `stable`, an installed
  * development release is replaced by the stable release even when that is older (`downgrade:
  * true`), and kept (`current`) while the gizlet has no stable release.
+ *
+ * An installed release older than the gizlet's lowest release that runs without root
+ * (src/no-root.ts) gets that version as `min_unprivileged`, whatever its status: Gizlet OS, which
+ * runs apps and services as their own users, marks it "Needs update".
  */
 api.post("/api/v1/updates", async (c) => {
   const body = await c.req.json<{ target?: unknown; tier?: unknown; installed?: unknown }>().catch(() => null);
@@ -658,7 +663,15 @@ api.post("/api/v1/updates", async (c) => {
   const gizlets = [];
   for (const one of installed) {
     const r = parseRepoAddress(one.repo, siteHosts(c.env));
-    const base = { repo: r?.key ?? one.repo, repository_id: one.repository_id, id: one.id, installed: one.version, ...(one.channel ? { channel: one.channel } : {}) };
+    const minimum = r ? minUnprivileged(r.key, one.version) : null;
+    const base = {
+      repo: r?.key ?? one.repo,
+      repository_id: one.repository_id,
+      id: one.id,
+      installed: one.version,
+      ...(one.channel ? { channel: one.channel } : {}),
+      ...(minimum ? { min_unprivileged: minimum } : {}),
+    };
     // Only gizlets the registry knows: a device installed each from one, so nothing is indexed here.
     const known = r ? await getGizlet(c.env, r.key) : null;
     if (known && isRemoved(known.visibility)) {

@@ -136,6 +136,8 @@ const DISCORD_USERS = {
 // 1×1 PNG.
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==", "base64");
 const sha = (b) => createHash("sha256").update(b).digest("hex");
+/** The start of a SquashFS image: its superblock magic, enough for the checks. */
+const SQUASHFS = Buffer.concat([Buffer.from("hsqs"), Buffer.alloc(92)]);
 
 /** An Info-ZIP Unicode Path extra field (0x7075) that renames an entry from `from` to `to`. */
 function unicodePath(from, to) {
@@ -225,7 +227,7 @@ function gizletToml(spec, literal = false) {
   for (const [k, x] of Object.entries(spec)) {
     if (x === undefined || x === null) continue;
     if (k === "controls" || k === "packages") {
-      for (const item of x) tables.push("", `[[${k}]]`, ...Object.entries(item).map(([ik, iv]) => `${ik} = ${typeof iv === "object" ? inline(iv) : val(iv)}`));
+      for (const item of x) tables.push("", `[[${k}]]`, ...Object.entries(item).map(([ik, iv]) => `${ik} = ${typeof iv === "object" && !Array.isArray(iv) ? inline(iv) : val(iv)}`));
     } else if (typeof x === "object" && !Array.isArray(x)) {
       tables.push("", `[${k}]`, ...Object.entries(x).map(([ik, iv]) => `${JSON.stringify(ik)} = ${val(iv)}`));
     } else lines.push(`${k} = ${val(x)}`);
@@ -242,15 +244,16 @@ function manifestJson(spec, pkg, manifest = {}) {
   const head = kind === "app" ? { schema: 1 } : { schema: 2, kind };
   const m = { ...head, id: spec.id, name: spec.name, names: spec.names ?? {}, version: spec.version, description: spec.description, descriptions: spec.descriptions ?? {} };
   const background = spec.background ? { background: spec.background } : {};
-  return { ...m, color: spec.color, runtime: spec.runtime ?? 1, target: pkg.target, tier: pkg.tier, entry: pkg.entry, icon: "icon.png", ...background, ...manifest };
+  const own = Object.fromEntries(["rootfs", "capabilities"].filter((k) => pkg[k] !== undefined).map((k) => [k, pkg[k]]));
+  return { ...m, color: spec.color, runtime: spec.runtime ?? 1, target: pkg.target, tier: pkg.tier, entry: pkg.entry, ...own, icon: "icon.png", ...background, ...manifest };
 }
 
 /**
  * A `.gzl` package for one [[packages]] entry. `problem` builds a broken one: symlink | setuid |
  * wrong-arch | traversal | alias (`./<entry>`, an x86-64 build, after the entry) | case (the
  * entry's name capitalized, after it) | unicode-path (an x86-64 `other` that a Unicode Path extra
- * field renames to the entry) | mismatch (manifest.json says another tier). `manifest` overrides
- * manifest.json fields.
+ * field renames to the entry) | mismatch (manifest.json says another tier) | not-squashfs (the
+ * package's `rootfs` is a text file). `manifest` overrides manifest.json fields.
  */
 function gzl(spec, pkg, { problem, files = {}, manifest: fields, extra = [] } = {}) {
   const manifest = manifestJson(spec, pkg, fields);
@@ -267,6 +270,7 @@ function gzl(spec, pkg, { problem, files = {}, manifest: fields, extra = [] } = 
     { name: "assets/", data: Buffer.alloc(0), mode: 0o040755 },
     { name: "assets/level.txt", data: Buffer.from("level 1\n"), mode: 0o100644 },
     ...extra,
+    ...(pkg.rootfs ? [{ name: pkg.rootfs, data: problem === "not-squashfs" ? Buffer.from("not an image\n") : SQUASHFS, mode: 0o100644 }] : []),
   ];
   if (problem === "symlink") entries.push({ name: "assets/passwd", data: Buffer.from("/etc/passwd"), mode: 0o120777 });
   if (problem === "traversal") entries.push({ name: "assets/../../escape", data: Buffer.from("x"), mode: 0o100644 });
@@ -307,7 +311,7 @@ function addTag(repo, tag, assets, files, spec = null, prerelease = false) {
  * `version`, while the tag (`tag`, by default v<version>-<prerelease>), the package names and their
  * manifest.json carry the full version, and the release is a GitHub pre-release.
  */
-function addRelease(repo, version, { kind, category = kind === "service" ? undefined : "game", targets, page = true, problem, manifest, literal, extra = [], icon = true, iconPath = "store/icon.png", description = true, missing = false, subcategories, tags = subcategories === undefined ? ["fixture", "arcade"] : undefined, publish, prerelease, tag, background } = {}) {
+function addRelease(repo, version, { kind, category = kind === "service" ? undefined : "game", targets, page = true, problem, manifest, literal, extra = [], icon = true, iconPath = "store/icon.png", description = true, missing = false, subcategories, tags = subcategories === undefined ? ["fixture", "arcade"] : undefined, publish, prerelease, tag, background, packageFields = {} } = {}) {
   const hello = repo === "fixture-org/hello-gizlet";
   const files = new Map();
   if (icon) files.set("store/icon.png", PNG);
@@ -337,7 +341,7 @@ function addRelease(repo, version, { kind, category = kind === "service" ? undef
       ["aarch64-unknown-linux-gnu", "lite"],
       ["aarch64-apple-darwin", "lite"],
       ["aarch64-apple-darwin", "full"],
-    ]).map(([target, tier]) => ({ target, tier, entry: target === "wasm32-unknown-emscripten" ? "index.html" : "game" })),
+    ]).map(([target, tier]) => ({ target, tier, entry: target === "wasm32-unknown-emscripten" ? "index.html" : "game", ...packageFields })),
   };
   files.set("gizlet.toml", Buffer.from(gizletToml(spec, literal)));
   // What CI packages: a development release's packages carry the tag's version.
@@ -413,6 +417,13 @@ addRelease("fixture-org/schema-3", "1.0.0", { manifest: { schema: 3, kind: "app"
 addRelease("fixture-org/background-radio", "1.0.0", { category: "app", background: ["audio"], targets: handheld });
 addRelease("fixture-org/background-mismatch", "1.0.0", { category: "app", background: ["audio"], manifest: { background: undefined }, targets: handheld });
 addRelease("fixture-org/background-service", "1.0.0", { kind: "service", background: ["audio"], targets: handheld });
+// Apps and services that run without root (tests/hurl/24-no-root.hurl): an app with its own root
+// filesystem, a service with a network capability, and packages or gizlet.toml that break the rules.
+addRelease("fixture-org/rootfs-app", "1.0.0", { packageFields: { rootfs: "runtime.sqfs" }, targets: handheld });
+addRelease("fixture-org/rootfs-text", "1.0.0", { packageFields: { rootfs: "runtime.sqfs" }, problem: "not-squashfs", targets: handheld });
+addRelease("fixture-org/net-service", "1.0.0", { kind: "service", packageFields: { capabilities: ["CAP_NET_ADMIN"] }, targets: handheld });
+addRelease("fixture-org/sys-admin-service", "1.0.0", { kind: "service", packageFields: { capabilities: ["CAP_SYS_ADMIN"] }, targets: handheld });
+addRelease("fixture-org/app-with-capabilities", "1.0.0", { manifest: { capabilities: ["CAP_NET_RAW"] }, targets: handheld });
 // A service for handhelds that became an x86-64-only app: a handheld still installs the service.
 addRelease("fixture-org/turncoat", "1.0.0", { kind: "service", targets: handheld });
 // An arm64 full package and an x86-64 lite one: nothing for an arm64 lite handheld (tests/hurl/11-device-store.hurl).

@@ -137,6 +137,8 @@ entry = "bin/rocket-snail"
 | `tier` | `lite` (runs on every device) or `full` (needs a full-tier device) |
 | `entry` | A canonical relative path to the executable; on macOS and Windows, a hosted game module ending in `.wasm`; for `wasm32-unknown-emscripten`, the HTML page the web player opens |
 | `settings` | Services: the path inside the package of the service's settings program, its own full-screen interface for signing in and changing its configuration, which the launcher opens like an app. Gizlet OS v0.4.30 and newer require one: they refuse to install a service without it and show an installed one as needing an update. Earlier releases ignore it. What it gets and how it runs are in [Settings](https://github.com/gizlet/os/blob/main/launcher/README.md#settings). Apps have none |
+| `rootfs` | Apps: a canonical relative path inside the package to a SquashFS image (a regular file), the app's own root filesystem, such as `rootfs = "runtime.sqfs"`. Gizlet OS mounts it read-only before starting the app and sets `GIZLET_ROOTFS` to its mount point; the app then enters it as an unprivileged user (see [Users and permissions](#users-and-permissions)). Services have none |
+| `capabilities` | Services: the kernel capabilities the service runs with, from `CAP_NET_ADMIN`, `CAP_NET_BIND_SERVICE` and `CAP_NET_RAW` only, each at most once, such as `capabilities = ["CAP_NET_ADMIN"]`. A service that leaves it out (or lists none) runs with none. Publishing refuses any other capability, and so do handhelds when installing. Apps have none |
 
 Each `target` and `tier` pair appears once. Its package is the release asset named
 
@@ -167,7 +169,7 @@ It holds the page `entry` names and every file the page loads, with `manifest.js
 
 Desktop packages can use a [hosted game](https://github.com/gizlet/skill/tree/main/skills/gizlet-dev/assets/hosted-game) entry. The Store checks that its core WebAssembly module is at most 4 MiB and has zero imports. The Launcher supplies the game window and profile's logical controls through the bundled player.
 
-The build writes it at the root of each `.gzl`, beside `CHECKSUMS` (the SHA-256 of every other file in the package, one `<hex>  <path>` line each). It is `gizlet.toml`'s device-facing fields plus the package's own `target`, `tier`, `entry` and, for a service, `settings`, under a `schema` number that says how to read it.
+The build writes it at the root of each `.gzl`, beside `CHECKSUMS` (the SHA-256 of every other file in the package, one `<hex>  <path>` line each). It is `gizlet.toml`'s device-facing fields plus the package's own `target`, `tier`, `entry` and, when its `[[packages]]` entry declares them, `rootfs` for an app and `settings` and `capabilities` for a service, under a `schema` number that says how to read it. A packer that copies a fixed list of fields from `[[packages]]` must include `rootfs` and `capabilities`.
 
 ### Schemas
 
@@ -232,9 +234,40 @@ A service, schema 2:
 }
 ```
 
+An app whose `[[packages]]` entry declares a root filesystem has `"rootfs": "runtime.sqfs"` beside its `entry`, and a service that declares capabilities has them as a list, such as `"capabilities": ["CAP_NET_ADMIN"]`.
+
 `icon` is a path inside the package (the build copies `gizlet.toml`'s icon there). The other fields have the same names and rules as in `gizlet.toml`. An app can include its `category` so the Launcher can group sideloaded packages. Store-only fields (`subcategories`, `tags`, `cover`, `screenshots`, `about`, `controls`, `license`, `publish`) are left out.
 
-The registry fails a package whose `manifest.json` is missing, is not a JSON object, has a schema or kind it cannot read (above), differs from the release's tag in `version` (the tag without its `v`, `0.4.2-dev.17` for `v0.4.2-dev.17`), or differs from `gizlet.toml` in `kind`, `id`, `name`, `runtime`, `target`, `tier`, `entry`, `settings` or `background` (left out on either side means `[]`), one whose `entry` is not an executable for its target, and one without its `settings` file.
+The registry fails a package whose `manifest.json` is missing, is not a JSON object, has a schema or kind it cannot read (above), differs from the release's tag in `version` (the tag without its `v`, `0.4.2-dev.17` for `v0.4.2-dev.17`), or differs from `gizlet.toml` in `kind`, `id`, `name`, `runtime`, `target`, `tier`, `entry`, `settings`, `background` (left out on either side means `[]`), `rootfs` or `capabilities` (compared as a set), one whose `entry` is not an executable for its target, and one without its `settings` file. It also fails an app whose manifest declares `capabilities`, a service whose manifest declares `rootfs`, `capabilities` outside the three allowed or listed twice, and a `rootfs` that is not a SquashFS image stored as a regular file in the package. A `gizlet.toml` with `capabilities` on an app, `rootfs` on a service, or capabilities outside the three or listed twice is refused before anything is mirrored, for GitHub releases and hosted uploads alike.
+
+## Users and permissions
+
+On Gizlet OS releases that run apps and services without root (their `device/info.json` has `"unprivileged": true`), every app and every service runs as its own non-root user. The device gives each package ID its own user and group when it is installed and keeps them for that ID, also across uninstalling and installing again. Root is left to Gizlet OS itself: the Launcher, the Store's download queue, updates and networking.
+
+| | An app | A service |
+| --- | --- | --- |
+| Its save folder (app) or state folder (service), in each profile | Only it can open it | Only it can open it |
+| The profile's home folder | Shared with every app through the home group: folders are setgid and group-writable, and apps run with umask `007`, so what one app creates there the others can read and write | Not in the home group |
+| Controls, display, GPU, sound | The `input`, `video`, `render` and `audio` groups | Its settings program gets the same groups as an app; the service itself none |
+| Its package folder | Readable, not writable | Readable, not writable |
+| Other apps' and services' folders, other profiles, the device's Store data and Gizlet account | No access | No access |
+| Kernel capabilities | None | Those in `capabilities`, nothing else; without any, it also cannot gain privileges (`NoNewPrivileges`) |
+
+The Store on the handheld and the desktop launchers list a service's `capabilities` when they ask before installing it.
+
+**Calling `gizlet` from an app.** An app keeps running `gizlet` as before. The CLI, finding itself without root, forwards the command line to the Launcher that started the app, which knows the app by its user (not by anything the app passes) and allows only:
+
+- what reads: `list`, `target`, `network site`, `input resolve`, `ai status`, `store search`, `store info`, `store updates`, `print printers`, `print jobs`, `print status`, `print discover`, and the reading forms of `print default` and `print paper`;
+- `print submit` (a file it names is read as the app) and `print cancel` of its own jobs;
+- `run ID [ARGS]`: the other app starts as its own user, and kids mode's list still applies;
+- `store install LINK [--dev]` and `store upgrade ID`, for Store apps only (never services or local files) and never in kids mode. Each install waits for the user to confirm it on screen, over the running app, with A to install and B to cancel; on a handheld without that overlay the command exits with status 75 and the Launcher asks when it is back on screen;
+- `service start|stop|restart|status|logs|enable|disable ID` from a service's settings program, for its own service only.
+
+Anything else is refused with a message naming the command.
+
+**An app with `rootfs`.** Before the app starts, Gizlet OS loop-mounts its image read-only (`nodev`, `nosuid`) and sets `GIZLET_ROOTFS` to the mount point; it unmounts it after the app exits. The app is already its own user with its groups, so it builds its tree in an unprivileged user namespace rather than switching users: `unshare --user --map-root-user --mount` (with `--pid --fork` if it wants), `mount --rbind "$GIZLET_ROOTFS"` onto a root, tmpfs on its `tmp`, `run` and `dev`, binds of the `/dev` nodes it uses, `/sys`, `/run/udev`, `/home`, `/media`, `/mnt` and its save folder, then `pivot_root` or `chroot`. If mounting a fresh `proc` is refused, bind `/proc` instead (`mount --rbind /proc`). A remount must keep the source's locked flags (`nosuid`, `nodev`, `noexec`): add `ro` with util-linux's new mount API or pass every original flag.
+
+**Earlier Gizlet OS releases** ignore `rootfs` and `capabilities` and run every app and service as root, without `GIZLET_ROOTFS`. A package must keep working there: an app with `rootfs` mounts its image itself when `GIZLET_ROOTFS` is not set. A release that still needs root stops working once a handheld runs apps without root; when a gizlet publishes one that does not, gizlet.io tells handhelds the lowest such version (`min_unprivileged` in `POST /api/v1/updates`, see the [README](../README.md#api)) and the Launcher marks older installs "Needs update".
 
 ## Channels
 

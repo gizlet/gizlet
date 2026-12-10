@@ -4,7 +4,7 @@
  * served, not even by link. Warnings keep the gizlet out of search and featured lists.
  */
 import type { Env } from "./env";
-import type { Kind } from "./schema";
+import { privilegeProblem, type Kind } from "./schema.ts";
 
 export interface Findings {
   errors: string[];
@@ -26,6 +26,10 @@ export interface Expected {
   settings?: string | null;
   /** gizlet.toml's `background`; none when left out. */
   background?: readonly string[];
+  /** An app's SquashFS root filesystem inside the package, or none. */
+  rootfs?: string | null;
+  /** A service's kernel capabilities; none when left out or empty. */
+  capabilities?: readonly string[] | null;
 }
 const EXPECTED_KEYS = ["id", "name", "version", "runtime", "target", "tier", "entry"] as const;
 
@@ -38,7 +42,10 @@ const MAX_DIRECTORY_BYTES = 8 * 1024 * 1024;
 const MAX_MANIFEST_BYTES = 64 * 1024;
 
 const S_IFMT = 0o170000;
+const S_IFREG = 0o100000;
 const S_IFLNK = 0o120000;
+/** The first bytes of a SquashFS image: its superblock's magic, 0x73717368 little-endian. */
+const SQUASHFS_MAGIC = [0x68, 0x73, 0x71, 0x73];
 const SPECIAL = new Map([
   [0o020000, "a character device"],
   [0o060000, "a block device"],
@@ -343,6 +350,20 @@ export function manifestMismatches(manifest: Record<string, unknown>, expected: 
     out.push(`manifest.json has background ${JSON.stringify(background)}, gizlet.toml says ${JSON.stringify(expected.background ?? [])}`);
   }
   if (kind !== expected.kind) out.push(`manifest.json is ${kind === "app" ? "an app" : "a service"}, gizlet.toml says kind ${JSON.stringify(expected.kind)}`);
+  // A device reads these from the manifest alone, so its own kind decides what it may declare.
+  const privilege = privilegeProblem(kind, manifest, "manifest.json ");
+  if (privilege) out.push(privilege);
+  else {
+    if ((manifest.rootfs ?? null) !== (expected.rootfs ?? null)) {
+      out.push(`manifest.json has rootfs ${JSON.stringify(manifest.rootfs ?? null)}, gizlet.toml says ${JSON.stringify(expected.rootfs ?? null)}`);
+    }
+    // A set: the order they are listed in grants nothing more or less.
+    const have = [...((manifest.capabilities as string[] | undefined) ?? [])].sort();
+    const want = [...(expected.capabilities ?? [])].sort();
+    if (JSON.stringify(have) !== JSON.stringify(want)) {
+      out.push(`manifest.json has capabilities ${JSON.stringify(have)}, gizlet.toml says ${JSON.stringify(want)}`);
+    }
+  }
   return out;
 }
 
@@ -518,6 +539,23 @@ export async function checkPackage(env: Env, key: string, file: string, size: nu
   }
   for (const m of manifestMismatches(manifest, expected)) fail(m);
   if (errors.length) return { errors, warnings };
+  if (expected.rootfs) {
+    // Gizlet OS loop-mounts it read-only before starting the app (docs/gizlet-toml.md#packages).
+    const shown = JSON.stringify(expected.rootfs.slice(0, 120));
+    const image = names.get(expected.rootfs);
+    const type = image?.mode == null ? null : image.mode & S_IFMT;
+    if (!image) fail(`has no rootfs file ${shown}`);
+    else if (type !== null && type !== 0 && type !== S_IFREG) fail(`rootfs ${shown} is not a regular file`);
+    else {
+      try {
+        const head = await readHead(env, key, image, SQUASHFS_MAGIC.length);
+        if (!SQUASHFS_MAGIC.every((b, i) => head[i] === b)) fail(`rootfs ${shown} is not a SquashFS image`);
+      } catch (e) {
+        if (e instanceof Bad) fail(e.message);
+        else throw e;
+      }
+    }
+  }
   const entry = expected.entry;
   const exe = names.get(entry);
   if (expected.target === WEB_TARGET) {

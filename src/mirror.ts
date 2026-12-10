@@ -268,6 +268,7 @@ export async function mirrorRelease(env: Env, job: MirrorJob, attempt: number): 
     if (!(await setStatus(env, job, "checking", null))) throw new Superseded();
     const errors: string[] = [];
     for (const p of pkgs) {
+      const declared = spec.packages.find((s) => s.file === p.file);
       const found = await checkPackage(env, p.object!, p.file, p.size!, {
         id: spec.id,
         name: spec.name,
@@ -277,8 +278,10 @@ export async function mirrorRelease(env: Env, job: MirrorJob, attempt: number): 
         target: p.target,
         tier: p.tier,
         entry: p.entry,
-        settings: spec.packages.find((s) => s.file === p.file)?.settings ?? null,
+        settings: declared?.settings ?? null,
         background: spec.background ?? [],
+        rootfs: declared?.rootfs ?? null,
+        capabilities: declared?.capabilities ?? null,
       });
       errors.push(...found.errors);
       warnings.push(...found.warnings);

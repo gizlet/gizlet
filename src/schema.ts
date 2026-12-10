@@ -21,8 +21,46 @@ export interface PackageSpec {
   entry: string;
   /** A service's settings program inside the package, which the launcher's page for it runs; only when declared. */
   settings?: string;
+  /** An app's SquashFS root filesystem inside the package, which the OS mounts read-only for it; only when declared. */
+  rootfs?: string;
+  /** The kernel capabilities a service runs with (CAPABILITIES); only when it declares any. */
+  capabilities?: Capability[];
   /** The release asset: `<id>-<version>-<target>-<tier>.gzl`. */
   file: string;
+}
+
+/**
+ * The only kernel capabilities a service may declare: network ones. Apps and services run as their
+ * own unprivileged users on Gizlet OS, and a service gets these and nothing else.
+ */
+export const CAPABILITIES = ["CAP_NET_ADMIN", "CAP_NET_BIND_SERVICE", "CAP_NET_RAW"] as const;
+export type Capability = (typeof CAPABILITIES)[number];
+
+/**
+ * Why a package's `rootfs` or `capabilities` is not allowed for a gizlet of `kind`, or null:
+ * `rootfs` (apps only) must be a canonical path inside the package, `capabilities` (services only)
+ * a list of CAPABILITIES without repeats. `field` starts each message: `packages[0].` for
+ * gizlet.toml, `manifest.json ` for a package's manifest. Whether `rootfs` is a file in the package
+ * is for the package's checks (src/check.ts).
+ */
+export function privilegeProblem(kind: Kind, p: { rootfs?: unknown; capabilities?: unknown }, field: string): string | null {
+  if (p.rootfs !== undefined) {
+    if (kind !== "app") return `${field}rootfs is for apps; a service has no root filesystem of its own`;
+    if (typeof p.rootfs !== "string" || !isPackagePath(p.rootfs)) return `${field}rootfs ${JSON.stringify(p.rootfs)} is not a canonical path inside the package`;
+  }
+  if (p.capabilities !== undefined) {
+    if (kind !== "service") return `${field}capabilities is for services; an app runs with none`;
+    if (!Array.isArray(p.capabilities)) return `${field}capabilities must be a list of ${CAPABILITIES.join(", ")}`;
+    const seen = new Set<unknown>();
+    for (const [i, c] of p.capabilities.entries()) {
+      if (!CAPABILITIES.includes(c as Capability)) {
+        return `${field}capabilities[${i}] ${JSON.stringify(c)} is not allowed; a service may only declare ${CAPABILITIES.join(", ")}`;
+      }
+      if (seen.has(c)) return `${field}capabilities lists ${c} twice`;
+      seen.add(c);
+    }
+  }
+  return null;
 }
 
 export interface GizletToml {
@@ -321,7 +359,7 @@ export function parseSpec(o: Table): GizletToml {
   const packages = pkgs.map((p, i): PackageSpec => {
     const f = `packages[${i}]`;
     if (!isTable(p)) throw new IndexError(`${f} must be a table`);
-    only(p, f, ["target", "tier", "entry", "settings"]);
+    only(p, f, ["target", "tier", "entry", "settings", "rootfs", "capabilities"]);
     const target = str(p.target, `${f}.target`, 64);
     if (!TARGET.test(target)) throw new IndexError(`${f}.target is not a target triple`);
     if (p.tier !== "lite" && p.tier !== "full") throw new IndexError(`${f}.tier must be lite or full`);
@@ -333,12 +371,24 @@ export function parseSpec(o: Table): GizletToml {
       settings = str(p.settings, `${f}.settings`);
       if (!isPackagePath(settings)) throw new IndexError(`${f}.settings ${JSON.stringify(settings)} is not a canonical path inside the package`);
     }
+    const privilege = privilegeProblem(kind as Kind, p, `${f}.`);
+    if (privilege) throw new IndexError(privilege);
     if (seen.has(`${target} ${p.tier}`)) throw new IndexError(`${f}: ${target} (${p.tier}) is listed twice`);
     seen.add(`${target} ${p.tier}`);
     const file = packageFile(id, version, target, p.tier);
     if (!isAssetName(file)) throw new IndexError(`${f}: the package name ${file} is too long`);
-    // Left out when not declared, so releases indexed before settings existed keep the same spec.
-    return settings === undefined ? { target, tier: p.tier, entry, file } : { target, tier: p.tier, entry, settings, file };
+    // Left out when not declared (capabilities also when empty), so releases indexed before these
+    // fields existed keep the same spec.
+    const capabilities = p.capabilities as Capability[] | undefined;
+    return {
+      target,
+      tier: p.tier,
+      entry,
+      ...(settings === undefined ? {} : { settings }),
+      ...(p.rootfs === undefined ? {} : { rootfs: p.rootfs as string }),
+      ...(capabilities?.length ? { capabilities: [...capabilities] } : {}),
+      file,
+    };
   });
   return {
     id,
