@@ -69,6 +69,8 @@ export class PromotedReader implements Reader {
     const packages = JSON.parse(row.source_packages) as PromotedPackageSource[];
     const pkg = packages.find((p) => packageFile(gizlet.app_id, version, p.target, p.tier) === file);
     if (!pkg) return new Response(null, { status: 404 });
+    const infected = await this.env.DB.prepare("SELECT error FROM infected WHERE sha256 = ?").bind(pkg.sha256).first<{ error: string }>();
+    if (infected) throw new HostedRejected(infected.error);
     const head = await this.env.BUCKET.head(pkg.object);
     if (!head || head.size !== pkg.size) {
       throw new HostedRejected(`${file} source package is no longer in storage; upload or rebuild a development release first`);

@@ -17,6 +17,16 @@ CREATE TABLE promoted_releases (
 );
 CREATE INDEX promoted_releases_source ON promoted_releases (repo, source_tag);
 
+-- Source package sha256 lineage for rewritten releases (in-page promotions and uploaded builds),
+-- so malware quarantine propagates in both directions even though rewriting manifest.json changes the zip sha256.
+CREATE TABLE package_lineage (
+  repo TEXT NOT NULL,
+  tag TEXT NOT NULL,
+  source_sha256 TEXT NOT NULL,
+  PRIMARY KEY (repo, tag, source_sha256)
+);
+CREATE INDEX package_lineage_sha ON package_lineage (source_sha256);
+
 -- Monotonic build counter and promotion lock for manual uploads and in-page promotions on github.com/<owner>/<repo>.
 CREATE TABLE repo_upload_state (
   repo TEXT PRIMARY KEY,
@@ -29,6 +39,7 @@ CREATE TRIGGER remove_gizlet_management AFTER INSERT ON deleted_gizlets BEGIN
   DELETE FROM links WHERE repository_id = (SELECT repository_id FROM hosted_gizlets WHERE repo = NEW.repo)
     AND NOT EXISTS (SELECT 1 FROM gizlets WHERE repo != NEW.repo AND repository_id = links.repository_id);
   DELETE FROM promoted_releases WHERE repo = NEW.repo;
+  DELETE FROM package_lineage WHERE repo = NEW.repo;
   DELETE FROM repo_upload_state WHERE repo = NEW.repo;
   DELETE FROM hosted_blob_parts WHERE repo = NEW.repo;
   DELETE FROM hosted_blobs WHERE repo = NEW.repo;

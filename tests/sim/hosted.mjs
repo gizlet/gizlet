@@ -327,9 +327,38 @@ async function githubSignIn(login) {
 const ghAdmin = await githubSignIn("fixture-dev");
 const ghPushOnly = await githubSignIn("fixture-maintainer");
 
+async function ensurePublished(ghRepo, tag) {
+  const apiPath = `/api/v1/gizlets/github.com/${ghRepo}`;
+  const cur = await call("GET", `${apiPath}/releases/${encodeURIComponent(tag)}`);
+  if (cur.status === 200) {
+    const body = await cur.json();
+    if (body.status === "ready") return;
+  } else {
+    await cur.body?.cancel();
+  }
+  await json(
+    await call("POST", "/api/v1/publish", { token: await actions(ghRepo, `refs/tags/${tag}`, "push"), body: { tag } }),
+    202,
+    `publishing ${ghRepo} ${tag}`,
+  );
+  for (let i = 0; i < 120; i++) {
+    const rel = await json(await call("GET", `${apiPath}/releases/${encodeURIComponent(tag)}`), 200);
+    if (rel.status === "ready") return;
+    if (rel.status === "failed") fail(`${ghRepo} ${tag} failed: ${rel.error}`);
+    await sleep(250);
+  }
+  fail(`${ghRepo} ${tag} timed out`);
+}
+
 // 1) Promote the newest mirrored dev release on github.com/fixture-org/two-channels to stable v0.4.2.
 const TC = "/api/v1/gizlets/github.com/fixture-org/two-channels";
-const tcManage = await json(await call("GET", `${TC}/manage`, { token: ghAdmin }), 200, "two-channels manage");
+let tcCheck = await call("GET", `${TC}/manage`, { token: ghAdmin });
+if (tcCheck.status === 404) {
+  await tcCheck.body?.cancel();
+  await ensurePublished("fixture-org/two-channels", "v0.4.2-dev.17");
+  tcCheck = await call("GET", `${TC}/manage`, { token: ghAdmin });
+}
+const tcManage = await json(tcCheck, 200, "two-channels manage");
 if (tcManage.kind !== "github" || !tcManage.can_manage) fail(`two-channels manage: ${JSON.stringify(tcManage)}`);
 const tcDev = tcManage.builds.find((b) => b.channel === "dev" && b.promotable);
 if (!tcDev) fail(`two-channels should have a promotable dev release: ${JSON.stringify(tcManage.builds)}`);
@@ -372,6 +401,7 @@ log("developer", `promoted github.com/fixture-org/two-channels ${tcDev.tag} -> s
 
 // 2) Manual dev build upload on github.com/fixture-org/hello-gizlet, then promote that upload to stable v0.3.0.
 const HG = "/api/v1/gizlets/github.com/fixture-org/hello-gizlet";
+await ensurePublished("fixture-org/hello-gizlet", "v0.2.0");
 const hgDetail = await json(await call("GET", HG), 200);
 const hgToml = [
   `id = "${hgDetail.id}"`,
@@ -428,5 +458,41 @@ for (let i = 0; i < 120; i++) {
 const hgStableInstall = await json(await call("GET", `${HG}/install?target=${OS.target}&tier=${OS.tier}&channel=stable`), 200, "install promoted v0.3.0 on hello-gizlet");
 if (hgStableInstall.version !== "0.3.0") fail(`hello-gizlet stable install: ${JSON.stringify(hgStableInstall)}`);
 log("developer", `uploaded manual build ${hgSub.tag} on github.com/fixture-org/hello-gizlet and promoted it to stable v0.3.0`);
+
+// 3) Bidirectional quarantine propagation:
+//    - Reporting the source dev release of an already-ready promotion as infected quarantines the promoted stable release too.
+//    - Reporting a promoted stable release as infected quarantines its manually uploaded source dev release too.
+if (process.env.ADMIN_TOKEN) {
+  const devDetail = await json(await call("GET", `${TC}/releases/${encodeURIComponent(tcDev.tag)}`), 200);
+  await json(
+    await call("POST", `/api/v1/admin/gizlets/github.com/fixture-org/two-channels/releases/${encodeURIComponent(tcDev.tag)}/scan`, {
+      token: process.env.ADMIN_TOKEN,
+      body: { result: "infected", revision: devDetail.revision, engine: "TestAV", note: "eicar-in-dev" },
+    }),
+    200,
+    "reporting source dev release infected",
+  );
+  const stableAfterScan = await json(await call("GET", `${TC}/releases/v0.4.2`), 200);
+  if (stableAfterScan.status !== "failed") fail(`promoted v0.4.2 stayed ${stableAfterScan.status} after source dev was quarantined`);
+  const dlAfterScan = await fetch(`${BASE}${new URL(tcInstall.package.url).pathname}${new URL(tcInstall.package.url).search}`, { redirect: "manual" });
+  await dlAfterScan.body?.cancel();
+  if (dlAfterScan.status !== 410) fail(`promoted v0.4.2 package returned ${dlAfterScan.status}, expected 410 after quarantine`);
+
+  const hgStableDetail = await json(await call("GET", `${HG}/releases/v0.3.0`), 200);
+  await json(
+    await call("POST", `/api/v1/admin/gizlets/github.com/fixture-org/hello-gizlet/releases/v0.3.0/scan`, {
+      token: process.env.ADMIN_TOKEN,
+      body: { result: "infected", revision: hgStableDetail.revision, engine: "TestAV", note: "eicar-in-promoted" },
+    }),
+    200,
+    "reporting promoted stable release infected",
+  );
+  const hgDevAfterScan = await json(await call("GET", `${HG}/releases/${encodeURIComponent(hgSub.tag)}`), 200);
+  if (hgDevAfterScan.status !== "failed") fail(`source dev ${hgSub.tag} stayed ${hgDevAfterScan.status} after promoted v0.3.0 was quarantined`);
+  const hgDevDl = await fetch(`${BASE}${new URL(hgDevInstall.package.url).pathname}${new URL(hgDevInstall.package.url).search}`, { redirect: "manual" });
+  await hgDevDl.body?.cancel();
+  if (hgDevDl.status !== 410) fail(`source dev ${hgSub.tag} package returned ${hgDevDl.status}, expected 410 after reverse quarantine`);
+  log("admin", `bidirectional quarantine propagated: ${tcDev.tag} -> v0.4.2 (410) and v0.3.0 -> ${hgSub.tag} (410)`);
+}
 
 console.log(`hosted simulation passed: ${step} steps`);

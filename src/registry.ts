@@ -41,6 +41,8 @@ export interface IndexOptions {
   toml?: GizletToml;
   /** Where the release's bytes come from: GitHub Release, uploaded build, or in-page R2 promotion. */
   source?: ReleaseSource;
+  /** Source package sha256 hashes rewritten into this release (for bidirectional malware quarantine). */
+  lineage?: string[];
 }
 
 /** Record a release from its gizlet.toml, point the gizlet at its newest release and queue mirroring. */
@@ -107,6 +109,10 @@ export async function indexRelease(env: Env, ref: RepoRef, tag: string, opts: In
       ).bind(ref.key, tag, spec.version, specJson, now, now, learned, source),
       env.DB.prepare("DELETE FROM packages WHERE repo = ? AND tag = ?").bind(ref.key, tag),
       ...(source !== "promoted" ? [env.DB.prepare("DELETE FROM promoted_releases WHERE repo = ? AND tag = ?").bind(ref.key, tag)] : []),
+      env.DB.prepare("DELETE FROM package_lineage WHERE repo = ? AND tag = ?").bind(ref.key, tag),
+      ...[...new Set(opts.lineage ?? [])].map((sha) =>
+        env.DB.prepare("INSERT OR IGNORE INTO package_lineage (repo, tag, source_sha256) VALUES (?, ?, ?)").bind(ref.key, tag, sha),
+      ),
       // Size, sha256 and the R2 object are filled in by the mirror job.
       ...spec.packages.map((p) =>
         env.DB.prepare(

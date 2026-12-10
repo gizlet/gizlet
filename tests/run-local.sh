@@ -93,7 +93,7 @@ fi
 # The hosted gizlet simulation runs with the full suite, or alone with `pnpm test:hurl hosted`.
 if [[ $status -eq 0 && ( -z $pattern || $pattern == hosted ) ]]; then
   echo "--- hosted gizlet simulation (tests/sim/hosted.mjs) ---"
-  BASE="$API" FIXTURE="$FIXTURE" SITE="$SITE" node tests/sim/hosted.mjs || status=$?
+  BASE="$API" FIXTURE="$FIXTURE" SITE="$SITE" ADMIN_TOKEN="$ADMIN_TOKEN" node tests/sim/hosted.mjs || status=$?
 fi
 if [[ $status -ne 0 ]]; then
   echo "--- wrangler dev log (tail) ---"

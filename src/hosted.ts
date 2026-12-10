@@ -17,7 +17,7 @@ import { KEEP_HOSTED, nextPatch } from "./hosted-keep";
 import { HostedReader } from "./hosted-reader";
 import { PromotedReader, type PromotedArtSource, type PromotedPackageSource } from "./promoted-reader";
 import { deleteGizlet, indexRelease } from "./registry";
-import { artKey, deletePrefix } from "./r2";
+import { artKey, deletePrefix, PROMOTION_RESERVE_TTL_MS } from "./r2";
 import { hostedRef, isHostedKey, pagePath, repoRef, slugOk, type RepoRef } from "./repo";
 import { channelOf, compareVersions, IndexError, MAX_PACKAGE_BYTES, MAX_TOML_BYTES, packageFile, parseGizletToml, platformOf, storedSpec, type GizletToml, type Platform, type Tier } from "./schema";
 import { MAX_WEB_PACKAGE, WEB_TARGET } from "./check";
@@ -28,8 +28,6 @@ const BUILD_TTL_MS = 24 * 60 * 60 * 1000;
 export const MAX_HOSTED = 20;
 const MAX_BUILDS_PER_DAY = 50;
 const MAX_ART_BYTES = 10 * 1024 * 1024;
-/** How long an abandoned stable-promotion reservation (whose worker died before indexing) lasts. */
-const PROMOTION_RESERVE_TTL_MS = 2 * 60 * 1000;
 /** Bounded cache for revalidating a bound GitHub repository's default branch during a multi-part upload. */
 const BRANCH_CACHE_MS = 60 * 1000;
 /** Hosted gizlets' repository ids start here, far above GitHub's. */
@@ -833,11 +831,19 @@ function refOf(row: HostedRow): RepoRef {
   return hostedRef(row.owner, row.slug)!;
 }
 
+async function buildPackageHashes(env: Env, repo: string, build: number): Promise<string[]> {
+  const { results } = await env.DB.prepare("SELECT sha256 FROM hosted_build_files WHERE repo = ? AND build = ? AND kind = 'package'")
+    .bind(repo, build)
+    .all<{ sha256: string }>();
+  return results.map((r) => r.sha256);
+}
+
 /** Index one of a hosted gizlet's tags from `build`'s gizlet.toml and uploads. */
 async function indexTag(env: Env, row: HostedRow, build: BuildRow, tag: string): Promise<{ status: string }> {
   const spec = parseToml(build.toml, row.repo);
   const ref = refOf(row);
   const base = baseOf(tag.replace(/^v/, ""));
+  const lineage = await buildPackageHashes(env, row.repo, build.build);
   try {
     const rel = await indexRelease(env, ref, tag, {
       reader: new HostedReader(env, ref),
@@ -847,6 +853,7 @@ async function indexTag(env: Env, row: HostedRow, build: BuildRow, tag: string):
       display: { owner: row.owner, name: row.slug },
       info: { id: row.repository_id, owner: row.owner, name: row.slug, private: false },
       source: "uploaded",
+      lineage,
       force: true,
     });
     return { status: RELEASE_STATUS[rel.status] };
@@ -859,8 +866,9 @@ async function indexTag(env: Env, row: HostedRow, build: BuildRow, tag: string):
 /** Index a manually uploaded dev build for a GitHub-linked gizlet. */
 async function indexRepoBuildTag(env: Env, g: GizletRow, build: BuildRow, tag: string): Promise<{ status: string }> {
   const spec = parseToml(build.toml, g.repo);
-  const ref = repoRef(g.owner, g.name_repo)!;
+  const ref: RepoRef = { owner: g.owner, name: g.name_repo, key: g.repo };
   const base = baseOf(tag.replace(/^v/, ""));
+  const lineage = await buildPackageHashes(env, g.repo, build.build);
   try {
     const rel = await indexRelease(env, ref, tag, {
       reader: new HostedReader(env, ref),
@@ -869,6 +877,7 @@ async function indexRepoBuildTag(env: Env, g: GizletRow, build: BuildRow, tag: s
       display: { owner: g.owner, name: g.name_repo },
       info: g.repository_id != null ? { id: g.repository_id, owner: g.owner, name: g.name_repo, private: g.private === 1 } : null,
       source: "uploaded",
+      lineage,
       force: true,
     });
     return { status: RELEASE_STATUS[rel.status] };
@@ -983,32 +992,53 @@ export async function promoteRepoStable(env: Env, g: GizletRow, userId: string, 
     if (await env.BUCKET.head(object)) sourceArt.push({ path, object });
   }
 
-  const reserved = await env.DB.prepare(
-    `INSERT INTO repo_upload_state (repo, next_build, promoting_tag, promoting_at)
-     SELECT ?1, 1, ?2, ?3
-     WHERE NOT EXISTS (SELECT 1 FROM releases WHERE repo = ?1 AND tag = ?2 AND status = 'ready')
-       AND NOT EXISTS (SELECT 1 FROM releases WHERE repo = ?1 AND status IN ('pending', 'mirroring', 'checking') AND version NOT LIKE '%-%')
-     ON CONFLICT (repo) DO UPDATE SET promoting_tag = excluded.promoting_tag, promoting_at = excluded.promoting_at
-     WHERE repo_upload_state.promoting_tag IS NULL
-       AND NOT EXISTS (SELECT 1 FROM releases WHERE repo = ?1 AND tag = ?2 AND status = 'ready')
-       AND NOT EXISTS (SELECT 1 FROM releases WHERE repo = ?1 AND status IN ('pending', 'mirroring', 'checking') AND version NOT LIKE '%-%')`,
-  )
-    .bind(g.repo, tag, now)
-    .run();
-  if (!reserved.meta.changes) {
-    const fresh = await env.DB.prepare("SELECT status FROM releases WHERE repo = ? AND tag = ?").bind(g.repo, tag).first<{ status: ReleaseLite["status"] }>();
+  // Carry full transitive source-package lineage so malware quarantine propagates in both directions
+  // even though rewriting manifest.json changes the stable zip's sha256.
+  const { results: priorLineage } = await env.DB.prepare("SELECT source_sha256 FROM package_lineage WHERE repo = ? AND tag = ?")
+    .bind(g.repo, fromTag)
+    .all<{ source_sha256: string }>();
+  const lineage = [...new Set([...sourcePackages.map((p) => p.sha256), ...priorLineage.map((l) => l.source_sha256)])];
+
+  // Atomically verify the source dev revision is still ready/mirrored & clean, reserve the promotion
+  // lock, and record the promoted_releases snapshot so concurrent pruning protects source_revision
+  // even before indexRelease creates the destination release row.
+  const [reserved] = (await env.DB.batch([
+    env.DB.prepare(
+      `INSERT INTO repo_upload_state (repo, next_build, promoting_tag, promoting_at)
+       SELECT ?1, 1, ?2, ?3
+       WHERE EXISTS (SELECT 1 FROM releases WHERE repo = ?1 AND tag = ?4 AND revision = ?5 AND status = 'ready' AND mirrored = 1)
+         AND NOT EXISTS (SELECT 1 FROM releases WHERE repo = ?1 AND tag = ?2 AND status = 'ready')
+         AND NOT EXISTS (SELECT 1 FROM releases WHERE repo = ?1 AND status IN ('pending', 'mirroring', 'checking') AND version NOT LIKE '%-%')
+         AND NOT EXISTS (SELECT 1 FROM infected WHERE sha256 IN (SELECT value FROM json_each(?6)))
+       ON CONFLICT (repo) DO UPDATE SET promoting_tag = excluded.promoting_tag, promoting_at = excluded.promoting_at
+       WHERE repo_upload_state.promoting_tag IS NULL
+         AND EXISTS (SELECT 1 FROM releases WHERE repo = ?1 AND tag = ?4 AND revision = ?5 AND status = 'ready' AND mirrored = 1)
+         AND NOT EXISTS (SELECT 1 FROM releases WHERE repo = ?1 AND tag = ?2 AND status = 'ready')
+         AND NOT EXISTS (SELECT 1 FROM releases WHERE repo = ?1 AND status IN ('pending', 'mirroring', 'checking') AND version NOT LIKE '%-%')
+         AND NOT EXISTS (SELECT 1 FROM infected WHERE sha256 IN (SELECT value FROM json_each(?6)))`,
+    ).bind(g.repo, tag, now, fromTag, rel.revision, JSON.stringify(lineage)),
+    env.DB.prepare(
+      `INSERT OR REPLACE INTO promoted_releases (repo, tag, source_tag, source_revision, source_packages, source_art, promoted_by, created_at)
+       SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8
+       WHERE EXISTS (SELECT 1 FROM repo_upload_state WHERE repo = ?1 AND promoting_tag = ?2 AND promoting_at = ?8)`,
+    ).bind(g.repo, tag, fromTag, rel.revision, JSON.stringify(sourcePackages), JSON.stringify(sourceArt), userId, now),
+  ])) as D1Result[];
+  if (!reserved!.meta.changes) {
+    const [fresh, src, bad] = await Promise.all([
+      env.DB.prepare("SELECT status FROM releases WHERE repo = ? AND tag = ?").bind(g.repo, tag).first<{ status: ReleaseLite["status"] }>(),
+      env.DB.prepare("SELECT status, mirrored, revision FROM releases WHERE repo = ? AND tag = ?").bind(g.repo, fromTag).first<{ status: ReleaseLite["status"]; mirrored: number; revision: number }>(),
+      env.DB.prepare("SELECT error FROM infected WHERE sha256 IN (SELECT value FROM json_each(?)) LIMIT 1").bind(JSON.stringify(lineage)).first<{ error: string }>(),
+    ]);
+    if (bad) throw new HostedProblem(409, "not_promotable", `${fromTag} cannot be promoted: ${bad.error}`);
     if (fresh?.status === "ready") throw new HostedProblem(409, "tag_exists", `${tag} is already published as a stable release`);
+    if (!src || src.status !== "ready" || src.mirrored !== 1 || src.revision !== rel.revision) {
+      throw new HostedProblem(409, "source_not_mirrored", `${fromTag} changed or is no longer mirrored; retry with the latest development build`);
+    }
     throw new HostedProblem(409, "stable_in_progress", "a stable release is still being checked; wait for it");
   }
 
-  const ref = repoRef(g.owner, g.name_repo)!;
+  const ref: RepoRef = { owner: g.owner, name: g.name_repo, key: g.repo };
   try {
-    await env.DB.prepare(
-      `INSERT OR REPLACE INTO promoted_releases (repo, tag, source_tag, source_revision, source_packages, source_art, promoted_by, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-    )
-      .bind(g.repo, tag, fromTag, rel.revision, JSON.stringify(sourcePackages), JSON.stringify(sourceArt), userId, now)
-      .run();
     const indexed = await indexRelease(env, ref, tag, {
       reader: new PromotedReader(env, ref),
       toml: { ...spec, version: askedVersion, packages: spec.packages.map((p) => ({ ...p, file: packageFile(spec.id, askedVersion, p.target, p.tier) })) },
@@ -1016,15 +1046,22 @@ export async function promoteRepoStable(env: Env, g: GizletRow, userId: string, 
       display: { owner: g.owner, name: g.name_repo },
       info: g.repository_id != null ? { id: g.repository_id, owner: g.owner, name: g.name_repo, private: g.private === 1 } : null,
       source: "promoted",
+      lineage,
       force: true,
     });
     return { tag, from: fromTag, status: RELEASE_STATUS[indexed.status], status_url: statusUrl(env, g.repo, tag) };
   } catch (e) {
-    await env.DB.prepare(
-      `UPDATE repo_upload_state SET promoting_tag = NULL, promoting_at = NULL
-        WHERE repo = ?1 AND promoting_tag = ?2
-          AND NOT EXISTS (SELECT 1 FROM releases WHERE repo = ?1 AND tag = ?2 AND status IN ('pending', 'mirroring', 'checking'))`,
-    ).bind(g.repo, tag).run().catch(() => {});
+    await env.DB.batch([
+      env.DB.prepare(
+        `UPDATE repo_upload_state SET promoting_tag = NULL, promoting_at = NULL
+          WHERE repo = ?1 AND promoting_tag = ?2
+            AND NOT EXISTS (SELECT 1 FROM releases WHERE repo = ?1 AND tag = ?2 AND status IN ('pending', 'mirroring', 'checking'))`,
+      ).bind(g.repo, tag),
+      env.DB.prepare(
+        `DELETE FROM promoted_releases WHERE repo = ?1 AND tag = ?2
+          AND NOT EXISTS (SELECT 1 FROM releases WHERE repo = ?1 AND tag = ?2)`,
+      ).bind(g.repo, tag),
+    ]).catch(() => {});
     if (e instanceof IndexError) throw new HostedProblem(422, "bad_toml", e.message);
     throw e;
   }
@@ -1371,6 +1408,7 @@ export async function sweepHosted(env: Env): Promise<void> {
     env.DB.prepare("UPDATE hosted_builds SET status = 'expired' WHERE status = 'uploading' AND expires_at <= ?").bind(now),
     env.DB.prepare("DELETE FROM hosted_tags WHERE created_at < ?1 AND NOT EXISTS (SELECT 1 FROM releases r WHERE r.repo = hosted_tags.repo AND r.tag = hosted_tags.tag)").bind(now - 3_600_000),
     env.DB.prepare("DELETE FROM promoted_releases WHERE created_at < ?1 AND NOT EXISTS (SELECT 1 FROM releases r WHERE r.repo = promoted_releases.repo AND r.tag = promoted_releases.tag)").bind(now - 3_600_000),
+    env.DB.prepare("DELETE FROM package_lineage WHERE NOT EXISTS (SELECT 1 FROM releases r WHERE r.repo = package_lineage.repo AND r.tag = package_lineage.tag)"),
     env.DB.prepare(
       `DELETE FROM hosted_build_files WHERE EXISTS (SELECT 1 FROM hosted_builds b WHERE b.repo = hosted_build_files.repo AND b.build = hosted_build_files.build
          AND b.status != 'uploading' AND b.created_at < ?1

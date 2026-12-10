@@ -848,6 +848,8 @@ test("0048_gizlet_management backfills release sources and cleans up management 
     db.exec(`
       INSERT INTO promoted_releases (repo, tag, source_tag, source_revision, source_packages, source_art, promoted_by, created_at)
       VALUES ('github.com/o/gh', 'v1.0.1', 'v1.0.1-dev.1', 1, '[]', '[]', 'u1', 1);
+      INSERT INTO package_lineage (repo, tag, source_sha256)
+      VALUES ('github.com/o/gh', 'v1.0.1', 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb');
       INSERT INTO repo_upload_state (repo, next_build) VALUES ('github.com/o/gh', 2);
       INSERT INTO hosted_builds (repo, build, version, status, toml, source, created_at, expires_at)
       VALUES ('github.com/o/gh', 1, '1.0.1', 'submitted', '', 'web', 1, 2);
@@ -857,6 +859,7 @@ test("0048_gizlet_management backfills release sources and cleans up management 
       INSERT INTO deleted_gizlets (repo, purged_at) VALUES ('github.com/o/gh', 1), ('gizlet.io/alice/draft', 1);
     `);
     assert.equal(db.prepare("SELECT count(*) AS n FROM promoted_releases").get()?.n, 0);
+    assert.equal(db.prepare("SELECT count(*) AS n FROM package_lineage").get()?.n, 0);
     assert.equal(db.prepare("SELECT count(*) AS n FROM repo_upload_state").get()?.n, 0);
     assert.equal(db.prepare("SELECT count(*) AS n FROM hosted_builds WHERE repo = 'github.com/o/gh'").get()?.n, 0);
     assert.equal(db.prepare("SELECT count(*) AS n FROM hosted_tags WHERE repo = 'github.com/o/gh'").get()?.n, 0);

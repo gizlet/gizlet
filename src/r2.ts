@@ -52,17 +52,42 @@ export async function pruneRevisions(env: Env, repo: string, tag: string, revisi
   }
 }
 
+/** How long an abandoned stable-promotion reservation (whose worker died before indexing) lasts. */
+export const PROMOTION_RESERVE_TTL_MS = 2 * 60 * 1000;
+
+/**
+ * Source dev tags and revisions currently pinned by an active or freshly reserved in-page
+ * promotion, including the window after `promoteRepoStable` reserves the snapshot and before
+ * `indexRelease` creates or updates the destination release row.
+ */
+export async function pinnedPromotionSources(
+  env: Env,
+  repo: string,
+  now = Date.now(),
+): Promise<{ source_tag: string; source_revision: number }[]> {
+  const { results } = await env.DB.prepare(
+    `SELECT p.source_tag, p.source_revision FROM promoted_releases p
+       LEFT JOIN releases r ON r.repo = p.repo AND r.tag = p.tag
+      WHERE p.repo = ?1
+        AND (
+          r.status IN ('pending', 'mirroring', 'checking')
+          OR (coalesce(r.status, '') != 'ready' AND EXISTS (
+            SELECT 1 FROM repo_upload_state u
+             WHERE u.repo = p.repo AND u.promoting_tag = p.tag AND coalesce(u.promoting_at, 0) >= ?2
+          ))
+        )`,
+  )
+    .bind(repo, now - PROMOTION_RESERVE_TTL_MS)
+    .all<{ source_tag: string; source_revision: number }>();
+  return results;
+}
+
 /**
  * Prune R2 revision folders older than `revision` for `(repo, tag)`, preserving any source
- * revision still referenced by a pending in-page stable promotion.
+ * revision still referenced by an active or reserved in-page stable promotion.
  */
-export async function pruneTagRevisions(env: Env, repo: string, tag: string, revision: number): Promise<void> {
-  const { results: pinned } = await env.DB.prepare(
-    `SELECT p.source_revision FROM promoted_releases p
-       JOIN releases r ON r.repo = p.repo AND r.tag = p.tag
-      WHERE p.repo = ? AND p.source_tag = ? AND r.status IN ('pending', 'mirroring', 'checking')`,
-  )
-    .bind(repo, tag)
-    .all<{ source_revision: number }>();
-  await pruneRevisions(env, repo, tag, revision, new Set(pinned.map((p) => p.source_revision)));
+export async function pruneTagRevisions(env: Env, repo: string, tag: string, revision: number, now = Date.now()): Promise<void> {
+  const pinned = await pinnedPromotionSources(env, repo, now);
+  const keep = new Set(pinned.filter((p) => p.source_tag === tag).map((p) => p.source_revision));
+  await pruneRevisions(env, repo, tag, revision, keep);
 }
