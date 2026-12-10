@@ -35,7 +35,7 @@ export async function deletePrefix(env: Env, prefix: string): Promise<void> {
  * still running when this runs finds itself superseded and deletes what it wrote after
  * (`mirrorRelease`).
  */
-export async function pruneRevisions(env: Env, repo: string, tag: string, revision: number): Promise<void> {
+export async function pruneRevisions(env: Env, repo: string, tag: string, revision: number, keepRevisions: ReadonlySet<number> = new Set()): Promise<void> {
   for (const root of [packagesRoot(repo, tag), `${repo}/${tag}/device/`, `${repo}/${tag}/web/`]) {
     // List them all first: deleting while paging through a listing would skip some.
     const old: string[] = [];
@@ -44,10 +44,25 @@ export async function pruneRevisions(env: Env, repo: string, tag: string, revisi
       const list = await env.BUCKET.list({ prefix: root, delimiter: "/", cursor });
       for (const prefix of list.delimitedPrefixes) {
         const n = Number(/^r(\d+)\/$/.exec(prefix.slice(root.length))?.[1]);
-        if (Number.isSafeInteger(n) && n < revision) old.push(prefix);
+        if (Number.isSafeInteger(n) && n < revision && !keepRevisions.has(n)) old.push(prefix);
       }
       cursor = list.truncated ? list.cursor : undefined;
     } while (cursor);
     for (const prefix of old) await deletePrefix(env, prefix);
   }
+}
+
+/**
+ * Prune R2 revision folders older than `revision` for `(repo, tag)`, preserving any source
+ * revision still referenced by a pending in-page stable promotion.
+ */
+export async function pruneTagRevisions(env: Env, repo: string, tag: string, revision: number): Promise<void> {
+  const { results: pinned } = await env.DB.prepare(
+    `SELECT p.source_revision FROM promoted_releases p
+       JOIN releases r ON r.repo = p.repo AND r.tag = p.tag
+      WHERE p.repo = ? AND p.source_tag = ? AND r.status IN ('pending', 'mirroring', 'checking')`,
+  )
+    .bind(repo, tag)
+    .all<{ source_revision: number }>();
+  await pruneRevisions(env, repo, tag, revision, new Set(pinned.map((p) => p.source_revision)));
 }

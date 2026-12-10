@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import type { Env } from "../../src/env.ts";
-import { deletePrefix, pruneRevisions } from "../../src/r2.ts";
+import { deletePrefix, pruneRevisions, pruneTagRevisions } from "../../src/r2.ts";
 
 /** Just enough of an R2 bucket for list (with a delimiter, paged) and delete. */
 function bucket(keys: string[], pageSize = 2) {
@@ -54,4 +55,43 @@ test("a prefix is deleted whole, however many pages it spans", async () => {
   const b = bucket([...keys, "github.com/o/r/v2/repo/icon.png"]);
   await deletePrefix({ BUCKET: b } as unknown as Env, "github.com/o/r/v1/");
   assert.deepEqual([...b.store], ["github.com/o/r/v2/repo/icon.png"]);
+});
+
+test("pruneTagRevisions preserves source revisions referenced by pending promotions until they settle", async () => {
+  const db = new DatabaseSync(":memory:");
+  try {
+    db.exec(`
+      CREATE TABLE releases (repo TEXT NOT NULL, tag TEXT NOT NULL, status TEXT NOT NULL, PRIMARY KEY (repo, tag));
+      CREATE TABLE promoted_releases (repo TEXT NOT NULL, tag TEXT NOT NULL, source_tag TEXT NOT NULL, source_revision INTEGER NOT NULL, PRIMARY KEY (repo, tag));
+      INSERT INTO releases VALUES
+        ('github.com/o/r', 'v1.0.0-dev.1', 'ready'),
+        ('github.com/o/r', 'v1.0.0', 'pending');
+      INSERT INTO promoted_releases VALUES ('github.com/o/r', 'v1.0.0', 'v1.0.0-dev.1', 2);
+    `);
+    const fakeDb = {
+      prepare: (sql: string) => ({
+        bind: (...args: unknown[]) => ({
+          all: async () => ({ results: db.prepare(sql).all(...(args as never[])) }),
+        }),
+      }),
+    };
+    const root = "github.com/o/r/v1.0.0-dev.1/packages/";
+    const b = bucket([
+      `${root}r1/a/pkg.gzl`,
+      `${root}r2/b/pkg.gzl`,
+      `${root}r3/c/pkg.gzl`,
+    ]);
+    const env = { DB: fakeDb, BUCKET: b } as unknown as Env;
+
+    // Republishing v1.0.0-dev.1 as r3 while v1.0.0 promotion from r2 is still pending keeps r2 and drops r1.
+    await pruneTagRevisions(env, "github.com/o/r", "v1.0.0-dev.1", 3);
+    assert.deepEqual([...b.store].sort(), [`${root}r2/b/pkg.gzl`, `${root}r3/c/pkg.gzl`]);
+
+    // Once v1.0.0 settles as ready, r2 is pruned cleanly.
+    db.exec("UPDATE releases SET status = 'ready' WHERE repo = 'github.com/o/r' AND tag = 'v1.0.0'");
+    await pruneTagRevisions(env, "github.com/o/r", "v1.0.0-dev.1", 3);
+    assert.deepEqual([...b.store].sort(), [`${root}r3/c/pkg.gzl`]);
+  } finally {
+    db.close();
+  }
 });

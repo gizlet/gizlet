@@ -20,7 +20,7 @@ import { adoptRepositoryId } from "./links";
 import type { RepoRef } from "./repo";
 import { readCapped, reader, repositoryIdAt, UpstreamError, type Reader } from "./github";
 import { artKey } from "./r2";
-import { deletePrefix, newPackageKey, packagesPrefix, pruneRevisions } from "./r2";
+import { deletePrefix, newPackageKey, packagesPrefix, pruneTagRevisions } from "./r2";
 import { refreshLatest } from "./registry";
 import { channelOf, compareVersions, MAX_PACKAGE_BYTES, storedSpec, type GizletToml } from "./schema";
 
@@ -371,7 +371,17 @@ async function settle(env: Env, job: MirrorJob, status: "ready" | "failed"): Pro
     // Nothing of a failed release is served, so its packages need not stay in R2.
     await deletePrefix(env, packagesPrefix(job.repo, job.tag, job.revision));
   }
-  await pruneRevisions(env, job.repo, job.tag, job.revision);
+  await pruneTagRevisions(env, job.repo, job.tag, job.revision);
+  // If this was a promoted stable release, release any superseded source revision that waited for it.
+  const promoted = await env.DB.prepare("SELECT source_tag FROM promoted_releases WHERE repo = ? AND tag = ?")
+    .bind(job.repo, job.tag)
+    .first<{ source_tag: string }>();
+  if (promoted) {
+    const src = await env.DB.prepare("SELECT revision FROM releases WHERE repo = ? AND tag = ?")
+      .bind(job.repo, promoted.source_tag)
+      .first<{ revision: number }>();
+    if (src) await pruneTagRevisions(env, job.repo, promoted.source_tag, src.revision);
+  }
   await removeSupersededDev(env, job.repo);
   // A hosted gizlet's next version moves on once a stable release of it is ready; clear promotion lock on GitHub repos too.
   if (isHostedKey(job.repo)) await hostedSettled(env, job.repo, job.tag, status);
