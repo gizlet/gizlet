@@ -497,7 +497,7 @@ html:has(.modal[open]) { overflow: hidden; }
 .contributor-links li { display: flex; align-items: center; gap: 4px; }
 .contributor-links a { gap: 12px; }
 .contributor-links .contributor-page { flex: 1; min-width: 0; }
-.contributor-links .contributor-social, .contributor-no-social { flex: none; justify-content: center; width: 40px; margin-inline-end: -10px; border-radius: 8px; }
+.contributor-links .contributor-social { flex: none; justify-content: center; width: 40px; margin-inline-end: -10px; border-radius: 8px; }
 .contributor-links .contributor-social:hover { background: var(--line); }
 .contributor-links .contributor-social:hover .ph-icon { color: var(--ink); }
 .contributor-links .contributor-rank { flex: none; min-width: 18px; font-variant-numeric: tabular-nums; color: var(--dim); }

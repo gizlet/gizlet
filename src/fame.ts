@@ -528,18 +528,29 @@ export type RankingScope = "season" | "total";
  * gizlets'.
  */
 export async function fameOfLogins(env: Env, pool: Pool | null, logins: string[], scope: RankingScope): Promise<Map<string, number>> {
-  const out = new Map<string, number>(logins.map((l) => [l.toLowerCase(), 0]));
-  if (!logins.length) return out;
+  const accounts = pool ? await accountsByLogin(pool, logins) : new Map<string, string>();
+  const { works, own } = await fameParts(env, logins, [...accounts.values()], scope);
+  return new Map([...works].map(([login, p]) => [login, p + (own.get(accounts.get(login) ?? "") ?? 0)]));
+}
+
+/**
+ * Fame in its two parts, this season or every season: what people did on the gizlets of GitHub
+ * logins (lowercase, `works`), and what accounts did themselves (`own`, by user id). An account's
+ * card adds its own to the works of its GitHub login.
+ */
+export async function fameParts(env: Env, logins: string[], userIds: string[], scope: RankingScope): Promise<{ works: Map<string, number>; own: Map<string, number> }> {
+  const works = new Map<string, number>(logins.map((l) => [l.toLowerCase(), 0]));
+  const own = new Map<string, number>(userIds.map((id) => [id, 0]));
+  if (!works.size && !own.size) return { works, own };
   const seasons = await listSeasons(env);
   const current = seasonAt(seasons, Date.now());
   const live = scope === "season" ? [current.number] : seasons.filter((s) => s.settled_at === null).map((s) => s.number);
-  const accounts = pool ? await accountsByLogin(pool, logins) : new Map<string, string>();
-  const userIds = JSON.stringify([...accounts.values()]);
+  const usersJson = JSON.stringify([...own.keys()]);
   const seasonsJson = JSON.stringify(live);
-  const loginsJson = JSON.stringify([...out.keys()]);
+  const loginsJson = JSON.stringify([...works.keys()]);
   const statements = [
     env.DB.prepare(`SELECT owner AS k, sum(gizlet_points) AS p FROM fame_records WHERE season IN (SELECT value FROM json_each(?1)) AND owner IN (SELECT value FROM json_each(?2)) AND ${STILL_SHOWN} GROUP BY owner`).bind(seasonsJson, loginsJson),
-    env.DB.prepare("SELECT user_id AS k, sum(user_points) AS p FROM fame_records WHERE season IN (SELECT value FROM json_each(?1)) AND user_id IN (SELECT value FROM json_each(?2)) GROUP BY user_id").bind(seasonsJson, userIds),
+    env.DB.prepare("SELECT user_id AS k, sum(user_points) AS p FROM fame_records WHERE season IN (SELECT value FROM json_each(?1)) AND user_id IN (SELECT value FROM json_each(?2)) GROUP BY user_id").bind(seasonsJson, usersJson),
   ];
   if (scope === "total") {
     statements.push(
@@ -549,18 +560,16 @@ export async function fameOfLogins(env: Env, pool: Pool | null, logins: string[]
             AND EXISTS (SELECT 1 FROM gizlets shown WHERE shown.repo = sg.repo AND shown.visibility NOT IN ('unpublished', 'blocked'))
           GROUP BY sg.owner`,
       ).bind(loginsJson),
-      env.DB.prepare("SELECT user_id AS k, sum(own) AS p FROM fame_season_users WHERE user_id IN (SELECT value FROM json_each(?1)) GROUP BY user_id").bind(userIds),
+      env.DB.prepare("SELECT user_id AS k, sum(own) AS p FROM fame_season_users WHERE user_id IN (SELECT value FROM json_each(?1)) GROUP BY user_id").bind(usersJson),
     );
   }
   const results = await env.DB.batch<{ k: string; p: number }>(statements);
-  const byUser = new Map([...accounts].map(([login, id]) => [id, login]));
+  // Even statements add up gizlets' points by owner, odd ones accounts' own.
   results.forEach((res, i) => {
-    for (const row of res.results) {
-      const login = i % 2 === 0 ? row.k : byUser.get(row.k);
-      if (login && out.has(login)) out.set(login, out.get(login)! + row.p);
-    }
+    const into = i % 2 === 0 ? works : own;
+    for (const row of res.results) if (into.has(row.k)) into.set(row.k, into.get(row.k)! + row.p);
   });
-  return out;
+  return { works, own };
 }
 
 // --- Seasons: settling, purging, the log's retention, and season 0's start ---------------------------

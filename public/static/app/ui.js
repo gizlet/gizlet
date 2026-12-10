@@ -14,9 +14,6 @@ export const GITHUB_URL = "https://github.com/gizlet";
 /** Gizlet's own page on the site: its organization's developer page. */
 export const GIZLET_PAGE = "/github.com/gizlet";
 
-/** A person's page on the site: their account's, /@<handle>, or else their GitHub account's developer page. */
-export const personPage = (githubLogin, handle) => (handle ? `/@${handle}` : `/github.com/${githubLogin}`);
-
 /** A gizlet's page on the site: /github.com/<owner>/<repo>, or a hosted gizlet's key's path, /<owner>/<slug>. */
 export const pageOf = (repo) => (repo.startsWith("gizlet.io/") ? `/${repo.slice("gizlet.io/".length)}` : `/${repo}`);
 
