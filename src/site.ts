@@ -10,7 +10,8 @@
  */
 import { Hono, type Context } from "hono";
 import type { ContentfulStatusCode, RedirectStatusCode } from "hono/utils/http-status";
-import { accountData, accountPageData, type AccountUser } from "./account";
+import { accountData, accountPageData, lanHandheld, type AccountUser } from "./account";
+import { LAN_KEY, lanOrigin, NONCE } from "./lan";
 import { siteHosts, withAuth } from "./api";
 import { deviceAccountLabel, deviceNextPath, isDeviceNext, PUBLISH_CLIENT } from "./auth";
 import { CATEGORIES, isCategory, postUrl } from "./blog";
@@ -285,6 +286,37 @@ site.get("/device", async (c) => {
   c.header("cache-control", "private, no-store");
   if (result === "signed out") return go(c, `/login?${new URLSearchParams({ next: deviceNextPath(userCode) })}`);
   return respond(c, "device", { userCode, account: result.account });
+});
+
+/**
+ * Open a handheld in this browser (src/lan.ts): the handheld sends the browser here with its LAN key
+ * `k`, a nonce `n` and its own address `r`. Signed out, sign in and come back; then, if the handheld
+ * is the user's with Wi-Fi Access on and `r` is one of its addresses, ask once (views/lan.js).
+ */
+site.get("/device/lan", async (c) => {
+  const k = c.req.query("k") ?? "";
+  const n = c.req.query("n") ?? "";
+  const r = c.req.query("r") ?? "";
+  const here = `/device/lan?${new URLSearchParams({ k, n, r })}`;
+  const result = await withAuth(c, async ({ auth, pool }) => {
+    const session = await auth.api.getSession({ headers: c.req.raw.headers });
+    if (!session) return "signed out" as const;
+    if ((session.session as { clientId?: string | null }).clientId === PUBLISH_CLIENT) return "forbidden" as const;
+    const user = session.user as AccountUser;
+    const account = deviceAccountLabel(user);
+    if (!LAN_KEY.test(k) || !NONCE.test(n)) return { state: "invalid" as const, account };
+    const handheld = await lanHandheld(pool, user.id, { key: k });
+    if (!handheld) return { state: "notYours" as const, account };
+    const origin = lanOrigin(r, handheld.lan);
+    if (!origin) return { state: "invalid" as const, account };
+    const { name, model, os_version, lan } = handheld;
+    return { state: "ask" as const, account, k, n, origin, handheld: { name, model, os_version, host: lan.host } };
+  });
+  if (result === "forbidden") return scopeDenied(c);
+  c.header("cache-control", "private, no-store");
+  c.header("referrer-policy", "no-referrer");
+  if (result === "signed out") return go(c, `/login?${new URLSearchParams({ next: here })}`);
+  return respond(c, "lan", result, result.state === "ask" ? 200 : result.state === "notYours" ? 404 : 400);
 });
 
 /** The signed-in user's account (src/account.ts); signed out, the sign-in page comes back here. */

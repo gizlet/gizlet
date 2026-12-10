@@ -66,6 +66,7 @@ pnpm exec wrangler dev --port "${DEV_PORT:-0}" --inspector-port 0 --ip 127.0.0.1
   --var "OIDC_JWKS_URL:$FIXTURE/.well-known/jwks" \
   --var "ADMIN_TOKEN:$ADMIN_TOKEN" \
   --var "BETTER_AUTH_SECRET:test-secret-$(openssl rand -hex 16)" \
+  --var "LAN_TICKET_KEY:$LAN_KEY" \
   >"$STATE/dev.log" 2>&1 &
 worker_job=$!
 LOCAL_JOBS+=("$worker_job")

@@ -44,6 +44,11 @@ export interface Env {
   ADMIN_TOKEN?: string;
   /** Signs and encrypts Better Auth cookies and tokens. */
   BETTER_AUTH_SECRET: string;
+  /**
+   * Signs Wi-Fi Access tickets (src/lan.ts): an Ed25519 private key, PKCS#8 PEM; a literal `\n`
+   * stands for a newline. Gizlet OS has the public key built in. Without it no ticket is signed.
+   */
+  LAN_TICKET_KEY?: string;
   /** GitHub OAuth app; GitHub sign-in is off without it. */
   GITHUB_CLIENT_ID?: string;
   GITHUB_CLIENT_SECRET?: string;

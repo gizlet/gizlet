@@ -31,6 +31,7 @@ const BEHAVIORS = {
   create: ["details-target"],
   login: ["login"],
   device: ["device"],
+  lan: ["lan"],
   account: ["account", "blog-admin", "blog-frame", "apps-admin", "staff-admin", "code-copy"],
   cloud: ["cloud"],
   controllers: ["controllers"],

@@ -327,6 +327,19 @@ export default {
   },
   login: { title: "登入", forDevice: "請先登入以連接裝置，登入後會返回授權頁面。", email: "電子郵件", password: "密碼", name: "名稱", submit: "登入", toggle: "改為建立帳號", github: "使用 GitHub 繼續", x: "使用已連結的 X 登入", discord: "使用已連結的 Discord 登入" },
   device: { title: "連接裝置", text: "輸入掌機上顯示的代碼。", as: (name) => `目前登入帳號：${name}`, code: "代碼", allow: "允許", deny: "拒絕" },
+  lan: {
+    title: "在這個瀏覽器裡打開你的掌機？",
+    as: (name) => `以 ${name} 的身分`,
+    os: (v) => `質子 OS ${v}`,
+    open: "打開掌機",
+    cancel: "取消",
+    keep: "這個瀏覽器會保持連線 12 小時。隨時可以在掌機的 設定 → 遠端連線 裡中斷它。",
+    notYoursTitle: "這台掌機沒有登入你的帳號",
+    notYoursText: "它登入的是另一個 Gizlet 帳號，或者已經登出。換成那個帳號登入，或者在掌機上用你的帳號重新登入。",
+    switchAccount: "換個帳號登入",
+    invalidTitle: "這個連結無法使用",
+    invalidText: "重新打開掌機的位址，從那裡登入。",
+  },
   account: {
     title: "帳號",
     since: (date) => `${date} 加入`,
@@ -811,6 +824,7 @@ export default {
     deviceApproved: "裝置已登入，可以關閉此頁面。",
     deviceDenied: "已拒絕此請求。",
     deviceAllowPublish: "允許發布",
+    lanOpening: "正在打開…",
     deviceAbout: {
       "gizlet-publish": "電腦上的 agent 或腳本請求發布你的託管 gizlet：上傳 build、發布正式版、修改版本號。它不能修改帳號、查看雲端存檔，也不能使用 AI 額度，90 天不用自動失效。",
       "gizlet-desktop": "Mac 或 Windows 上的 Gizlet 啟動器請求登入你的帳號，用來發布你的託管 gizlet。",
