@@ -1,14 +1,14 @@
-// node scripts/sdk-input.mjs <tag>: copies gizlet/device-input's web module at <tag> (v1.2.3) into
-// public/sdk/input/1.2.3/ and points public/sdk/input/1.js at it (src/sdk.ts serves them).
+// node scripts/sdk-input.mjs <tag>: copies gizlet/device-input's web module at <tag> (v2.0.0) into
+// public/sdk/input/2.0.0/ and points public/sdk/input/1.js at it (src/sdk.ts serves them).
 import { execFileSync } from "node:child_process";
 import { cpSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const tag = process.argv[2];
-const m = /^v(1\.\d+\.\d+)$/.exec(tag ?? "");
+const m = /^v(\d+\.\d+\.\d+)$/.exec(tag ?? "");
 if (!m) {
-  console.error("usage: node scripts/sdk-input.mjs v1.x.y");
+  console.error("usage: node scripts/sdk-input.mjs vX.Y.Z");
   process.exit(2);
 }
 const version = m[1];
@@ -24,7 +24,7 @@ try {
   }
   writeFileSync(
     new URL("../public/sdk/input/1.js", import.meta.url),
-    `// gizlet-input 1.x: the newest release, ${version}. Each release stays at /sdk/input/<version>/index.js.\nexport * from "./${version}/index.js";\n`,
+    `// gizlet-input entry: the newest release, ${version}. Each release stays at /sdk/input/<version>/index.js.\nexport * from "./${version}/index.js";\n`,
   );
   console.log(`public/sdk/input/${version}/ and 1.js`);
 } finally {

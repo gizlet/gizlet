@@ -24,7 +24,7 @@ export async function mount(root, signal) {
   where.textContent = signedIn ? p.account : p.local;
 
   // The test: the Gizlet buttons the keys and controllers press right now.
-  const host = createHost({ config: file, onState: (state) => {
+  const host = createHost({ config: file, allowKeyboardWithPad: true, onState: (state) => {
     lights.querySelectorAll("[data-bit]").forEach((el) => el.classList.toggle("on", (state.buttons >>> +el.dataset.bit & 1) === 1));
   } });
   signal.addEventListener("abort", () => host.stop());
