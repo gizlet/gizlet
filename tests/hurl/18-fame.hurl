@@ -338,6 +338,9 @@ HTTP 200
 jsonpath "$.scope" == "season"
 jsonpath "$.contributors[?(@.login == 'fame-dev')].fame" == 166
 jsonpath "$.contributors[?(@.login == 'fame-dev')].gizlets" == 1
+# Its entry opens the developer's own page on the site, and its icon their GitHub profile.
+jsonpath "$.contributors[?(@.login == 'fame-dev')].page" == "/@fame-dev"
+jsonpath "$.contributors[?(@.login == 'fame-dev')].url" == "https://github.com/fame-dev"
 
 GET {{base}}/api/v1/social/contributors/github?scope=total
 HTTP 200

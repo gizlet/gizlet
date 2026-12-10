@@ -6,6 +6,7 @@ jsonpath "$.platform" == "github"
 jsonpath "$.official.rank" == 0
 jsonpath "$.official.name" == "Gizlet"
 jsonpath "$.official.url" == "https://github.com/gizlet"
+jsonpath "$.official.page" == "/github.com/gizlet"
 jsonpath "$.official.fame" not exists
 jsonpath "$.official.gizlets" not exists
 jsonpath "$.contributors" exists
@@ -15,6 +16,7 @@ HTTP 200
 [Asserts]
 jsonpath "$.official.rank" == 0
 jsonpath "$.official.url" == "https://discord.gg/G4yxaAPPfa"
+jsonpath "$.official.page" == "/github.com/gizlet"
 jsonpath "$.official.fame" not exists
 jsonpath "$.official.gizlets" not exists
 

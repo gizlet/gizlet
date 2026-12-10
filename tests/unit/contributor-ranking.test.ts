@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { contributorRanking, officialProfile, type Contribution, type LinkedSocialAccount } from "../../src/contributor-ranking.ts";
+import { contributorRanking, officialProfile, type Contribution, type LinkedHandle, type LinkedSocialAccount } from "../../src/contributor-ranking.ts";
 
 const contribution = (login: string, fame: number, gizlets = 1): Contribution => ({ login, fame, gizlets, name: null, github_id: null });
-const linked = (github_login: string, social_login: string, social_id = social_login): LinkedSocialAccount => ({ github_login, github_id: "100", social_login, social_id });
+const linked = (github_login: string, social_login: string, social_id = social_login, handle: string | null = null): LinkedSocialAccount => ({ github_login, github_id: "100", social_login, social_id, handle });
 
 test("contributors rank by total Fame, then work count and login", () => {
   const rows = [contribution("zed", 10, 2), contribution("amy", 10, 2), contribution("many", 9, 30), contribution("best", 20)];
@@ -21,7 +21,7 @@ test("X ranks verified bindings before applying the leaderboard limit", () => {
   rows.push(contribution("creator", 5, 2));
   const board = contributorRanking(rows, "x", [linked("Creator", "creator_x")]);
   assert.equal(board.length, 1);
-  assert.deepEqual(board[0], { rank: 1, login: "creator_x", name: "creator", url: "https://x.com/creator_x", fame: 5, gizlets: 2 });
+  assert.deepEqual(board[0], { rank: 1, login: "creator_x", name: "creator", url: "https://x.com/creator_x", page: "/github.com/creator", fame: 5, gizlets: 2 });
   assert.equal(contributorRanking(rows, "github").length, 20);
 });
 
@@ -48,7 +48,7 @@ test("one X identity has one ranked row with combined verified contributions", (
 test("official entries stay separate from ranked contributors without reducing the limit", () => {
   const rows = [contribution("gizlet", 1, 5), ...Array.from({ length: 25 }, (_, index) => contribution(`creator-${index}`, 100 - index))];
   const official = officialProfile("github")!;
-  assert.deepEqual(official, { rank: 0, official: true, name: "Gizlet", login: "gizlet", url: "https://github.com/gizlet" });
+  assert.deepEqual(official, { rank: 0, official: true, name: "Gizlet", login: "gizlet", url: "https://github.com/gizlet", page: "/github.com/gizlet" });
   const others = contributorRanking(rows, "github", [], [official.url]);
   assert.equal(others.length, 20);
   assert.equal(others[0]!.rank, 1);
@@ -73,4 +73,25 @@ test("Discord profiles use the verified stable id and follow the same Fame ranki
     ["first.discord", 20, "https://discord.com/users/123456789012345678"],
   ]);
   assert.deepEqual(contributorRanking([contribution("first", 20)], "discord"), []);
+});
+
+test("each entry opens its person page on the site, or its developer page without a verified account", () => {
+  const rows = [{ ...contribution("Yan", 30), github_id: 100 }, { ...contribution("renamed", 20), github_id: 200 }, contribution("org", 10)];
+  const handles: LinkedHandle[] = [
+    { github_login: "yan", github_id: "100", handle: "yan-card" },
+    // A later owner of a renamed login does not get its developer's entry.
+    { github_login: "renamed", github_id: "999", handle: "impostor" },
+  ];
+  assert.deepEqual(contributorRanking(rows, "github", [], [], handles).map(({ login, url, page }) => ({ login, url, page })), [
+    { login: "Yan", url: "https://github.com/Yan", page: "/@yan-card" },
+    { login: "renamed", url: "https://github.com/renamed", page: "/github.com/renamed" },
+    { login: "org", url: "https://github.com/org", page: "/github.com/org" },
+  ]);
+  const x = contributorRanking([contribution("first", 20), contribution("second", 10)], "x", [linked("first", "first_x", "1", "first-card"), linked("second", "second_x", "2")]);
+  assert.deepEqual(x.map(({ url, page }) => ({ url, page })), [
+    { url: "https://x.com/first_x", page: "/@first-card" },
+    { url: "https://x.com/second_x", page: "/github.com/second" },
+  ]);
+  assert.equal(officialProfile("x", "https://x.com/gizlet")!.page, "/github.com/gizlet");
+  assert.equal(officialProfile("discord")!.page, "/github.com/gizlet");
 });

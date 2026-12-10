@@ -22,6 +22,7 @@ export default {
   social: {
     comingSoon: "近日公開",
     official: "公式",
+    openOn: "{network} で {name} を開く",
     earnFame: "Fame を獲得してランキングへ",
     close: "閉じる",
     copy: "コピー",

@@ -68,13 +68,20 @@ test("verified X accounts inherit only their GitHub owner's season Fame and lose
   expect((await me()).contribution).toEqual({ gizlets: 2, fame: total });
   const xEntry = (await board("x")).contributors.find((entry: { login: string }) => entry.login === "fixturedev");
   expect(xEntry).toMatchObject({ url: "https://x.com/fixturedev", gizlets: 2, fame: total });
+  // Both boards open the account's own page on the site.
+  const handle = (await me()).user.handle;
+  expect(handle).toBeTruthy();
+  expect(xEntry.page).toBe(`/@${handle}`);
+  expect((await board("github")).contributors.find((entry: { login: string }) => entry.login === "fixture-dev").page).toBe(`/@${handle}`);
   expect(xEntry.fame).toBe((await board("github")).contributors.find((entry: { login: string }) => entry.login === "fixture-dev").fame);
   await page.request.post("/api/v1/auth/update-user", { headers: { origin: baseURL! }, data: { xLogin: "someone_else", githubLogin: "fixture-org" } });
   expect((await me()).user).toMatchObject({ x_login: "fixturedev", github_login: "fixture-dev" });
 
   await page.locator("header .x-link").click();
   const dialog = page.getByRole("dialog", { name: "X", exact: true });
-  await expect(dialog.locator('.social-links a[href="https://x.com/fixturedev"] .contributor-fame b')).toHaveText(String(total));
+  const row = dialog.locator(".social-links li").filter({ has: page.locator('a.contributor-social[href="https://x.com/fixturedev"]') });
+  await expect(row.locator(".contributor-fame b")).toHaveText(String(total));
+  await expect(row.locator(".contributor-page")).toHaveAttribute("href", `/@${handle}`);
   await expect(dialog.locator("h3")).toHaveCount(0);
   await page.keyboard.press("Escape");
 
@@ -128,7 +135,7 @@ test("contributor dialogs recover from failed requests and refresh on reopening"
   await page.route("**/api/v1/social/contributors/x", async (route) => {
     requests++;
     if (requests === 1) return route.fulfill({ status: 503, json: { error: "unavailable" } });
-    await route.fulfill({ json: { platform: "x", contributors: requests === 2 ? [] : [{ rank: 1, name: "Creator", login: "creator", url: "https://x.com/creator", gizlets: 3, fame: 42 }] } });
+    await route.fulfill({ json: { platform: "x", contributors: requests === 2 ? [] : [{ rank: 1, name: "Creator", login: "creator", url: "https://x.com/creator", page: "/@creator", gizlets: 3, fame: 42 }] } });
   });
   await page.goto("/");
   await ready(page, "home");
@@ -148,8 +155,8 @@ test("contributor dialogs recover from failed requests and refresh on reopening"
 test("official entries are pinned before higher-scoring contributors and survive request failures", async ({ page, problems }) => {
   await page.route("**/api/v1/social/contributors/github", async (route) => route.fulfill({ json: {
     platform: "github",
-    official: { official: true, name: "Gizlet", login: "gizlet", url: "https://github.com/gizlet", gizlets: 1, fame: 1 },
-    contributors: [{ rank: 1, name: "Creator", login: "creator", url: "https://github.com/creator", gizlets: 3, fame: 200 }],
+    official: { official: true, name: "Gizlet", login: "gizlet", url: "https://github.com/gizlet", page: "/github.com/gizlet", gizlets: 1, fame: 1 },
+    contributors: [{ rank: 1, name: "Creator", login: "creator", url: "https://github.com/creator", page: "/github.com/creator", gizlets: 3, fame: 200 }],
   } }));
   await page.route("**/api/v1/social/contributors/discord", async (route) => route.fulfill({ status: 503, json: {} }));
   await page.goto("/");
@@ -157,17 +164,21 @@ test("official entries are pinned before higher-scoring contributors and survive
   await page.locator("header .github-link").click();
   const github = page.locator("#github-dialog");
   await expect(github.locator(".contributor-list")).toHaveAttribute("aria-busy", "false");
-  await expect(github.locator(".social-links a").first()).toHaveAttribute("href", "https://github.com/gizlet");
+  await expect(github.locator(".social-links .contributor-page").first()).toHaveAttribute("href", "/github.com/gizlet");
+  await expect(github.locator(".social-links .contributor-social").first()).toHaveAttribute("href", "https://github.com/gizlet");
   await expect(github.locator(".official-contributor")).toContainText("Official");
   await expect(github.locator(".official-contributor .contributor-rank")).toHaveText("0");
   await expect(github.locator(".official-contributor .contributor-fame b")).toHaveCount(0);
   await expect(github.locator(".official-contributor .contributor-identity small")).toHaveText("Official");
-  await expect(github.locator(".social-links a").nth(1)).toContainText("200");
+  await expect(github.locator(".social-links .contributor-page").nth(1)).toContainText("200");
+  await expect(github.locator(".social-links .contributor-page").nth(1)).toHaveAttribute("href", "/github.com/creator");
+  await expect(github.locator(".social-links .contributor-social").nth(1)).toHaveAccessibleName("Open Creator on GitHub");
   await page.keyboard.press("Escape");
   await page.locator("header .discord-link").click();
   const discord = page.locator("#discord-dialog");
   await expect(discord.getByText("The contributor list could not load.")).toBeVisible();
-  await expect(discord.locator(".social-links a").first()).toHaveAttribute("href", "https://discord.gg/G4yxaAPPfa");
+  await expect(discord.locator(".social-links .contributor-page").first()).toHaveAttribute("href", "/github.com/gizlet");
+  await expect(discord.locator(".social-links .contributor-social").first()).toHaveAttribute("href", "https://discord.gg/G4yxaAPPfa");
   await discord.locator(".social-help summary").click();
   await expect(discord.locator(".social-steps")).toBeVisible();
 });
@@ -200,15 +211,15 @@ test("Discord binding adds ranked personal profile links after the official serv
   const listing = await board();
   expect(listing.official.url).toBe("https://discord.gg/G4yxaAPPfa");
   expect(listing.contributors.find((entry: { login: string }) => entry.login === "fixture.discord")).toMatchObject({
-    url: "https://discord.com/users/123456789012345678", ...linkedUser.contribution,
+    url: "https://discord.com/users/123456789012345678", page: `/@${linkedUser.user.handle}`, ...linkedUser.contribution,
   });
   await page.request.post("/api/v1/auth/update-user", { headers: { origin: baseURL! }, data: { discordUsername: "impostor" } });
   expect((await me()).user.discord_username).toBe("fixture.discord");
   await page.locator("header .discord-link").click();
   const dialog = page.locator("#discord-dialog");
   await expect(dialog.locator(".contributor-list")).toHaveAttribute("aria-busy", "false");
-  await expect(dialog.locator(".social-links a").first()).toHaveAttribute("href", "https://discord.gg/G4yxaAPPfa");
-  await expect(dialog.locator('a[href="https://discord.com/users/123456789012345678"]')).toBeVisible();
+  await expect(dialog.locator(".social-links .contributor-social").first()).toHaveAttribute("href", "https://discord.gg/G4yxaAPPfa");
+  await expect(dialog.locator('a.contributor-social[href="https://discord.com/users/123456789012345678"]')).toBeVisible();
   await page.keyboard.press("Escape");
 
   const other = await browser.newContext({ baseURL, extraHTTPHeaders: { "cf-connecting-ip": "192.0.2.21" } });
@@ -276,4 +287,23 @@ test("the Fame guide opens in place from each ranked dialog and keeps the chosen
       await expect(page.locator('.blog-body a[href="/account#security"]')).toBeVisible();
     }
   }
+});
+
+test("an entry opens its page on Gizlet in place, and its icon the profile on the network", async ({ page, problems }) => {
+  await page.goto("/");
+  await ready(page, "home");
+  await markDocument(page);
+  await page.locator("header .github-link").click();
+  const dialog = page.locator("#github-dialog");
+  await expect(dialog.locator(".contributor-list")).toHaveAttribute("aria-busy", "false");
+  // fixture-org is an organization with no account here, so its page is its developer page.
+  const row = dialog.locator(".social-links li").filter({ has: page.locator('a.contributor-social[href="https://github.com/fixture-org"]') });
+  await expect(row.locator(".contributor-social")).toHaveAttribute("target", "_blank");
+  await expect(row.locator(".contributor-social")).toHaveAccessibleName(/^Open .+ on GitHub$/);
+  await expect(row.locator(".contributor-page")).toHaveAttribute("href", "/github.com/fixture-org");
+  await row.locator(".contributor-page").click();
+  await ready(page, "developer");
+  expect(await sameDocument(page)).toBe(true);
+  await expect(dialog).toBeHidden();
+  await expect(page).toHaveURL(/\/github\.com\/fixture-org$/);
 });
