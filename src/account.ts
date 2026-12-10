@@ -16,6 +16,7 @@ import type { Env } from "./env";
 import { accountHistory } from "./fame";
 import { UpstreamError, UserTokenRejected, userOrgs, userRepos } from "./github";
 import { ensureHandle, HANDLE_CHANGE_MS, userById } from "./handles";
+import { HANDHELD_CLIENT, storedLan, type Lan } from "./lan";
 import { currentLinks, minLengthOf, shortUrl } from "./links";
 import { card } from "./pages";
 
@@ -83,11 +84,15 @@ type DeviceRow = {
   deviceName: string | null;
   deviceModel: string | null;
   osVersion: string | null;
+  lanKey: string | null;
+  lanHost: string | null;
+  lanAddresses: string | null;
+  lanAccess: boolean | null;
   createdAt: Date;
   updatedAt: Date;
 };
 
-const DEVICE_COLUMNS = `id, "clientId", "userAgent", "deviceName", "deviceModel", "osVersion", "createdAt", "updatedAt"`;
+const DEVICE_COLUMNS = `id, "clientId", "userAgent", "deviceName", "deviceModel", "osVersion", "lanKey", "lanHost", "lanAddresses", "lanAccess", "createdAt", "updatedAt"`;
 
 /** A signed-in device as the API shows it; name, model and os_version are null until it reports them. */
 function deviceJson(s: DeviceRow) {
@@ -97,6 +102,7 @@ function deviceJson(s: DeviceRow) {
     name: s.deviceName ?? null,
     model: s.deviceModel ?? null,
     os_version: s.osVersion ?? null,
+    lan: storedLan(s),
     user_agent: s.userAgent || null,
     signed_in_at: iso(s.createdAt),
     last_active_at: iso(s.updatedAt),
@@ -112,8 +118,8 @@ export async function myDevices(pool: Pool, userId: string) {
   return rows.map(deviceJson);
 }
 
-/** What a device says of itself, each one line or null. */
-export type DeviceInfo = { name: string | null; model: string | null; osVersion: string | null };
+/** What a device says of itself, each one line or null, and how a handheld is reached (src/lan.ts). */
+export type DeviceInfo = { name: string | null; model: string | null; osVersion: string | null; lan: Lan | null };
 
 /**
  * Record what the device signed in with this session says of itself, replacing what it said before,
@@ -122,13 +128,29 @@ export type DeviceInfo = { name: string | null; model: string | null; osVersion:
  */
 export async function setDeviceInfo(pool: Pool, sessionId: string, info: DeviceInfo) {
   await pool.query(
-    `UPDATE session SET "deviceName" = $2, "deviceModel" = $3, "osVersion" = $4
+    `UPDATE session SET "deviceName" = $2, "deviceModel" = $3, "osVersion" = $4,
+        "lanKey" = $5, "lanHost" = $6, "lanAddresses" = $7, "lanAccess" = $8
       WHERE id = $1 AND "clientId" IS NOT NULL
-        AND ("deviceName", "deviceModel", "osVersion") IS DISTINCT FROM ($2::text, $3::text, $4::text)`,
-    [sessionId, info.name, info.model, info.osVersion],
+        AND ("deviceName", "deviceModel", "osVersion", "lanKey", "lanHost", "lanAddresses", "lanAccess")
+          IS DISTINCT FROM ($2::text, $3::text, $4::text, $5::text, $6::text, $7::text, $8::boolean)`,
+    [sessionId, info.name, info.model, info.osVersion, info.lan?.key ?? null, info.lan?.host ?? null,
+      info.lan ? JSON.stringify(info.lan.addresses) : null, info.lan ? info.lan.access : null],
   );
   const { rows } = await pool.query<DeviceRow>(`SELECT ${DEVICE_COLUMNS} FROM session WHERE id = $1 AND "clientId" IS NOT NULL`, [sessionId]);
   return rows[0] ? deviceJson(rows[0]) : null;
+}
+
+/** One of the user's handhelds with Wi-Fi Access on, by its session id or its LAN key; null when there is none. */
+export async function lanHandheld(pool: Pool, userId: string, by: { id: string } | { key: string }) {
+  const [column, value] = "id" in by ? ["id", by.id] : ["lanKey", by.key];
+  const { rows } = await pool.query<DeviceRow>(
+    `SELECT ${DEVICE_COLUMNS} FROM session
+      WHERE "${column}" = $1 AND "userId" = $2 AND "clientId" = $3 AND "expiresAt" > now() AND "lanAccess" IS TRUE
+      ORDER BY "updatedAt" DESC LIMIT 1`,
+    [value, userId, HANDHELD_CLIENT],
+  );
+  const device = rows[0] ? deviceJson(rows[0]) : null;
+  return device?.lan ? { ...device, lan: device.lan } : null;
 }
 
 /** Sign out one of the user's devices; false when it is not theirs or not a device. */

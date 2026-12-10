@@ -327,6 +327,19 @@ export default {
   },
   login: { title: "登录", forDevice: "请先登录以连接设备，登录后会返回授权页面。", email: "邮箱", password: "密码", name: "昵称", submit: "登录", toggle: "改为创建账号", github: "使用 GitHub 继续", x: "使用已关联的 X 登录", discord: "使用已关联的 Discord 登录" },
   device: { title: "连接设备", text: "输入掌机上显示的代码。", as: (name) => `当前登录账号：${name}`, code: "代码", allow: "允许", deny: "拒绝" },
+  lan: {
+    title: "在这个浏览器里打开你的掌机？",
+    as: (name) => `以 ${name} 的身份`,
+    os: (v) => `质子 OS ${v}`,
+    open: "打开掌机",
+    cancel: "取消",
+    keep: "这个浏览器会保持连接 12 小时。随时可以在掌机的 设置 → 远程连接 里断开它。",
+    notYoursTitle: "这台掌机没有登录你的账号",
+    notYoursText: "它登录的是另一个 Gizlet 账号，或者已经退出登录。换成那个账号登录，或者在掌机上用你的账号重新登录。",
+    switchAccount: "换个账号登录",
+    invalidTitle: "这个链接无法使用",
+    invalidText: "重新打开掌机的地址，从那里登录。",
+  },
   account: {
     title: "账号",
     since: (date) => `${date} 加入`,
@@ -811,6 +824,7 @@ export default {
     deviceApproved: "设备已登录，可以关闭此页面。",
     deviceDenied: "已拒绝该请求。",
     deviceAllowPublish: "允许发布",
+    lanOpening: "正在打开…",
     deviceAbout: {
       "gizlet-publish": "电脑上的 agent 或脚本请求发布你的托管 gizlet：上传 build、发布正式版、修改版本号。它不能修改账号、查看云存档，也不能使用 AI 额度，90 天不用自动失效。",
       "gizlet-desktop": "Mac 或 Windows 上的 Gizlet 启动器请求登录你的账号，用来发布你的托管 gizlet。",

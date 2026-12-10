@@ -1,6 +1,7 @@
 import { Hono, type Context } from "hono";
 import { cors } from "hono/cors";
-import { githubAccount, myDevices, myGizlets, myWants, setDeviceInfo, signInMethods, signOutDevice, type AccountUser } from "./account";
+import { githubAccount, lanHandheld, myDevices, myGizlets, myWants, setDeviceInfo, signInMethods, signOutDevice, type AccountUser } from "./account";
+import { browserName, COMPUTER_CLIENTS, HANDHELD_CLIENT, LAN_KEY, lanKeys, lanOrigin, NONCE, parseLan, signTicket, TICKET_SECONDS } from "./lan";
 import { createAuth, DEVICE_CLIENTS, DEVICE_ID, devGithubUrl, devOutbox, linkOrigin, PUBLISH_CLIENT, PUBLISH_IDLE_MS, siteDomains } from "./auth";
 import { apiKeyAccount, apiKeyName, apiKeyScopes, apiKeyUser, createApiKey, listApiKeys, personalBearer, revokeApiKey } from "./api-keys";
 import {
@@ -278,6 +279,9 @@ api.get("/api/v1", (c) =>
       "GET /api/v1/me/devices",
       "DELETE /api/v1/me/devices/{id}",
       "PUT /api/v1/me/device",
+      "POST /api/v1/me/devices/{id}/lan-ticket",
+      "POST /api/v1/me/lan/open (browser session)",
+      "GET /api/v1/lan/keys",
       "GET /api/v1/me/cloud",
       "POST /api/v1/me/cloud/profiles",
       "GET|PATCH|DELETE /api/v1/me/cloud/profiles/{id}",
@@ -1212,19 +1216,77 @@ api.delete("/api/v1/me/devices/:id", (c) =>
 /**
  * A device says what it is: {"name", "model", "os_version"}, each one line of at most 64
  * characters, replacing what it said before; one missing, empty or not a string is null. Only the
- * session of a device signed in through the device flow can, and only for itself. Answers the
- * device as `GET /api/v1/me/devices` lists it.
+ * session of a device signed in through the device flow can, and only for itself. A handheld also
+ * says how it is reached for Wi-Fi Access, `lan` (src/lan.ts); missing or null clears it. Answers
+ * the device as `GET /api/v1/me/devices` lists it.
  */
 api.put("/api/v1/me/device", (c) =>
   signedIn(c, async (_u, pool, session) => {
     if (!session?.clientId || !DEVICE_CLIENTS.includes(session.clientId)) {
       return apiError(c, 403, "not_a_device", "only a device signed in at gizlet.io/device says what it is");
     }
-    const b = await cloudBody<{ name?: unknown; model?: unknown; os_version?: unknown }>(c);
-    if (!b || Array.isArray(b)) return apiError(c, 400, "bad_request", 'send application/json {"name", "model", "os_version"}');
-    const device = await setDeviceInfo(pool, session.id, { name: deviceName(b.name), model: deviceName(b.model), osVersion: deviceName(b.os_version) });
+    const b = await cloudBody<{ name?: unknown; model?: unknown; os_version?: unknown; lan?: unknown }>(c);
+    if (!b || Array.isArray(b)) return apiError(c, 400, "bad_request", 'send application/json {"name", "model", "os_version", "lan"}');
+    const lan = parseLan(b.lan);
+    if (lan === undefined) {
+      return apiError(c, 400, "bad_request", '"lan" is {"key": 64 hex digits, "host": a hostname, "addresses": at most 8 IP addresses, "access": true or false}');
+    }
+    if (lan && session.clientId !== HANDHELD_CLIENT) return apiError(c, 403, "not_a_handheld", "only a handheld says how it is reached");
+    const device = await setDeviceInfo(pool, session.id, { name: deviceName(b.name), model: deviceName(b.model), osVersion: deviceName(b.os_version), lan });
     if (!device) return apiError(c, 403, "not_a_device", "only a device signed in at gizlet.io/device says what it is");
     return c.json(device, 200, noStore);
+  }),
+);
+
+// --- Wi-Fi Access: tickets that open one of the account's handhelds on its network (src/lan.ts) --
+
+/** Keys handhelds check tickets with; they change rarely, and a handheld keeps the ones it read. */
+api.get("/api/v1/lan/keys", async (c) => {
+  if (!c.env.LAN_TICKET_KEY) return apiError(c, 503, "unavailable", "Wi-Fi Access is not set up on this site");
+  return c.json(await lanKeys(c.env.LAN_TICKET_KEY), 200, { "cache-control": "public, max-age=3600" });
+});
+
+/**
+ * A desktop Launcher or the CLI asks to open one of the account's handhelds: {"nonce" (from the
+ * handheld's /lan/v1/challenge), "name" (this computer, as the handheld lists it)}. The handheld
+ * must be signed in to the same account with Wi-Fi Access on.
+ */
+api.post("/api/v1/me/devices/:id/lan-ticket", (c) =>
+  signedIn(c, async (u, pool, session) => {
+    if (!session?.clientId || !COMPUTER_CLIENTS.includes(session.clientId)) {
+      return apiError(c, 403, "not_a_computer", "only the desktop Launcher or the gizlet CLI opens a handheld");
+    }
+    const b = await cloudBody<{ nonce?: unknown; name?: unknown }>(c);
+    if (!b || typeof b.nonce !== "string" || !NONCE.test(b.nonce)) return apiError(c, 400, "bad_request", 'send application/json {"nonce", "name"}');
+    if (!c.env.LAN_TICKET_KEY) return apiError(c, 503, "unavailable", "Wi-Fi Access is not set up on this site");
+    const handheld = await lanHandheld(pool, u.id, { id: c.req.param("id") });
+    if (!handheld) return apiError(c, 404, "not_found", "no handheld of yours with Wi-Fi Access on");
+    const client = { kind: "desktop" as const, name: deviceName(b.name) ?? "Computer" };
+    const ticket = await signTicket(c.env.LAN_TICKET_KEY, { sub: u.id, aud: handheld.lan.key, nonce: b.nonce, client });
+    return c.json({ ticket, expires_in: TICKET_SECONDS }, 200, noStore);
+  }),
+);
+
+/**
+ * The browser on gizlet.io/device/lan agrees to open a handheld: {"k" (its LAN key), "n" (its
+ * nonce), "r" (its page, http://)}. Answers {"url"}: the handheld's /lan/callback with the ticket
+ * in the fragment, for the page to go to. Only a signed-in browser, not a device or a key.
+ */
+api.post("/api/v1/me/lan/open", (c) =>
+  signedIn(c, async (u, pool, session) => {
+    if (!session || session.clientId) return apiError(c, 403, "browser_required", "Open a handheld from your signed-in browser.");
+    const b = await cloudBody<{ k?: unknown; n?: unknown; r?: unknown }>(c);
+    if (!b || typeof b.k !== "string" || !LAN_KEY.test(b.k) || typeof b.n !== "string" || !NONCE.test(b.n) || typeof b.r !== "string") {
+      return apiError(c, 400, "bad_request", 'send application/json {"k", "n", "r"}');
+    }
+    if (!c.env.LAN_TICKET_KEY) return apiError(c, 503, "unavailable", "Wi-Fi Access is not set up on this site");
+    const handheld = await lanHandheld(pool, u.id, { key: b.k });
+    if (!handheld) return apiError(c, 404, "not_found", "no handheld of yours with Wi-Fi Access on");
+    const origin = lanOrigin(b.r, handheld.lan);
+    if (!origin) return apiError(c, 400, "bad_address", "that is not this handheld's address");
+    const client = { kind: "browser" as const, name: browserName(c.req.header("user-agent")) };
+    const ticket = await signTicket(c.env.LAN_TICKET_KEY, { sub: u.id, aud: handheld.lan.key, nonce: b.n, client });
+    return c.json({ url: `${origin}/lan/callback#ticket=${ticket}` }, 200, noStore);
   }),
 );
 

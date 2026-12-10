@@ -327,6 +327,19 @@ export default {
   },
   login: { title: "ログイン", forDevice: "デバイスを接続するにはログインしてください。ログイン後、コードの許可画面に戻ります。", email: "メールアドレス", password: "パスワード", name: "名前", submit: "ログイン", toggle: "アカウントを作成する", github: "GitHub で続ける", x: "連携済みの X でログイン", discord: "連携済みの Discord でログイン" },
   device: { title: "デバイスを接続", text: "携帯機に表示されたコードを入力してください。", as: (name) => `${name} としてログイン中`, code: "コード", allow: "許可", deny: "拒否" },
+  lan: {
+    title: "このブラウザで携帯機を開きますか？",
+    as: (name) => `${name} として`,
+    os: (v) => `Gizlet OS ${v}`,
+    open: "携帯機を開く",
+    cancel: "キャンセル",
+    keep: "このブラウザは 12 時間接続されたままになります。携帯機の 設定 → リモート接続 でいつでも切断できます。",
+    notYoursTitle: "この携帯機はあなたのアカウントにログインしていません",
+    notYoursText: "別の Gizlet アカウントでログインしているか、ログアウトしています。そのアカウントでログインするか、携帯機をあなたのアカウントでログインし直してください。",
+    switchAccount: "別のアカウントでログイン",
+    invalidTitle: "このリンクは使えません",
+    invalidText: "携帯機のアドレスをもう一度開き、そこからログインしてください。",
+  },
   account: {
     title: "アカウント",
     since: (date) => `${date} に登録`,
@@ -811,6 +824,7 @@ export default {
     deviceApproved: "デバイスがログインしました。このページは閉じてかまいません。",
     deviceDenied: "リクエストを拒否しました。",
     deviceAllowPublish: "公開を許可",
+    lanOpening: "開いています…",
     deviceAbout: {
       "gizlet-publish": "コンピュータ上のエージェントかスクリプトが、ホスト型 gizlet の公開を求めています：ビルドのアップロード、安定版の公開、バージョンの変更。アカウントの変更、クラウドセーブの閲覧、AI クレジットの利用はできず、90 日使われないと失効します。",
       "gizlet-desktop": "Mac または PC の Gizlet ランチャーが、ホスト型 gizlet を公開するためにアカウントへのサインインを求めています。",

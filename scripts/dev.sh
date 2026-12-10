@@ -62,6 +62,7 @@ launch_worker() {
     --var "ADMIN_TOKEN:dev-admin" \
     --var "CARD_RENDERER_URL:$RENDERER" \
     --var "BETTER_AUTH_SECRET:dev-secret-$(openssl rand -hex 16)" \
+    --var "LAN_TICKET_KEY:$LAN_KEY" \
     >"$STATE/dev.log" 2>&1 &
   worker_job=$!
   LOCAL_JOBS+=("$worker_job")

@@ -327,6 +327,19 @@ export default {
   },
   login: { title: "Sign in", forDevice: "Sign in to connect your device. You will return to approve the code.", email: "Email", password: "Password", name: "Name", submit: "Sign in", toggle: "Create an account instead", github: "Continue with GitHub", x: "Continue with linked X", discord: "Continue with linked Discord" },
   device: { title: "Connect a device", text: "Enter the code shown on your handheld.", as: (name) => `Signed in as ${name}.`, code: "Code", allow: "Allow", deny: "Deny" },
+  lan: {
+    title: "Open your handheld in this browser?",
+    as: (name) => `As ${name}`,
+    os: (v) => `Gizlet OS ${v}`,
+    open: "Open Handheld",
+    cancel: "Cancel",
+    keep: "This browser stays connected for 12 hours. You can disconnect it anytime in Settings → Remote Connection on the handheld.",
+    notYoursTitle: "This handheld isn't signed in to your account",
+    notYoursText: "It is signed in to another Gizlet account, or it has signed out. Sign in with that account, or sign the handheld in to yours.",
+    switchAccount: "Use Another Account",
+    invalidTitle: "This link doesn't work",
+    invalidText: "Open the handheld's address again and sign in from there.",
+  },
   account: {
     title: "Account",
     since: (date) => `Member since ${date}`,
@@ -814,6 +827,7 @@ export default {
     deviceApproved: "Your device is signed in. You can close this page.",
     deviceDenied: "The request was denied.",
     deviceAllowPublish: "Allow publishing",
+    lanOpening: "Opening…",
     deviceAbout: {
       "gizlet-publish": "An agent or script on a computer asks to publish your hosted gizlets: upload builds, publish stable releases and change their versions. It cannot change your account, read your cloud saves or use your AI credits, and it ends after 90 days unused.",
       "gizlet-desktop": "The Gizlet Launcher on a Mac or PC asks to sign in to your account, to publish your hosted gizlets.",

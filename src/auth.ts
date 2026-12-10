@@ -365,6 +365,13 @@ export function authOptions(
         deviceName: { type: "string", required: false, input: false },
         deviceModel: { type: "string", required: false, input: false },
         osVersion: { type: "string", required: false, input: false },
+        // How a handheld is reached on its network for Wi-Fi Access (src/lan.ts): the SHA-256 of
+        // its LAN certificate's public key (hex), its hostname, its addresses (JSON array) and
+        // whether the switch is on. Null until a handheld reports them.
+        lanKey: { type: "string", required: false, input: false },
+        lanHost: { type: "string", required: false, input: false },
+        lanAddresses: { type: "string", required: false, input: false },
+        lanAccess: { type: "boolean", required: false, input: false },
       },
     },
     databaseHooks: {
