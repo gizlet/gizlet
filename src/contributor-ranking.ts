@@ -32,10 +32,13 @@ export interface Account {
   hosted: number;
 }
 
-/** Fame in its two parts (src/fame.ts fameParts): by the GitHub login (lowercase) owning the gizlets, and by the account that acted. */
+/**
+ * Fame in its two parts (src/fame.ts fameParts): by the GitHub login (lowercase) whose repositories
+ * hold the gizlets, and by account, what it did and the gizlets it hosts.
+ */
 export interface FameParts {
-  works: Map<string, number>;
-  own: Map<string, number>;
+  byLogin: Map<string, number>;
+  byAccount: Map<string, number>;
 }
 
 export interface RankedEntry {
@@ -97,8 +100,8 @@ export function contributorRanking(platform: SocialPlatform, owners: GitHubOwner
     const login = a.github_login?.toLowerCase();
     return login && accountOf(login) === a ? login : null;
   };
-  const works = (login: string | null) => (login ? (fame.works.get(login) ?? 0) : 0);
-  const own = (a: Account | undefined) => (a ? (fame.own.get(a.user_id) ?? 0) : 0);
+  const works = (login: string | null) => (login ? (fame.byLogin.get(login) ?? 0) : 0);
+  const own = (a: Account | undefined) => (a ? (fame.byAccount.get(a.user_id) ?? 0) : 0);
   const pageOf = (a: Account | undefined, login: string | null) => (a?.handle ? `/@${a.handle}` : `/github.com/${login}`);
 
   const entries = new Map<string, Omit<RankedEntry, "rank">>();

@@ -495,3 +495,72 @@ test("a deleted account is forgotten: its name and handhelds in the log, its own
   assert.equal((db.prepare("SELECT count(*) AS n FROM fame_avatars WHERE user_id = 'gone'").get() as { n: number }).n, 0);
   assert.deepEqual([...objects].sort(), ["avatars/00000000000000aa.png", "cards/kept/s0/front-card-v.png"]);
 });
+
+/** A gizlet published from a computer (src/hosted.ts): gizlet.io/<handle>/<slug>, owned by an account. */
+function host(db: DatabaseSync, repo: string, userId: string, handle: string) {
+  const slug = repo.split("/")[2]!;
+  db.prepare("INSERT INTO hosted_gizlets (repo, owner_user_id, owner, slug, app_id, name, repository_id, version, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, '0.1.0', 0)").run(repo, userId, handle, slug, repo, slug, 1e12 + repo.length);
+}
+
+test("an account's Fame counts the gizlets it hosts, live and settled, never another's under a handle that is a GitHub login", async () => {
+  const db = migrated();
+  const HOSTED = "gizlet.io/dev-card/hosted-game";
+  // Hosted by an account without GitHub, under the handle "team": another account's GitHub login.
+  const STRAY = "gizlet.io/team/x";
+  addGizlet(db, REPO, "dev", "listed");
+  addGizlet(db, HOSTED, "dev-card", "listed");
+  addGizlet(db, STRAY, "team", "listed");
+  host(db, HOSTED, "dev-account", "dev-card");
+  host(db, STRAY, "mail-account", "team");
+  const env = setUp(db);
+  const pool = accounts([
+    { id: "u1", login: null },
+    { id: "dev-account", login: "dev" },
+    { id: "mail-account", login: null },
+    { id: "team-account", login: "team" },
+  ]);
+  await maintainFame(env, pool as never);
+  for (const repo of [REPO, HOSTED, STRAY]) {
+    await recordEvent(env, { action: "list", repo, actor: null });
+    assert.equal(await recordEvent(env, { action: "like", repo, actor: actor("u1"), author: false }), "scored");
+  }
+  // Each gizlet: 50 for its listing and 5 for u1's like.
+  const check = async (season: Awaited<ReturnType<typeof current>>, when: string) => {
+    const dev = await seasonStats(env, season, "dev-account", "dev");
+    assert.deepEqual({ fame: dev.fame, crafted: dev.crafted, likes: dev.crafted_likes }, { fame: 110, crafted: 110, likes: 2 }, `${when}: its repository's and the one it hosts`);
+    assert.equal((await seasonStats(env, season, "mail-account", null)).fame, 55, `${when}: an account without GitHub has what it hosts`);
+    assert.equal((await seasonStats(env, season, "team-account", "team")).fame, 0, `${when}: nothing hosted under a handle that is its login`);
+  };
+  await check(await current(env), "live");
+  const live = await fameOfLogins(env, pool as never, ["dev", "team"], "season");
+  assert.deepEqual([live.get("dev"), live.get("team")], [110, 0], "the ranking adds what the card shows");
+
+  assert.equal(await scheduleSeason(env, 1, Date.now() + 50, null), "ok");
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  endedAgo(db, 31 * 60 * 1000);
+  assert.deepEqual((await maintainFame(env, pool as never)).settled, [0]);
+  await check((await listSeasons(env))[0]!, "settled");
+  const total = await fameOfLogins(env, pool as never, ["dev", "team"], "total");
+  assert.deepEqual([total.get("dev"), total.get("team")], [110, 0], "every season's ranking, the same");
+});
+
+test("settling a season gives a deleted account no totals back for the gizlets it hosted", async () => {
+  const db = migrated();
+  const HOSTED = "gizlet.io/gone-card/game";
+  addGizlet(db, HOSTED, "gone-card", "listed");
+  host(db, HOSTED, "gone", "gone-card");
+  const env = setUp(db);
+  // The account is deleted: Postgres no longer has it, and its Fame is forgotten.
+  const pool = accounts([{ id: "u1", login: null }]);
+  await maintainFame(env, pool as never);
+  await recordEvent(env, { action: "list", repo: HOSTED, actor: null });
+  await recordEvent(env, { action: "like", repo: HOSTED, actor: actor("u1"), author: false });
+  await forgetFameAccount({ DB: d1(db), BUCKET: { list: async () => ({ objects: [], truncated: false }), delete: async () => {} } } as never, "gone");
+  assert.equal(await scheduleSeason(env, 1, Date.now() + 50, null), "ok");
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  endedAgo(db, 31 * 60 * 1000);
+  assert.deepEqual((await maintainFame(env, pool as never)).settled, [0]);
+  assert.equal((db.prepare("SELECT count(*) AS n FROM fame_season_users WHERE user_id = 'gone'").get() as { n: number }).n, 0);
+  assert.equal((db.prepare("SELECT fame FROM fame_season_gizlets WHERE repo = ?").get(HOSTED) as { fame: number }).fame, 55, "the gizlet keeps its own");
+  assert.equal((await seasonStats(env, (await listSeasons(env))[0]!, "u1", null)).fame, 1);
+});

@@ -462,16 +462,22 @@ export interface SeasonStats {
 
 const zero = (): Omit<SeasonStats, "tier"> => ({ fame: 0, own: 0, crafted: 0, daily: {}, collected: 0, crafted_downloads: 0, crafted_likes: 0 });
 
-/** An account's season while it runs, from the records: by its user id, and by its GitHub login for its gizlets. */
+/**
+ * An account's own gizlets among the records: those in its GitHub login's repositories (?3, lowercase)
+ * and those it hosts (?2, its user id). A hosted gizlet's owner is a handle, never taken for a login.
+ */
+const WORKS_OF = "((fame_records.repo LIKE 'github.com/%' AND fame_records.owner = ?3) OR fame_records.repo IN (SELECT repo FROM hosted_gizlets WHERE owner_user_id = ?2))";
+
+/** An account's season while it runs, from the records: by its user id, and its gizlets (WORKS_OF). */
 async function liveStats(env: Env, season: number, userId: string, login: string | null): Promise<Omit<SeasonStats, "tier">> {
   const owner = login?.toLowerCase() ?? "";
   const [own, crafted, counts] = await env.DB.batch<{ day: string; p: number; collected: number; downloads: number; likes: number }>([
     env.DB.prepare("SELECT day, sum(user_points) AS p FROM fame_records WHERE season = ? AND user_id = ? GROUP BY day").bind(season, userId),
-    env.DB.prepare(`SELECT day, sum(gizlet_points) AS p FROM fame_records WHERE season = ? AND owner = ? AND ${STILL_SHOWN} GROUP BY day`).bind(season, owner),
+    env.DB.prepare(`SELECT day, sum(gizlet_points) AS p FROM fame_records WHERE season = ?1 AND ${WORKS_OF} AND ${STILL_SHOWN} GROUP BY day`).bind(season, userId, owner),
     env.DB.prepare(
       `SELECT (SELECT count(*) FROM fame_records WHERE season = ?1 AND user_id = ?2 AND kind = 'download') AS collected,
-              (SELECT count(*) FROM fame_records WHERE season = ?1 AND owner = ?3 AND kind = 'download' AND ${STILL_SHOWN}) AS downloads,
-              (SELECT count(*) FROM fame_records WHERE season = ?1 AND owner = ?3 AND kind = 'like' AND ${STILL_SHOWN}) AS likes`,
+              (SELECT count(*) FROM fame_records WHERE season = ?1 AND ${WORKS_OF} AND kind = 'download' AND ${STILL_SHOWN}) AS downloads,
+              (SELECT count(*) FROM fame_records WHERE season = ?1 AND ${WORKS_OF} AND kind = 'like' AND ${STILL_SHOWN}) AS likes`,
     ).bind(season, userId, owner),
   ]);
   const stats = zero();
@@ -479,15 +485,15 @@ async function liveStats(env: Env, season: number, userId: string, login: string
     stats.daily[r.day] = (stats.daily[r.day] ?? 0) + r.p;
     stats.own += r.p;
   }
-  for (const r of owner ? crafted!.results : []) {
+  for (const r of crafted!.results) {
     stats.daily[r.day] = (stats.daily[r.day] ?? 0) + r.p;
     stats.crafted += r.p;
   }
   const c = counts!.results[0]!;
   stats.fame = stats.own + stats.crafted;
   stats.collected = c.collected;
-  stats.crafted_downloads = owner ? c.downloads : 0;
-  stats.crafted_likes = owner ? c.likes : 0;
+  stats.crafted_downloads = c.downloads;
+  stats.crafted_likes = c.likes;
   return stats;
 }
 
@@ -520,62 +526,84 @@ export async function accountsByLogin(pool: Pool, logins: string[]): Promise<Map
   return new Map(rows.map((r) => [r.login, r.id]));
 }
 
+/** Which of these user ids are accounts now. */
+async function existingAccounts(pool: Pool, ids: string[]): Promise<Set<string>> {
+  if (!ids.length) return new Set();
+  const { rows } = await pool.query<{ id: string }>(`SELECT id FROM "user" WHERE id = ANY($1::text[])`, [ids]);
+  return new Set(rows.map((r) => r.id));
+}
+
 export type RankingScope = "season" | "total";
 
 /**
  * The Fame of GitHub logins (lowercase): the current season's, as its accounts' cards show it, or
- * every season's. A login with an account adds what that account did; an organization has only its
- * gizlets'.
+ * every season's. A login with an account adds what that account did and the gizlets it hosts; an
+ * organization has only its gizlets'.
  */
 export async function fameOfLogins(env: Env, pool: Pool | null, logins: string[], scope: RankingScope): Promise<Map<string, number>> {
   const accounts = pool ? await accountsByLogin(pool, logins) : new Map<string, string>();
-  const { works, own } = await fameParts(env, logins, [...accounts.values()], scope);
-  return new Map([...works].map(([login, p]) => [login, p + (own.get(accounts.get(login) ?? "") ?? 0)]));
+  const { byLogin, byAccount } = await fameParts(env, logins, [...accounts.values()], scope);
+  return new Map([...byLogin].map(([login, p]) => [login, p + (byAccount.get(accounts.get(login) ?? "") ?? 0)]));
 }
 
 /**
- * Fame in its two parts, this season or every season: what people did on the gizlets of GitHub
- * logins (lowercase, `works`), and what accounts did themselves (`own`, by user id). An account's
- * card adds its own to the works of its GitHub login.
+ * Fame in its two parts, this season or every season: what people did on the gizlets in GitHub
+ * logins' repositories (`byLogin`, lowercase), and by account (`byAccount`, by user id) what the
+ * account did itself and what people did on the gizlets it hosts. An account's card adds its part
+ * to its GitHub login's.
  */
-export async function fameParts(env: Env, logins: string[], userIds: string[], scope: RankingScope): Promise<{ works: Map<string, number>; own: Map<string, number> }> {
-  const works = new Map<string, number>(logins.map((l) => [l.toLowerCase(), 0]));
-  const own = new Map<string, number>(userIds.map((id) => [id, 0]));
-  if (!works.size && !own.size) return { works, own };
+export async function fameParts(env: Env, logins: string[], userIds: string[], scope: RankingScope): Promise<{ byLogin: Map<string, number>; byAccount: Map<string, number> }> {
+  const byLogin = new Map<string, number>(logins.map((l) => [l.toLowerCase(), 0]));
+  const byAccount = new Map<string, number>(userIds.map((id) => [id, 0]));
+  if (!byLogin.size && !byAccount.size) return { byLogin, byAccount };
   const seasons = await listSeasons(env);
   const current = seasonAt(seasons, Date.now());
   const live = scope === "season" ? [current.number] : seasons.filter((s) => s.settled_at === null).map((s) => s.number);
-  const usersJson = JSON.stringify([...own.keys()]);
+  const usersJson = JSON.stringify([...byAccount.keys()]);
   const seasonsJson = JSON.stringify(live);
-  const loginsJson = JSON.stringify([...works.keys()]);
-  const statements = [
-    env.DB.prepare(`SELECT owner AS k, sum(gizlet_points) AS p FROM fame_records WHERE season IN (SELECT value FROM json_each(?1)) AND owner IN (SELECT value FROM json_each(?2)) AND ${STILL_SHOWN} GROUP BY owner`).bind(seasonsJson, loginsJson),
-    env.DB.prepare("SELECT user_id AS k, sum(user_points) AS p FROM fame_records WHERE season IN (SELECT value FROM json_each(?1)) AND user_id IN (SELECT value FROM json_each(?2)) GROUP BY user_id").bind(seasonsJson, usersJson),
+  const loginsJson = JSON.stringify([...byLogin.keys()]);
+  const shown = "EXISTS (SELECT 1 FROM gizlets shown WHERE shown.repo = sg.repo AND shown.visibility NOT IN ('unpublished', 'blocked'))";
+  const parts: [Map<string, number>, D1PreparedStatement][] = [
+    [byLogin, env.DB.prepare(
+      `SELECT owner AS k, sum(gizlet_points) AS p FROM fame_records WHERE season IN (SELECT value FROM json_each(?1)) AND repo LIKE 'github.com/%'
+         AND owner IN (SELECT value FROM json_each(?2)) AND ${STILL_SHOWN} GROUP BY owner`,
+    ).bind(seasonsJson, loginsJson)],
+    [byAccount, env.DB.prepare("SELECT user_id AS k, sum(user_points) AS p FROM fame_records WHERE season IN (SELECT value FROM json_each(?1)) AND user_id IN (SELECT value FROM json_each(?2)) GROUP BY user_id").bind(seasonsJson, usersJson)],
+    [byAccount, env.DB.prepare(
+      `SELECT h.owner_user_id AS k, sum(fame_records.gizlet_points) AS p FROM fame_records JOIN hosted_gizlets h ON h.repo = fame_records.repo
+        WHERE fame_records.season IN (SELECT value FROM json_each(?1)) AND h.owner_user_id IN (SELECT value FROM json_each(?2)) AND ${STILL_SHOWN}
+        GROUP BY h.owner_user_id`,
+    ).bind(seasonsJson, usersJson)],
   ];
   if (scope === "total") {
-    statements.push(
-      env.DB.prepare(
+    parts.push(
+      [byLogin, env.DB.prepare(
         `SELECT sg.owner AS k, sum(sg.fame) AS p FROM fame_season_gizlets sg JOIN seasons s ON s.number = sg.season
-          WHERE s.settled_at IS NOT NULL AND sg.owner IN (SELECT value FROM json_each(?1))
-            AND EXISTS (SELECT 1 FROM gizlets shown WHERE shown.repo = sg.repo AND shown.visibility NOT IN ('unpublished', 'blocked'))
+          WHERE s.settled_at IS NOT NULL AND sg.repo LIKE 'github.com/%' AND sg.owner IN (SELECT value FROM json_each(?1)) AND ${shown}
           GROUP BY sg.owner`,
-      ).bind(loginsJson),
-      env.DB.prepare("SELECT user_id AS k, sum(own) AS p FROM fame_season_users WHERE user_id IN (SELECT value FROM json_each(?1)) GROUP BY user_id").bind(usersJson),
+      ).bind(loginsJson)],
+      [byAccount, env.DB.prepare("SELECT user_id AS k, sum(own) AS p FROM fame_season_users WHERE user_id IN (SELECT value FROM json_each(?1)) GROUP BY user_id").bind(usersJson)],
+      [byAccount, env.DB.prepare(
+        `SELECT h.owner_user_id AS k, sum(sg.fame) AS p FROM fame_season_gizlets sg JOIN seasons s ON s.number = sg.season JOIN hosted_gizlets h ON h.repo = sg.repo
+          WHERE s.settled_at IS NOT NULL AND h.owner_user_id IN (SELECT value FROM json_each(?1)) AND ${shown}
+          GROUP BY h.owner_user_id`,
+      ).bind(usersJson)],
     );
   }
-  const results = await env.DB.batch<{ k: string; p: number }>(statements);
-  // Even statements add up gizlets' points by owner, odd ones accounts' own.
+  const results = await env.DB.batch<{ k: string; p: number }>(parts.map(([, statement]) => statement));
   results.forEach((res, i) => {
-    const into = i % 2 === 0 ? works : own;
+    const into = parts[i]![0];
     for (const row of res.results) if (into.has(row.k)) into.set(row.k, into.get(row.k)! + row.p);
   });
-  return { works, own };
+  return { byLogin, byAccount };
 }
 
 // --- Seasons: settling, purging, the log's retention, and season 0's start ---------------------------
 
 interface SettleRow {
   user_id: string;
+  /** The account that hosts the gizlet; null for one in a GitHub repository. */
+  hosted_by: string | null;
   owner: string;
   repo: string;
   day: string;
@@ -591,7 +619,11 @@ async function settleSeason(env: Env, pool: Pool, season: SeasonRow): Promise<vo
   const thresholds = parseThresholds(season.tiers);
   const [users, owners, gizlets] = await env.DB.batch<SettleRow>([
     env.DB.prepare("SELECT user_id, day, sum(user_points) AS p, sum(kind = 'download') AS dl FROM fame_records WHERE season = ? AND user_id IS NOT NULL GROUP BY user_id, day").bind(season.number),
-    env.DB.prepare(`SELECT owner, day, sum(gizlet_points) AS p, sum(kind = 'download') AS dl, sum(kind = 'like') AS lk FROM fame_records WHERE season = ? AND ${STILL_SHOWN} GROUP BY owner, day`).bind(season.number),
+    env.DB.prepare(
+      `SELECT h.owner_user_id AS hosted_by, fame_records.owner, day, sum(gizlet_points) AS p, sum(kind = 'download') AS dl, sum(kind = 'like') AS lk
+         FROM fame_records LEFT JOIN hosted_gizlets h ON h.repo = fame_records.repo
+        WHERE season = ? AND ${STILL_SHOWN} GROUP BY h.owner_user_id, fame_records.owner, day`,
+    ).bind(season.number),
     env.DB.prepare(
       `SELECT repo, owner, day, sum(gizlet_points) AS p, sum(kind = 'download') AS dl, sum(kind = 'like') AS lk, sum(kind = 'comment') AS cm, sum(kind = 'rate') AS rt
          FROM fame_records WHERE season = ? GROUP BY repo, owner, day`,
@@ -610,12 +642,17 @@ async function settleSeason(env: Env, pool: Pool, season: SeasonRow): Promise<vo
     p.collected += r.dl;
     p.daily[r.day] = (p.daily[r.day] ?? 0) + r.p;
   }
-  const accounts = await accountsByLogin(pool, [...new Set(owners!.results.map((r) => r.owner))]);
+  // A gizlet in a GitHub repository is its owner login's account's; a hosted one, the account hosting
+  // it, while that account exists: a deleted account's hosted gizlets stay, its totals do not come back.
+  const [accounts, hosts] = await Promise.all([
+    accountsByLogin(pool, [...new Set(owners!.results.flatMap((r) => (r.hosted_by ? [] : [r.owner])))]),
+    existingAccounts(pool, [...new Set(owners!.results.flatMap((r) => (r.hosted_by ? [r.hosted_by] : [])))]),
+  ]);
   for (const r of owners!.results) {
-    const id = accounts.get(r.owner);
+    const id = r.hosted_by ? (hosts.has(r.hosted_by) ? r.hosted_by : null) : accounts.get(r.owner);
     if (!id) continue;
     const p = person(id);
-    p.login = r.owner;
+    if (!r.hosted_by) p.login = r.owner;
     p.crafted += r.p;
     p.fame += r.p;
     p.crafted_downloads += r.dl;
@@ -964,7 +1001,8 @@ export async function publicActivity(env: Env, userId: string, login: string | n
        JOIN gizlets g ON g.repo = e.repo
       WHERE e.created_at > ?1 AND ${ON_PAGES("g")}
         AND ((e.user_id = ?2 AND e.action IN ('like', 'comment', 'rate'))
-          OR (?3 IS NOT NULL AND lower(g.owner) = ?3 AND e.action IN ('list', 'awesome')))
+          OR (e.action IN ('list', 'awesome') AND ((?3 IS NOT NULL AND lower(g.owner) = ?3 AND g.repo LIKE 'github.com/%')
+            OR g.repo IN (SELECT repo FROM hosted_gizlets WHERE owner_user_id = ?2))))
       ORDER BY e.id DESC LIMIT ?4`,
   )
     .bind(windowStart(), userId, login?.toLowerCase() ?? null, limit * 2)

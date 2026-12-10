@@ -52,13 +52,14 @@ async function accountsBehind(pool: Pool, logins: string[], hosted: Map<string, 
   return rows.map((a) => ({ ...a, hosted: hosted.get(a.user_id) ?? 0 }));
 }
 
-/** The signed-in account's public gizlets and its Fame this season, as its card shows it. */
+/** The signed-in account's public gizlets, in its GitHub login's repositories and hosted, and its Fame this season, as its card shows it. */
 export async function myContributions(env: Env, user: { id: string; githubLogin?: string | null }) {
   const login = user.githubLogin ?? null;
   const [gizlets, stats] = await Promise.all([
-    login
-      ? env.DB.prepare(`SELECT count(*) AS n FROM gizlets g WHERE g.private = 0 AND ${webListed("g")} AND lower(g.owner) = ?`).bind(login.toLowerCase()).first<{ n: number }>()
-      : null,
+    env.DB.prepare(
+      `SELECT count(*) AS n FROM gizlets g WHERE g.private = 0 AND ${webListed("g")}
+         AND ((?1 IS NOT NULL AND lower(g.owner) = ?1 AND g.repo LIKE 'github.com/%') OR g.repo IN (SELECT repo FROM hosted_gizlets WHERE owner_user_id = ?2 AND deleted_at IS NULL))`,
+    ).bind(login?.toLowerCase() ?? null, user.id).first<{ n: number }>(),
     currentSeason(env).then((season) => seasonStats(env, season, user.id, login)),
   ]);
   return { gizlets: gizlets?.n ?? 0, fame: stats.fame };

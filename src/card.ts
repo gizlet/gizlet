@@ -103,7 +103,11 @@ export async function cardData(env: Env, user: HandleUser, seasonNumber: number 
   const [stats, avatar, works] = await Promise.all([
     seasonStats(env, season, user.id, login),
     cardAvatar(env, user.id, user.image),
-    login ? env.DB.prepare("SELECT 1 FROM gizlets WHERE owner = ? COLLATE NOCASE AND visibility NOT IN ('unpublished', 'blocked') LIMIT 1").bind(login).first() : null,
+    // Gizlets in its GitHub login's repositories, or hosted by the account.
+    env.DB.prepare(
+      `SELECT 1 FROM gizlets WHERE visibility NOT IN ('unpublished', 'blocked')
+         AND ((?1 IS NOT NULL AND owner = ?1 COLLATE NOCASE AND repo LIKE 'github.com/%') OR repo IN (SELECT repo FROM hosted_gizlets WHERE owner_user_id = ?2)) LIMIT 1`,
+    ).bind(login, user.id).first(),
   ]);
   const thresholds = parseThresholds(season.tiers);
   const ring = ringDays(season, now);

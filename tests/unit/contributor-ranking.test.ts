@@ -6,7 +6,7 @@ const owner = (login: string, gizlets = 1, github_id: number | null = null, name
 const account = (user_id: string, fields: Partial<Account> = {}): Account => ({
   user_id, name: null, handle: null, github_login: null, github_id: null, x_login: null, x_id: null, discord_username: null, discord_id: null, hosted: 0, ...fields,
 });
-const fame = (works: Record<string, number> = {}, own: Record<string, number> = {}): FameParts => ({ works: new Map(Object.entries(works)), own: new Map(Object.entries(own)) });
+const fame = (byLogin: Record<string, number> = {}, byAccount: Record<string, number> = {}): FameParts => ({ byLogin: new Map(Object.entries(byLogin)), byAccount: new Map(Object.entries(byAccount)) });
 const brief = (entries: { login: string; fame: number; gizlets: number; page: string }[]) => entries.map(({ login, fame, gizlets, page }) => ({ login, fame, gizlets, page }));
 
 test("GitHub logins rank by Fame, then gizlets and login, the top 20", () => {
