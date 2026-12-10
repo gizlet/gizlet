@@ -187,7 +187,7 @@ async function copyLatest(env: Env, repo: string): Promise<{ written: boolean; n
     const tiers = [...new Set(idx.packages.map((p) => p.tier))].sort();
     written = await env.DB.prepare(
       `UPDATE gizlets SET app_id = ?, name = ?, names = ?, description = ?, descriptions = ?, kind = ?, category = ?, tags = ?, color = ?, license = ?, links = ?,
-         icon = ?, cover = ?, pattern = ?, screenshots = ?, about = ?, controls = ?, targets = ?, tiers = ?, version = ?, publish = ?, web_play = ?,
+         icon = ?, cover = ?, pattern = ?, screenshots = ?, about = ?, controls = ?, targets = ?, tiers = ?, version = ?, publish = ?, web_play = ?, background = ?,
          updated_at = CASE WHEN latest_tag IS ? THEN updated_at ELSE ? END, latest_tag = ?
        WHERE repo = ? AND ${unchanged}`,
     )
@@ -215,6 +215,7 @@ async function copyLatest(env: Env, repo: string): Promise<{ written: boolean; n
         publish ? 1 : 0,
         // Playable online: the shown release is ready, with a web package or a GitHub Pages game.
         latest.status === "ready" && (idx.web_play || targets.includes(WEB_TARGET)) ? 1 : 0,
+        JSON.stringify(idx.background ?? []),
         latest.tag,
         latest.published_at,
         latest.tag,

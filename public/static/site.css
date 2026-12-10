@@ -1392,6 +1392,8 @@ button:disabled { opacity: .6; cursor: progress; }
 /* A gizlet's short link among its facts */
 .gz-facts .gz-short { padding: 4px 11px; font: 650 14px var(--mono); color: var(--ink); text-decoration: none; background: var(--sun); border-radius: 8px; }
 .gz-facts .gz-short:hover { text-decoration: underline; }
+/* gizlet.toml's background = ["audio"]: it keeps playing from the home screen on Gizlet OS */
+.gz-facts .gz-background { color: var(--ink); background: #ffffffd9; }
 
 /* The Shop directory and its merchant counter, marked by a striped awning. */
 .shop-directory h1 { margin: 0 0 12px; font-size: clamp(28px, 4vw, 42px); }

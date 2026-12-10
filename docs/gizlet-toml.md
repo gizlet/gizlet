@@ -79,6 +79,7 @@ entry = "bin/rocket-snail"
 | `[[packages]]` | yes | 1 to 32 packages, below |
 | `hosted` | no | `gizlet.io/<owner>/<slug>`, in lower case: this project is a [hosted gizlet](hosted-publish.md), published by uploading it to that address rather than from GitHub. A build uploaded there must have it or leave it out; a GitHub release that has it fails to index. Its `version` is the one Gizlet keeps (the publishing tools write it back), and the uploaded value is ignored. It is not written into `manifest.json` |
 | `web_play` | no | A public app without a web package can set `true` to add **Play online** to its cartridge, opening the repository's GitHub Pages game (`https://OWNER.github.io/REPO/`) in a separate window. An app whose release has a [web package](#web-packages) gets **Play online** for the gizlet.io player instead, and needs no `web_play`. |
+| `background` | no | Apps only: `["audio"]` lets the app keep playing on Gizlet OS after the player leaves it for the home screen. `audio` is the only value; a service with this field, or any other value, is an error. Copied into `manifest.json`. See [Background](#background) |
 
 Unknown keys are refused, so a misspelt field is an error rather than silently ignored.
 
@@ -94,6 +95,16 @@ Repository paths are relative to the repository root, `/`-separated, with no emp
 | `service` | A background program with no screen of its own | Never shown or started as an app. From Gizlet OS v0.4.0, `gizlet install` installs it, systemd runs it in the background, and it starts at boot unless that is turned off in Settings → Services or with `gizlet service`. Earlier releases refuse to install one. The folders and environment it gets, its update and uninstall behavior are in [Services](https://github.com/gizlet/os/blob/main/launcher/README.md#services) |
 
 Every gizlet published before kinds existed is an app. ROM packages and platform categories for ROMs are not part of this format.
+
+### Background
+
+```toml
+background = ["audio"]
+```
+
+An app that plays music, radio or other audio declares `background = ["audio"]`. On Gizlet OS its FN menu then offers to go back to the home screen and keep playing: the app's process keeps running with its sound while the launcher takes the screen, and comes back where it was. Only an app that declares it is ever sent to the background. The app reports what it plays and handles play, pause and the other media commands through the raylib (`gizlet_app.h`), rayui (`media`) or Flutter (`GizletMediaSession`) media session API; see the [gizlet-dev skill](https://github.com/gizlet/skill/tree/main/skills/gizlet-dev). Gizlet OS keeps one app in the background at a time, only while it plays, and ends it after 10 minutes paused or stopped.
+
+`audio` is the only value. Only `kind = "app"` may have the field: a service already runs in the background. The build copies it into each package's `manifest.json` as `"background": ["audio"]`. The API returns it for every gizlet (`"background": ["audio"]`, or `[]` without one), and the store page shows a **Background audio** badge. Gizlet OS releases from before background play ignore the field.
 
 ### Subcategories
 
@@ -187,6 +198,23 @@ An app, schema 1:
 }
 ```
 
+An app with `background = ["audio"]` in `gizlet.toml` has the same line in its manifest:
+
+```json
+{
+  "schema": 1,
+  "id": "io.gizlet.night-radio",
+  "name": "Night Radio",
+  "version": "1.0.0",
+  "runtime": 1,
+  "target": "aarch64-unknown-linux-gnu",
+  "tier": "lite",
+  "entry": "bin/night-radio",
+  "icon": "icon.png",
+  "background": ["audio"]
+}
+```
+
 A service, schema 2:
 
 ```json
@@ -206,7 +234,7 @@ A service, schema 2:
 
 `icon` is a path inside the package (the build copies `gizlet.toml`'s icon there). The other fields have the same names and rules as in `gizlet.toml`. An app can include its `category` so the Launcher can group sideloaded packages. Store-only fields (`subcategories`, `tags`, `cover`, `screenshots`, `about`, `controls`, `license`, `publish`) are left out.
 
-The registry fails a package whose `manifest.json` is missing, is not a JSON object, has a schema or kind it cannot read (above), differs from the release's tag in `version` (the tag without its `v`, `0.4.2-dev.17` for `v0.4.2-dev.17`), or differs from `gizlet.toml` in `kind`, `id`, `name`, `runtime`, `target`, `tier`, `entry` or `settings`, one whose `entry` is not an executable for its target, and one without its `settings` file.
+The registry fails a package whose `manifest.json` is missing, is not a JSON object, has a schema or kind it cannot read (above), differs from the release's tag in `version` (the tag without its `v`, `0.4.2-dev.17` for `v0.4.2-dev.17`), or differs from `gizlet.toml` in `kind`, `id`, `name`, `runtime`, `target`, `tier`, `entry`, `settings` or `background` (left out on either side means `[]`), one whose `entry` is not an executable for its target, and one without its `settings` file.
 
 ## Channels
 

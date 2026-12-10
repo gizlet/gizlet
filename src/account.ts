@@ -193,6 +193,7 @@ function unreleasedHostedSummary(env: Env, h: HostedRow): ReturnType<typeof summ
     updated_at: new Date(h.created_at).toISOString(),
     targets: [],
     tiers: [],
+    background: [],
     downloads: 0,
     marks: [],
     rating: { average: null, count: 0 },

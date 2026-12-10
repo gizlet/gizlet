@@ -241,7 +241,8 @@ function manifestJson(spec, pkg, manifest = {}) {
   const kind = spec.kind ?? "app";
   const head = kind === "app" ? { schema: 1 } : { schema: 2, kind };
   const m = { ...head, id: spec.id, name: spec.name, names: spec.names ?? {}, version: spec.version, description: spec.description, descriptions: spec.descriptions ?? {} };
-  return { ...m, color: spec.color, runtime: spec.runtime ?? 1, target: pkg.target, tier: pkg.tier, entry: pkg.entry, icon: "icon.png", ...manifest };
+  const background = spec.background ? { background: spec.background } : {};
+  return { ...m, color: spec.color, runtime: spec.runtime ?? 1, target: pkg.target, tier: pkg.tier, entry: pkg.entry, icon: "icon.png", ...background, ...manifest };
 }
 
 /**
@@ -306,7 +307,7 @@ function addTag(repo, tag, assets, files, spec = null, prerelease = false) {
  * `version`, while the tag (`tag`, by default v<version>-<prerelease>), the package names and their
  * manifest.json carry the full version, and the release is a GitHub pre-release.
  */
-function addRelease(repo, version, { kind, category = kind === "service" ? undefined : "game", targets, page = true, problem, manifest, literal, extra = [], icon = true, iconPath = "store/icon.png", description = true, missing = false, subcategories, tags = subcategories === undefined ? ["fixture", "arcade"] : undefined, publish, prerelease, tag } = {}) {
+function addRelease(repo, version, { kind, category = kind === "service" ? undefined : "game", targets, page = true, problem, manifest, literal, extra = [], icon = true, iconPath = "store/icon.png", description = true, missing = false, subcategories, tags = subcategories === undefined ? ["fixture", "arcade"] : undefined, publish, prerelease, tag, background } = {}) {
   const hello = repo === "fixture-org/hello-gizlet";
   const files = new Map();
   if (icon) files.set("store/icon.png", PNG);
@@ -320,6 +321,7 @@ function addRelease(repo, version, { kind, category = kind === "service" ? undef
     kind,
     category,
     publish,
+    background,
     description: description ? "A fixture gizlet for the tests." : undefined,
     subcategories,
     tags,
@@ -406,6 +408,11 @@ addRelease("fixture-org/service-as-v1", "1.0.0", { kind: "service", manifest: { 
 addRelease("fixture-org/v2-no-kind", "1.0.0", { manifest: { schema: 2 }, targets: handheld });
 addRelease("fixture-org/v1-service-kind", "1.0.0", { manifest: { kind: "service" }, targets: handheld });
 addRelease("fixture-org/schema-3", "1.0.0", { manifest: { schema: 3, kind: "app" }, targets: handheld });
+// Background audio (tests/hurl/23-background.hurl): an app that declares it in gizlet.toml and
+// manifest.json, one whose manifest.json leaves it out, and a service that declares it.
+addRelease("fixture-org/background-radio", "1.0.0", { category: "app", background: ["audio"], targets: handheld });
+addRelease("fixture-org/background-mismatch", "1.0.0", { category: "app", background: ["audio"], manifest: { background: undefined }, targets: handheld });
+addRelease("fixture-org/background-service", "1.0.0", { kind: "service", background: ["audio"], targets: handheld });
 // A service for handhelds that became an x86-64-only app: a handheld still installs the service.
 addRelease("fixture-org/turncoat", "1.0.0", { kind: "service", targets: handheld });
 // An arm64 full package and an x86-64 lite one: nothing for an arm64 lite handheld (tests/hurl/11-device-store.hurl).

@@ -158,6 +158,22 @@ test("gizlet.toml: legacy tags only provide recognised subcategories", () => {
   assert.ok(!sameSpec(legacy, { ...parsed, tags: ["adventure"] }));
 });
 
+test("gizlet.toml: background audio, for apps only", () => {
+  assert.deepEqual(parseGizletToml(`background = ["audio"]\n${minimal}`).background, ["audio"]);
+  assert.deepEqual(parseGizletToml(`kind = "app"\nbackground = ["audio"]\n${minimal}`).background, ["audio"]);
+  const none = parseGizletToml(minimal);
+  assert.ok(!("background" in none), "left out when not declared");
+  assert.ok(!("background" in parseGizletToml(`background = []\n${minimal}`)), "an empty list declares none");
+  assert.throws(() => parseGizletToml(`background = ["video"]\n${minimal}`), /background\[0\] must be one of audio/);
+  assert.throws(() => parseGizletToml(`background = "audio"\n${minimal}`), /background must be a list/);
+  assert.throws(() => parseGizletToml(`background = [1]\n${minimal}`), /background\[0\] must be one of audio/);
+  assert.throws(() => parseGizletToml(`background = ["audio", "audio"]\n${minimal}`), /background\[1\] "audio" is listed twice/);
+  assert.throws(() => parseGizletToml(`kind = "service"\nbackground = ["audio"]\n${minimal}`), /background is for apps/);
+  assert.throws(() => parseGizletToml(`kind = "service"\nbackground = []\n${minimal}`), /background is for apps/);
+  assert.ok(sameSpec(JSON.stringify(none), none), "a release without background is not indexed again");
+  assert.ok(!sameSpec(JSON.stringify(none), parseGizletToml(`background = ["audio"]\n${minimal}`)), "adding background is a change");
+});
+
 test("gizlet.toml: a service's settings program", () => {
   const withSettings = `kind = "service"\n${minimal}\nsettings = "bin/settings"`;
   assert.equal(parseGizletToml(withSettings).packages[0]!.settings, "bin/settings");

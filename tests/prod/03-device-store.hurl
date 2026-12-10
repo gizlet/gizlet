@@ -16,6 +16,8 @@ app_id: jsonpath "$.gizlets[0].id"
 icon: jsonpath "$.gizlets[0].device_icon_url"
 [Asserts]
 jsonpath "$.gizlets[0].device_icon_url" contains "/~device/icon.png"
+# What the app keeps doing in the background on Gizlet OS: ["audio"], or [] for most.
+jsonpath "$.gizlets[0].background" isCollection
 
 GET {{icon}}
 HTTP 200
