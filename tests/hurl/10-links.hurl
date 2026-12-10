@@ -264,18 +264,42 @@ HTTP 200
 [Asserts]
 jsonpath "$.gizlets[?(@.repo == 'github.com/fixture-org/hello-gizlet')].link.id" == "hello-sushi"
 
-# The account page, rendered for the signed-in user.
+# The account page, rendered for the signed-in user (Gizlets and Gizlet IDs are unified).
 GET {{base}}/account
 Authorization: Bearer {{dev}}
 HTTP 200
 [Asserts]
 header "cache-control" contains "no-store"
 xpath "string(//h1)" == "Dev"
-xpath "count(//*[@role='tab'])" == 7
-xpath "count(//*[@role='tabpanel'])" == 7
-xpath "string(//li[@data-repo='github.com/fixture-org/hello-gizlet']//input/@value)" == "hello-sushi"
+xpath "count(//*[@role='tab'])" == 6
+xpath "count(//*[@role='tabpanel'])" == 6
+xpath "string(//a[@data-repo='github.com/fixture-org/hello-gizlet']/@href)" == "/account/gizlets/github.com/fixture-org/hello-gizlet"
+xpath "string(//a[@data-repo='github.com/fixture-org/hello-gizlet']//span[contains(@class, 'cart-id')])" == "gizlet.test/hello-sushi"
 xpath "string(//*[@data-min]/@data-min)" == "6"
 body contains "@fixture-dev"
+
+# Unified management page for a GitHub gizlet: shows its Gizlet ID form and management state.
+GET {{base}}/account/gizlets/github.com/fixture-org/hello-gizlet
+Authorization: Bearer {{dev}}
+HTTP 200
+[Asserts]
+header "cache-control" contains "no-store"
+xpath "string(//form[@id='gm-link-form']//input[@name='id']/@value)" == "hello-sushi"
+xpath "string(//*[@id='gizlet-manage']/@data-min)" == "6"
+
+GET {{base}}/_data/en/account/gizlets/github.com/fixture-org/hello-gizlet
+Authorization: Bearer {{dev}}
+HTTP 200
+[Asserts]
+header "cache-control" contains "no-store"
+jsonpath "$.view" == "gizlet-manage"
+jsonpath "$.data.state.gizlet_id" == "hello-sushi"
+jsonpath "$.data.state.can_manage" == true
+
+GET {{base}}/account/gizlets/github.com/fixture-org/hello-gizlet
+HTTP 302
+[Asserts]
+header "Location" == "/login?next=%2Faccount%2Fgizlets%2Fgithub.com%2Ffixture-org%2Fhello-gizlet"
 
 # Its data, as the browser asks for it in place: someone's own, so never kept (public/static/app/sw.js).
 GET {{base}}/_data/en/account

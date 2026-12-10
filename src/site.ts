@@ -10,7 +10,7 @@
  */
 import { Hono, type Context } from "hono";
 import type { ContentfulStatusCode, RedirectStatusCode } from "hono/utils/http-status";
-import { accountData, accountPageData, lanHandheld, type AccountUser } from "./account";
+import { accountData, accountPageData, gizletManagePageData, lanHandheld, type AccountUser } from "./account";
 import { LAN_KEY, lanOrigin, NONCE } from "./lan";
 import { siteHosts, withAuth } from "./api";
 import { deviceAccountLabel, deviceNextPath, isDeviceNext, PUBLISH_CLIENT } from "./auth";
@@ -29,7 +29,7 @@ import { DEFAULT_LOCALE, LOCALES, matchLocale, MESSAGES, requestLocale, type Loc
 import { ensureGizlet } from "./registry";
 import { currentLink, LINK_MAX, LINK_MIN, resolveLink, shortLinkIn } from "./links";
 import { cardPageData, developerData, exploreData, gizletData, homeData, sheetData } from "./pages";
-import { HOSTED_HOST, hostedRef, pagePath, parseRepoAddress, repoRef, type RepoRef } from "./repo";
+import { HOSTED_HOST, hostedRef, pagePath, parseRepoAddress, refOfKey, repoRef, type RepoRef } from "./repo";
 import { shopRegions } from "./shop";
 import { siteVersion } from "./version";
 import { WEB_TARGET } from "./check";
@@ -334,6 +334,26 @@ site.get("/account", async (c) => {
 });
 
 /**
+ * One of the signed-in user's gizlets (hosted or GitHub): builds, manual uploads, dev-to-stable
+ * promotion, GitHub binding/details, and Gizlet ID settings (views/gizlet-manage.js).
+ */
+site.get("/account/gizlets/:host{github\\.com|gizlet\\.io}/:owner/:repo", async (c) => {
+  const r = c.req.param("host") === HOSTED_HOST ? hostedRef(c.req.param("owner"), c.req.param("repo")) : repoRef(c.req.param("owner"), c.req.param("repo"));
+  if (!r) return notFound(c);
+  const data = await withAuth(c, async ({ auth, pool }) => {
+    const session = await auth.api.getSession({ headers: c.req.raw.headers });
+    if (!session) return "signed out" as const;
+    if ((session.session as { clientId?: string | null }).clientId === PUBLISH_CLIENT) return "forbidden" as const;
+    return gizletManagePageData(c.env, pool, session.user as AccountUser, r);
+  });
+  if (data === "forbidden") return scopeDenied(c);
+  if (data === "signed out") return go(c, `/login?next=${encodeURIComponent(`/account/gizlets/${r.key}`)}`);
+  if (!data) return notFound(c);
+  c.header("cache-control", "private, no-store");
+  return respond(c, "gizlet-manage", data);
+});
+
+/**
  * One of the signed-in user's cloud profiles (src/cloud.ts): its files at the newest revision or
  * `?revision=`, and its history. Another account's profile is not found.
  */
@@ -390,10 +410,11 @@ site.get("/play/:host{github\\.com|gizlet\\.io}/:owner/:repo", async (c) => {
 /** Which keys are each Gizlet button in games on the web: the account's, or this browser's. */
 site.get("/controllers", (c) => respond(c, "controllers", {}));
 
-/** The publish console for hosted gizlets (views/publish.js, src/hosted.ts): the page fills itself from the API, signed in. */
+/** Old publish console address: now unified inside /account#gizlets and per-gizlet management pages. */
 site.get("/publish", (c) => {
-  c.header("cache-control", "private, no-store");
-  return respond(c, "publish", { site: new URL(c.env.SITE_ORIGIN).host });
+  const raw = c.req.query("gizlet");
+  const r = raw ? refOfKey(raw) : null;
+  return go(c, r ? `/account/gizlets/${r.key}` : "/account#gizlets", 302);
 });
 
 /**

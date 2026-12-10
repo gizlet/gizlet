@@ -2,10 +2,13 @@
 // Better Auth (/api/v1/auth) and the API (/api/v1/me, /api/v1/links). The page is rendered signed in.
 import { api, call, fmt, message, t } from "../auth.js";
 import { router } from "../nav.js";
+import { caller, el } from "../staff.js";
 import { selectTab } from "../tabs.js";
 import { manageKeys } from "./api-keys.js";
 
 const LINK_ID = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
+const APP_ID = /^[a-z0-9]+(?:[.-][a-z0-9]+)+$/;
+const HANDLE_RE = /^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/;
 
 export function mount(root, signal) {
   const document = root.ownerDocument;
@@ -22,7 +25,9 @@ export function mount(root, signal) {
   // `panel-<tab>`, so the browser does not scroll to them. ---------------------------------------------
 
   const keysActive = manageKeys(root, signal, say);
-  const show = (id) => {
+  const show = (raw) => {
+    const id = raw === "links" ? "gizlets" : raw;
+    if (raw === "links") history.replaceState(history.state, "", `${location.pathname}${location.search}#gizlets`);
     selectTab(tabs[Math.max(0, TABS.indexOf(id))]);
     keysActive(id === "security");
   };
@@ -110,6 +115,7 @@ export function mount(root, signal) {
     const saved = await api("PUT", "/api/v1/me/handle", { handle });
     handleForm.dataset.current = saved.handle;
     handleForm.elements.handle.value = saved.handle;
+    acct.dataset.handle = saved.handle;
     const page = document.querySelector("#fame-page");
     if (page) {
       page.href = `/@${saved.handle}`;
@@ -209,92 +215,341 @@ export function mount(root, signal) {
     );
   }
 
-  // --- Short links -----------------------------------------------------------------------------------
+  // --- Create Gizlet modal -------------------------------------------------------------------------
 
-  /** What is wrong with an id before asking the server, or null. */
-  function problem(id) {
+  const createDialog = root.querySelector("#gizlet-create-dialog");
+  const createFolder = root.querySelector("#gizlet-create-folder");
+  const hostedApi = caller({ requestFailed: t.requestFailed, errors: { ...t.errors, ...t.publish.errors } });
+  let ghRepos = null;
+  let folderCallback = null;
+
+  /** What is wrong with a Gizlet ID before asking the server, or null. */
+  function idProblem(id) {
     if (id.length > 32) return t.linkLong;
     if (!LINK_ID.test(id)) return t.linkFormat;
     if (id.length < MIN) return fmt(t.linkShort, { min: MIN });
     return null;
   }
 
-  for (const form of document.querySelectorAll(".link-form")) {
-    const row = form.closest(".link-row");
-    const input = form.elements.id;
-    const state = form.querySelector(".link-state");
-    const tools = form.querySelector(".link-tools");
-    const shown = tools.querySelector(".link-url");
-    const copy = tools.querySelector(".copy-btn");
-    let timer;
-    let asked = 0;
-    const setState = (text, kind = "") => {
-      state.textContent = text;
-      state.className = `link-state ${kind}`.trim();
-    };
-    const setCurrent = (id, url) => {
-      form.dataset.current = id;
-      input.value = id;
-      tools.hidden = !id;
-      shown.href = `/${id}`;
-      shown.textContent = `${HOST}/${id}`;
-      copy.dataset.copy = url;
+  createFolder?.addEventListener("change", async () => {
+    const cb = folderCallback;
+    folderCallback = null;
+    if (!cb || !createFolder.files?.length) return;
+    const files = [...createFolder.files].map((file) => ({ path: file.webkitRelativePath || file.name, file }));
+    const tomls = files.filter((f) => f.path.split("/").at(-1) === "gizlet.toml").sort((a, b) => a.path.split("/").length - b.path.split("/").length);
+    if (!tomls.length) return say(t.publish.noToml);
+    const base = tomls[0].path.slice(0, -"gizlet.toml".length);
+    const folderName = base.split("/").filter(Boolean).at(-1) ?? "gizlet";
+    try {
+      const inspected = await hostedApi("POST", "/api/v1/hosted/inspect", { gizlet_toml: await tomls[0].file.text() });
+      cb(inspected, folderName);
+    } catch (err) {
+      say(err.message);
+    }
+  }, { signal });
+
+  function openCreateDialog() {
+    if (!createDialog) return;
+    const s = t.publish;
+    let handle = acct.dataset.handle || "";
+    const githubLogin = acct.dataset.github || "";
+    const githubEnabled = Boolean(acct.dataset.githubEnabled);
+
+    let inspected = null;
+    let selectedRepo = null;
+    let appIdTouched = false;
+    let idState = { id: "", status: "empty" };
+    let idTimer;
+    let idAsk = 0;
+
+    const handleInput = el("input", {
+      value: handle,
+      maxlength: 39,
+      autocomplete: "username",
+      autocapitalize: "off",
+      spellcheck: "false",
+      placeholder: "your-handle",
+    });
+    const handleWrap = el("div", { class: "gm-create-sec", hidden: Boolean(handle) },
+      el("label", { class: "pub-field" },
+        s.handleLabel,
+        el("span", { class: "pub-input" }, el("span", {}, `${HOST}/@`), handleInput)),
+      el("small", { class: "note" }, s.handleHint));
+
+    const idInput = el("input", {
+      maxlength: 32,
+      autocomplete: "off",
+      autocapitalize: "off",
+      spellcheck: "false",
+      placeholder: "my-gizlet",
+      "aria-describedby": "gm-create-id-state",
+    });
+    const idFeedback = el("p", { id: "gm-create-id-state", class: "link-state", "aria-live": "polite" });
+
+    const nameInput = el("input", { maxlength: 80, autocomplete: "off", placeholder: s.namePlaceholder });
+    const appIdInput = el("input", { maxlength: 128, autocomplete: "off", autocapitalize: "off", spellcheck: "false", placeholder: "io.gizlet.my-gizlet" });
+    const appIdHint = el("small", { class: "note" }, s.appIdHint);
+    const readBanner = el("p", { class: "pub-read", hidden: true });
+    const folderBtn = el("button", { type: "button", class: "secondary small" }, s.importFolder);
+    const hostedFields = el("div", { class: "gm-create-sec" },
+      readBanner,
+      el("div", { class: "gm-import-row" }, folderBtn, el("small", { class: "note" }, s.importFolderHint)),
+      el("label", { class: "pub-field" }, s.nameLabel, nameInput),
+      el("label", { class: "pub-field" }, s.appIdLabel, appIdInput),
+      appIdHint);
+
+    const ghCheck = el("input", { type: "checkbox" });
+    const ghBody = el("div", { class: "gm-gh-picker", hidden: true });
+    const ghSelected = el("div", { class: "gm-gh-selected", hidden: true });
+    const ghSection = el("div", { class: "gm-create-sec" },
+      el("label", { class: "pub-check" }, ghCheck, el("span", {}, s.linkGithubOpt)),
+      ghSelected,
+      ghBody);
+
+    const problemBox = el("p", { class: "pub-problem", hidden: true });
+    const submitBtn = el("button", { type: "button", disabled: true }, s.createGo);
+
+    const setIdMsg = (text, kind = "") => {
+      idFeedback.textContent = text;
+      idFeedback.className = `link-state ${kind}`.trim();
     };
 
-    // As you type: the format first, then whether the id is free.
-    input.addEventListener("input", () => {
-      clearTimeout(timer);
-      const id = input.value.trim().toLowerCase();
-      const ask = ++asked;
-      if (!id || id === form.dataset.current) return setState(id ? t.linkMine : "", "ok");
-      const bad = problem(id);
-      if (bad) return setState(bad, "bad");
-      setState(t.linkChecking);
-      timer = setTimeout(async () => {
+    const syncSubmit = () => {
+      const isExisting = Boolean(selectedRepo?.storeGizlet);
+      hostedFields.hidden = isExisting;
+      handleWrap.hidden = isExisting || Boolean(handle);
+      submitBtn.textContent = isExisting ? s.saveGizletId : s.createGo;
+      const hOk = isExisting || Boolean(handle) || HANDLE_RE.test(handleInput.value.trim());
+      const aOk = isExisting || APP_ID.test(appIdInput.value.trim());
+      submitBtn.disabled = !(idState.status === "ok" && hOk && aOk);
+    };
+
+    const checkId = () => {
+      clearTimeout(idTimer);
+      const id = idInput.value.trim().toLowerCase();
+      const ask = ++idAsk;
+      if (!appIdTouched && !inspected && id && !idProblem(id)) appIdInput.value = `io.gizlet.${id}`;
+      if (!id) {
+        idState = { id: "", status: "empty" };
+        setIdMsg("");
+        return syncSubmit();
+      }
+      const bad = idProblem(id);
+      if (bad) {
+        idState = { id, status: "bad" };
+        setIdMsg(bad, "bad");
+        return syncSubmit();
+      }
+      idState = { id, status: "checking" };
+      setIdMsg(t.linkChecking);
+      syncSubmit();
+      idTimer = setTimeout(async () => {
         const res = await fetch(`/api/v1/links/${encodeURIComponent(id)}`, { credentials: "same-origin" }).catch(() => null);
         const data = await res?.json().catch(() => null);
-        if (ask !== asked || !res) return;
+        if (ask !== idAsk || !res) return;
         const url = `${HOST}/${id}`;
         if (res.ok) {
-          // Held for this gizlet since it was replaced: it can be taken back.
-          if (data.repo === row.dataset.repo) return setState(data.current ? t.linkMine : fmt(t.linkFree, { url }), "ok");
-          return setState(fmt(t.linkTaken, { url }), "bad");
+          if (selectedRepo?.storeGizlet && data.repo === selectedRepo.gizletRepo) {
+            idState = { id, status: "ok" };
+            setIdMsg(data.current ? t.linkMine : fmt(t.linkFree, { url }), "ok");
+          } else {
+            idState = { id, status: "taken" };
+            setIdMsg(fmt(t.linkTaken, { url }), "bad");
+          }
+          return syncSubmit();
         }
-        if (res.status === 404) return data?.error?.available ? setState(fmt(t.linkFree, { url }), "ok") : setState(fmt(t.linkTaken, { url }), "bad");
-        setState(data?.error?.code === "reserved" ? fmt(t.linkReserved, { id }) : t.linkFormat, "bad");
-      }, 300);
+        if (res.status === 404) {
+          const ok = Boolean(data?.error?.available);
+          idState = { id, status: ok ? "ok" : "taken" };
+          setIdMsg(ok ? fmt(t.linkFree, { url }) : fmt(t.linkTaken, { url }), ok ? "ok" : "bad");
+          return syncSubmit();
+        }
+        idState = { id, status: "bad" };
+        setIdMsg(data?.error?.code === "reserved" ? fmt(t.linkReserved, { id }) : t.linkFormat, "bad");
+        syncSubmit();
+      }, 250);
+    };
+
+    idInput.addEventListener("input", checkId);
+    handleInput.addEventListener("input", syncSubmit);
+    appIdInput.addEventListener("input", () => {
+      appIdTouched = true;
+      const v = appIdInput.value.trim();
+      const ok = !v || APP_ID.test(v);
+      appIdHint.classList.toggle("bad", !ok);
+      syncSubmit();
     });
 
-    form.addEventListener("submit", (e) => {
-      e.preventDefault();
-      const id = input.value.trim().toLowerCase();
-      if (!id || id === form.dataset.current) return;
-      const bad = problem(id);
-      if (bad) return setState(bad, "bad");
-      clearTimeout(timer);
-      asked++;
-      busy(form.querySelector('button[type="submit"]'), async () => {
-        try {
-          const link = await api("PUT", `/api/v1/me/gizlets/${row.dataset.repo}/link`, { id });
-          setCurrent(link.id, link.url);
-          setState("");
-          say(fmt(t.linkSaved, { url: `${HOST}/${link.id}`, name: row.dataset.name }));
-        } catch (err) {
-          setState(err.message, "bad");
+    folderBtn.addEventListener("click", () => {
+      folderCallback = (info, folderName) => {
+        inspected = info;
+        nameInput.value = info.name || folderName;
+        appIdInput.value = info.id;
+        appIdTouched = true;
+        readBanner.replaceChildren("gizlet.toml: ", el("b", {}, info.name), " · ", el("code", {}, info.id), ` · ${fmt(s.platformCount, { n: info.packages.length })}`);
+        readBanner.hidden = false;
+        if (!idInput.value.trim()) {
+          const candidate = (info.hosted?.split("/")[2] ?? folderName).toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/-+/g, "-").replace(/^[^a-z]+|-+$/g, "");
+          if (candidate) {
+            idInput.value = candidate;
+            checkId();
+          }
         }
+        syncSubmit();
+      };
+      createFolder.value = "";
+      createFolder.click();
+    });
+
+    const selectRepo = (choice) => {
+      selectedRepo = choice;
+      if (!choice) {
+        ghSelected.hidden = true;
+        ghSelected.replaceChildren();
+        ghBody.hidden = !ghCheck.checked;
+      } else {
+        ghSelected.replaceChildren(
+          el("span", {}, el("b", {}, choice.repo), choice.storeGizlet ? ` · ${s.existingStoreGizlet}` : ""),
+          el("button", { type: "button", class: "link", onclick: () => selectRepo(null) }, s.clear));
+        ghSelected.hidden = false;
+        ghBody.hidden = true;
+        if (choice.storeGizlet && choice.gizletId && !idInput.value.trim()) {
+          idInput.value = choice.gizletId;
+        }
+      }
+      if (idInput.value.trim()) checkId();
+      else syncSubmit();
+    };
+
+    async function loadGithubPicker() {
+      if (!githubLogin) {
+        const btn = githubEnabled
+          ? el("button", {
+              type: "button",
+              class: "btn small cobalt",
+              onclick: (e) => busy(e.target, async () => {
+                const { url } = await call("/link-social", { provider: "github", callbackURL: "/account#gizlets", errorCallbackURL: "/account#gizlets" });
+                location.assign(url);
+              }),
+            }, s.connectGithub)
+          : null;
+        return ghBody.replaceChildren(el("p", { class: "note" }, s.noGithub), btn);
+      }
+      ghBody.replaceChildren(el("p", { class: "note" }, s.loadingRepos));
+      try {
+        ghRepos ??= await hostedApi("GET", "/api/v1/me/github/repos");
+      } catch (err) {
+        return ghBody.replaceChildren(el("p", { class: "pub-problem" }, err.message));
+      }
+      if (!ghRepos.linked) return ghBody.replaceChildren(el("p", { class: "note" }, s.noGithub));
+      const search = el("input", { type: "search", placeholder: s.searchRepos, "aria-label": s.searchRepos, class: "pub-search" });
+      const list = el("div", { class: "gm-repo-list" });
+      const rows = ghRepos.repos.map((r) => {
+        const selectableStore = r.reason === "store_gizlet" && r.can_manage && r.gizlet_repo;
+        const canPick = r.bindable || selectableStore;
+        const action = canPick
+          ? el("button", {
+              type: "button",
+              class: "secondary small",
+              onclick: () => selectRepo(selectableStore
+                ? { repo: r.repo, storeGizlet: true, gizletRepo: r.gizlet_repo, gizletId: r.gizlet_id }
+                : { repo: r.repo, storeGizlet: false }),
+            }, selectableStore ? s.selectStoreGizlet : s.selectRepo)
+          : el("small", { class: "note" }, fmt(s.reasons[r.reason] ?? r.reason, { to: r.bound_to ?? "" }));
+        const sub = [r.permission, r.private ? s.private : null, selectableStore ? (r.gizlet_id ? `${HOST}/${r.gizlet_id}` : s.existingStoreGizlet) : null].filter(Boolean).join(" · ");
+        return el("div", { class: `pub-repo${canPick ? "" : " off"}`, "data-name": r.repo.toLowerCase() },
+          el("div", {}, el("b", {}, r.repo), el("small", { class: "note" }, sub)),
+          action);
       });
+      const typed = el("button", { type: "button", class: "secondary small", hidden: true }, s.bindTyped);
+      search.addEventListener("input", () => {
+        const q = search.value.trim().toLowerCase();
+        for (const row of rows) row.hidden = !!q && !row.dataset.name.includes(q);
+        typed.hidden = !/^[\w.-]+\/[\w.-]+$/.test(q) || rows.some((row) => row.dataset.name === q);
+      });
+      typed.addEventListener("click", () => selectRepo({ repo: search.value.trim(), storeGizlet: false }));
+      list.replaceChildren(...rows);
+      ghBody.replaceChildren(search, typed, list);
+    }
+
+    ghCheck.addEventListener("change", () => {
+      if (!ghCheck.checked) {
+        selectRepo(null);
+        ghBody.hidden = true;
+      } else {
+        ghBody.hidden = Boolean(selectedRepo);
+        if (!selectedRepo) loadGithubPicker();
+      }
     });
 
-    const remove = tools.querySelector(".remove-link");
-    remove.addEventListener("click", () =>
-      busy(remove, async () => {
-        const old = form.dataset.current;
-        await api("DELETE", `/api/v1/me/gizlets/${row.dataset.repo}/link`);
-        setCurrent("", "");
-        setState("");
-        say(fmt(t.linkRemoved, { url: `${HOST}/${old}` }));
-      }),
+    submitBtn.addEventListener("click", async () => {
+      problemBox.hidden = true;
+      const gizletId = idInput.value.trim().toLowerCase();
+      submitBtn.disabled = true;
+      try {
+        if (selectedRepo?.storeGizlet) {
+          await api("PUT", `/api/v1/me/gizlets/${selectedRepo.gizletRepo}/link`, { id: gizletId });
+          createDialog.close();
+          await router.forget();
+          say(fmt(t.linkSaved, { url: `${HOST}/${gizletId}`, name: selectedRepo.repo }));
+          router.navigate(`/account/gizlets/${selectedRepo.gizletRepo}`);
+          return;
+        }
+        if (!handle) {
+          const saved = await api("PUT", "/api/v1/me/handle", { handle: handleInput.value.trim() });
+          handle = saved.handle;
+          acct.dataset.handle = handle;
+          if (handleForm) {
+            handleForm.dataset.current = handle;
+            handleForm.elements.handle.value = handle;
+          }
+          const page = document.querySelector("#fame-page");
+          if (page) { page.href = `/@${handle}`; page.hidden = false; }
+        }
+        const slug = inspected?.hosted?.split("/")[2] || gizletId;
+        const payload = {
+          slug,
+          gizlet_id: gizletId,
+          id: appIdInput.value.trim(),
+          name: nameInput.value.trim() || gizletId,
+          ...(selectedRepo ? { github_repo: selectedRepo.repo } : {}),
+        };
+        const made = await hostedApi("POST", "/api/v1/hosted", payload);
+        createDialog.close();
+        await router.forget();
+        say(fmt(s.created, { repo: made.repo }));
+        router.navigate(`/account/gizlets/${made.repo}`);
+      } catch (err) {
+        problemBox.textContent = err.message;
+        problemBox.hidden = false;
+        syncSubmit();
+      }
+    });
+
+    createDialog.replaceChildren(
+      el("h2", {}, s.createGizletTitle),
+      el("p", { class: "note" }, s.createGizletLede),
+      handleWrap,
+      el("div", { class: "gm-create-sec" },
+        el("label", { class: "pub-field" },
+          s.gizletIdLabel,
+          el("span", { class: "pub-input" }, el("span", {}, `${HOST}/`), idInput)),
+        idFeedback),
+      hostedFields,
+      ghSection,
+      problemBox,
+      el("div", { class: "pub-actions" },
+        el("button", { type: "button", class: "secondary", onclick: () => createDialog.close() }, s.cancel),
+        submitBtn),
     );
+    syncSubmit();
+    createDialog.showModal();
+    (handle ? idInput : handleInput).focus();
+  }
+
+  root.querySelector("#gizlet-new-btn")?.addEventListener("click", openCreateDialog, { signal });
+  for (const btn of root.querySelectorAll(".gizlet-new-trigger")) {
+    btn.addEventListener("click", openCreateDialog, { signal });
   }
 
   // --- Security --------------------------------------------------------------------------------------

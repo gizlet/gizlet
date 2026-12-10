@@ -74,6 +74,7 @@ function d1(...gizlets: { repo: string; repository_id: number }[]) {
   const db = new DatabaseSync(":memory:");
   db.exec(readFileSync(new URL("../../migrations/d1/0006_links.sql", import.meta.url), "utf8"));
   db.exec("CREATE TABLE gizlets (repo TEXT PRIMARY KEY, repository_id INTEGER, visibility TEXT NOT NULL DEFAULT 'listed', updated_at INTEGER NOT NULL DEFAULT 0)");
+  db.exec("CREATE TABLE hosted_gizlets (repo TEXT PRIMARY KEY, repository_id INTEGER, deleted_at INTEGER)");
   for (const gizlet of gizlets) db.prepare("INSERT INTO gizlets (repo, repository_id) VALUES (?, ?)").run(gizlet.repo, gizlet.repository_id);
   db.exec("CREATE TABLE releases (repo TEXT NOT NULL, tag TEXT NOT NULL, repository_id INTEGER, PRIMARY KEY (repo, tag))");
   const tick = () => new Promise((r) => setImmediate(r));
@@ -228,4 +229,26 @@ test("links set before the id was known move onto it when indexing learns it", a
   // Another repository at the path later is not its target.
   db.exec("DELETE FROM gizlets; INSERT INTO gizlets (repo, repository_id) VALUES ('github.com/o/web', 10)");
   assert.equal(await resolveLink(env, "set-by-admin"), null);
+});
+
+test("an unreleased hosted gizlet can reserve a Gizlet ID before its first release, resolving once indexed", async () => {
+  const { db, env } = d1(a);
+  const hosted = { repo: "gizlet.io/alice/rocket", repository_id: 1_000_000_000_001 };
+  const deletedHosted = { repo: "gizlet.io/alice/gone", repository_id: 1_000_000_000_002 };
+  db.prepare("INSERT INTO hosted_gizlets (repo, repository_id, deleted_at) VALUES (?, ?, NULL)").run(hosted.repo, hosted.repository_id);
+  db.prepare("INSERT INTO hosted_gizlets (repo, repository_id, deleted_at) VALUES (?, ?, 100)").run(deletedHosted.repo, deletedHosted.repository_id);
+
+  // Deleted hosted gizlet cannot reserve a Gizlet ID.
+  assert.deepEqual(await claimLink(env, deletedHosted, "gone-id", "u1"), { ok: false, code: "not_found" });
+
+  // Active unreleased hosted gizlet reserves its Gizlet ID.
+  assert.deepEqual(await claimLink(env, hosted, "rocket-id", "u1"), { ok: true, id: "rocket-id" });
+  assert.equal(await currentLink(env, hosted), "rocket-id");
+  // Cannot be taken by another gizlet while reserved, and does not resolve publicly until indexed.
+  assert.deepEqual(await claimLink(env, a, "rocket-id", "u2"), { ok: false, code: "taken" });
+  assert.equal(await resolveLink(env, "rocket-id"), null);
+
+  // Once indexed into gizlets, the reserved Gizlet ID resolves immediately.
+  db.prepare("INSERT INTO gizlets (repo, repository_id) VALUES (?, ?)").run(hosted.repo, hosted.repository_id);
+  assert.equal((await resolveLink(env, "rocket-id"))?.gizlet.repo, hosted.repo);
 });

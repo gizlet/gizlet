@@ -8,7 +8,7 @@ import { html, raw } from "../html.js";
 import { LOCALES, LOCALE_NAMES } from "../locales.js";
 import { bytes, day, fmt, localized, moment, rich } from "../text.js";
 import { gizletStyles, patternClasses } from "../theme.js";
-import { art, copyButton, count, dropdown, empty, ghostCart, handheld, icon, pageOf, pill, setFold, setFoot, setGroup, setRow, shell, tablist } from "../ui.js";
+import { art, count, dropdown, empty, ghostCart, handheld, icon, pageOf, pill, setFold, setFoot, setGroup, setRow, shell, tablist } from "../ui.js";
 import { CATEGORIES } from "../blog-categories.js";
 import { chip } from "./blog.js";
 import { amount, madeBy } from "./cloud.js";
@@ -22,18 +22,18 @@ export const shows = (d) => d.mine.gizlets;
 
 export const styles = (d) => gizletStyles(shows(d));
 
-export const TABS = ["profile", "fame", "handhelds", "cloud", "gizlets", "links", "security"];
+export const TABS = ["profile", "fame", "handhelds", "cloud", "gizlets", "security"];
 
 /** Which group each tab sits in on the sidebar rail. */
 const GROUPS = {
   profile: "mine", fame: "mine", handhelds: "mine", cloud: "mine",
-  gizlets: "make", links: "make",
+  gizlets: "make",
   security: "account",
   blog: "staff", apps: "staff", users: "staff",
 };
 
 /** Panels that hold single-column settings groups cap at 760 px; grids and staff tables fill the right column. */
-const NARROW = new Set(["profile", "fame", "links", "security"]);
+const NARROW = new Set(["profile", "fame", "security"]);
 
 /** What a staff role allows (src/roles.ts): admins may do everything. */
 const ABILITY = { blog: "editor", apps: "curator", users: null };
@@ -152,56 +152,33 @@ ${store.profiles.length < store.max_profiles
         ? html`<p class="acct-note warn">${t.githubDown}</p>`
         : "";
 
-  const cartOf = (g) => html`<a class="cart acct-cart ${shell(g)}${patternClasses(g)}" href="${pageOf(g.repo)}">
+  const cartOf = (g) => {
+    const src = g.hosted ? (g.bound_github ? t.sourceHostedGithub : t.sourceHosted) : t.sourceGithub;
+    return html`<a class="cart acct-cart ${shell(g)}${patternClasses(g)}" href="/account/gizlets/${g.repo}" data-repo="${g.repo}">
   <span class="grip" aria-hidden="true"></span>
   <span class="label">${art(g)}</span>
   <span class="name">${nameOf(g)}</span>
   <span class="repo">${g.repo.replace(/^github\.com\//, "")}</span>
-  <span class="meta">${g.version ? html`<span>v${g.version}</span>` : ""}<span>${t.visibility[g.taken_down || g.publish ? g.visibility : "opted_out"] ?? g.visibility}</span></span>
+  <span class="cart-id${g.link?.id ? "" : " unset"}">${g.link?.id ? `${host}/${g.link.id}` : t.noGizletId}</span>
+  <span class="meta">${g.version ? html`<span>v${g.version}</span>` : ""}<span>${t.visibility[g.taken_down || g.publish ? g.visibility : "opted_out"] ?? g.visibility}</span><span>${src}</span></span>
   <span class="check check-${g.checks}"${g.release?.error ? html` title="${g.release.error}"` : ""}>${icon("circle")}${t.status[g.checks]}</span>
 </a>`;
+  };
 
-  // Hosted gizlets (src/hosted.ts) need no GitHub, so the publish console stays in the group header either way.
-  const publishAction = html`<a class="btn small cobalt" href="/publish">${icon("upload-simple")}${t.publishOpen}</a>`;
+  const createAction = html`<button type="button" class="btn small cobalt" id="gizlet-new-btn">${icon("plus")}${t.createGizlet}</button>`;
+  const ghBanner = !mine.github_login && mine.gizlets.length
+    ? html`<div class="acct-note gm-gh-banner"><p>${t.linkBannerText}</p>${linkButton(t.linkGithub, "btn small secondary")}</div>`
+    : "";
+  const gizletsBody = mine.gizlets.length
+    ? html`${githubNote}${ghBanner}<div class="carts">${mine.gizlets.map(cartOf)}</div>`
+    : mine.github_login
+      ? html`${githubNote}${empty(ghostCart, rich(t.noGizlets), { action: html`<button type="button" class="btn cobalt gizlet-new-trigger">${icon("plus")}${t.createGizlet}</button>` })}`
+      : html`<div class="empty acct-link">${ghostCart}<div><h2>${t.gizletsEmptyTitle}</h2><p>${t.gizletsEmptyText}</p><div class="gm-empty-acts"><button type="button" class="btn cobalt gizlet-new-trigger">${icon("plus")}${t.createGizlet}</button>${linkButton(t.linkGithub, "btn secondary")}</div></div></div>`;
+
   const gizlets = setGroup(
     t.gizlets,
-    { lede: mine.github_login ? t.gizletsText(mine.github_login) : t.publishText, action: publishAction, panel: false },
-    mine.github_login
-      ? html`${githubNote}${mine.gizlets.length ? html`<div class="carts">${mine.gizlets.map(cartOf)}</div>` : empty(ghostCart, rich(t.noGizlets))}`
-      : html`<div class="empty acct-link">${ghostCart}<div><h2>${t.linkTitle}</h2><p>${t.linkText}</p>${linkButton(t.linkGithub)}</div></div>`,
-  );
-
-  const linkRow = (g, i) => {
-    const name = nameOf(g);
-    const current = g.link?.id ?? "";
-    const url = current ? g.link.url : "";
-    return setRow({
-      tag: "li",
-      cls: "link-row",
-      attrs: html` data-repo="${g.repo}" data-name="${name}"`,
-      icon: html`<span class="link-art ${shell(g)}">${art(g)}</span>`,
-      title: name,
-      sub: html`<span class="set-mono-sub">${g.repo.replace(/^github\.com\//, "")}</span>`,
-      end: g.can_link
-        ? html`<form class="link-form" data-current="${current}" method="post" novalidate>
-    <label class="visually-hidden" for="link-${i}">${t.linkFor(name)}</label>
-    <div class="addr"><span class="prefix">${host}/</span><input id="link-${i}" name="id" value="${current}" maxlength="32" autocomplete="off" autocapitalize="off" spellcheck="false"><button type="submit">${t.save}</button></div>
-    <p class="link-state" aria-live="polite"></p>
-    <div class="link-tools"${current ? "" : raw(" hidden")}><a class="link-url" href="/${current}">${host}/${current}</a>${copyButton(url, all.devices.copy, all.devices.copied)}<button type="button" class="link remove-link">${t.removeLink}</button></div>
-  </form>`
-        : html`<div class="link-ro">${current ? html`<a class="link-url" href="/${current}">${host}/${current}</a>` : ""}<p class="note">${t.notManager}</p></div>`,
-    });
-  };
-  // A short link opens the gizlet's page, which needs a release that passed its checks.
-  const linkable = mine.gizlets.filter((g) => !g.taken_down && g.tag);
-  const links = setGroup(
-    t.links,
-    { lede: t.linksText(host, mine.link_min_length), note: t.linksHold, panel: Boolean(mine.github_login && linkable.length) },
-    !mine.github_login
-      ? html`<p class="acct-note">${t.linksGithub} <a href="#gizlets">${t.tabs.gizlets} ${icon("arrow-right")}</a></p>`
-      : linkable.length
-        ? html`<ul class="link-rows">${linkable.map(linkRow)}</ul>`
-        : html`<p class="acct-note">${t.linksEmpty}</p>`,
+    { lede: mine.github_login ? t.gizletsText(mine.github_login) : t.publishText, action: createAction, panel: false },
+    html`${gizletsBody}<dialog class="modal pub-dialog" id="gizlet-create-dialog"></dialog><input type="file" id="gizlet-create-folder" webkitdirectory multiple hidden>`,
   );
 
   const methodRow = ({ glyph, title: label, connected, handle, enabled, unlinkId, unlinkText, linkCls, linkText, note = "" }) => {
@@ -321,7 +298,7 @@ ${store.profiles.length < store.max_profiles
 
   const tabs = tabsOf(d);
   const counts = { handhelds: d.wants.length, cloud: store.profiles.length, gizlets: mine.gizlets.length };
-  const panels = { profile, fame, handhelds, cloud, gizlets, links, security, blog: can(d.staff, "blog") && blogPanel(all, host), apps: can(d.staff, "apps") && appsPanel(all), users: can(d.staff, "users") && usersPanel(d.staff, all) };
+  const panels = { profile, fame, handhelds, cloud, gizlets, security, blog: can(d.staff, "blog") && blogPanel(all, host), apps: can(d.staff, "apps") && appsPanel(all), users: can(d.staff, "users") && usersPanel(d.staff, all) };
   return html`<section class="band acct-band">
   <div class="wrap acct-hero">
     ${avatar(user)}
@@ -332,7 +309,7 @@ ${store.profiles.length < store.max_profiles
     </div>
   </div>
 </section>
-<div class="wrap acct" data-min="${mine.link_min_length}" data-host="${host}">
+<div class="wrap acct" data-min="${mine.link_min_length}" data-host="${host}" data-handle="${d.fame.handle ?? ""}" data-github="${mine.github_login ?? ""}" data-github-enabled="${d.githubEnabled ? "1" : ""}">
   <div class="acct-tabs">${tablist(
     t.tabsLabel,
     // The first tab is open until behaviors/account.js opens the one the address names, so the page

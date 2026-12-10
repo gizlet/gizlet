@@ -844,12 +844,17 @@ button:disabled { opacity: .6; cursor: progress; }
 .want-acts { grid-column: 1 / -1; display: flex; align-items: center; gap: 12px; padding-top: 14px; border-top: 1px solid var(--line); }
 .want-acts .link { margin-left: auto; font-size: 15px; }
 
-/* Account: your gizlets as cartridges, with how their checks went */
+/* Account: your gizlets as cartridges, with their Gizlet ID and how their checks went */
+.acct-cart .cart-id { display: inline-block; align-self: flex-start; max-width: 100%; margin-top: 4px; padding: 2px 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 650 11.5px var(--mono); color: var(--ink); background: #ffffffd9; border-radius: 7px; }
+.acct-cart .cart-id.unset { font-family: var(--sans); font-weight: 600; color: #101114a6; background: #ffffff80; }
 .acct-cart .check { display: inline-flex; align-self: flex-start; align-items: center; gap: 6px; margin-top: 8px; padding: 2px 9px; font-weight: 700; font-size: 12px; color: var(--ink); background: #fff; border-radius: 999px; }
 .acct-cart .check .ph-circle { font-size: 9px; color: #9aa0ad; }
 .acct-cart .check-ready .ph-circle { color: #0e9f6e; }
 .acct-cart .check-checking .ph-circle { color: #e0a800; }
 .acct-cart .check-failed .ph-circle { color: var(--coral); }
+.gm-gh-banner { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 18px; margin-bottom: 20px; }
+.gm-gh-banner p { margin: 0; }
+.gm-empty-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 14px; }
 
 /* Account: short links, one row per gizlet inside one settings panel */
 .set-row.link-row { grid-template-columns: 40px minmax(0, 1fr) minmax(0, 360px); align-items: start; }
@@ -2079,6 +2084,31 @@ button.danger { background: #c3321f; }
 .pub-dialog .note.bad { color: #8a2412; }
 .pub-radio { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 10px 0; font-size: 15px; }
 .pub-radio input[type="text"], .pub-radio input:not([type]) { width: 110px; padding: 5px 8px; font: 14px var(--mono); border: 2px solid var(--field-line); border-radius: 8px; }
+/* Unified gizlet management page (views/gizlet-manage.js) & Create Gizlet modal */
+.gm-hero { flex-wrap: wrap; }
+.gm-icon { width: 56px; height: 56px; border: 2px solid #ffffff38; }
+.gm-sub { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.gm-sub code { padding: 2px 8px; font-size: 13px; color: #fff; background: #ffffff1f; border-radius: 6px; }
+.gm-pill { display: inline-flex; align-items: center; padding: 2px 9px; font-weight: 700; font-size: 12px; color: #fff; background: #ffffff24; border-radius: 999px; }
+.pub-card .gm-pill { margin-inline-start: 8px; color: var(--dim); background: #1011140d; }
+.gm-id-pill { display: inline-flex; align-items: center; padding: 2px 10px; font: 650 12.5px var(--mono); color: var(--ink) !important; background: var(--sun); border-radius: 999px; text-decoration: none; }
+.gm-id-pill:hover { background: #ffe066; }
+.gm-id-pill[hidden] { display: none; }
+.gm-hero-acts { margin-inline-start: auto; flex: none; }
+.gm-wrap { padding-top: 28px; padding-bottom: 72px; }
+.gm-id-card .gm-card-head h3 { margin: 0 0 4px; font-size: 17px; }
+.gm-id-card .link-form { max-width: 520px; }
+.gm-create-sec { margin-top: 12px; }
+.gm-create-sec[hidden] { display: none; }
+.gm-import-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 4px; }
+.gm-import-row .note { margin: 0; }
+.pub-check { display: inline-flex; align-items: center; gap: 8px; font-weight: 650; font-size: 14.5px; cursor: pointer; }
+.pub-check input { width: 16px; height: 16px; accent-color: var(--cobalt); }
+.gm-gh-picker { display: grid; gap: 10px; margin-top: 10px; padding: 12px; background: #f7f8fa; border: 1px solid var(--line); border-radius: 12px; }
+.gm-gh-picker[hidden] { display: none; }
+.gm-repo-list { max-height: 220px; overflow-y: auto; }
+.gm-gh-selected { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; padding: 10px 12px; font-size: 14px; background: #2b45ff12; border: 1px solid #2b45ff33; border-radius: 10px; }
+.gm-gh-selected[hidden] { display: none; }
 @media (max-width: 720px) {
   .pub-body { padding: 20px 16px; }
   .pub-drop { display: none; }
@@ -2089,5 +2119,6 @@ button.danger { background: #c3321f; }
   .pub-row-actions { grid-column: 2; justify-content: flex-start; max-width: none; }
   .pub-kv > div { grid-template-columns: 1fr; }
   .pub-version button { margin-inline-start: 0; }
+  .gm-hero-acts { margin-inline-start: 0; }
 }
 .device-about { max-width: 38em; margin-top: 12px; padding: 12px 14px; color: var(--ink); background: #2b45ff0f; border-radius: 12px; }

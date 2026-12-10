@@ -7,7 +7,7 @@
  */
 import type { Env } from "./env";
 import type { Download, Reader, RepoInfo } from "./github";
-import type { RepoRef } from "./repo";
+import { isHostedKey, type RepoRef } from "./repo";
 import { packageFile, type Tier } from "./schema";
 import { rewriteVersion, ZipRewriteError, type ZipSource } from "./zip-rewrite";
 
@@ -69,10 +69,16 @@ export class HostedReader implements Reader {
   }
 
   async info(): Promise<RepoInfo | null> {
-    const row = await this.env.DB.prepare("SELECT repository_id, owner, slug FROM hosted_gizlets WHERE repo = ? AND deleted_at IS NULL")
+    if (isHostedKey(this.ref.key)) {
+      const row = await this.env.DB.prepare("SELECT repository_id, owner, slug FROM hosted_gizlets WHERE repo = ? AND deleted_at IS NULL")
+        .bind(this.ref.key)
+        .first<{ repository_id: number; owner: string; slug: string }>();
+      return row ? { id: row.repository_id, owner: row.owner, name: row.slug, private: false } : null;
+    }
+    const row = await this.env.DB.prepare("SELECT repository_id, owner, name_repo, private FROM gizlets WHERE repo = ?")
       .bind(this.ref.key)
-      .first<{ repository_id: number; owner: string; slug: string }>();
-    return row ? { id: row.repository_id, owner: row.owner, name: row.slug, private: false } : null;
+      .first<{ repository_id: number | null; owner: string; name_repo: string; private: number }>();
+    return row && row.repository_id != null ? { id: row.repository_id, owner: row.owner, name: row.name_repo, private: row.private === 1 } : null;
   }
 
   /** The blob's object, its sha256 checked against its bytes the first time. */
@@ -98,7 +104,9 @@ export class HostedReader implements Reader {
 
   async asset(tag: string, file: string): Promise<Response> {
     const found = await tagBuild(this.env, this.ref.key, tag);
-    const row = await this.env.DB.prepare("SELECT app_id FROM hosted_gizlets WHERE repo = ?").bind(this.ref.key).first<{ app_id: string }>();
+    const row = isHostedKey(this.ref.key)
+      ? await this.env.DB.prepare("SELECT app_id FROM hosted_gizlets WHERE repo = ?").bind(this.ref.key).first<{ app_id: string }>()
+      : await this.env.DB.prepare("SELECT app_id FROM gizlets WHERE repo = ?").bind(this.ref.key).first<{ app_id: string }>();
     if (!found || !row) return new Response(null, { status: 404 });
     const version = tag.replace(/^v/, "");
     const pkg = found.files.find((f) => f.kind === "package" && f.target && f.tier && packageFile(row.app_id, version, f.target, f.tier) === file);

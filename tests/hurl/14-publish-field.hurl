@@ -346,7 +346,17 @@ GET {{base}}/account?lang=en
 Authorization: Bearer {{opt_dev}}
 HTTP 200
 [Asserts]
-xpath "string(//a[@href='/github.com/fixture-org/opt-out-failed']//span[@class='meta'])" contains "Unpublished"
-xpath "string(//a[@href='/github.com/fixture-org/opt-out']//span[@class='meta'])" contains "Blocked"
-xpath "count(//li[@data-repo='github.com/fixture-org/opt-out-failed'])" == 1
-xpath "count(//li[@data-repo='github.com/fixture-org/opt-out'])" == 0
+xpath "string(//a[@href='/account/gizlets/github.com/fixture-org/opt-out-failed']//span[@class='meta'])" contains "Unpublished"
+xpath "string(//a[@href='/account/gizlets/github.com/fixture-org/opt-out']//span[@class='meta'])" contains "Blocked"
+
+GET {{base}}/account/gizlets/github.com/fixture-org/opt-out-failed?lang=en
+Authorization: Bearer {{opt_dev}}
+HTTP 200
+[Asserts]
+xpath "count(//form[@id='gm-link-form'])" == 1
+
+GET {{base}}/account/gizlets/github.com/fixture-org/opt-out?lang=en
+Authorization: Bearer {{opt_dev}}
+HTTP 200
+[Asserts]
+xpath "count(//form[@id='gm-link-form'])" == 0

@@ -822,3 +822,47 @@ test("0045_blog_web_play_screenshots asks for 1024×768 screenshots in three pos
     db.close();
   }
 });
+
+test("0048_gizlet_management backfills release sources and cleans up management rows and unreleased hosted links on delete", () => {
+  const migration = "0048_gizlet_management.sql";
+  const db = before(migration);
+  try {
+    db.exec(`
+      INSERT INTO gizlets (repo, owner, name_repo, app_id, name, repository_id, created_at, updated_at, checked_at)
+      VALUES
+        ('github.com/o/gh', 'o', 'gh', 'io.gizlet.gh', 'GH', 101, 1, 1, 1),
+        ('gizlet.io/alice/up', 'alice', 'up', 'io.gizlet.up', 'Up', 1000000000001, 1, 1, 1);
+      INSERT INTO releases (repo, tag, version, status, spec_json, published_at, updated_at)
+      VALUES
+        ('github.com/o/gh', 'v1.0.0', '1.0.0', 'ready', '{}', 1, 1),
+        ('gizlet.io/alice/up', 'v0.1.0-dev.1', '0.1.0-dev.1', 'ready', '{}', 1, 1);
+      INSERT INTO hosted_gizlets (repo, owner_user_id, owner, slug, app_id, name, repository_id, version, created_at)
+      VALUES ('gizlet.io/alice/draft', 'u1', 'alice', 'draft', 'io.gizlet.draft', 'Draft', 1000000000002, '0.1.0', 1);
+      INSERT INTO links (id, gizlet, repo, repository_id, created_at)
+      VALUES ('draft-link', 'id:1000000000002', 'gizlet.io/alice/draft', 1000000000002, 1);
+    `);
+    apply(db, migration);
+    assert.equal(db.prepare("SELECT source FROM releases WHERE repo = 'github.com/o/gh'").get()?.source, "github");
+    assert.equal(db.prepare("SELECT source FROM releases WHERE repo = 'gizlet.io/alice/up'").get()?.source, "uploaded");
+
+    db.exec(`
+      INSERT INTO promoted_releases (repo, tag, source_tag, source_revision, source_packages, source_art, promoted_by, created_at)
+      VALUES ('github.com/o/gh', 'v1.0.1', 'v1.0.1-dev.1', 1, '[]', '[]', 'u1', 1);
+      INSERT INTO repo_upload_state (repo, next_build) VALUES ('github.com/o/gh', 2);
+      INSERT INTO hosted_builds (repo, build, version, status, toml, source, created_at, expires_at)
+      VALUES ('github.com/o/gh', 1, '1.0.1', 'submitted', '', 'web', 1, 2);
+      INSERT INTO hosted_tags (repo, tag, build, created_at) VALUES ('github.com/o/gh', 'v1.0.1-dev.1', 1, 1);
+      INSERT INTO hosted_blobs (repo, sha256, size, parts, object, created_at)
+      VALUES ('github.com/o/gh', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 10, 1, 'hosted/github.com/o/gh/blobs/a', 1);
+      INSERT INTO deleted_gizlets (repo, purged_at) VALUES ('github.com/o/gh', 1), ('gizlet.io/alice/draft', 1);
+    `);
+    assert.equal(db.prepare("SELECT count(*) AS n FROM promoted_releases").get()?.n, 0);
+    assert.equal(db.prepare("SELECT count(*) AS n FROM repo_upload_state").get()?.n, 0);
+    assert.equal(db.prepare("SELECT count(*) AS n FROM hosted_builds WHERE repo = 'github.com/o/gh'").get()?.n, 0);
+    assert.equal(db.prepare("SELECT count(*) AS n FROM hosted_tags WHERE repo = 'github.com/o/gh'").get()?.n, 0);
+    assert.equal(db.prepare("SELECT count(*) AS n FROM hosted_blobs WHERE repo = 'github.com/o/gh'").get()?.n, 0);
+    assert.equal(db.prepare("SELECT count(*) AS n FROM links WHERE id = 'draft-link'").get()?.n, 0);
+  } finally {
+    db.close();
+  }
+});

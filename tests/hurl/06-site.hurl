@@ -268,10 +268,26 @@ xpath "count(//ol[@class='create-steps']/li)" == 4
 xpath "string((//ol[@class='create-steps']/li)[3])" contains "Allow publishing"
 xpath "count(//ol[@class='create-steps']//a[@href='/install'])" == 1
 xpath "count(//details[@id='account']//a[@href='/login'])" == 1
-xpath "count(//details[@id='buttons']//a[@href='/publish'])" == 1
+xpath "count(//details[@id='buttons']//a[@href='/account#gizlets'])" == 1
 xpath "count(//details[@id='github']//a[@href='/blog/publish-to-store'])" == 1
 xpath "count(//details[@open])" == 0
 body not contains "github.com/signup"
+
+# Old /publish URL redirects to unified /account#gizlets (or the gizlet's management page).
+GET {{base}}/publish
+HTTP 302
+[Asserts]
+header "Location" == "/account#gizlets"
+
+GET {{base}}/publish?gizlet=gizlet.io/alice/rocket-snail
+HTTP 302
+[Asserts]
+header "Location" == "/account/gizlets/gizlet.io/alice/rocket-snail"
+
+GET {{base}}/_data/en/publish
+HTTP 200
+[Asserts]
+jsonpath "$.redirect" == "/account#gizlets"
 
 GET {{base}}/create?lang=ja
 HTTP 200

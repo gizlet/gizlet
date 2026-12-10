@@ -1,6 +1,6 @@
 /** Indexing releases into the registry, and deciding what is listed. */
 import { WEB_TARGET } from "./check";
-import { isRemoved, notRemoved, parse, pickInstall, type GizletRow, type ReleaseRow, type Visibility } from "./db";
+import { isRemoved, notRemoved, parse, pickInstall, type GizletRow, type ReleaseRow, type ReleaseSource, type Visibility } from "./db";
 import type { Env, Waiter } from "./env";
 import { listingState, noteListing, type Actor } from "./fame";
 import { authorCheck } from "./fame-authors";
@@ -39,6 +39,8 @@ export interface IndexOptions {
   info?: RepoInfo | null;
   /** The gizlet.toml to index, instead of reading it at the tag: a hosted build's (src/hosted.ts). */
   toml?: GizletToml;
+  /** Where the release's bytes come from: GitHub Release, uploaded build, or in-page R2 promotion. */
+  source?: ReleaseSource;
 }
 
 /** Record a release from its gizlet.toml, point the gizlet at its newest release and queue mirroring. */
@@ -58,7 +60,11 @@ export async function indexRelease(env: Env, ref: RepoRef, tag: string, opts: In
   const spec = withVersion(toml, version);
   const now = Date.now();
   const specJson = JSON.stringify(spec);
+  const source: ReleaseSource = opts.source ?? (isHostedKey(ref.key) ? "uploaded" : "github");
   const existing = await env.DB.prepare("SELECT * FROM releases WHERE repo = ? AND tag = ?").bind(ref.key, tag).first<ReleaseRow>();
+  // Passive refreshes from GitHub must not overwrite a release created via in-page upload or promotion;
+  // an explicit CI publish passes force: true and takes precedence.
+  if (!opts.force && existing && existing.source && existing.source !== "github" && source === "github") return existing;
   // Browsing re-indexes a release only when its gizlet.toml changed, and never re-checks a failed
   // one. A publish always does, since the packages may have been rebuilt; bytes a malware scan
   // found infected fail again when they are mirrored (src/mirror.ts), whatever the release.
@@ -93,13 +99,14 @@ export async function indexRelease(env: Env, ref: RepoRef, tag: string, opts: In
     stmts.push(
       env.DB.prepare(
         // The repository it is indexed from: the id learnt now, else the gizlet's, as the statement above left it.
-        `INSERT INTO releases (repo, tag, version, status, error, warnings, spec_json, mirrored, published_at, updated_at, repository_id)
-         VALUES (?1, ?2, ?3, 'pending', NULL, '[]', ?4, 0, ?5, ?6, coalesce(?7, (SELECT repository_id FROM gizlets WHERE repo = ?1)))
+        `INSERT INTO releases (repo, tag, version, status, error, warnings, spec_json, mirrored, published_at, updated_at, repository_id, source)
+         VALUES (?1, ?2, ?3, 'pending', NULL, '[]', ?4, 0, ?5, ?6, coalesce(?7, (SELECT repository_id FROM gizlets WHERE repo = ?1)), ?8)
          ON CONFLICT (repo, tag) DO UPDATE SET version = excluded.version, status = 'pending', error = NULL, warnings = '[]',
            spec_json = excluded.spec_json, mirrored = 0, updated_at = excluded.updated_at, revision = releases.revision + 1,
-           scan = NULL, scan_report = NULL, repository_id = excluded.repository_id`,
-      ).bind(ref.key, tag, spec.version, specJson, now, now, learned),
+           scan = NULL, scan_report = NULL, repository_id = excluded.repository_id, source = excluded.source`,
+      ).bind(ref.key, tag, spec.version, specJson, now, now, learned, source),
       env.DB.prepare("DELETE FROM packages WHERE repo = ? AND tag = ?").bind(ref.key, tag),
+      ...(source !== "promoted" ? [env.DB.prepare("DELETE FROM promoted_releases WHERE repo = ? AND tag = ?").bind(ref.key, tag)] : []),
       // Size, sha256 and the R2 object are filled in by the mirror job.
       ...spec.packages.map((p) =>
         env.DB.prepare(
@@ -296,6 +303,7 @@ export const isDeletedGizlet = (env: Env, repo: string) =>
 
 async function purgeDeletedFiles(env: Env, repo: string) {
   await deletePrefix(env, `${repo}/`);
+  await deletePrefix(env, `hosted/${repo}/`);
   await env.DB.prepare("UPDATE deleted_gizlets SET purged_at = ? WHERE repo = ?").bind(Date.now(), repo).run();
 }
 

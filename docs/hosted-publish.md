@@ -1,6 +1,6 @@
 # Publishing from your computer: hosted gizlets
 
-A gizlet can reach the Store two ways. A **GitHub gizlet** (`github.com/<owner>/<repo>`) is published by its repository's GitHub Actions, as described in [gizlet-toml.md](gizlet-toml.md#channels). A **hosted gizlet** (`gizlet.io/<owner>/<slug>`) needs only a Gizlet account: its developer uploads packages they built on their own computer, from gizlet.io's publish console (`/publish`), the macOS or Windows Launcher's publish console, the skill's `gizlet-publish.py`, or this API. Gizlet keeps its version numbers.
+A gizlet can reach the Store two ways. A **GitHub gizlet** (`github.com/<owner>/<repo>`) is published by its repository's GitHub Actions, as described in [gizlet-toml.md](gizlet-toml.md#channels), and can also accept manual development build uploads and one-click dev-to-stable promotions in its management page (`/account/gizlets/github.com/<owner>/<repo>`). A **hosted gizlet** (`gizlet.io/<owner>/<slug>`) needs only a Gizlet account: its developer uploads packages they built on their own computer, from gizlet.io (`/account#gizlets`), the macOS or Windows Launcher's publish console, the skill's `gizlet-publish.py`, or this API. Gizlet keeps its version numbers.
 
 Both kinds share the Store's channels, checks, downloads, mirrors, web player and install links.
 
@@ -104,10 +104,14 @@ The caller's hosted gizlets.
 Create one. The account needs a verified email or a linked GitHub, X or Discord sign-in, and has at most 20.
 
 ```json
-{"slug": "rocket-snail", "id": "io.gizlet.rocket-snail", "name": "Rocket Snail", "version": "0.1.0"}
+{"slug": "rocket-snail", "id": "io.gizlet.rocket-snail", "name": "Rocket Snail", "version": "0.1.0", "gizlet_id": "rocket-snail", "github_repo": "owner/repo"}
 ```
 
-`name` is shown until the first build; `version` is the first next version (`0.1.0` if left out). 201 with the state below. Errors: 400 `bad_slug`, `bad_id`, `bad_version`; 403 `unverified`, `handle_required` (the account has no handle yet: it chooses one in Account → Profile, or `PUT /api/v1/me/handle`); 409 `exists` (the caller has that slug), `id_taken` (any gizlet has that id), `too_many_gizlets`.
+`name` is shown until the first build; `version` is the first next version (`0.1.0` if left out). `gizlet_id` is optional for API/CLI clients and reserves `gizlet.io/<gizlet_id>` immediately (if `slug` is omitted, it defaults to `gizlet_id`). `github_repo` is optional for browser/desktop callers and binds a managed GitHub repository on creation. 201 with the state below. Errors: 400 `bad_slug`, `bad_id`, `bad_version`, `bad_link`, `reserved`, `too_short`; 403 `unverified`, `handle_required` (the account has no handle yet: it chooses one in Account → Fame, or `PUT /api/v1/me/handle`), `browser_required`; 409 `exists` (the caller has that slug), `id_taken` (any gizlet has that id), `link_taken`, `repo_taken`, `too_many_gizlets`.
+
+### `GET /api/v1/gizlets/{github.com|gizlet.io}/{owner}/{repo}/manage`
+
+Unified management state for both hosted gizlets (`gizlet.io/*`, owner only) and GitHub-linked gizlets (`github.com/*`, associated owner/org/collaborator; mutating endpoints require live `admin`/`maintain` permission on GitHub). Manual build uploads (`POST .../builds`, `PUT .../blobs/{sha256}/{part}`, `POST .../builds/{build}/submit`) and in-page dev-to-stable promotion (`POST .../stable` with `{"from_tag": "v<version>-dev.<n>", "version"?: "<X.Y.Z>"}`) also work on `github.com/*` gizlets without requiring GitHub write permissions or creating GitHub tags.
 
 ### `GET H/builds`
 

@@ -85,6 +85,8 @@ await refused(await call("GET", "/account", { token: agent, headers: { "x-gizlet
 await refused(await call("GET", "/_data/en/account", { token: agent, headers: { "x-gizlet-host": new URL(SITE).host } }), 403, "scope", "a publish token reading /_data/en/account");
 await refused(await call("GET", "/account/cloud/fake", { token: agent, headers: { "x-gizlet-host": new URL(SITE).host } }), 403, "scope", "a publish token opening /account/cloud");
 await refused(await call("GET", "/_data/en/account/cloud/fake", { token: agent, headers: { "x-gizlet-host": new URL(SITE).host } }), 403, "scope", "a publish token reading /_data/en/account/cloud");
+await refused(await call("GET", `/account/gizlets/${KEY}`, { token: agent, headers: { "x-gizlet-host": new URL(SITE).host } }), 403, "scope", "a publish token opening /account/gizlets");
+await refused(await call("GET", `/_data/en/account/gizlets/${KEY}`, { token: agent, headers: { "x-gizlet-host": new URL(SITE).host } }), 403, "scope", "a publish token reading /_data/en/account/gizlets");
 await refused(await call("GET", "/device?user_code=AAAA-BBBB", { token: agent, headers: { "x-gizlet-host": new URL(SITE).host } }), 403, "scope", "a publish token opening /device");
 await refused(await call("GET", "/_data/en/device?user_code=AAAA-BBBB", { token: agent, headers: { "x-gizlet-host": new URL(SITE).host } }), 403, "scope", "a publish token reading /_data/en/device");
 log("agent", "the token reaches nothing but publishing");
@@ -104,14 +106,22 @@ const inspected = await json(await call("POST", "/api/v1/hosted/inspect", { body
 if (inspected.files.join() !== "store/icon.png" || inspected.packages.map((p) => p.platform).join() !== "gizlet-os,macos") fail(`inspect: ${JSON.stringify(inspected)}`);
 await refused(await call("POST", "/api/v1/hosted/inspect", { body: { gizlet_toml: "id = 1" } }), 422, "bad_toml", "inspecting a broken gizlet.toml");
 
+const GIZLET_ID = `snail-${RUN}`;
 await refused(await call("POST", "/api/v1/hosted", { token: agent, body: { slug: "bad slug!", id: ID } }), 400, "bad_slug", "a bad slug");
-const created = await json(await call("POST", "/api/v1/hosted", { token: agent, body: { slug: SLUG, id: ID, name: "Hosted Snail" } }), 201, "creating");
-if (created.repo !== KEY || created.version !== "0.1.0" || created.next_build !== 1 || created.repository_id < 1e12) fail(`created: ${JSON.stringify(created)}`);
+const created = await json(await call("POST", "/api/v1/hosted", { token: agent, body: { slug: SLUG, id: ID, name: "Hosted Snail", gizlet_id: GIZLET_ID } }), 201, "creating");
+if (created.repo !== KEY || created.version !== "0.1.0" || created.next_build !== 1 || created.repository_id < 1e12 || created.gizlet_id !== GIZLET_ID) fail(`created: ${JSON.stringify(created)}`);
+// Reserved Gizlet ID is held before the first build (404 available: false) and appears in /api/v1/me/gizlets without GitHub.
+const reserved = await json(await call("GET", `/api/v1/links/${GIZLET_ID}`), 404, "reserved Gizlet ID before first release");
+if (reserved?.error?.available !== false) fail(`reserved link should be unavailable: ${JSON.stringify(reserved)}`);
+const mineEarly = await json(await call("GET", "/api/v1/me/gizlets", { token: web }), 200, "me/gizlets without GitHub");
+const myHosted = mineEarly.gizlets.find((g) => g.repo === KEY);
+if (!myHosted || !myHosted.hosted || myHosted.gizlet_id !== GIZLET_ID) fail(`me/gizlets missing hosted gizlet: ${JSON.stringify(mineEarly)}`);
 await refused(await call("POST", "/api/v1/hosted", { token: agent, body: { slug: SLUG, id: `${ID}.other` } }), 409, "exists", "the same slug again");
 await refused(await call("POST", "/api/v1/hosted", { token: agent, body: { slug: `${SLUG}-2`, id: ID } }), 409, "id_taken", "the same id again");
+await refused(await call("POST", "/api/v1/hosted", { token: agent, body: { slug: `${SLUG}-3`, id: `${ID}.three`, gizlet_id: GIZLET_ID } }), 409, "link_taken", "the same gizlet_id again");
 const listed = await json(await call("GET", "/api/v1/hosted", { token: agent }), 200);
-if (!listed.gizlets.some((g) => g.repo === KEY)) fail("the new gizlet is not in GET /api/v1/hosted");
-log("developer", `created ${KEY} (repository ${created.repository_id})`);
+if (!listed.gizlets.some((g) => g.repo === KEY && g.gizlet_id === GIZLET_ID)) fail("the new gizlet is not in GET /api/v1/hosted");
+log("developer", `created ${KEY} (repository ${created.repository_id}, gizlet_id ${GIZLET_ID})`);
 
 // --- builds ------------------------------------------------------------------------------------
 // A 256×256 PNG, as store art must be.
@@ -197,7 +207,11 @@ const first = await build({ pad: 6 * 1024 * 1024, twice: true });
 if (first.tag !== "v0.1.0-dev.1") fail(`first build is ${first.tag}`);
 await waitFor(first.tag);
 await installed("dev", "0.1.0-dev.1");
-log("developer", `build 1 (${first.pkgs[0].length} bytes, ${first.open.missing.find((m) => m.parts > 1)?.parts} parts) is ready as ${first.tag}`);
+const shortRedirect = await fetch(`${BASE}/${GIZLET_ID}`, { redirect: "manual", headers: { "x-gizlet-host": new URL(SITE).host } });
+if (shortRedirect.status !== 302 || shortRedirect.headers.get("location") !== `/${OWNER.toLowerCase()}/${SLUG.toLowerCase()}`) {
+  fail(`/${GIZLET_ID} answered ${shortRedirect.status} ${shortRedirect.headers.get("location")}`);
+}
+log("developer", `build 1 (${first.pkgs[0].length} bytes, ${first.open.missing.find((m) => m.parts > 1)?.parts} parts) is ready as ${first.tag}, and /${GIZLET_ID} resolves`);
 
 const second = await build({ expectMissing: 2 });
 await waitFor(second.tag);
@@ -293,5 +307,126 @@ const openBody = { gizlet_toml: toml(), files, packages };
 await refused(await call("POST", `${H}/builds`, { token: await actions("fixture-org/hello-gizlet"), body: openBody }), 403, "not_bound", "an unbound repository's Actions");
 await refused(await call("PUT", `${H}/github`, { token: web, origin: SITE, body: { repo: "fixture-org/hello-gizlet" } }), 403, "github_not_linked", "binding without GitHub linked");
 log("actions", "an unbound repository cannot upload, and binding needs a linked GitHub account");
+
+// --- GitHub-linked gizlet: in-page dev-to-stable promotion & manual dev build upload ---------------
+async function githubSignIn(login) {
+  const start = await call("POST", "/api/v1/auth/sign-in/social", { origin: SITE, body: { provider: "github", callbackURL: "/account#gizlets" } });
+  const { url: authUrl } = await json(start, 200, `sign-in social ${login}`);
+  const stateCookie = /better-auth\.state=([^;]+)/.exec(start.headers.get("set-cookie") ?? "")?.[1];
+  const cb = await fetch(`${authUrl}&fixture_login=${encodeURIComponent(login)}`, { redirect: "manual" });
+  const loc = new URL(cb.headers.get("location"));
+  const fin = await fetch(`${BASE}${loc.pathname}${loc.search}`, {
+    redirect: "manual",
+    headers: { cookie: `better-auth.state=${stateCookie}`, "cf-connecting-ip": "192.0.2.157" },
+  });
+  const token = fin.headers.get("set-auth-token");
+  if (!token) fail(`no session token for ${login}`);
+  return token;
+}
+
+const ghAdmin = await githubSignIn("fixture-dev");
+const ghPushOnly = await githubSignIn("fixture-maintainer");
+
+// 1) Promote the newest mirrored dev release on github.com/fixture-org/two-channels to stable v0.4.2.
+const TC = "/api/v1/gizlets/github.com/fixture-org/two-channels";
+const tcManage = await json(await call("GET", `${TC}/manage`, { token: ghAdmin }), 200, "two-channels manage");
+if (tcManage.kind !== "github" || !tcManage.can_manage) fail(`two-channels manage: ${JSON.stringify(tcManage)}`);
+const tcDev = tcManage.builds.find((b) => b.channel === "dev" && b.promotable);
+if (!tcDev) fail(`two-channels should have a promotable dev release: ${JSON.stringify(tcManage.builds)}`);
+await refused(
+  await call("POST", `${TC}/stable`, { token: ghPushOnly, origin: SITE, body: { from_tag: tcDev.tag, version: "0.4.2" } }),
+  403,
+  "forbidden",
+  "non-maintainer promoting GitHub gizlet",
+);
+await refused(
+  await call("POST", `${TC}/builds`, { token: await actions("fixture-org/two-channels"), body: openBody }),
+  403,
+  "scope",
+  "Actions OIDC calling manual build upload on github.com gizlet",
+);
+const tcPromoted = await json(
+  await call("POST", `${TC}/stable`, { token: ghAdmin, origin: SITE, body: { from_tag: tcDev.tag, version: "0.4.2" } }),
+  202,
+  `promoting two-channels ${tcDev.tag} to stable v0.4.2`,
+);
+if (tcPromoted.tag !== "v0.4.2" || tcPromoted.from !== tcDev.tag) fail(`tcPromoted: ${JSON.stringify(tcPromoted)}`);
+for (let i = 0; i < 120; i++) {
+  const rel = await json(await call("GET", `${TC}/releases/v0.4.2`), 200);
+  if (rel.status === "ready") break;
+  if (rel.status === "failed") fail(`two-channels v0.4.2 failed: ${rel.error}`);
+  await sleep(250);
+}
+const tcInstall = await json(await call("GET", `${TC}/install?target=${OS.target}&tier=${OS.tier}&channel=stable`), 200, "install promoted stable 0.4.2");
+if (tcInstall.version !== "0.4.2" || tcInstall.tag !== "v0.4.2") fail(`tcInstall: ${JSON.stringify(tcInstall)}`);
+const tcPkg = Buffer.from(await (await fetch(`${BASE}${new URL(tcInstall.package.url).pathname}${new URL(tcInstall.package.url).search}`)).arrayBuffer());
+if (sha(tcPkg) !== tcInstall.package.sha256) fail("promoted stable package sha256 mismatch");
+const tcManifest = JSON.parse(unzipEntry(tcPkg, "manifest.json").toString());
+if (tcManifest.version !== "0.4.2") fail(`promoted manifest version is ${tcManifest.version}, not 0.4.2`);
+const tcSums = unzipEntry(tcPkg, "CHECKSUMS").toString();
+if (!tcSums.includes(`${sha(unzipEntry(tcPkg, "manifest.json"))}  manifest.json`)) fail("promoted CHECKSUMS mismatch");
+const tcAfter = await json(await call("GET", `${TC}/manage`, { token: ghAdmin }), 200);
+const stable42 = tcAfter.builds.find((b) => b.tag === "v0.4.2");
+if (stable42?.source?.kind !== "promoted" || stable42?.source?.from_tag !== tcDev.tag) fail(`promoted source metadata: ${JSON.stringify(stable42)}`);
+log("developer", `promoted github.com/fixture-org/two-channels ${tcDev.tag} -> stable v0.4.2 without GitHub tag`);
+
+// 2) Manual dev build upload on github.com/fixture-org/hello-gizlet, then promote that upload to stable v0.3.0.
+const HG = "/api/v1/gizlets/github.com/fixture-org/hello-gizlet";
+const hgDetail = await json(await call("GET", HG), 200);
+const hgToml = [
+  `id = "${hgDetail.id}"`,
+  `name = "Hello Gizlet"`,
+  `version = "0.3.0"`,
+  `description = "Manual upload onto a GitHub gizlet."`,
+  `icon = "store/icon.png"`,
+  "",
+  "[[packages]]",
+  `target = "${OS.target}"`,
+  `tier = "${OS.tier}"`,
+  `entry = "${OS.entry}"`,
+].join("\n");
+const hgPkgQ = new URLSearchParams({ id: hgDetail.id, name: "Hello Gizlet", version: "0.3.0", target: OS.target, tier: OS.tier, entry: OS.entry });
+const hgPkgBytes = Buffer.from(await (await fetch(`${FIXTURE}/_fixture/gzl?${hgPkgQ}`)).arrayBuffer());
+const hgOpen = await json(
+  await call("POST", `${HG}/builds`, {
+    token: ghAdmin,
+    origin: SITE,
+    body: {
+      gizlet_toml: hgToml,
+      files: [{ path: "store/icon.png", size: icon.length, sha256: sha(icon) }],
+      packages: [{ target: OS.target, tier: OS.tier, size: hgPkgBytes.length, sha256: sha(hgPkgBytes) }],
+    },
+  }),
+  201,
+  "opening manual build on github.com/fixture-org/hello-gizlet",
+);
+for (const m of hgOpen.missing) {
+  const bytes = m.sha256 === sha(icon) ? icon : hgPkgBytes;
+  await json(await call("PUT", `${HG}/blobs/${m.sha256}/1`, { token: ghAdmin, origin: SITE, raw: bytes, headers: { "content-type": "application/octet-stream" } }), 201, "uploading blob to github.com gizlet");
+}
+const hgSub = await json(await call("POST", `${HG}/builds/${hgOpen.build}/submit`, { token: ghAdmin, origin: SITE }), 202, "submitting github.com manual build");
+for (let i = 0; i < 120; i++) {
+  const rel = await json(await call("GET", `${HG}/releases/${encodeURIComponent(hgSub.tag)}`), 200);
+  if (rel.status === "ready") break;
+  if (rel.status === "failed") fail(`hello-gizlet manual build failed: ${rel.error}`);
+  await sleep(250);
+}
+const hgDevInstall = await json(await call("GET", `${HG}/install?target=${OS.target}&tier=${OS.tier}&channel=dev`), 200, "install manually uploaded dev build on github.com");
+if (hgDevInstall.tag !== hgSub.tag) fail(`expected dev ${hgSub.tag}, got ${hgDevInstall.tag}`);
+// Now promote that manually uploaded dev build to stable v0.3.0!
+const hgPromoted = await json(
+  await call("POST", `${HG}/stable`, { token: ghAdmin, origin: SITE, body: { from_tag: hgSub.tag, version: "0.3.0" } }),
+  202,
+  "promoting manually uploaded build on github.com to stable v0.3.0",
+);
+for (let i = 0; i < 120; i++) {
+  const rel = await json(await call("GET", `${HG}/releases/v0.3.0`), 200);
+  if (rel.status === "ready") break;
+  if (rel.status === "failed") fail(`hello-gizlet v0.3.0 failed: ${rel.error}`);
+  await sleep(250);
+}
+const hgStableInstall = await json(await call("GET", `${HG}/install?target=${OS.target}&tier=${OS.tier}&channel=stable`), 200, "install promoted v0.3.0 on hello-gizlet");
+if (hgStableInstall.version !== "0.3.0") fail(`hello-gizlet stable install: ${JSON.stringify(hgStableInstall)}`);
+log("developer", `uploaded manual build ${hgSub.tag} on github.com/fixture-org/hello-gizlet and promoted it to stable v0.3.0`);
 
 console.log(`hosted simulation passed: ${step} steps`);

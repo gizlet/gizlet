@@ -9,15 +9,17 @@
  */
 import type { Pool } from "pg";
 import { githubAccount, type AccountUser } from "./account";
-import { gizletKey } from "./links";
+import { dlUrl, isRemoved, parse, shownReason, type GizletRow, type PackageRow, type ReleaseSource } from "./db";
+import { claimLink, currentLink, currentLinks, getLink, gizletKey, LINK_MAX, linkProblem, minLengthOf, normalizeLinkId, shortUrl, type LinkProblem } from "./links";
 import type { Env } from "./env";
 import { canManage, githubUser, appCanManage, repoDetails, userRepoList, UpstreamError, UserTokenRejected } from "./github";
 import { KEEP_HOSTED, nextPatch } from "./hosted-keep";
 import { HostedReader } from "./hosted-reader";
+import { PromotedReader, type PromotedArtSource, type PromotedPackageSource } from "./promoted-reader";
 import { deleteGizlet, indexRelease } from "./registry";
-import { deletePrefix } from "./r2";
+import { artKey, deletePrefix } from "./r2";
 import { hostedRef, isHostedKey, pagePath, repoRef, slugOk, type RepoRef } from "./repo";
-import { channelOf, compareVersions, IndexError, MAX_PACKAGE_BYTES, MAX_TOML_BYTES, packageFile, parseGizletToml, platformOf, type GizletToml, type Platform, type Tier } from "./schema";
+import { channelOf, compareVersions, IndexError, MAX_PACKAGE_BYTES, MAX_TOML_BYTES, packageFile, parseGizletToml, platformOf, storedSpec, type GizletToml, type Platform, type Tier } from "./schema";
 import { MAX_WEB_PACKAGE, WEB_TARGET } from "./check";
 
 /** Every part of a blob but its last is this long: under Workers' request limit, over R2's 5 MiB minimum. */
@@ -35,6 +37,15 @@ const REPOSITORY_ID_BASE = 1_000_000_000_000;
 const ID = /^[a-z0-9]+(?:[.-][a-z0-9]+)+$/;
 const SHA256 = /^[0-9a-f]{64}$/;
 const NEXT_VERSION = /^(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})$/;
+/** Plain release version without prerelease/build suffix or double dots, matching version.sh for GitHub gizlets. */
+const PLAIN_VERSION = /^(?=.{1,48}$)[0-9][0-9A-Za-z]*(?:\.[0-9A-Za-z]+)*$/;
+
+const LINK_PROBLEM_MESSAGES: Record<LinkProblem, string> = {
+  format: "an id is lowercase letters, digits and single hyphens, starting with a letter and ending with a letter or digit",
+  reserved: "that id is reserved",
+  too_short: "that id is too short",
+  too_long: `an id has at most ${LINK_MAX} characters`,
+};
 
 export const SOURCES = ["web", "macos", "windows", "script", "api-key", "github-actions"] as const;
 export type Source = (typeof SOURCES)[number];
@@ -145,9 +156,30 @@ export function inspect(text: unknown) {
 /** Whether an account may create hosted gizlets: a confirmed email, or a linked social sign-in. */
 export const mayHost = (u: AccountUser) => Boolean(u.emailVerified || u.githubLogin || u.xLogin || u.discordUsername);
 
-export async function createHosted(env: Env, user: AccountUser, handle: string, body: Record<string, unknown> | null): Promise<HostedRow> {
+export async function createHosted(
+  env: Env,
+  user: AccountUser,
+  handle: string,
+  body: Record<string, unknown> | null,
+  opts: { pool?: Pool; allowBindGithub?: boolean } = {},
+): Promise<HostedRow> {
   if (!mayHost(user)) throw new HostedProblem(403, "unverified", "confirm your email address, or link GitHub, X or Discord, before creating a hosted gizlet");
-  const slug = typeof body?.slug === "string" ? body.slug.trim() : "";
+  const rawGizletId = typeof body?.gizlet_id === "string" ? body.gizlet_id.trim() : "";
+  const gizletId = rawGizletId ? normalizeLinkId(rawGizletId) : "";
+  if (gizletId) {
+    const min = minLengthOf(user.linkMinLength);
+    const problem = linkProblem(gizletId, min);
+    if (problem) {
+      const code = problem === "reserved" ? "reserved" : problem === "too_short" ? "too_short" : "bad_link";
+      const msg = problem === "too_short" ? `ids need at least ${min} characters` : LINK_PROBLEM_MESSAGES[problem];
+      throw new HostedProblem(400, code, msg, { problem, min_length: min });
+    }
+    const takenLink = await getLink(env, gizletId);
+    if (takenLink && (takenLink.expires_at === null || takenLink.expires_at > Date.now())) {
+      throw new HostedProblem(409, "link_taken", `${gizletId} is already taken`);
+    }
+  }
+  const slug = typeof body?.slug === "string" && body.slug.trim() ? body.slug.trim() : gizletId;
   if (!slugOk(slug)) throw new HostedProblem(400, "bad_slug", "slug may only use letters, digits and . _ -, 1 to 100 characters");
   const ref = hostedRef(handle, slug);
   if (!ref) throw new HostedProblem(400, "bad_slug", "this account's handle cannot own a hosted gizlet");
@@ -156,6 +188,20 @@ export async function createHosted(env: Env, user: AccountUser, handle: string, 
   const version = body?.version === undefined ? "0.1.0" : body.version;
   if (typeof version !== "string" || !NEXT_VERSION.test(version)) throw new HostedProblem(400, "bad_version", "version must be X.Y.Z");
   const name = typeof body?.name === "string" && body.name.trim() ? [...body.name.trim()].slice(0, 80).join("") : slug;
+
+  const rawGithub = typeof body?.github_repo === "string" ? body.github_repo.trim() : "";
+  let bound: { details: { id: number; owner: string; name: string; private: boolean; default_branch: string } } | null = null;
+  if (rawGithub) {
+    if (!opts.allowBindGithub || !opts.pool) {
+      throw new HostedProblem(403, "browser_required", "use gizlet.io or the Launcher to bind a GitHub repository");
+    }
+    const { ref: ghRef, details } = await managedRepo(env, opts.pool, user.id, rawGithub);
+    const store = await env.DB.prepare("SELECT 1 FROM gizlets WHERE repo = ? OR (repository_id = ? AND repo LIKE 'github.com/%') LIMIT 1").bind(ghRef.key, details.id).first();
+    if (store) throw new HostedProblem(409, "repo_taken", `${details.owner}/${details.name} is already published to the Store from GitHub`);
+    const existingBound = await env.DB.prepare("SELECT 1 FROM hosted_gizlets WHERE deleted_at IS NULL AND github_repository_id = ? LIMIT 1").bind(details.id).first();
+    if (existingBound) throw new HostedProblem(409, "repo_taken", `${details.owner}/${details.name} is already bound to another hosted gizlet`);
+    bound = { details };
+  }
 
   const taken = await env.DB.prepare("SELECT repo FROM hosted_gizlets WHERE repo = ?").bind(ref.key).first();
   if (taken || (await env.DB.prepare("SELECT 1 FROM deleted_gizlets WHERE repo = ?").bind(ref.key).first())) {
@@ -168,20 +214,60 @@ export async function createHosted(env: Env, user: AccountUser, handle: string, 
     .first();
   if (idTaken) throw new HostedProblem(409, "id_taken", `${id} is already another gizlet's id; change the id in gizlet.toml`);
   const now = Date.now();
+  const boundBy = bound ? (user.handle ?? user.githubLogin ?? user.name) : null;
   // The count and the insert in one statement, so concurrent creates cannot pass the limit.
   const res = await env.DB.prepare(
-    `INSERT INTO hosted_gizlets (repo, owner_user_id, owner, slug, app_id, name, repository_id, version, created_at)
-     SELECT ?1, ?2, ?3, ?4, ?5, ?6, (SELECT coalesce(max(repository_id), ?7) + 1 FROM hosted_gizlets), ?8, ?9
+    `INSERT INTO hosted_gizlets (
+       repo, owner_user_id, owner, slug, app_id, name, repository_id, version, created_at,
+       github_repository_id, github_repo, github_private, github_default_branch, github_branch_checked_at, github_bound_by, github_bound_at
+     )
+     SELECT ?1, ?2, ?3, ?4, ?5, ?6, (SELECT coalesce(max(repository_id), ?7) + 1 FROM hosted_gizlets), ?8, ?9,
+       ?11, ?12, ?13, ?14, ?15, ?16, ?17
      WHERE (SELECT count(*) FROM hosted_gizlets WHERE owner_user_id = ?2 AND deleted_at IS NULL) < ?10`,
   )
-    .bind(ref.key, user.id, handle, ref.name, id, name, REPOSITORY_ID_BASE - 1, version, now, MAX_HOSTED)
+    .bind(
+      ref.key,
+      user.id,
+      handle,
+      ref.name,
+      id,
+      name,
+      REPOSITORY_ID_BASE - 1,
+      version,
+      now,
+      MAX_HOSTED,
+      bound?.details.id ?? null,
+      bound ? `${bound.details.owner}/${bound.details.name}` : null,
+      bound ? (bound.details.private ? 1 : 0) : null,
+      bound?.details.default_branch ?? null,
+      bound ? now : null,
+      boundBy,
+      bound ? now : null,
+    )
     .run()
     .catch((e: unknown) => {
+      if (String(e).includes("github_repository_id")) {
+        throw new HostedProblem(409, "repo_taken", `${bound?.details.owner}/${bound?.details.name} is already bound to another hosted gizlet`);
+      }
       if (String(e).includes("UNIQUE")) throw new HostedProblem(409, "exists", `${ref.key} is already taken; choose another slug`);
       throw e;
     });
   if (!res.meta.changes) throw new HostedProblem(409, "too_many_gizlets", `an account can have ${MAX_HOSTED} hosted gizlets; delete one first`);
-  return (await getHosted(env, ref.key))!;
+  const created = (await getHosted(env, ref.key))!;
+  if (gizletId) {
+    let claimed: Awaited<ReturnType<typeof claimLink>>;
+    try {
+      claimed = await claimLink(env, { repo: created.repo, repository_id: created.repository_id }, gizletId, user.id);
+    } catch (e) {
+      await env.DB.prepare("DELETE FROM hosted_gizlets WHERE repo = ?").bind(created.repo).run().catch(() => {});
+      throw e;
+    }
+    if (!claimed.ok) {
+      await env.DB.prepare("DELETE FROM hosted_gizlets WHERE repo = ?").bind(created.repo).run().catch(() => {});
+      throw new HostedProblem(409, "link_taken", `${gizletId} is already taken`);
+    }
+  }
+  return created;
 }
 
 interface ReleaseLite {
@@ -211,7 +297,10 @@ const shareUrl = (env: Env, repo: string) => `${env.SITE_ORIGIN}${pagePath(repo)
 export async function listHosted(env: Env, userId: string) {
   const { results } = await env.DB.prepare("SELECT * FROM hosted_gizlets WHERE owner_user_id = ? AND deleted_at IS NULL ORDER BY created_at").bind(userId).all<HostedRow>();
   const repos = results.map((r) => r.repo);
-  const rels = await releasesOf(env, repos);
+  const [rels, links] = await Promise.all([
+    releasesOf(env, repos),
+    currentLinks(env, results.map((r) => ({ repo: r.repo, repository_id: r.repository_id }))),
+  ]);
   const shown = new Map<string, { name: string; icon: string | null; latest_tag: string | null }>();
   if (repos.length) {
     const { results: g } = await env.DB.prepare("SELECT repo, name, icon, latest_tag FROM gizlets WHERE repo IN (SELECT value FROM json_each(?))")
@@ -222,6 +311,7 @@ export async function listHosted(env: Env, userId: string) {
   return {
     gizlets: results.map((r) => {
       const g = shown.get(r.repo);
+      const id = links.get(r.repo) ?? null;
       return {
         repo: r.repo,
         owner: r.owner,
@@ -234,6 +324,9 @@ export async function listHosted(env: Env, userId: string) {
         stable: newestReady(rels.get(r.repo)!, "stable"),
         dev: newestReady(rels.get(r.repo)!, "dev"),
         github: r.github_repo ? `github.com/${r.github_repo}` : null,
+        gizlet_id: id,
+        short_link: id,
+        short_url: id ? shortUrl(env, id) : null,
         share_url: shareUrl(env, r.repo),
       };
     }),
@@ -296,12 +389,17 @@ export async function hostedState(env: Env, row: HostedRow) {
   const link = await env.DB.prepare("SELECT id FROM links WHERE expires_at IS NULL AND gizlet IN (?, ?) ORDER BY created_at DESC LIMIT 1")
     .bind(gizletKey({ repo: row.repo, repository_id: row.repository_id }), `repo:${row.repo}`)
     .first<{ id: string }>();
+  const shown = g?.latest_tag
+    ? await env.DB.prepare("SELECT name, icon FROM gizlets WHERE repo = ?").bind(row.repo).first<{ name: string; icon: string | null }>()
+    : null;
   return {
+    kind: "hosted" as const,
     repo: row.repo,
     owner: row.owner,
     slug: row.slug,
     id: row.app_id,
-    name: g?.latest_tag ? ((await env.DB.prepare("SELECT name FROM gizlets WHERE repo = ?").bind(row.repo).first<{ name: string }>())?.name ?? row.name) : row.name,
+    name: shown?.name ?? row.name,
+    icon_url: shown?.icon && g?.latest_tag ? dlUrl(env, row.repo, g.latest_tag, shown.icon) : null,
     repository_id: row.repository_id,
     version: row.version,
     next_build: row.next_build,
@@ -311,9 +409,147 @@ export async function hostedState(env: Env, row: HostedRow) {
       ? { repo: `github.com/${row.github_repo}`, repository_id: row.github_repository_id, private: row.github_private === 1, bound_by: row.github_bound_by, bound_at: iso(row.github_bound_at ?? row.created_at) }
       : null,
     short_link: link?.id ?? null,
+    gizlet_id: link?.id ?? null,
+    short_url: link?.id ? shortUrl(env, link.id) : null,
     share_url: shareUrl(env, row.repo),
     visibility: g?.visibility ?? null,
     visibility_reason: g?.visibility_reason ?? null,
+    taken_down: g ? isRemoved(g.visibility) : false,
+    can_manage: g ? !isRemoved(g.visibility) : true,
+    builds: entries,
+  };
+}
+
+/** Unified management state for a GitHub-based gizlet (github.com/<owner>/<repo>). */
+export async function repoManageState(env: Env, g: GizletRow, canManageRepo: boolean) {
+  const now = Date.now();
+  const [rels, builds, tags, files, promoted, uploadState, linkId] = await Promise.all([
+    env.DB.prepare("SELECT tag, version, status, error, warnings, spec_json, source, mirrored, published_at FROM releases WHERE repo = ? ORDER BY published_at DESC LIMIT 100")
+      .bind(g.repo)
+      .all<{ tag: string; version: string; status: ReleaseLite["status"]; error: string | null; warnings: string; spec_json: string; source: ReleaseSource; mirrored: number; published_at: number }>()
+      .then((r) => r.results),
+    env.DB.prepare("SELECT * FROM hosted_builds WHERE repo = ? ORDER BY build DESC LIMIT 100").bind(g.repo).all<BuildRow>().then((r) => r.results),
+    env.DB.prepare("SELECT tag, build FROM hosted_tags WHERE repo = ?").bind(g.repo).all<{ tag: string; build: number }>().then((r) => r.results),
+    env.DB.prepare("SELECT build, target FROM hosted_build_files WHERE repo = ? AND kind = 'package'").bind(g.repo).all<{ build: number; target: string }>().then((r) => r.results),
+    env.DB.prepare("SELECT tag, source_tag FROM promoted_releases WHERE repo = ?").bind(g.repo).all<{ tag: string; source_tag: string }>().then((r) => r.results),
+    env.DB.prepare("SELECT next_build, promoting_tag, promoting_at FROM repo_upload_state WHERE repo = ?")
+      .bind(g.repo)
+      .first<{ next_build: number; promoting_tag: string | null; promoting_at: number | null }>(),
+    currentLink(env, g),
+  ]);
+
+  const byNumber = new Map(builds.map((b) => [b.build, b]));
+  const buildOf = new Map(tags.map((t) => [t.tag, t.build]));
+  const promotedFrom = new Map(promoted.map((p) => [p.tag, p.source_tag]));
+  const platformsFromSpec = (specJson: string): Platform[] => {
+    const order: Platform[] = ["gizlet-os", "windows", "macos", "web"];
+    try {
+      const spec = storedSpec(specJson, g.repo);
+      const have = new Set(spec.packages.map((p) => platformOf(p.target)));
+      return order.filter((p) => have.has(p));
+    } catch {
+      return [];
+    }
+  };
+  const platformsFromBuild = (n: number): Platform[] => {
+    const order: Platform[] = ["gizlet-os", "windows", "macos", "web"];
+    const have = new Set(files.filter((f) => f.build === n).map((f) => platformOf(f.target)));
+    return order.filter((p) => have.has(p));
+  };
+
+  const activePromotion = Boolean(uploadState?.promoting_tag && now - (uploadState.promoting_at ?? 0) < PROMOTION_RESERVE_TTL_MS);
+  const stableBusy = activePromotion || rels.some((r) => channelOf(r.version) === "stable" && RELEASE_STATUS[r.status] === "checking");
+  const readyStables = rels.filter((r) => channelOf(r.version) === "stable" && r.status === "ready").sort((a, b) => compareVersions(b.version, a.version));
+  const readyStableTags = new Set(readyStables.map((r) => r.tag));
+  const highestStable = readyStables[0]?.version ?? null;
+  const takenDown = isRemoved(g.visibility);
+
+  const suggestStable = (devVersion: string): string => {
+    const base = baseOf(devVersion);
+    if (!readyStableTags.has(`v${base}`)) return base;
+    if (highestStable && NEXT_VERSION.test(highestStable)) return nextPatch(highestStable);
+    return base;
+  };
+
+  const entries: Record<string, unknown>[] = [];
+  for (const b of builds) {
+    if (b.status !== "uploading" || b.expires_at <= now) continue;
+    entries.push({
+      build: b.build,
+      tag: `v${b.version}-dev.${b.build}`,
+      version: `${b.version}-dev.${b.build}`,
+      channel: "dev",
+      status: "uploading",
+      role: "pending",
+      promotable: false,
+      default_stable_version: null,
+      source: { kind: b.source, ...(b.commit_sha ? { commit: b.commit_sha } : {}) },
+      platforms: platformsFromBuild(b.build),
+      error: null,
+      created_at: iso(b.created_at),
+      expires_at: iso(b.expires_at),
+    });
+  }
+  for (const channel of ["dev", "stable"] as const) {
+    const mine = rels.filter((r) => channelOf(r.version) === channel).sort((a, b) => compareVersions(b.version, a.version));
+    let ready = 0;
+    for (const r of mine) {
+      const status = RELEASE_STATUS[r.status];
+      const n = buildOf.get(r.tag) ?? null;
+      const b = n != null ? byNumber.get(n) : undefined;
+      const fromTag = promotedFrom.get(r.tag) ?? null;
+      let role: string;
+      if (status === "checking") role = "pending";
+      else if (status === "failed") role = "failed";
+      else role = channel === "dev" ? (ready++ === 0 ? "latest" : "spare") : ready++ === 0 ? "stable" : "previous_stable";
+      const source =
+        r.source === "promoted"
+          ? { kind: "promoted", from_tag: fromTag }
+          : r.source === "uploaded" && b
+            ? { kind: b.source, ...(b.commit_sha ? { commit: b.commit_sha } : {}) }
+            : { kind: "github-release" };
+      const promotable = channel === "dev" && status === "ready" && r.mirrored === 1 && canManageRepo && !stableBusy && !takenDown;
+      entries.push({
+        build: n,
+        tag: r.tag,
+        version: r.version,
+        channel,
+        status,
+        role,
+        promotable,
+        default_stable_version: promotable ? suggestStable(r.version) : null,
+        source,
+        platforms: platformsFromSpec(r.spec_json),
+        error: status === "failed" ? r.error : null,
+        warnings: parse<string[]>(r.warnings, []),
+        created_at: iso(channel === "dev" && b ? b.created_at : r.published_at),
+      });
+    }
+  }
+
+  return {
+    kind: "github" as const,
+    repo: g.repo,
+    owner: g.owner,
+    slug: g.name_repo,
+    id: g.app_id,
+    name: g.name,
+    icon_url: g.icon && g.latest_tag ? dlUrl(env, g.repo, g.latest_tag, g.icon) : null,
+    repository_id: g.repository_id,
+    version: highestStable ?? (g.version ? baseOf(g.version) : null),
+    next_build: uploadState?.next_build ?? 1,
+    stable: newestReady(rels, "stable"),
+    dev: newestReady(rels, "dev"),
+    github: { repo: `github.com/${g.owner}/${g.name_repo}`, repository_id: g.repository_id, private: g.private === 1, bound_by: null, bound_at: null },
+    short_link: linkId,
+    gizlet_id: linkId,
+    short_url: linkId ? shortUrl(env, linkId) : null,
+    share_url: shareUrl(env, g.repo),
+    visibility: g.visibility,
+    visibility_reason: shownReason(g),
+    publish: g.publish !== 0,
+    taken_down: takenDown,
+    can_manage: canManageRepo && !takenDown,
     builds: entries,
   };
 }
@@ -346,12 +582,8 @@ export interface Opener {
   by: string;
 }
 
-/** POST H/builds: open a build, answering which blobs still need uploading. */
-export async function openBuild(env: Env, row: HostedRow, opener: Opener, body: Record<string, unknown> | null) {
-  const spec = parseToml(body?.gizlet_toml, row.repo);
-  if (spec.id !== row.app_id) throw new HostedProblem(422, "id_mismatch", `gizlet.toml's id is ${spec.id}, but ${row.repo} is ${row.app_id}`);
-  if (spec.hosted && spec.hosted !== row.repo) throw new HostedProblem(422, "hosted_mismatch", `gizlet.toml says hosted = "${spec.hosted}", not ${row.repo}`);
-
+/** Validate files and packages against gizlet.toml and existing blobs for a build upload. */
+async function validateBuildBlobs(env: Env, repo: string, spec: GizletToml, body: Record<string, unknown> | null) {
   const art = wantedList(body?.files, "files", (o, i) => {
     if (typeof o.path !== "string") throw new HostedProblem(422, "bad_file", `files[${i}].path must be a repository path`);
     return { path: o.path, ...sizeAndSum(o, o.path, MAX_ART_BYTES) };
@@ -385,9 +617,19 @@ export async function openBuild(env: Env, row: HostedRow, opener: Opener, body: 
   }
   const shas = [...blobs.keys()];
   const { results: stored } = await env.DB.prepare("SELECT sha256, size, complete FROM hosted_blobs WHERE repo = ? AND sha256 IN (SELECT value FROM json_each(?))")
-    .bind(row.repo, JSON.stringify(shas))
+    .bind(repo, JSON.stringify(shas))
     .all<{ sha256: string; size: number; complete: number }>();
   for (const s of stored) if (s.size !== blobs.get(s.sha256)) throw new HostedProblem(422, "bad_file", `${s.sha256} was uploaded before with another size`);
+  return { art, packages, blobs, shas, stored, key };
+}
+
+/** POST H/builds: open a build for a hosted gizlet, answering which blobs still need uploading. */
+export async function openBuild(env: Env, row: HostedRow, opener: Opener, body: Record<string, unknown> | null) {
+  const spec = parseToml(body?.gizlet_toml, row.repo);
+  if (spec.id !== row.app_id) throw new HostedProblem(422, "id_mismatch", `gizlet.toml's id is ${spec.id}, but ${row.repo} is ${row.app_id}`);
+  if (spec.hosted && spec.hosted !== row.repo) throw new HostedProblem(422, "hosted_mismatch", `gizlet.toml says hosted = "${spec.hosted}", not ${row.repo}`);
+
+  const { art, packages, blobs, shas, stored, key } = await validateBuildBlobs(env, row.repo, spec, body);
 
   const now = Date.now();
   const recent = await env.DB.prepare("SELECT count(*) AS n FROM hosted_builds WHERE repo = ? AND created_at > ?").bind(row.repo, now - 86_400_000).first<{ n: number }>();
@@ -430,6 +672,72 @@ export async function openBuild(env: Env, row: HostedRow, opener: Opener, body: 
   };
 }
 
+/** POST /api/v1/gizlets/github.com/{o}/{r}/builds: open a manual dev build upload for a GitHub-linked gizlet. */
+export async function openRepoBuild(env: Env, g: GizletRow, opener: Opener, body: Record<string, unknown> | null) {
+  const spec = parseToml(body?.gizlet_toml, g.repo);
+  if (spec.id !== g.app_id) throw new HostedProblem(422, "id_mismatch", `gizlet.toml's id is ${spec.id}, but ${g.repo} is ${g.app_id}`);
+  if (spec.hosted) throw new HostedProblem(422, "hosted_mismatch", `gizlet.toml sets hosted = "${spec.hosted}", which belongs on a hosted gizlet instead of ${g.repo}`);
+  if (!PLAIN_VERSION.test(spec.version)) {
+    throw new HostedProblem(422, "bad_toml", `version "${spec.version}" must be a plain release version without - or +, such as 0.2.0`);
+  }
+  const { art, packages, blobs, shas, stored, key } = await validateBuildBlobs(env, g.repo, spec, body);
+
+  const now = Date.now();
+  const recent = await env.DB.prepare("SELECT count(*) AS n FROM hosted_builds WHERE repo = ? AND created_at > ?").bind(g.repo, now - 86_400_000).first<{ n: number }>();
+  if ((recent?.n ?? 0) >= MAX_BUILDS_PER_DAY) throw new HostedProblem(429, "too_many_builds", `a gizlet takes ${MAX_BUILDS_PER_DAY} manual builds a day; try again tomorrow`);
+
+  // Choose a build number strictly above any existing v<version>-dev.<N> tag so uploads never collide with Actions runs.
+  const prefix = `v${spec.version}-dev.`;
+  const [existingTags, maxUploaded] = await Promise.all([
+    env.DB.prepare("SELECT tag FROM releases WHERE repo = ? AND tag LIKE ?").bind(g.repo, `${prefix}%`).all<{ tag: string }>(),
+    env.DB.prepare("SELECT coalesce(max(build), 0) AS m FROM hosted_builds WHERE repo = ?").bind(g.repo).first<{ m: number }>(),
+  ]);
+  let minNext = (maxUploaded?.m ?? 0) + 1;
+  for (const r of existingTags.results) {
+    const tail = r.tag.slice(prefix.length);
+    if (/^\d+$/.test(tail)) minNext = Math.max(minNext, Number(tail) + 1);
+  }
+  const claimed = await env.DB.prepare(
+    `INSERT INTO repo_upload_state (repo, next_build) VALUES (?1, ?2 + 1)
+     ON CONFLICT (repo) DO UPDATE SET next_build = max(repo_upload_state.next_build, ?2) + 1
+     RETURNING next_build - 1 AS build`,
+  )
+    .bind(g.repo, minNext)
+    .first<{ build: number }>();
+  const build = claimed!.build;
+  const version = spec.version;
+  const size = partSize(env);
+  const parts = (n: number) => Math.max(1, Math.ceil(n / size));
+  await env.DB.batch([
+    env.DB.prepare(
+      "INSERT INTO hosted_builds (repo, build, version, status, toml, source, commit_sha, created_by, created_at, expires_at) VALUES (?, ?, ?, 'uploading', ?, ?, ?, ?, ?, ?)",
+    ).bind(g.repo, build, version, body!.gizlet_toml as string, opener.source, opener.commit ?? null, opener.by, now, now + BUILD_TTL_MS),
+    ...art.map((a) =>
+      env.DB.prepare("INSERT INTO hosted_build_files (repo, build, kind, path, sha256, size) VALUES (?, ?, 'art', ?, ?, ?)").bind(g.repo, build, a.path, a.sha256, a.size),
+    ),
+    ...packages.map((p) =>
+      env.DB.prepare("INSERT INTO hosted_build_files (repo, build, kind, path, target, tier, sha256, size) VALUES (?, ?, 'package', ?, ?, ?, ?, ?)").bind(
+        g.repo, build, key(p), p.target, p.tier, p.sha256, p.size,
+      ),
+    ),
+    ...shas.map((sha) =>
+      env.DB.prepare("INSERT INTO hosted_blobs (repo, sha256, size, parts, object, created_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (repo, sha256) DO NOTHING").bind(
+        g.repo, sha, blobs.get(sha)!, parts(blobs.get(sha)!), `hosted/${g.repo}/blobs/${sha}`, now,
+      ),
+    ),
+  ]);
+  const complete = new Set(stored.filter((s) => s.complete).map((s) => s.sha256));
+  return {
+    build,
+    version: `${version}-dev.${build}`,
+    tag: `v${version}-dev.${build}`,
+    status: "uploading",
+    part_size: size,
+    missing: shas.filter((s) => !complete.has(s)).map((sha) => ({ sha256: sha, size: blobs.get(sha)!, parts: parts(blobs.get(sha)!) })),
+    expires_at: iso(now + BUILD_TTL_MS),
+  };
+}
+
 interface BlobRow {
   sha256: string;
   size: number;
@@ -446,7 +754,7 @@ const hex = (b: ArrayBuffer) => [...new Uint8Array(b)].map((x) => x.toString(16)
  * checked on the way; a longer one is an R2 multipart upload, completed by whichever request
  * brings its last missing part, and checked when a release first reads it. True once it is whole.
  */
-export async function putPart(env: Env, row: HostedRow, sha256: string, partText: string, req: Request): Promise<{ complete: boolean; size: number }> {
+export async function putPart(env: Env, row: Pick<HostedRow, "repo">, sha256: string, partText: string, req: Request): Promise<{ complete: boolean; size: number }> {
   if (!SHA256.test(sha256)) throw new HostedProblem(404, "unknown_blob", "no open build of this gizlet needs this blob");
   const blob = await env.DB.prepare(
     `SELECT b.sha256, b.size, b.parts, b.object, b.upload_id, b.complete FROM hosted_blobs b WHERE b.repo = ?1 AND b.sha256 = ?2
@@ -538,10 +846,185 @@ async function indexTag(env: Env, row: HostedRow, build: BuildRow, tag: string):
       repositoryId: row.repository_id,
       display: { owner: row.owner, name: row.slug },
       info: { id: row.repository_id, owner: row.owner, name: row.slug, private: false },
+      source: "uploaded",
       force: true,
     });
     return { status: RELEASE_STATUS[rel.status] };
   } catch (e) {
+    if (e instanceof IndexError) throw new HostedProblem(422, "bad_toml", e.message);
+    throw e;
+  }
+}
+
+/** Index a manually uploaded dev build for a GitHub-linked gizlet. */
+async function indexRepoBuildTag(env: Env, g: GizletRow, build: BuildRow, tag: string): Promise<{ status: string }> {
+  const spec = parseToml(build.toml, g.repo);
+  const ref = repoRef(g.owner, g.name_repo)!;
+  const base = baseOf(tag.replace(/^v/, ""));
+  try {
+    const rel = await indexRelease(env, ref, tag, {
+      reader: new HostedReader(env, ref),
+      toml: { ...spec, version: base, packages: spec.packages.map((p) => ({ ...p, file: packageFile(spec.id, base, p.target, p.tier) })) },
+      repositoryId: g.repository_id ?? undefined,
+      display: { owner: g.owner, name: g.name_repo },
+      info: g.repository_id != null ? { id: g.repository_id, owner: g.owner, name: g.name_repo, private: g.private === 1 } : null,
+      source: "uploaded",
+      force: true,
+    });
+    return { status: RELEASE_STATUS[rel.status] };
+  } catch (e) {
+    if (e instanceof IndexError) throw new HostedProblem(422, "bad_toml", e.message);
+    throw e;
+  }
+}
+
+/** POST /api/v1/gizlets/github.com/{o}/{r}/builds/{n}/submit: index a manual dev build on a GitHub gizlet. */
+export async function submitRepoBuild(env: Env, g: GizletRow, n: number) {
+  const build = await env.DB.prepare("SELECT * FROM hosted_builds WHERE repo = ? AND build = ?").bind(g.repo, n).first<BuildRow>();
+  if (!build) throw new HostedProblem(404, "not_found", `${g.repo} has no build ${n}`);
+  const tag = `v${build.version}-dev.${n}`;
+  const version = `${build.version}-dev.${n}`;
+  const answer = (status: string) => ({ build: n, tag, status, status_url: statusUrl(env, g.repo, tag), share_url: shareUrl(env, g.repo) });
+  if (build.status === "submitted") {
+    const rel = await env.DB.prepare("SELECT status FROM releases WHERE repo = ? AND tag = ?").bind(g.repo, tag).first<{ status: ReleaseLite["status"] }>();
+    if (rel) return answer(RELEASE_STATUS[rel.status]);
+    const mapped = await env.DB.prepare("SELECT build FROM hosted_tags WHERE repo = ? AND tag = ?").bind(g.repo, tag).first<{ build: number }>();
+    if (mapped?.build === n) {
+      const rels = (await releasesOf(env, [g.repo])).get(g.repo)!;
+      const newerReadyDev = rels.filter((r) => r.status === "ready" && channelOf(r.version) === "dev" && compareVersions(r.version, version) > 0).length;
+      if (newerReadyDev < 1) return answer((await indexRepoBuildTag(env, g, build, tag)).status);
+    }
+    return answer("checking");
+  }
+  if (build.status === "expired" || build.expires_at <= Date.now()) throw new HostedProblem(410, "build_expired", `build ${n} was not submitted within 24 hours; upload it again`);
+  const { results: missing } = await env.DB.prepare(
+    `SELECT DISTINCT f.sha256 FROM hosted_build_files f LEFT JOIN hosted_blobs b ON b.repo = f.repo AND b.sha256 = f.sha256
+      WHERE f.repo = ? AND f.build = ? AND coalesce(b.complete, 0) = 0`,
+  )
+    .bind(g.repo, n)
+    .all<{ sha256: string }>();
+  if (missing.length) throw new HostedProblem(409, "incomplete", `${missing.length} file${missing.length > 1 ? "s are" : " is"} not uploaded whole yet`, { missing: missing.map((m) => m.sha256) });
+  const now = Date.now();
+  const [claimed] = (await env.DB.batch([
+    env.DB.prepare("UPDATE hosted_builds SET status = 'submitted', submitted_at = ? WHERE repo = ? AND build = ? AND status = 'uploading'").bind(now, g.repo, n),
+    env.DB.prepare("INSERT OR IGNORE INTO hosted_tags (repo, tag, build, created_at) VALUES (?, ?, ?, ?)").bind(g.repo, tag, n, now),
+  ])) as D1Result[];
+  if (!claimed!.meta.changes) {
+    const rel = await env.DB.prepare("SELECT status FROM releases WHERE repo = ? AND tag = ?").bind(g.repo, tag).first<{ status: ReleaseLite["status"] }>();
+    return answer(rel ? RELEASE_STATUS[rel.status] : "checking");
+  }
+  try {
+    return answer((await indexRepoBuildTag(env, g, build, tag)).status);
+  } catch (e) {
+    await env.DB.prepare(
+      `UPDATE hosted_builds SET status = 'uploading', submitted_at = NULL
+        WHERE repo = ?1 AND build = ?2 AND status = 'submitted'
+          AND NOT EXISTS (SELECT 1 FROM releases WHERE repo = ?1 AND tag = ?3)`,
+    ).bind(g.repo, n, tag).run().catch(() => {});
+    throw e;
+  }
+}
+
+/** Clear an abandoned promotion reservation on repo_upload_state. */
+async function releaseStaleRepoPromotion(env: Env, repo: string, now: number): Promise<void> {
+  await env.DB.prepare(
+    `UPDATE repo_upload_state SET promoting_tag = NULL, promoting_at = NULL
+      WHERE repo = ?1 AND promoting_tag IS NOT NULL AND coalesce(promoting_at, 0) < ?2
+        AND NOT EXISTS (SELECT 1 FROM releases WHERE repo = ?1 AND tag = repo_upload_state.promoting_tag AND status IN ('pending', 'mirroring', 'checking'))`,
+  ).bind(repo, now - PROMOTION_RESERVE_TTL_MS).run();
+}
+
+/**
+ * POST /api/v1/gizlets/github.com/{o}/{r}/stable: promote an existing ready dev release in R2 to
+ * a stable release v<version>, rewriting only manifest.json's version and CHECKSUMS (no GitHub tag needed).
+ */
+export async function promoteRepoStable(env: Env, g: GizletRow, userId: string, body: Record<string, unknown> | null) {
+  const fromTag = typeof body?.from_tag === "string" ? body.from_tag.trim() : "";
+  if (!fromTag) throw new HostedProblem(400, "bad_request", 'body must be {"from_tag": "v<version>-dev.<n>", "version"?: "<X.Y.Z>"}');
+  const now = Date.now();
+  await releaseStaleRepoPromotion(env, g.repo, now);
+
+  const rel = await env.DB.prepare("SELECT tag, version, status, revision, spec_json FROM releases WHERE repo = ? AND tag = ?")
+    .bind(g.repo, fromTag)
+    .first<{ tag: string; version: string; status: ReleaseLite["status"]; revision: number; spec_json: string }>();
+  if (!rel || rel.status !== "ready" || channelOf(rel.version) !== "dev") {
+    throw new HostedProblem(409, "not_promotable", `${fromTag} is not a ready development release of ${g.repo}`);
+  }
+
+  const askedVersion = typeof body?.version === "string" && body.version.trim() ? body.version.trim() : baseOf(rel.version);
+  if (!PLAIN_VERSION.test(askedVersion)) {
+    throw new HostedProblem(400, "bad_version", "version must be a plain release version without - or +, such as 0.4.2");
+  }
+  const tag = `v${askedVersion}`;
+  const existing = await env.DB.prepare("SELECT status FROM releases WHERE repo = ? AND tag = ?").bind(g.repo, tag).first<{ status: ReleaseLite["status"] }>();
+  if (existing?.status === "ready") {
+    throw new HostedProblem(409, "tag_exists", `${tag} is already published as a stable release; choose a higher version`);
+  }
+
+  const { results: pkgs } = await env.DB.prepare("SELECT target, tier, object, size, sha256 FROM packages WHERE repo = ? AND tag = ? AND revision = ?")
+    .bind(g.repo, fromTag, rel.revision)
+    .all<Pick<PackageRow, "target" | "tier" | "object" | "size" | "sha256">>();
+  if (!pkgs.length || pkgs.some((p) => !p.object || !p.size || !p.sha256)) {
+    throw new HostedProblem(409, "source_not_mirrored", `${fromTag} does not have all packages mirrored in storage; publish a fresh development build first`);
+  }
+  const sourcePackages: PromotedPackageSource[] = [];
+  for (const p of pkgs) {
+    const head = await env.BUCKET.head(p.object!);
+    if (!head || head.size !== p.size) {
+      throw new HostedProblem(409, "source_not_mirrored", `${fromTag} packages are no longer in storage; publish a fresh development build first`);
+    }
+    sourcePackages.push({ target: p.target, tier: p.tier, object: p.object!, size: p.size!, sha256: p.sha256! });
+  }
+
+  const spec = storedSpec(rel.spec_json, g.repo);
+  const sourceArt: PromotedArtSource[] = [];
+  for (const path of artPaths(spec)) {
+    const object = artKey(g.repo, fromTag, path);
+    if (await env.BUCKET.head(object)) sourceArt.push({ path, object });
+  }
+
+  const reserved = await env.DB.prepare(
+    `INSERT INTO repo_upload_state (repo, next_build, promoting_tag, promoting_at)
+     SELECT ?1, 1, ?2, ?3
+     WHERE NOT EXISTS (SELECT 1 FROM releases WHERE repo = ?1 AND tag = ?2 AND status = 'ready')
+       AND NOT EXISTS (SELECT 1 FROM releases WHERE repo = ?1 AND status IN ('pending', 'mirroring', 'checking') AND version NOT LIKE '%-%')
+     ON CONFLICT (repo) DO UPDATE SET promoting_tag = excluded.promoting_tag, promoting_at = excluded.promoting_at
+     WHERE repo_upload_state.promoting_tag IS NULL
+       AND NOT EXISTS (SELECT 1 FROM releases WHERE repo = ?1 AND tag = ?2 AND status = 'ready')
+       AND NOT EXISTS (SELECT 1 FROM releases WHERE repo = ?1 AND status IN ('pending', 'mirroring', 'checking') AND version NOT LIKE '%-%')`,
+  )
+    .bind(g.repo, tag, now)
+    .run();
+  if (!reserved.meta.changes) {
+    const fresh = await env.DB.prepare("SELECT status FROM releases WHERE repo = ? AND tag = ?").bind(g.repo, tag).first<{ status: ReleaseLite["status"] }>();
+    if (fresh?.status === "ready") throw new HostedProblem(409, "tag_exists", `${tag} is already published as a stable release`);
+    throw new HostedProblem(409, "stable_in_progress", "a stable release is still being checked; wait for it");
+  }
+
+  const ref = repoRef(g.owner, g.name_repo)!;
+  try {
+    await env.DB.prepare(
+      `INSERT OR REPLACE INTO promoted_releases (repo, tag, source_tag, source_revision, source_packages, source_art, promoted_by, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+      .bind(g.repo, tag, fromTag, rel.revision, JSON.stringify(sourcePackages), JSON.stringify(sourceArt), userId, now)
+      .run();
+    const indexed = await indexRelease(env, ref, tag, {
+      reader: new PromotedReader(env, ref),
+      toml: { ...spec, version: askedVersion, packages: spec.packages.map((p) => ({ ...p, file: packageFile(spec.id, askedVersion, p.target, p.tier) })) },
+      repositoryId: g.repository_id ?? undefined,
+      display: { owner: g.owner, name: g.name_repo },
+      info: g.repository_id != null ? { id: g.repository_id, owner: g.owner, name: g.name_repo, private: g.private === 1 } : null,
+      source: "promoted",
+      force: true,
+    });
+    return { tag, from: fromTag, status: RELEASE_STATUS[indexed.status], status_url: statusUrl(env, g.repo, tag) };
+  } catch (e) {
+    await env.DB.prepare(
+      `UPDATE repo_upload_state SET promoting_tag = NULL, promoting_at = NULL
+        WHERE repo = ?1 AND promoting_tag = ?2
+          AND NOT EXISTS (SELECT 1 FROM releases WHERE repo = ?1 AND tag = ?2 AND status IN ('pending', 'mirroring', 'checking'))`,
+    ).bind(g.repo, tag).run().catch(() => {});
     if (e instanceof IndexError) throw new HostedProblem(422, "bad_toml", e.message);
     throw e;
   }
@@ -790,23 +1273,35 @@ export async function githubRepos(env: Env, pool: Pool, userId: string, q: strin
   const shown = list.filter((r) => !needle || r.full_name.toLowerCase().includes(needle)).slice(0, 100);
   const ids = shown.map((r) => r.id);
   const bound = new Map<number, string>();
-  const store = new Set<number>();
+  const store = new Map<number, { repo: string; repository_id: number }>();
   if (ids.length) {
     const { results: b } = await env.DB.prepare("SELECT github_repository_id AS id, repo FROM hosted_gizlets WHERE deleted_at IS NULL AND github_repository_id IN (SELECT value FROM json_each(?))")
       .bind(JSON.stringify(ids))
       .all<{ id: number; repo: string }>();
     for (const r of b) bound.set(r.id, r.repo);
-    const { results: s } = await env.DB.prepare("SELECT repository_id AS id FROM gizlets WHERE repo LIKE 'github.com/%' AND repository_id IN (SELECT value FROM json_each(?))")
+    const { results: s } = await env.DB.prepare("SELECT repository_id AS id, repo FROM gizlets WHERE repo LIKE 'github.com/%' AND repository_id IN (SELECT value FROM json_each(?))")
       .bind(JSON.stringify(ids))
-      .all<{ id: number }>();
-    for (const r of s) store.add(r.id);
+      .all<{ id: number; repo: string }>();
+    for (const r of s) store.set(r.id, { repo: r.repo, repository_id: r.id });
   }
+  const storeLinks = store.size ? await currentLinks(env, [...store.values()]) : new Map<string, string>();
   return {
     linked: true,
     login,
     repos: shown.map((r) => {
-      const reason = bound.has(r.id) ? "taken" : store.has(r.id) ? "store_gizlet" : r.permission === "admin" || r.permission === "maintain" ? null : "permission";
-      return { repo: r.full_name, permission: r.permission, private: r.private, bindable: reason === null, reason, bound_to: bound.get(r.id) ?? null };
+      const existing = store.get(r.id);
+      const reason = bound.has(r.id) ? "taken" : existing ? "store_gizlet" : r.permission === "admin" || r.permission === "maintain" ? null : "permission";
+      return {
+        repo: r.full_name,
+        permission: r.permission,
+        private: r.private,
+        bindable: reason === null,
+        reason,
+        bound_to: bound.get(r.id) ?? null,
+        gizlet_repo: existing?.repo ?? null,
+        gizlet_id: existing ? (storeLinks.get(existing.repo) ?? null) : null,
+        can_manage: r.permission === "admin" || r.permission === "maintain",
+      };
     }),
   };
 }
@@ -816,7 +1311,8 @@ export async function githubRepos(env: Env, pool: Pool, userId: string, q: strin
 /** DELETE H: the gizlet stops; its key and repository id are never used again. */
 export async function deleteHosted(env: Env, row: HostedRow): Promise<void> {
   await env.DB.prepare("UPDATE hosted_gizlets SET deleted_at = ?, github_repository_id = NULL WHERE repo = ? AND deleted_at IS NULL").bind(Date.now(), row.repo).run();
-  // Recorded as deleted even before its first release, so nothing is ever indexed under the key again.
+  // Recorded as deleted even before its first release, so nothing is ever indexed under the key again
+  // and the delete trigger frees any reserved Gizlet ID.
   const indexed = await deleteGizlet(env, row.repo);
   if (!indexed) await env.DB.prepare("INSERT OR IGNORE INTO deleted_gizlets (repo, purged_at) VALUES (?, ?)").bind(row.repo, Date.now()).run();
   await deletePrefix(env, `hosted/${row.repo}/`);
@@ -835,23 +1331,30 @@ export async function deleteHosted(env: Env, row: HostedRow): Promise<void> {
  */
 export async function sweepHosted(env: Env): Promise<void> {
   const now = Date.now();
-  // Recover submitted builds whose worker died before indexTag created their release row.
+  // Recover submitted builds whose worker died before indexing created their release row.
   const { results: unindexed } = await env.DB.prepare(
     `SELECT b.* FROM hosted_builds b
       JOIN hosted_tags t ON t.repo = b.repo AND t.build = b.build AND t.tag = ('v' || b.version || '-dev.' || b.build)
-      JOIN hosted_gizlets g ON g.repo = b.repo AND g.deleted_at IS NULL
       WHERE b.status = 'submitted' AND coalesce(b.submitted_at, b.created_at) < ?1
+        AND (
+          EXISTS (SELECT 1 FROM hosted_gizlets g WHERE g.repo = b.repo AND g.deleted_at IS NULL)
+          OR EXISTS (SELECT 1 FROM gizlets g WHERE g.repo = b.repo AND g.visibility NOT IN ('unpublished', 'blocked'))
+        )
         AND NOT EXISTS (SELECT 1 FROM releases r WHERE r.repo = b.repo AND r.tag = t.tag)
       LIMIT 20`,
   ).bind(now - 60_000).all<BuildRow>();
   for (const b of unindexed) {
-    const row = await getHosted(env, b.repo);
-    if (!row) continue;
-    const rels = (await releasesOf(env, [b.repo])).get(b.repo)!;
     const version = `${b.version}-dev.${b.build}`;
+    const rels = (await releasesOf(env, [b.repo])).get(b.repo)!;
     const newerReadyDev = rels.filter((r) => r.status === "ready" && channelOf(r.version) === "dev" && compareVersions(r.version, version) > 0).length;
-    if (newerReadyDev < KEEP_HOSTED.dev) {
+    if (isHostedKey(b.repo)) {
+      const row = await getHosted(env, b.repo);
+      if (!row || newerReadyDev >= KEEP_HOSTED.dev) continue;
       await indexTag(env, row, b, `v${version}`).catch((e) => console.error("hosted submit recovery failed", b.repo, b.build, e));
+    } else if (newerReadyDev < 1) {
+      const g = await env.DB.prepare("SELECT * FROM gizlets WHERE repo = ?").bind(b.repo).first<GizletRow>();
+      if (!g || isRemoved(g.visibility)) continue;
+      await indexRepoBuildTag(env, g, b, `v${version}`).catch((e) => console.error("repo submit recovery failed", b.repo, b.build, e));
     }
   }
   await env.DB.batch([
@@ -860,8 +1363,14 @@ export async function sweepHosted(env: Env): Promise<void> {
         WHERE promoting_tag IS NOT NULL AND coalesce(promoting_at, 0) < ?1
           AND NOT EXISTS (SELECT 1 FROM releases r WHERE r.repo = hosted_gizlets.repo AND r.tag = hosted_gizlets.promoting_tag AND r.status IN ('pending', 'mirroring', 'checking'))`,
     ).bind(now - PROMOTION_RESERVE_TTL_MS),
+    env.DB.prepare(
+      `UPDATE repo_upload_state SET promoting_tag = NULL, promoting_at = NULL
+        WHERE promoting_tag IS NOT NULL AND coalesce(promoting_at, 0) < ?1
+          AND NOT EXISTS (SELECT 1 FROM releases r WHERE r.repo = repo_upload_state.repo AND r.tag = repo_upload_state.promoting_tag AND r.status IN ('pending', 'mirroring', 'checking'))`,
+    ).bind(now - PROMOTION_RESERVE_TTL_MS),
     env.DB.prepare("UPDATE hosted_builds SET status = 'expired' WHERE status = 'uploading' AND expires_at <= ?").bind(now),
     env.DB.prepare("DELETE FROM hosted_tags WHERE created_at < ?1 AND NOT EXISTS (SELECT 1 FROM releases r WHERE r.repo = hosted_tags.repo AND r.tag = hosted_tags.tag)").bind(now - 3_600_000),
+    env.DB.prepare("DELETE FROM promoted_releases WHERE created_at < ?1 AND NOT EXISTS (SELECT 1 FROM releases r WHERE r.repo = promoted_releases.repo AND r.tag = promoted_releases.tag)").bind(now - 3_600_000),
     env.DB.prepare(
       `DELETE FROM hosted_build_files WHERE EXISTS (SELECT 1 FROM hosted_builds b WHERE b.repo = hosted_build_files.repo AND b.build = hosted_build_files.build
          AND b.status != 'uploading' AND b.created_at < ?1
