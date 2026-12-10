@@ -526,6 +526,13 @@ export async function accountsByLogin(pool: Pool, logins: string[]): Promise<Map
   return new Map(rows.map((r) => [r.login, r.id]));
 }
 
+/** Which of these user ids are accounts now. */
+async function existingAccounts(pool: Pool, ids: string[]): Promise<Set<string>> {
+  if (!ids.length) return new Set();
+  const { rows } = await pool.query<{ id: string }>(`SELECT id FROM "user" WHERE id = ANY($1::text[])`, [ids]);
+  return new Set(rows.map((r) => r.id));
+}
+
 export type RankingScope = "season" | "total";
 
 /**
@@ -635,10 +642,14 @@ async function settleSeason(env: Env, pool: Pool, season: SeasonRow): Promise<vo
     p.collected += r.dl;
     p.daily[r.day] = (p.daily[r.day] ?? 0) + r.p;
   }
-  // A gizlet in a GitHub repository is its owner login's account's; a hosted one, the account hosting it.
-  const accounts = await accountsByLogin(pool, [...new Set(owners!.results.flatMap((r) => (r.hosted_by ? [] : [r.owner])))]);
+  // A gizlet in a GitHub repository is its owner login's account's; a hosted one, the account hosting
+  // it, while that account exists: a deleted account's hosted gizlets stay, its totals do not come back.
+  const [accounts, hosts] = await Promise.all([
+    accountsByLogin(pool, [...new Set(owners!.results.flatMap((r) => (r.hosted_by ? [] : [r.owner])))]),
+    existingAccounts(pool, [...new Set(owners!.results.flatMap((r) => (r.hosted_by ? [r.hosted_by] : [])))]),
+  ]);
   for (const r of owners!.results) {
-    const id = r.hosted_by ?? accounts.get(r.owner);
+    const id = r.hosted_by ? (hosts.has(r.hosted_by) ? r.hosted_by : null) : accounts.get(r.owner);
     if (!id) continue;
     const p = person(id);
     if (!r.hosted_by) p.login = r.owner;

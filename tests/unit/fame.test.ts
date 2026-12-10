@@ -543,3 +543,24 @@ test("an account's Fame counts the gizlets it hosts, live and settled, never ano
   const total = await fameOfLogins(env, pool as never, ["dev", "team"], "total");
   assert.deepEqual([total.get("dev"), total.get("team")], [110, 0], "every season's ranking, the same");
 });
+
+test("settling a season gives a deleted account no totals back for the gizlets it hosted", async () => {
+  const db = migrated();
+  const HOSTED = "gizlet.io/gone-card/game";
+  addGizlet(db, HOSTED, "gone-card", "listed");
+  host(db, HOSTED, "gone", "gone-card");
+  const env = setUp(db);
+  // The account is deleted: Postgres no longer has it, and its Fame is forgotten.
+  const pool = accounts([{ id: "u1", login: null }]);
+  await maintainFame(env, pool as never);
+  await recordEvent(env, { action: "list", repo: HOSTED, actor: null });
+  await recordEvent(env, { action: "like", repo: HOSTED, actor: actor("u1"), author: false });
+  await forgetFameAccount({ DB: d1(db), BUCKET: { list: async () => ({ objects: [], truncated: false }), delete: async () => {} } } as never, "gone");
+  assert.equal(await scheduleSeason(env, 1, Date.now() + 50, null), "ok");
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  endedAgo(db, 31 * 60 * 1000);
+  assert.deepEqual((await maintainFame(env, pool as never)).settled, [0]);
+  assert.equal((db.prepare("SELECT count(*) AS n FROM fame_season_users WHERE user_id = 'gone'").get() as { n: number }).n, 0);
+  assert.equal((db.prepare("SELECT fame FROM fame_season_gizlets WHERE repo = ?").get(HOSTED) as { fame: number }).fame, 55, "the gizlet keeps its own");
+  assert.equal((await seasonStats(env, (await listSeasons(env))[0]!, "u1", null)).fame, 1);
+});
