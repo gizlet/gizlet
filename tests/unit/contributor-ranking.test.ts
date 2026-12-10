@@ -95,3 +95,25 @@ test("each entry opens its person page on the site, or its developer page withou
   assert.equal(officialProfile("x", "https://x.com/gizlet")!.page, "/github.com/gizlet");
   assert.equal(officialProfile("discord")!.page, "/github.com/gizlet");
 });
+
+test("a hosted owner's entry is its account's: its page, name and linked GitHub, found by account and not by handle", () => {
+  const prof = { name: "Prof", handle: "almanac-new", github_login: "prof-gh" };
+  const rows: Contribution[] = [
+    { ...contribution("almanac", 56), hosted: prof },
+    { ...contribution("emailonly", 40), hosted: { name: "Mail Dev", handle: "EmailOnly", github_login: null } },
+    // Created under the handle the account had then.
+    { ...contribution("almanac-old", 30), hosted: prof },
+  ];
+  // Another account's GitHub login that happens to be the handle gets nothing of it.
+  const handles: LinkedHandle[] = [{ github_login: "almanac", github_id: "100", handle: "someone-else" }];
+  assert.deepEqual(contributorRanking(rows, "github", [], [], handles).map(({ login, name, url, page }) => ({ login, name, url, page })), [
+    { login: "almanac", name: "Prof", url: "https://github.com/prof-gh", page: "/@almanac-new" },
+    { login: "emailonly", name: "Mail Dev", url: null, page: "/@EmailOnly" },
+    { login: "almanac-old", name: "Prof", url: "https://github.com/prof-gh", page: "/@almanac-new" },
+  ]);
+  const accounts = [linked("prof-gh", "prof_x", "7", "almanac-new"), linked("almanac", "impostor_x", "8", "someone-else")];
+  const x = contributorRanking([...rows, contribution("prof-gh", 100)], "x", accounts);
+  assert.deepEqual(x.map(({ login, name, url, page, fame, gizlets }) => ({ login, name, url, page, fame, gizlets })), [
+    { login: "prof_x", name: "Prof", url: "https://x.com/prof_x", page: "/@almanac-new", fame: 186, gizlets: 3 },
+  ]);
+});

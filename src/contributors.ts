@@ -1,6 +1,6 @@
 import type { Pool } from "pg";
 import { webListed } from "./db";
-import { contributorRanking, officialProfile, type Contribution, type LinkedHandle, type LinkedSocialAccount, type SocialPlatform } from "./contributor-ranking";
+import { contributorRanking, officialProfile, type Contribution, type HostedOwner, type LinkedHandle, type LinkedSocialAccount, type SocialPlatform } from "./contributor-ranking";
 import type { Env } from "./env";
 import { currentSeason, fameOfLogins, seasonStats, type RankingScope } from "./fame";
 
@@ -9,17 +9,43 @@ export type { RankingScope };
 /**
  * Contributors: the GitHub accounts that own public gizlets eligible for Explore, with their Fame
  * (src/fame.ts) this season or over every season, the same numbers their cards and flames add up.
+ * An owner whose gizlets are all hosted (gizlet.io/<owner>/<slug>) is a handle, not a GitHub login:
+ * its row carries the account that owns them (`hosted`).
  */
 export async function contributions(env: Env, pool: Pool | null, scope: RankingScope, owner?: string): Promise<Contribution[]> {
   const statement = env.DB.prepare(
-    `SELECT lower(g.owner) AS login, d.name, d.github_id, count(*) AS gizlets
+    `SELECT lower(g.owner) AS login, d.name, d.github_id, count(*) AS gizlets,
+       CASE WHEN count(h.repo) = count(*) THEN max(h.owner_user_id) END AS hosted_by
      FROM gizlets g LEFT JOIN developers d ON d.login = g.owner COLLATE NOCASE
+       LEFT JOIN hosted_gizlets h ON h.repo = g.repo
      WHERE g.private = 0 AND ${webListed("g")}${owner ? " AND lower(g.owner) = ?" : ""}
      GROUP BY lower(g.owner)`,
   );
-  const { results } = await (owner ? statement.bind(owner.toLowerCase()) : statement).all<Omit<Contribution, "fame">>();
-  const fame = await fameOfLogins(env, pool, results.map((row) => row.login), scope);
-  return results.map((row) => ({ login: row.login, name: row.name, github_id: row.github_id, gizlets: row.gizlets, fame: fame.get(row.login) ?? 0 }));
+  const { results } = await (owner ? statement.bind(owner.toLowerCase()) : statement).all<Omit<Contribution, "fame" | "hosted"> & { hosted_by: string | null }>();
+  const [fame, owners] = await Promise.all([
+    fameOfLogins(env, pool, results.map((row) => row.login), scope),
+    hostedOwners(pool, results.flatMap((row) => (row.hosted_by ? [row.hosted_by] : []))),
+  ]);
+  return results.map((row) => ({
+    login: row.login,
+    name: row.name,
+    github_id: row.github_id,
+    gizlets: row.gizlets,
+    fame: fame.get(row.login) ?? 0,
+    ...(row.hosted_by ? { hosted: owners.get(row.hosted_by) ?? { name: null, handle: null, github_login: null } } : {}),
+  }));
+}
+
+/** The accounts that own hosted gizlets: their names, handles now, and linked GitHub logins. */
+async function hostedOwners(pool: Pool | null, ids: string[]): Promise<Map<string, HostedOwner>> {
+  if (!pool || !ids.length) return new Map();
+  const { rows } = await pool.query<HostedOwner & { id: string }>(
+    `SELECT u.id, u.name, u.handle,
+       CASE WHEN EXISTS (SELECT 1 FROM account github WHERE github."userId" = u.id AND github."providerId" = 'github') THEN u."githubLogin" END AS github_login
+     FROM "user" u WHERE u.id = ANY($1::text[])`,
+    [[...new Set(ids)]],
+  );
+  return new Map(rows.map(({ id, ...owner }) => [id, owner]));
 }
 
 /** The signed-in account's public gizlets and its Fame this season, as its card shows it. */
@@ -52,9 +78,12 @@ export async function socialContributors(env: Env, platform: SocialPlatform, poo
   const totals = await contributions(env, pool, scope);
   const official = officialProfile(platform, env.GIZLET_X_URL);
   const excluded = official ? [official.url] : [];
-  if (platform === "github") return { official, contributors: contributorRanking(totals, platform, [], excluded, await linkedHandles(pool, totals.map((row) => row.login))) };
+  // A hosted owner's account is found by its id, not by its handle as a GitHub login.
+  const githubLogins = totals.filter((row) => !row.hosted).map((row) => row.login);
+  if (platform === "github") return { official, contributors: contributorRanking(totals, platform, [], excluded, await linkedHandles(pool, githubLogins)) };
   if (!pool) throw new Error("Social contributions require linked accounts");
   if (!totals.length) return { official, contributors: [] };
+  const logins = [...githubLogins, ...totals.flatMap((row) => (row.hosted?.github_login ? [row.hosted.github_login.toLowerCase()] : []))];
   const provider = platform === "x" ? "twitter" : "discord";
   const field = platform === "x" ? "xLogin" : "discordUsername";
   const { rows } = await pool.query<LinkedSocialAccount>(
@@ -65,7 +94,7 @@ export async function socialContributors(env: Env, platform: SocialPlatform, poo
      JOIN account social ON social."userId" = u.id AND social."providerId" = $1
      WHERE u."${field}" IS NOT NULL AND lower(u."githubLogin") = ANY($2::text[])
      ORDER BY u.id, github."updatedAt" DESC, social."updatedAt" DESC`,
-    [provider, totals.map((row) => row.login)],
+    [provider, logins],
   );
   return { official, contributors: contributorRanking(totals, platform, rows, excluded) };
 }
