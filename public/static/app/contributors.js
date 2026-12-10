@@ -6,8 +6,9 @@ import { GIZLET_PAGE, icon } from "./ui.js";
 
 /**
  * One entry: a link to its page on the site (`page`), then an icon that opens its profile on the
- * network (`url`) in a new tab. `labels`: `official`, `one`, `many`, `fame` and `open`, the strings
- * the list's data attributes carry, and `network`, its name.
+ * network (`url`) in a new tab, or a space where an entry has none there (a hosted gizlet's owner with
+ * no GitHub linked). `labels`: `official`, `one`, `many`, `fame` and `open`, the strings the list's
+ * data attributes carry, and `network`, its name.
  */
 export function contributorRow(entry, labels, numbers) {
   const count = !entry.official && typeof entry.gizlets === "number" ? ` · ${(entry.gizlets === 1 ? labels.one : labels.many).replace("{count}", numbers.format(entry.gizlets))}` : "";
@@ -16,7 +17,9 @@ export function contributorRow(entry, labels, numbers) {
       <span class="contributor-rank">${entry.official ? 0 : entry.rank}</span>
       <span class="contributor-identity"><b>${entry.name}</b><small>${entry.official ? labels.official : `@${entry.login}`}${count}</small></span>
       ${!entry.official && typeof entry.fame === "number" ? html`<span class="contributor-fame" title="${labels.fame}"><b>${numbers.format(entry.fame)}</b>${icon("fire")}</span>` : ""}
-    </a><a class="contributor-social" href="${entry.url}" target="_blank" rel="noopener noreferrer" aria-label="${open}" title="${open}">${icon("arrow-square-out")}</a></li>`;
+    </a>${entry.url
+    ? html`<a class="contributor-social" href="${entry.url}" target="_blank" rel="noopener noreferrer" aria-label="${open}" title="${open}">${icon("arrow-square-out")}</a>`
+    : html`<span class="contributor-no-social"></span>`}</li>`;
 }
 
 export function contributors(node) {
@@ -31,7 +34,7 @@ export function contributors(node) {
   let scope = "season";
 
   function render(official, contributors) {
-    const rows = contributors.filter((entry) => !official || entry.url.toLowerCase().replace(/\/$/, "") !== official.url.toLowerCase().replace(/\/$/, ""));
+    const rows = contributors.filter((entry) => !official || !entry.url || entry.url.toLowerCase().replace(/\/$/, "") !== official.url.toLowerCase().replace(/\/$/, ""));
     const entries = [...(official ? [official] : []), ...rows.map((entry, index) => ({ ...entry, rank: index + 1 }))];
     list.innerHTML = String(html`${entries.map((entry) => contributorRow(entry, node.dataset, numbers))}`);
     list.hidden = entries.length === 0;

@@ -279,6 +279,14 @@ const oldList = await json(await call("GET", "/api/v1/gizlets?scope=web&limit=10
 if (oldList.gizlets.some((g) => g.repo === KEY)) fail("lists without hosted=1 must leave hosted gizlets out");
 log("device", "its page is its key's path, and old clients' lists leave it out");
 
+// --- leaderboard ---------------------------------------------------------------------------------
+// The owner of hosted gizlets is a handle, not a GitHub login: its row on the GitHub board opens the
+// account's page and shows its name, and with no GitHub linked there is no GitHub profile to open.
+const board = await json(await call("GET", "/api/v1/social/contributors/github"), 200);
+const ranked = board.contributors.find((e) => e.login === OWNER.toLowerCase());
+if (!ranked || ranked.name !== "Hosted Dev" || ranked.page !== `/@${OWNER}` || ranked.url !== null) fail(`the owner's leaderboard row: ${JSON.stringify(ranked ?? board.contributors.map((e) => e.login))}`);
+log("developer", "the GitHub leaderboard opens the owner's page, with no GitHub profile to open");
+
 // --- GitHub Actions of a bound repository ----------------------------------------------------------
 const actions = async (repo, ref = "refs/heads/main", event = "push") => (await (await fetch(`${FIXTURE}/token?${new URLSearchParams({ repo, ref, event })}`)).json()).value;
 const openBody = { gizlet_toml: toml(), files, packages };
