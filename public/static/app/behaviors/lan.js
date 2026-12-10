@@ -15,6 +15,8 @@ export function mount(root, signal) {
       try {
         // The ticket rides in the fragment of the handheld's address, so no server or log sees it.
         const { url } = await api("POST", "/api/v1/me/lan/open", { k: form.k.value, n: form.n.value, r: form.r.value });
+        // Left for another page meanwhile: stay there.
+        if (signal.aborted) return;
         location.assign(url);
       } catch (err) {
         if (signal.aborted) return;
@@ -28,7 +30,9 @@ export function mount(root, signal) {
   const other = root.querySelector("#lan-switch");
   other?.addEventListener("click", async () => {
     other.disabled = true;
+    const next = location.pathname + location.search;
     await call("/sign-out", {}).catch(() => {});
-    location.assign(`/login?${new URLSearchParams({ next: location.pathname + location.search })}`);
+    if (signal.aborted) return;
+    location.assign(`/login?${new URLSearchParams({ next })}`);
   }, { signal });
 }
