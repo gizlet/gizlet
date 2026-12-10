@@ -32,20 +32,20 @@ export async function contributions(env: Env, pool: Pool | null, scope: RankingS
     github_id: row.github_id,
     gizlets: row.gizlets,
     fame: fame.get(row.login) ?? 0,
-    ...(row.hosted_by ? { hosted: owners.get(row.hosted_by) ?? { name: null, handle: null, github_login: null } } : {}),
+    ...(row.hosted_by ? { hosted: owners.get(row.hosted_by) ?? { user_id: row.hosted_by, name: null, handle: null, github_login: null } } : {}),
   }));
 }
 
 /** The accounts that own hosted gizlets: their names, handles now, and linked GitHub logins. */
 async function hostedOwners(pool: Pool | null, ids: string[]): Promise<Map<string, HostedOwner>> {
   if (!pool || !ids.length) return new Map();
-  const { rows } = await pool.query<HostedOwner & { id: string }>(
-    `SELECT u.id, u.name, u.handle,
+  const { rows } = await pool.query<HostedOwner>(
+    `SELECT u.id AS user_id, u.name, u.handle,
        CASE WHEN EXISTS (SELECT 1 FROM account github WHERE github."userId" = u.id AND github."providerId" = 'github') THEN u."githubLogin" END AS github_login
      FROM "user" u WHERE u.id = ANY($1::text[])`,
     [[...new Set(ids)]],
   );
-  return new Map(rows.map(({ id, ...owner }) => [id, owner]));
+  return new Map(rows.map((owner) => [owner.user_id, owner]));
 }
 
 /** The signed-in account's public gizlets and its Fame this season, as its card shows it. */
@@ -83,18 +83,20 @@ export async function socialContributors(env: Env, platform: SocialPlatform, poo
   if (platform === "github") return { official, contributors: contributorRanking(totals, platform, [], excluded, await linkedHandles(pool, githubLogins)) };
   if (!pool) throw new Error("Social contributions require linked accounts");
   if (!totals.length) return { official, contributors: [] };
-  const logins = [...githubLogins, ...totals.flatMap((row) => (row.hosted?.github_login ? [row.hosted.github_login.toLowerCase()] : []))];
+  const hostedUsers = totals.flatMap((row) => (row.hosted ? [row.hosted.user_id] : []));
   const provider = platform === "x" ? "twitter" : "discord";
   const field = platform === "x" ? "xLogin" : "discordUsername";
+  // GitHub owners' accounts by their linked GitHub logins (contributorRanking checks the GitHub id);
+  // hosted owners' by id, GitHub linked or not.
   const { rows } = await pool.query<LinkedSocialAccount>(
-    `SELECT DISTINCT ON (u.id) u."githubLogin" AS github_login, github."accountId" AS github_id,
+    `SELECT DISTINCT ON (u.id) u.id AS user_id, u."githubLogin" AS github_login, github."accountId" AS github_id,
        u."${field}" AS social_login, social."accountId" AS social_id, u.handle
      FROM "user" u
-     JOIN account github ON github."userId" = u.id AND github."providerId" = 'github'
+     LEFT JOIN account github ON github."userId" = u.id AND github."providerId" = 'github'
      JOIN account social ON social."userId" = u.id AND social."providerId" = $1
-     WHERE u."${field}" IS NOT NULL AND lower(u."githubLogin") = ANY($2::text[])
-     ORDER BY u.id, github."updatedAt" DESC, social."updatedAt" DESC`,
-    [provider, logins],
+     WHERE u."${field}" IS NOT NULL AND (lower(u."githubLogin") = ANY($2::text[]) OR u.id = ANY($3::text[]))
+     ORDER BY u.id, github."updatedAt" DESC NULLS LAST, social."updatedAt" DESC`,
+    [provider, githubLogins, hostedUsers],
   );
   return { official, contributors: contributorRanking(totals, platform, rows, excluded) };
 }

@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { contributorRanking, officialProfile, type Contribution, type LinkedHandle, type LinkedSocialAccount } from "../../src/contributor-ranking.ts";
 
 const contribution = (login: string, fame: number, gizlets = 1): Contribution => ({ login, fame, gizlets, name: null, github_id: null });
-const linked = (github_login: string, social_login: string, social_id = social_login, handle: string | null = null): LinkedSocialAccount => ({ github_login, github_id: "100", social_login, social_id, handle });
+const linked = (github_login: string, social_login: string, social_id = social_login, handle: string | null = null, user_id = `user-${github_login}`): LinkedSocialAccount => ({ user_id, github_login, github_id: "100", social_login, social_id, handle });
 
 test("contributors rank by total Fame, then work count and login", () => {
   const rows = [contribution("zed", 10, 2), contribution("amy", 10, 2), contribution("many", 9, 30), contribution("best", 20)];
@@ -97,10 +97,10 @@ test("each entry opens its person page on the site, or its developer page withou
 });
 
 test("a hosted owner's entry is its account's: its page, name and linked GitHub, found by account and not by handle", () => {
-  const prof = { name: "Prof", handle: "almanac-new", github_login: "prof-gh" };
+  const prof = { user_id: "user-prof-gh", name: "Prof", handle: "almanac-new", github_login: "prof-gh" };
   const rows: Contribution[] = [
     { ...contribution("almanac", 56), hosted: prof },
-    { ...contribution("emailonly", 40), hosted: { name: "Mail Dev", handle: "EmailOnly", github_login: null } },
+    { ...contribution("emailonly", 40), hosted: { user_id: "user-mail", name: "Mail Dev", handle: "EmailOnly", github_login: null } },
     // Created under the handle the account had then.
     { ...contribution("almanac-old", 30), hosted: prof },
   ];
@@ -116,4 +116,27 @@ test("a hosted owner's entry is its account's: its page, name and linked GitHub,
   assert.deepEqual(x.map(({ login, name, url, page, fame, gizlets }) => ({ login, name, url, page, fame, gizlets })), [
     { login: "prof_x", name: "Prof", url: "https://x.com/prof_x", page: "/@almanac-new", fame: 186, gizlets: 3 },
   ]);
+});
+
+test("a hosted owner's X and Discord profiles are its account's, even when another account holds its GitHub login", () => {
+  const owner = { user_id: "owner", name: "Owner", handle: "owner-card", github_login: "renamed" };
+  const rows: Contribution[] = [{ ...contribution("owner-card", 30), hosted: owner }, { ...contribution("mailonly", 20), hosted: { user_id: "mail", name: "Mail", handle: "mailonly", github_login: null } }];
+  const accounts: LinkedSocialAccount[] = [
+    // A later owner of the renamed GitHub login, with its own X and the same githubLogin.
+    { user_id: "claimer", github_login: "renamed", github_id: "999", social_login: "claimer_x", social_id: "1", handle: "claimer" },
+    { user_id: "owner", github_login: "renamed", github_id: "100", social_login: "owner_x", social_id: "2", handle: "owner-card" },
+    // Without GitHub linked, a hosted owner's X still counts.
+    { user_id: "mail", github_login: null, github_id: null, social_login: "mail_x", social_id: "3", handle: "mailonly" },
+  ];
+  for (const order of [accounts, [...accounts].reverse()]) {
+    assert.deepEqual(contributorRanking(rows, "x", order).map(({ login, page, fame }) => ({ login, page, fame })), [
+      { login: "owner_x", page: "/@owner-card", fame: 30 },
+      { login: "mail_x", page: "/@mailonly", fame: 20 },
+    ]);
+  }
+  // A GitHub owner's row takes the account whose GitHub id is the developer's, whichever comes first.
+  const github = [{ ...contribution("renamed", 50), github_id: 100 }];
+  for (const order of [accounts, [...accounts].reverse()]) {
+    assert.deepEqual(contributorRanking(github, "x", order).map(({ login }) => login), ["owner_x"]);
+  }
 });
