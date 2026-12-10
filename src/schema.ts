@@ -58,7 +58,16 @@ export interface GizletToml {
   web_play?: true;
   /** A hosted gizlet's key (`gizlet.io/<owner>/<slug>`, src/hosted.ts): this project is published by uploading it there. */
   hosted?: string;
+  /**
+   * What an app keeps doing once Gizlet OS sends it to the background: `audio` keeps it playing
+   * from the home screen. Left out when none, so releases indexed before it keep the same spec.
+   */
+  background?: Background[];
 }
+
+/** What an app may declare in `background`: only `audio`. Services always run in the background. */
+export const BACKGROUNDS = ["audio"] as const;
+export type Background = (typeof BACKGROUNDS)[number];
 
 export const BUTTONS = ["dpad", "a", "b", "x", "y", "l", "r", "start", "select"] as const;
 export interface Control {
@@ -210,7 +219,20 @@ export function isPackagePath(s: string): boolean {
   return s.length > 0 && s.length <= 200 && !/[\\:\0]/.test(s) && s.split("/").every((p) => p !== "" && p !== "." && p !== "..");
 }
 
-const FIELDS = ["id", "name", "names", "version", "description", "descriptions", "kind", "category", "subcategories", "tags", "color", "license", "runtime", "publish", "web_play", "links", "icon", "cover", "pattern", "screenshots", "about", "controls", "packages", "hosted"] as const;
+const FIELDS = ["id", "name", "names", "version", "description", "descriptions", "kind", "category", "subcategories", "tags", "color", "license", "runtime", "publish", "web_play", "links", "icon", "cover", "pattern", "screenshots", "about", "controls", "packages", "hosted", "background"] as const;
+
+/** `background`: a list of BACKGROUNDS, each at most once, and only for an app. Empty when left out. */
+function parseBackground(v: unknown, kind: unknown): Background[] {
+  if (v === undefined) return [];
+  if (kind === "service") throw new IndexError("background is for apps; a service already runs in the background");
+  const out: Background[] = [];
+  list(v, "background", 8).forEach((value, i) => {
+    if (!BACKGROUNDS.includes(value as Background)) throw new IndexError(`background[${i}] must be one of ${BACKGROUNDS.join(", ")}`);
+    if (out.includes(value as Background)) throw new IndexError(`background[${i}] ${JSON.stringify(value)} is listed twice`);
+    out.push(value as Background);
+  });
+  return out;
+}
 
 function parseSubcategories(doc: Table, under: string): string[] {
   if (doc.subcategories === undefined) {
@@ -280,6 +302,7 @@ export function parseSpec(o: Table): GizletToml {
   if (o.web_play !== undefined && typeof o.web_play !== "boolean") throw new IndexError("web_play must be true or false");
   if (o.web_play && kind === "service") throw new IndexError("web_play is for apps");
   if (typeof publish !== "boolean") throw new IndexError("publish must be true or false");
+  const background = parseBackground(o.background, kind);
   const about = langMap(o.about, "about", 200);
   for (const [k, p] of Object.entries(about)) {
     if (!isRepoPath(p) || !/\.md$/i.test(p)) throw new IndexError(`about.${k} must be the repository path of a .md file`);
@@ -341,6 +364,7 @@ export function parseSpec(o: Table): GizletToml {
     ...(publish ? {} : { publish: false as const }),
     ...(o.web_play ? { web_play: true as const } : {}),
     ...(hosted ? { hosted } : {}),
+    ...(background.length ? { background } : {}),
   };
 }
 

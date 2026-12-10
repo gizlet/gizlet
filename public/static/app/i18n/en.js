@@ -294,6 +294,7 @@ export default {
     by: (owner) => `by ${owner}`,
     version: (v) => `v${v}`,
     versionTitle: "Version",
+    backgroundAudio: "Background audio",
     unlisted: "Published",
     unlistedWhy: "Not yet listed in the store:",
     install: "Install",

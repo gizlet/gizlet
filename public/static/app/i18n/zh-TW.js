@@ -294,6 +294,7 @@ export default {
     by: (owner) => `作者 ${owner}`,
     version: (v) => `v${v}`,
     versionTitle: "版本",
+    backgroundAudio: "背景播放",
     unlisted: "已發佈",
     unlistedWhy: "尚未上架：",
     install: "安裝",

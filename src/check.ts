@@ -24,6 +24,8 @@ export interface Expected {
   entry: string;
   /** A service's settings program, or none. */
   settings?: string | null;
+  /** gizlet.toml's `background`; none when left out. */
+  background?: readonly string[];
 }
 const EXPECTED_KEYS = ["id", "name", "version", "runtime", "target", "tier", "entry"] as const;
 
@@ -320,7 +322,7 @@ export function manifestKind(manifest: Record<string, unknown>): Kind | { proble
 
 /**
  * How a manifest differs from what gizlet.toml says it holds (`runtime` defaults to 1, as on the
- * device). Its kind follows its schema: 1 (or none) is an app, 2 names it.
+ * device, and `background` to none). Its kind follows its schema: 1 (or none) is an app, 2 names it.
  */
 export function manifestMismatches(manifest: Record<string, unknown>, expected: Expected): string[] {
   const kind = manifestKind(manifest);
@@ -334,6 +336,11 @@ export function manifestMismatches(manifest: Record<string, unknown>, expected: 
   );
   if ((manifest.settings ?? null) !== (expected.settings ?? null)) {
     out.push(`manifest.json has settings ${JSON.stringify(manifest.settings ?? null)}, gizlet.toml says ${JSON.stringify(expected.settings ?? null)}`);
+  }
+  // The launcher reads it from manifest.json: the package must declare what its page says.
+  const background = manifest.background === undefined ? [] : manifest.background;
+  if (JSON.stringify(background) !== JSON.stringify(expected.background ?? [])) {
+    out.push(`manifest.json has background ${JSON.stringify(background)}, gizlet.toml says ${JSON.stringify(expected.background ?? [])}`);
   }
   if (kind !== expected.kind) out.push(`manifest.json is ${kind === "app" ? "an app" : "a service"}, gizlet.toml says kind ${JSON.stringify(expected.kind)}`);
   return out;

@@ -278,6 +278,7 @@ export async function mirrorRelease(env: Env, job: MirrorJob, attempt: number): 
         tier: p.tier,
         entry: p.entry,
         settings: spec.packages.find((s) => s.file === p.file)?.settings ?? null,
+        background: spec.background ?? [],
       });
       errors.push(...found.errors);
       warnings.push(...found.warnings);

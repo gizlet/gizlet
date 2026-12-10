@@ -294,6 +294,7 @@ export default {
     by: (owner) => `${owner} 作`,
     version: (v) => `v${v}`,
     versionTitle: "バージョン",
+    backgroundAudio: "バックグラウンド再生",
     unlisted: "公開済み",
     unlistedWhy: "ストアにはまだ掲載されていません：",
     install: "インストール",

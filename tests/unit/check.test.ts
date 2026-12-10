@@ -40,6 +40,18 @@ test("manifest.json: a service's settings must match gizlet.toml", () => {
   assert.deepEqual(manifestMismatches({ ...service, settings: "bin/other" }, service), ['manifest.json has settings "bin/other", gizlet.toml says null']);
 });
 
+test("manifest.json: background must match gizlet.toml, missing meaning none", () => {
+  const audio = { ...expected, background: ["audio"] };
+  assert.deepEqual(manifestMismatches({ ...expected, background: ["audio"] }, audio), []);
+  assert.deepEqual(manifestMismatches(expected, expected), []);
+  assert.deepEqual(manifestMismatches({ ...expected, background: [] }, expected), []);
+  assert.deepEqual(manifestMismatches(expected, { ...expected, background: [] }), []);
+  assert.deepEqual(manifestMismatches(expected, audio), ['manifest.json has background [], gizlet.toml says ["audio"]']);
+  assert.deepEqual(manifestMismatches({ ...expected, background: ["audio"] }, expected), ['manifest.json has background ["audio"], gizlet.toml says []']);
+  assert.deepEqual(manifestMismatches({ ...expected, background: "audio" }, audio), ['manifest.json has background "audio", gizlet.toml says ["audio"]']);
+  assert.deepEqual(manifestMismatches({ ...expected, background: null }, expected), ['manifest.json has background null, gizlet.toml says []']);
+});
+
 test("manifest.json: schema 1 (or none) is an app, schema 2 names its kind", () => {
   assert.equal(manifestKind({}), "app");
   assert.equal(manifestKind({ schema: 1 }), "app");
