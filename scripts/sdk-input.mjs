@@ -24,7 +24,7 @@ try {
   }
   writeFileSync(
     new URL("../public/sdk/input/1.js", import.meta.url),
-    `// gizlet-input entry: the newest release, ${version}. Each release stays at /sdk/input/<version>/index.js.\nexport * from "./${version}/index.js";\n`,
+    `// gizlet-input entry: the newest release, ${version}. Each release stays at /sdk/input/<version>/index.js.\n// Since 2.0.0, textMode forwarding is intentionally removed (setTextMode is a no-op, nextChar returns "")\n// so existing web packages keep working via their on-screen keyboards without IME/textMode lockups.\nexport * from "./${version}/index.js";\n`,
   );
   console.log(`public/sdk/input/${version}/ and 1.js`);
 } finally {

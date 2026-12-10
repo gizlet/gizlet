@@ -2,7 +2,12 @@
  * /sdk/input/: gizlet-input, the keyboard and controller module from gizlet/device-input's `web/`,
  * which the player page and every web package load. `scripts/sdk-input.mjs <tag>` copies a release
  * into public/sdk/input/<version>/ and points /sdk/input/1.js at it. A version's files never change;
- * 1.js follows the newest 1.x within minutes. Any origin may load them: game frames have none.
+ * 1.js follows the newest compatible release within minutes. Starting with 2.0.0, the host
+ * intentionally removed `textMode` / `gizlet-input-text` forwarding so the keyboard always stays a
+ * virtual gamepad without a controller (and yields to direct typing when one is connected), while
+ * 2.0.0's guest keeps `setTextMode()` as a no-op and `nextChar() => ""` so already-published web
+ * packages never throw and can drive their built-in on-screen keyboards without IME lockups.
+ * Any origin may load them: game frames have none.
  */
 import type { Env } from "./env";
 
