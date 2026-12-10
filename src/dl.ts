@@ -10,6 +10,8 @@ import { deviceIdOf, linkDevice, recordEvent } from "./fame";
 import { authorCheck, authorOf } from "./fame-authors";
 import { BLOG_IMAGE_NAME, blogImageKey } from "./blog-images";
 import { assetUrl, rawUrl, readCapped, reader } from "./github";
+import { HostedReader } from "./hosted-reader";
+import { PromotedReader } from "./promoted-reader";
 import { artKey, contentType, indexedFiles, MAX_ART_BYTES } from "./mirror";
 import { OS_DEV_TAG, OS_FILE, OS_TAG } from "./os-release";
 import { latestMacosRelease, MACOS_FILE, MACOS_LATEST, macosKey } from "./macos-release";
@@ -264,7 +266,7 @@ async function resizedArt(c: Context<App>, web: boolean) {
   if (!r || !TAG.test(tag)) return c.text("Not found", 404);
   const [g, rel] = await Promise.all([
     c.env.DB.prepare("SELECT owner, name_repo, visibility FROM gizlets WHERE repo = ?").bind(r.key).first<{ owner: string; name_repo: string; visibility: string }>(),
-    c.env.DB.prepare("SELECT status, revision, spec_json FROM releases WHERE repo = ? AND tag = ?").bind(r.key, tag).first<Pick<ReleaseRow, "status" | "revision" | "spec_json">>(),
+    c.env.DB.prepare("SELECT status, revision, spec_json, source FROM releases WHERE repo = ? AND tag = ?").bind(r.key, tag).first<Pick<ReleaseRow, "status" | "revision" | "spec_json" | "source">>(),
   ]);
   if (!g || !rel) return c.text("Not found", 404);
   if (isRemoved(g.visibility)) return c.text(`${r.key} is ${g.visibility}`, 403);
@@ -286,7 +288,9 @@ async function resizedArt(c: Context<App>, web: boolean) {
   if (labelled === String(rel.revision)) source = mirrored!.body;
   else await mirrored?.body.cancel();
   if (!source) {
-    const got = await (await reader(c.env, { owner: g.owner, name: g.name_repo, key: r.key })).file(tag, art.source);
+    const ref = { owner: g.owner, name: g.name_repo, key: r.key };
+    const src = rel.source === "uploaded" ? new HostedReader(c.env, ref) : rel.source === "promoted" ? new PromotedReader(c.env, ref) : await reader(c.env, ref);
+    const got = await src.file(tag, art.source);
     if (got.ok) source = await readCapped(got, MAX_ART_BYTES).catch(() => null);
     else await got.body?.cancel();
   }
@@ -328,12 +332,12 @@ dl.on(["GET", "HEAD"], `/${KEY}/:tag/:file{.+}`, async (c) => {
       .bind(r.key)
       .first<{ owner: string; name_repo: string; visibility: string; private: number }>(),
     c.env.DB.prepare(
-      `SELECT r.status, r.spec_json, p.sha256, p.object FROM releases r
+      `SELECT r.status, r.spec_json, r.source, p.sha256, p.object FROM releases r
          LEFT JOIN packages p ON p.repo = r.repo AND p.tag = r.tag AND p.revision = r.revision AND p.file = ?
         WHERE r.repo = ? AND r.tag = ?`,
     )
       .bind(file, r.key, tag)
-      .first<Pick<ReleaseRow, "status" | "spec_json"> & { sha256: string | null; object: string | null }>(),
+      .first<Pick<ReleaseRow, "status" | "spec_json" | "source"> & { sha256: string | null; object: string | null }>(),
   ]);
   if (!g || !rel) return c.text("Not found", 404);
   if (isRemoved(g.visibility)) return c.text(`${r.key} is ${g.visibility}`, 403);
@@ -369,8 +373,8 @@ dl.on(["GET", "HEAD"], `/${KEY}/:tag/:file{.+}`, async (c) => {
   };
   const res = await fromR2(c, key, file, cacheControl, isPackage ? rel.sha256 : null, countDownload, edgeCache);
   if (res) return res;
-  // A hosted gizlet's files are only ever in R2.
-  if (r.key.startsWith(`${HOSTED_HOST}/`)) return c.text("Not found", 404);
+  // Hosted, manually uploaded and in-page promoted releases are only ever in R2.
+  if (r.key.startsWith(`${HOSTED_HOST}/`) || rel.source === "uploaded" || rel.source === "promoted") return c.text("Not found", 404);
   // Not mirrored (an older ready release, pruned from R2): hand off to GitHub. The client
   // checks the package against the sha256 the API gave it. A private repository's assets have
   // no public URL, so the GitHub App asks for a short-lived one, which is never cached; when

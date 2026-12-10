@@ -136,22 +136,24 @@ function makeProject(dir: string, id: string, slug: string, handle: string) {
   return root;
 }
 
-test("publish console creates a hosted gizlet, uploads a project folder, promotes stable, and adapts to phone width", async ({ page, baseURL, problems }) => {
+test("unified gizlets tab creates a gizlet with Gizlet ID, uploads a folder, promotes stable, edits Gizlet ID, and adapts to phone width", async ({ page, baseURL, problems }) => {
   const suffix = Math.random().toString(36).slice(2, 8);
   const email = `pub-${suffix}@example.test`;
   const handle = `pub${suffix}`;
   const slug = `snail-${suffix}`;
+  const gizletId = `snail-${suffix}`;
+  const nextGizletId = `turbo-${suffix}`;
   const id = `io.gizlet.pub${suffix}`;
   await page.context().setExtraHTTPHeaders({ "cf-connecting-ip": "192.0.2.158" });
 
   const signup = await page.request.post("/api/v1/auth/sign-up/email", {
     headers: { origin: baseURL! },
-    data: { email, password: "publish console test 1", name: "Publish Tester", callbackURL: "/publish" },
+    data: { email, password: "publish console test 1", name: "Publish Tester", callbackURL: "/account#gizlets" },
   });
   expect(signup.ok()).toBe(true);
   const mail = await (await page.request.get(`/api/v1/dev/mail?to=${encodeURIComponent(email)}`)).json();
   await page.goto(mail.link);
-  await ready(page, "publish");
+  await ready(page, "account");
 
   const setHandle = await page.request.put("/api/v1/me/handle", { headers: { origin: baseURL! }, data: { handle } });
   expect(setHandle.ok()).toBe(true);
@@ -160,27 +162,31 @@ test("publish console creates a hosted gizlet, uploads a project folder, promote
   try {
     const projectDir = makeProject(tmp, id, slug, handle);
 
-    // Account → Gizlets offers the publish console even without GitHub linked.
-    await page.goto("/account#gizlets");
-    await ready(page, "account");
-    await expect(page.locator("#panel-gizlets a[href='/publish']")).toBeVisible();
-
+    // Old /publish URL redirects to unified /account#gizlets.
     await page.goto("/publish");
-    await ready(page, "publish");
-    await expect(page.locator("#pub-state")).toContainText("No hosted gizlets yet");
+    await ready(page, "account");
+    expect(new URL(page.url()).pathname).toBe("/account");
+    expect(new URL(page.url()).hash).toBe("#gizlets");
+    await expect(page.locator("#gizlet-new-btn")).toBeVisible();
 
-    // Create the hosted gizlet by picking the project folder.
-    await page.getByRole("button", { name: "New gizlet" }).click();
-    await expect(page.locator("#pub-dialog")).toBeVisible();
+    // Create the hosted gizlet with its required Gizlet ID from Account → Gizlets.
+    await page.locator("#gizlet-new-btn").click();
+    const createDialog = page.locator("#gizlet-create-dialog");
+    await expect(createDialog).toBeVisible();
     const [createChooser] = await Promise.all([
       page.waitForEvent("filechooser"),
-      page.locator("#pub-dialog").getByRole("button", { name: "Choose folder" }).click(),
+      createDialog.getByRole("button", { name: /Import from project folder/ }).click(),
     ]);
     await createChooser.setFiles(projectDir);
-    await expect(page.locator("#pub-dialog")).toContainText(id);
-    await page.locator("#pub-dialog").getByRole("button", { name: "Create" }).click();
+    await expect(createDialog).toContainText(id);
+    // Gizlet ID was auto-populated from the folder name and validated as free.
+    await expect(createDialog.locator("#gm-create-id-state")).toContainText("is free", { timeout: 10_000 });
+    await createDialog.getByRole("button", { name: "Create" }).click();
 
+    // Navigates straight to the unified management page.
+    await ready(page, "gizlet-manage");
     await expect(page.locator("#pub-key")).toHaveText(`gizlet.io/${handle}/${slug}`);
+    await expect(page.locator("#gm-id-pill")).toContainText(gizletId);
 
     // Choose the project folder to upload build #1.
     const [uploadChooser] = await Promise.all([
@@ -202,17 +208,28 @@ test("publish console creates a hosted gizlet, uploads a project folder, promote
     await expect(page.locator(".pub-build .pub-role.stable")).toBeVisible({ timeout: 30_000 });
     await expect(page.locator(".pub-version")).toContainText("0.1.1");
 
-    // Verify the hosted gizlet's public page shows the minimum OS / Launcher notice.
-    await page.goto(`/${handle}/${slug}`);
+    // Edit the Gizlet ID inside the Settings tab.
+    await page.locator('[data-tab="settings"]').click();
+    const idInput = page.locator("#gm-link-input");
+    await expect(idInput).toHaveValue(gizletId);
+    await idInput.fill(nextGizletId);
+    await expect(page.locator("#gm-link-form .link-state")).toContainText("is free", { timeout: 10_000 });
+    await page.locator('#gm-link-form button[type="submit"]').click();
+    await expect(page.locator("#gm-id-pill")).toContainText(nextGizletId);
+
+    // Both the new Gizlet ID and the hosted gizlet's public page open its store page.
+    await page.goto(`/${nextGizletId}`);
     await ready(page, "gizlet");
     await expect(page.locator(".gz-get")).toContainText("Gizlet OS 0.5.3");
 
-    // Back to /publish on a phone-sized viewport: upload card tells user to upload from a computer.
-    await page.goto("/publish");
-    await ready(page, "publish");
+    // On a phone-sized viewport, the management page has zero horizontal overflow and shows .pub-narrow.
+    await page.goto(`/account/gizlets/gizlet.io/${handle}/${slug}`);
+    await ready(page, "gizlet-manage");
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(page.locator(".pub-narrow")).toBeVisible();
     await expect(page.locator(".pub-drop")).toBeHidden();
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
+    expect(overflow).toBe(false);
     expect(problems).toEqual([]);
   } finally {
     rmSync(tmp, { recursive: true, force: true });

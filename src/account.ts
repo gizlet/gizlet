@@ -10,15 +10,17 @@ import { cloudSummary } from "./cloud";
 import { connectionDate } from "./openrouter";
 import { rolesOf, type Role } from "./roles";
 import { myContributions } from "./contributors";
-import { isRemoved, shownReason, summary, type GizletRow } from "./db";
+import { getGizlet, isRemoved, shownReason, summary, type GizletRow } from "./db";
 import { findCatalogHandheld, handheldJson, portProgress } from "./devices";
 import type { Env } from "./env";
 import { accountHistory } from "./fame";
-import { UpstreamError, UserTokenRejected, userOrgs, userRepos } from "./github";
+import { appCanManage, canManage, githubUser, UpstreamError, UserTokenRejected, userOrgs, userRepos } from "./github";
 import { ensureHandle, HANDLE_CHANGE_MS, userById } from "./handles";
 import { HANDHELD_CLIENT, storedLan, type Lan } from "./lan";
-import { currentLinks, minLengthOf, shortUrl } from "./links";
+import { getHosted, hostedState, repoManageState, type HostedRow } from "./hosted";
+import { adoptRepositoryId, currentLinks, minLengthOf, shortUrl } from "./links";
 import { card } from "./pages";
+import { isHostedKey, pagePath, type RepoRef } from "./repo";
 
 /** The Better Auth user with our fields (src/auth.ts). */
 export interface AccountUser {
@@ -166,67 +168,242 @@ type CheckState = "ready" | "checking" | "failed" | "none";
 const checkState = (status: string | undefined): CheckState =>
   status === "ready" ? "ready" : status === "failed" ? "failed" : status === undefined ? "none" : "checking";
 
+function unreleasedHostedSummary(env: Env, h: HostedRow): ReturnType<typeof summary> {
+  return {
+    repo: h.repo,
+    owner: h.owner,
+    id: h.app_id,
+    name: h.name,
+    names: {},
+    description: "",
+    descriptions: {},
+    kind: "app",
+    category: "app",
+    tags: [],
+    color: null,
+    license: null,
+    icon_url: null,
+    cover_url: null,
+    pattern_url: null,
+    play_url: null,
+    device_icon_url: null,
+    device_cover_url: null,
+    version: null,
+    tag: null,
+    updated_at: new Date(h.created_at).toISOString(),
+    targets: [],
+    tiers: [],
+    downloads: 0,
+    marks: [],
+    rating: { average: null, count: 0 },
+    score: 0,
+    likes: 0,
+    comments: 0,
+    fame: 0,
+    private: false,
+    visibility: "published",
+    publish: true,
+    share_url: `${env.SITE_ORIGIN}${pagePath(h.repo)}`,
+    api_url: `${env.SITE_ORIGIN}/api/v1/gizlets/${h.repo}`,
+    hosted: true,
+  };
+}
+
 /**
- * The gizlets in repositories of the user's GitHub account and its organizations, and those
- * GitHub lists among the user's repositories (collaborator too), with their newest release's
- * checks, short link, and whether the user may set it (admin or maintain on the repository).
+ * The user's hosted gizlets plus gizlets in repositories of their GitHub account, organizations,
+ * and collaborator repositories, with their newest release's checks, Gizlet ID, and whether the
+ * user may manage them.
  */
 export async function myGizlets(env: Env, pool: Pool, user: AccountUser) {
   const login = user.githubLogin ?? null;
   const min = minLengthOf(user.linkMinLength);
-  if (!login) return { github_login: null, github: null, link_min_length: min, gizlets: [] };
-  const token = await githubToken(pool, user.id);
-  let repos = new Map<string, { id: number; manage: boolean }>();
-  const owners = [login];
-  let github: GithubState = token ? "ok" : "relink";
-  if (token) {
-    try {
-      const [r, orgs] = await Promise.all([userRepos(env, token), userOrgs(env, token)]);
-      repos = r;
-      owners.push(...orgs);
-    } catch (e) {
-      if (e instanceof UserTokenRejected) github = "relink";
-      else if (e instanceof UpstreamError || e instanceof TypeError) github = "unavailable";
-      else throw e;
-    }
+  const { results: hostedRows } = await env.DB.prepare(
+    "SELECT * FROM hosted_gizlets WHERE owner_user_id = ? AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 200",
+  )
+    .bind(user.id)
+    .all<HostedRow>();
+
+  let hostedIndexed: GizletRow[] = [];
+  if (hostedRows.length) {
+    const { results } = await env.DB.prepare("SELECT * FROM gizlets WHERE repo IN (SELECT value FROM json_each(?))")
+      .bind(JSON.stringify(hostedRows.map((h) => h.repo)))
+      .all<GizletRow>();
+    hostedIndexed = results;
   }
-  const { results } = await env.DB.prepare(
-    `SELECT * FROM gizlets WHERE lower(owner) IN (SELECT lower(value) FROM json_each(?1)) OR repo IN (SELECT value FROM json_each(?2))
-      ORDER BY updated_at DESC LIMIT 200`,
-  )
-    .bind(JSON.stringify(owners), JSON.stringify([...repos.keys()]))
-    .all<GizletRow>();
-  const { results: releases } = await env.DB.prepare(
-    `SELECT r.repo, r.tag, r.status, r.error FROM releases r WHERE r.repo IN (SELECT value FROM json_each(?1))
-       AND r.published_at = (SELECT max(x.published_at) FROM releases x WHERE x.repo = r.repo)`,
-  )
-    .bind(JSON.stringify(results.map((g) => g.repo)))
-    .all<{ repo: string; tag: string; status: string; error: string | null }>();
-  const links = await currentLinks(env, results);
+  const indexedHosted = new Map(hostedIndexed.map((g) => [g.repo, g]));
+
+  let repos = new Map<string, { id: number; manage: boolean }>();
+  let github: GithubState | null = null;
+  let githubGizlets: GizletRow[] = [];
+  if (login) {
+    const token = await githubToken(pool, user.id);
+    const owners = [login];
+    github = token ? "ok" : "relink";
+    if (token) {
+      try {
+        const [r, orgs] = await Promise.all([userRepos(env, token), userOrgs(env, token)]);
+        repos = r;
+        owners.push(...orgs);
+      } catch (e) {
+        if (e instanceof UserTokenRejected) github = "relink";
+        else if (e instanceof UpstreamError || e instanceof TypeError) github = "unavailable";
+        else throw e;
+      }
+    }
+    const { results } = await env.DB.prepare(
+      `SELECT * FROM gizlets WHERE repo LIKE 'github.com/%'
+        AND (lower(owner) IN (SELECT lower(value) FROM json_each(?1)) OR repo IN (SELECT value FROM json_each(?2)))
+        ORDER BY updated_at DESC LIMIT 200`,
+    )
+      .bind(JSON.stringify(owners), JSON.stringify([...repos.keys()]))
+      .all<GizletRow>();
+    githubGizlets = results;
+  }
+
+  const allKeys = [...hostedRows.map((h) => h.repo), ...githubGizlets.map((g) => g.repo)];
+  const [releases, links] = allKeys.length
+    ? await Promise.all([
+        env.DB.prepare(
+          `SELECT r.repo, r.tag, r.status, r.error FROM releases r WHERE r.repo IN (SELECT value FROM json_each(?1))
+             AND r.published_at = (SELECT max(x.published_at) FROM releases x WHERE x.repo = r.repo)`,
+        )
+          .bind(JSON.stringify(allKeys))
+          .all<{ repo: string; tag: string; status: string; error: string | null }>()
+          .then((r) => r.results),
+        currentLinks(env, [
+          ...hostedRows.map((h) => ({ repo: h.repo, repository_id: h.repository_id })),
+          ...githubGizlets,
+        ]),
+      ])
+    : [[], new Map<string, string>()];
+  const latestRel = new Map(releases.map((r) => [r.repo, r]));
+
+  const items = [
+    ...hostedRows.map((h) => {
+      const g = indexedHosted.get(h.repo);
+      const rel = latestRel.get(h.repo);
+      const id = links.get(h.repo);
+      const takenDown = g ? isRemoved(g.visibility) : false;
+      return {
+        sortAt: g ? g.updated_at : h.created_at,
+        item: {
+          ...(g ? summary(env, g) : unreleasedHostedSummary(env, h)),
+          owner: g?.owner ?? h.owner,
+          visibility_reason: g ? shownReason(g) : null,
+          release: rel ? { tag: rel.tag, status: rel.status, error: rel.error } : null,
+          checks: checkState(rel?.status),
+          link: id ? { id, url: shortUrl(env, id) } : null,
+          gizlet_id: id ?? null,
+          taken_down: takenDown,
+          can_link: !takenDown,
+          can_manage: !takenDown,
+          hosted: true,
+          bound_github: h.github_repo ? `github.com/${h.github_repo}` : null,
+        },
+      };
+    }),
+    ...githubGizlets.map((g) => {
+      const rel = latestRel.get(g.repo);
+      const id = links.get(g.repo);
+      const own = g.owner.toLowerCase() === login!.toLowerCase();
+      const seen = repos.get(g.repo);
+      // The user's repository at this path must be the gizlet's, not another one created there since.
+      // Their token does not list private repositories; managing it asks GitHub through the app.
+      const manage = seen ? seen.manage && (g.repository_id == null || seen.id === g.repository_id) : own || g.private === 1;
+      const takenDown = isRemoved(g.visibility);
+      return {
+        sortAt: g.updated_at,
+        item: {
+          ...summary(env, g),
+          owner: g.owner,
+          visibility_reason: shownReason(g),
+          release: rel ? { tag: rel.tag, status: rel.status, error: rel.error } : null,
+          checks: checkState(rel?.status),
+          link: id ? { id, url: shortUrl(env, id) } : null,
+          gizlet_id: id ?? null,
+          taken_down: takenDown,
+          can_link: !takenDown && manage,
+          can_manage: !takenDown && manage,
+          hosted: false,
+          bound_github: null as string | null,
+        },
+      };
+    }),
+  ];
+  items.sort((a, b) => b.sortAt - a.sortAt);
   return {
     github_login: login,
     github,
     link_min_length: min,
-    gizlets: results.map((g) => {
-      const rel = releases.find((r) => r.repo === g.repo);
-      const id = links.get(g.repo);
-      const own = g.owner.toLowerCase() === login.toLowerCase();
-      const seen = repos.get(g.repo);
-      // The user's repository at this path must be the gizlet's, not another one created there since.
-      // Their token does not list private repositories; setting a link asks GitHub through the app.
-      const manage = seen ? seen.manage && (g.repository_id == null || seen.id === g.repository_id) : own || g.private === 1;
-      return {
-        ...summary(env, g),
-        owner: g.owner,
-        visibility_reason: shownReason(g),
-        release: rel ? { tag: rel.tag, status: rel.status, error: rel.error } : null,
-        checks: checkState(rel?.status),
-        link: id ? { id, url: shortUrl(env, id) } : null,
-        /** Taken down by an admin (unpublished or blocked), unlike a gizlet whose gizlet.toml opts out of the lists. */
-        taken_down: isRemoved(g.visibility),
-        can_link: !isRemoved(g.visibility) && manage,
-      };
-    }),
+    gizlets: items.map((x) => x.item),
+  };
+}
+
+/** Check whether `user` may open (and whether they may manage) a gizlet's management console. */
+export async function gizletManageAccess(
+  env: Env,
+  pool: Pool,
+  user: AccountUser,
+  ref: RepoRef,
+): Promise<
+  | { kind: "hosted"; row: HostedRow; githubState: GithubState | null }
+  | { kind: "github"; gizlet: GizletRow; canManage: boolean; githubState: GithubState | null }
+  | null
+> {
+  if (isHostedKey(ref.key)) {
+    const row = await getHosted(env, ref.key);
+    if (!row || row.owner_user_id !== user.id) return null;
+    return { kind: "hosted", row, githubState: user.githubLogin ? "ok" : null };
+  }
+  let g = await getGizlet(env, ref.key);
+  if (!g) return null;
+  const login = user.githubLogin ?? null;
+  if (!login) return null;
+  const account = await githubAccount(pool, user.id);
+  let githubState: GithubState = account ? "ok" : "relink";
+  let canManageRepo = false;
+  const ownerLower = g.owner.toLowerCase();
+  let associated = ownerLower === login.toLowerCase();
+  if (account) {
+    const repo = { owner: g.owner, name: g.name_repo, key: g.repo };
+    try {
+      let id = await canManage(env, account.token, repo, g.repository_id ?? null);
+      if (id === null && g.private === 1) {
+        const me = await githubUser(env, account.token);
+        if (String(me.id) === account.githubId) id = await appCanManage(env, repo, me.login, g.repository_id ?? null);
+      }
+      if (id !== null) {
+        g = await adoptRepositoryId(env, g, id);
+        canManageRepo = true;
+        associated = true;
+      } else if (!associated) {
+        const [repos, orgs] = await Promise.all([userRepos(env, account.token), userOrgs(env, account.token)]);
+        if ((!g.private && orgs.some((o) => o.toLowerCase() === ownerLower)) || repos.has(g.repo)) associated = true;
+      }
+    } catch (e) {
+      if (e instanceof UserTokenRejected) githubState = "relink";
+      else if (e instanceof UpstreamError || e instanceof TypeError) githubState = "unavailable";
+      else throw e;
+    }
+  }
+  if (!associated) return null;
+  return { kind: "github", gizlet: g, canManage: canManageRepo, githubState };
+}
+
+/** Data for `/account/gizlets/:host/:owner/:repo` (views/gizlet-manage.js). */
+export async function gizletManagePageData(env: Env, pool: Pool, user: AccountUser, ref: RepoRef) {
+  const access = await gizletManageAccess(env, pool, user, ref);
+  if (!access) return null;
+  const state = access.kind === "hosted"
+    ? await hostedState(env, access.row)
+    : await repoManageState(env, access.gizlet, access.canManage);
+  return {
+    state,
+    host: new URL(env.SITE_ORIGIN).host,
+    link_min_length: minLengthOf(user.linkMinLength),
+    github_login: user.githubLogin ?? null,
+    github_state: access.githubState,
+    githubEnabled: Boolean(env.GITHUB_CLIENT_ID),
   };
 }
 
@@ -292,7 +469,11 @@ export function accountPageData(env: Env, d: AccountData, githubEnabled: boolean
         checks: g.checks,
         release: g.release,
         link: g.link,
+        gizlet_id: g.gizlet_id,
         can_link: g.can_link,
+        can_manage: g.can_manage,
+        hosted: g.hosted,
+        bound_github: g.bound_github,
       })),
     },
     host: new URL(env.SITE_ORIGIN).host,

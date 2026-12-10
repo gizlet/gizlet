@@ -1,16 +1,17 @@
-// gizlet.io/publish (views/publish.js): hosted gizlets, published from this computer. A project
-// folder dropped here or chosen is read in the browser: gizlet.toml (read by the API's inspect), the
-// store art it names and the newest .gzl per target and tier (their manifest.json read here). Each
-// file's sha256 is worked out here too, and only what the gizlet has not stored yet is uploaded, in
-// the parts the API asks for. docs/hosted-publish.md describes the API.
-import { fmt, t } from "../auth.js";
+// gizlet.io/account/gizlets/<host>/<owner>/<repo> (views/gizlet-manage.js): unified management
+// behavior for both hosted (gizlet.io/<owner>/<slug>) and GitHub-linked (github.com/<owner>/<repo>)
+// gizlets: manual dev build uploads, one-click dev-to-stable promotion, GitHub binding/details,
+// and Gizlet ID settings.
+import { api as accountApi, call, fmt, t } from "../auth.js";
+import { router } from "../nav.js";
 import { caller, el, say } from "../staff.js";
 import { moment } from "../text.js";
 
 const HOSTED = "/api/v1/hosted";
 const POLL_MS = 3000;
 const PLATFORMS = ["gizlet-os", "windows", "macos", "web"];
-const platformOf = (target) => (target === "wasm32-unknown-emscripten" ? "web" : target.includes("-windows") ? "windows" : target.endsWith("-apple-darwin") ? "macos" : "gizlet-os");
+const LINK_ID = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
+const PLAIN_VERSION = /^(?=.{1,48}$)[0-9][0-9A-Za-z]*(?:\.[0-9A-Za-z]+)*$/;
 
 // --- SHA-256, streamed: WebCrypto hashes whole buffers only, and packages can be large --------------
 const K = new Uint32Array([
@@ -71,7 +72,6 @@ class Sha256 {
   }
 }
 
-/** A file's sha256, reported to `onBytes` as it is read. */
 async function sha256(file, onBytes = () => {}) {
   if (file.size <= 128 * 1024 * 1024 && crypto.subtle) {
     const hex = [...new Uint8Array(await crypto.subtle.digest("SHA-256", await file.arrayBuffer()))].map((b) => b.toString(16).padStart(2, "0")).join("");
@@ -88,7 +88,6 @@ async function sha256(file, onBytes = () => {}) {
   }
 }
 
-// --- Reading a package's manifest.json ------------------------------------------------------------
 async function manifestOf(file) {
   const tailLength = Math.min(file.size, 22 + 0xffff);
   const tail = new Uint8Array(await file.slice(file.size - tailLength).arrayBuffer());
@@ -119,8 +118,6 @@ async function manifestOf(file) {
   throw new Error("no manifest.json");
 }
 
-// --- A dropped or chosen folder ----------------------------------------------------------------------
-/** Every file under dropped folders, with its path from the dropped folder. */
 async function droppedFiles(items) {
   const out = [];
   const walk = async (entry, prefix) => {
@@ -148,113 +145,90 @@ const fileSize = (lang, bytes) =>
 export function mount(root, signal) {
   const s = t.publish;
   const lang = root.ownerDocument.documentElement.lang;
-  const api = caller({ requestFailed: t.requestFailed, errors: s.errors });
-  const page = root.querySelector("#publish");
-  const stateLine = root.querySelector("#pub-state");
-  const body = root.querySelector("#pub-body");
-  // The switcher is made whole each time, so the site's drop-down (picker.js) is built with its options.
-  const switchSlot = root.querySelector("#pub-switch-slot");
+  const api = caller({ requestFailed: t.requestFailed, errors: { ...t.errors, ...s.errors } });
+  const page = root.querySelector("#gizlet-manage");
+  if (!page) return;
+  const HOST = page.dataset.host;
+  const MIN = Number(page.dataset.min) || 6;
   const dialog = root.querySelector("#pub-dialog");
   const folderInput = root.querySelector("#pub-folder");
   const panel = (name) => root.querySelector(`[data-panel="${name}"]`);
 
-  let list = [];
-  let current = null;
-  let state = null;
-  let tab = "builds";
+  let state = JSON.parse(root.querySelector("#gm-state").textContent);
+  const H = `/api/v1/gizlets/${state.repo}`;
+  const isHosted = () => state.kind === "hosted";
+  let tab = ["builds", "github", "settings"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "builds";
   let project = null;
   let uploading = null;
   let poll = 0;
   let repos = null;
-  let folderFor = null;
-  let handle = "";
 
-  const H = () => `/api/v1/gizlets/${current}`;
   const stopPoll = () => clearTimeout(poll);
-  signal.addEventListener("abort", () => {
-    stopPoll();
-    removeEventListener("beforeunload", guard);
-  });
   function guard(e) {
     if (uploading) e.preventDefault();
   }
   addEventListener("beforeunload", guard);
-
-  function show(text, ...action) {
-    body.hidden = true;
-    stateLine.hidden = false;
-    stateLine.replaceChildren(el("span", {}, text), ...action);
-  }
-
-  async function start() {
-    let me;
-    try {
-      const res = await fetch("/api/v1/me", { credentials: "same-origin" });
-      if (res.status === 401) return show(s.signedOut, " ", el("a", { class: "btn small cobalt", href: `/login?next=${encodeURIComponent("/publish")}` }, s.signIn));
-      me = await res.json();
-    } catch {
-      return show(t.requestFailed);
-    }
-    if (!me.user?.handle) return show(s.noHandle, " ", el("a", { class: "btn small", href: "/account#profile" }, s.chooseHandle));
-    handle = me.user.handle.toLowerCase();
-    await loadList();
-  }
-
-  async function loadList(select) {
-    try {
-      ({ gizlets: list } = await api("GET", HOSTED));
-    } catch (err) {
-      return show(err.message);
-    }
-    if (!list.length) {
-      current = null;
-      return show(s.empty, " ", el("button", { type: "button", onclick: () => newGizlet() }, s.create));
-    }
-    const wanted = select ?? new URLSearchParams(location.search).get("gizlet") ?? current;
-    current = list.some((g) => g.repo === wanted) ? wanted : list[0].repo;
-    const switcher = el("select", { id: "pub-switch", "aria-label": s.switchLabel },
-      ...list.map((g) => el("option", { value: g.repo, selected: g.repo === current }, g.name)), el("option", { value: "" }, `＋ ${s.create}`));
-    switcher.addEventListener("change", () => {
-      if (!switcher.value) {
-        switcher.value = current;
-        return newGizlet();
-      }
-      current = switcher.value;
-      project = null;
-      repos = null;
-      tab = "builds";
-      loadState();
-    }, { signal });
-    switchSlot.replaceChildren(switcher);
-    await loadState();
-  }
+  signal.addEventListener("abort", () => {
+    stopPoll();
+    removeEventListener("beforeunload", guard);
+  });
 
   async function loadState() {
     stopPoll();
+    if (signal.aborted) return;
     try {
-      state = await api("GET", `${H()}/builds`);
+      state = await api("GET", `${H}/manage`);
     } catch (err) {
-      return show(err.message);
+      if (!signal.aborted) say(err.message);
+      return;
     }
-    stateLine.hidden = true;
-    body.hidden = false;
+    if (signal.aborted) return;
     renderHead();
     renderTab();
-    // A build being uploaded elsewhere or checked: look again until it is decided.
     if (state.builds.some((b) => b.role === "pending")) poll = setTimeout(() => loadState(), POLL_MS);
   }
 
   function renderHead() {
-    const g = list.find((x) => x.repo === current);
     const iconBox = root.querySelector("#pub-icon");
-    iconBox.replaceChildren(g?.icon_url ? el("img", { src: g.icon_url, alt: "", width: 48, height: 48 }) : el("span", {}, [...state.name][0]?.toUpperCase() ?? "?"));
-    root.querySelector("#pub-key").textContent = state.repo;
-    const vis = root.querySelector("#pub-visibility");
-    vis.textContent = state.visibility === "listed" ? s.visibility.listed : state.visibility ? s.visibility.published : s.visibility.none;
-    const open = root.querySelector("#pub-open");
-    open.href = new URL(state.share_url).pathname;
-    open.hidden = !state.visibility;
-    root.querySelector("#pub-bound").hidden = !state.github;
+    if (iconBox) {
+      iconBox.replaceChildren(state.icon_url ? el("img", { src: state.icon_url, alt: "", width: 56, height: 56 }) : el("span", {}, [...state.name][0]?.toUpperCase() ?? "?"));
+    }
+    const nameEl = root.querySelector("#gm-name");
+    if (nameEl) nameEl.textContent = state.name;
+    const idPill = root.querySelector("#gm-id-pill");
+    if (idPill) {
+      if (state.gizlet_id) {
+        idPill.href = `/${state.gizlet_id}`;
+        idPill.textContent = `${HOST}/${state.gizlet_id}`;
+        idPill.hidden = false;
+      } else {
+        idPill.hidden = true;
+      }
+    }
+    const openBtn = root.querySelector("#pub-open");
+    if (openBtn) {
+      openBtn.href = new URL(state.share_url).pathname;
+      openBtn.hidden = !state.visibility || Boolean(state.taken_down);
+    }
+    const visEl = root.querySelector("#pub-visibility");
+    if (visEl) {
+      visEl.textContent = state.taken_down
+        ? (s.visibility[state.visibility] ?? state.visibility)
+        : state.visibility === "listed"
+          ? s.visibility.listed
+          : state.visibility
+            ? s.visibility.published
+            : s.visibility.none;
+      visEl.className = `pill ${state.taken_down ? "bad" : state.visibility ? "ok" : "wait"}`;
+    }
+    const srcEl = root.querySelector("#gm-source");
+    if (srcEl) {
+      srcEl.textContent = isHosted()
+        ? (state.github ? s.sourceHostedGithub : s.sourceHosted)
+        : s.sourceGithub;
+    }
+    const boundDot = root.querySelector("#pub-bound");
+    if (boundDot) boundDot.hidden = !state.github;
     for (const b of root.querySelectorAll("[data-tab]")) b.setAttribute("aria-selected", String(b.dataset.tab === tab));
     for (const p of root.querySelectorAll("[data-panel]")) p.hidden = p.dataset.panel !== tab;
   }
@@ -262,18 +236,35 @@ export function mount(root, signal) {
   function renderTab() {
     if (tab === "builds") renderBuilds();
     else if (tab === "github") renderGithub();
-    else renderSettings();
+    else renderSettingsExtra();
   }
 
-  // --- Build tab ------------------------------------------------------------------------------------
+  // --- Builds tab ----------------------------------------------------------------------------------
   function renderBuilds() {
-    const busy = state.builds.some((b) => b.channel === "stable" && b.role === "pending");
-    const version = el("div", { class: "pub-version" },
-      el("span", {}, s.nextVersion, " ", el("strong", {}, state.version)),
-      el("span", { class: "pub-sep" }, "·"),
-      el("span", {}, s.nextBuild, " ", el("strong", {}, `#${state.next_build}`)),
-      el("button", { type: "button", class: "secondary small", disabled: busy, onclick: () => newVersion() }, s.newVersion));
-    panel("builds").replaceChildren(version, uploadCard(), buildGroups());
+    const nodes = [];
+    if (isHosted()) {
+      const busy = state.builds.some((b) => b.channel === "stable" && b.role === "pending");
+      nodes.push(
+        el("div", { class: "pub-version" },
+          el("span", {}, s.nextVersion, " ", el("strong", {}, state.version)),
+          el("span", { class: "pub-sep" }, "·"),
+          el("span", {}, s.nextBuild, " ", el("strong", {}, `#${state.next_build}`)),
+          el("button", { type: "button", class: "secondary small", disabled: busy, onclick: () => newVersion() }, s.newVersion)),
+      );
+    } else {
+      nodes.push(
+        el("div", { class: "pub-version" },
+          el("span", {}, s.latestStable, " ", el("strong", {}, state.stable ?? "—")),
+          el("span", { class: "pub-sep" }, "·"),
+          el("span", {}, s.latestDev, " ", el("strong", {}, state.dev ?? "—")),
+          state.can_manage ? el("span", { class: "pub-sep" }, "·") : null,
+          state.can_manage ? el("span", {}, s.nextBuild, " ", el("strong", {}, `#${state.next_build}`)) : null),
+      );
+    }
+    if (state.can_manage) nodes.push(uploadCard());
+    else nodes.push(el("p", { class: "acct-note" }, s.readOnlyNote));
+    nodes.push(buildGroups());
+    panel("builds").replaceChildren(...nodes);
   }
 
   function uploadCard() {
@@ -286,14 +277,14 @@ export function mount(root, signal) {
     if (!project) {
       const zone = el("div", { class: "pub-drop" },
         el("p", {}, el("b", {}, s.dropTitle)),
-        el("p", { class: "note" }, s.dropText),
-        el("button", { type: "button", class: "secondary small", onclick: () => chooseFolder("upload") }, s.chooseFolder));
+        el("p", { class: "note" }, isHosted() ? s.dropText : s.dropTextGithub),
+        el("button", { type: "button", class: "secondary small", onclick: () => chooseFolder() }, s.chooseFolder));
       zone.addEventListener("dragover", (e) => { e.preventDefault(); zone.classList.add("on"); });
       zone.addEventListener("dragleave", () => zone.classList.remove("on"));
       zone.addEventListener("drop", async (e) => {
         e.preventDefault();
         zone.classList.remove("on");
-        await readProject(await droppedFiles([...e.dataTransfer.items]), "upload");
+        await readProject(await droppedFiles([...e.dataTransfer.items]));
       });
       return el("div", { class: "pub-upload" }, zone, el("p", { class: "pub-narrow note" }, s.desktopOnly));
     }
@@ -306,6 +297,7 @@ export function mount(root, signal) {
     const missing = project.packages.filter((p) => !p.file);
     const problems = [...project.problems, ...(missing.length ? [fmt(s.missingPackage, { list: missing.map((p) => `${p.target} (${p.tier})`).join(", ") })] : [])];
     const total = [...project.art.map((a) => a.file.size), ...project.packages.filter((p) => p.file).map((p) => p.file.size)].reduce((a, b) => a + b, 0);
+    const previewTag = isHosted() ? `v${state.version}-dev.${state.next_build}` : `v${project.version}-dev.${state.next_build}`;
     return el("div", { class: "pub-upload" },
       el("p", { class: "pub-src" }, el("span", {}, fmt(s.folder, { name: project.name })), el("span", {}, `gizlet.toml ✓ · ${fmt(s.artCount, { n: project.art.length })}`),
         el("button", { type: "button", class: "link", onclick: () => { project = null; renderBuilds(); } }, s.clear)),
@@ -313,7 +305,7 @@ export function mount(root, signal) {
       ...problems.map((p) => el("p", { class: "pub-problem" }, p)),
       el("div", { class: "pub-go" },
         el("span", { class: "note" }, fmt(s.upTo, { size: fileSize(lang, total) })),
-        el("button", { type: "button", disabled: problems.length > 0, onclick: () => uploadBuild() }, fmt(s.upload, { n: state.next_build, tag: `v${state.version}-dev.${state.next_build}` }))));
+        el("button", { type: "button", disabled: problems.length > 0, onclick: () => uploadBuild() }, fmt(s.upload, { n: state.next_build, tag: previewTag }))));
   }
 
   function buildGroups() {
@@ -322,17 +314,36 @@ export function mount(root, signal) {
     const group = (title, hint, items, none) => el("section", { class: "pub-group" },
       el("div", { class: "pub-group-head" }, el("h3", {}, title), el("small", {}, hint)),
       items.length ? items.map(buildRow) : el("p", { class: "note" }, none));
-    return el("div", {}, group(s.devBuilds, s.devHint, dev, s.noDev), group(s.stableBuilds, s.stableHint, stable, s.noStable));
+    return el("div", {},
+      group(s.devBuilds, isHosted() ? s.devHint : s.devHintGithub, dev, s.noDev),
+      group(s.stableBuilds, isHosted() ? s.stableHint : s.stableHintGithub, stable, s.noStable));
   }
 
   function buildRow(b) {
     const role = { pending: s.roles.pending, latest: s.roles.latest, spare: s.roles.spare, stable: s.roles.stable, previous_stable: s.roles.previous_stable, failed: s.roles.failed }[b.role];
     const actions = [];
-    if (b.promotable) actions.push(el("button", { type: "button", class: "small pub-stable", onclick: () => promote(b) }, fmt(s.promote, { version: state.version })));
-    if (b.role === "latest") actions.push(el("button", { type: "button", class: "secondary small", onclick: () => copy(state.share_url) }, s.copyLink));
-    const meta = b.channel === "stable" ? fmt(s.fromBuild, { n: b.build }) : `${s.sources[b.source.kind] ?? b.source.kind}${b.source.commit ? ` · ${b.source.commit.slice(0, 7)}` : ""} · ${moment(lang, b.created_at)}`;
+    if (b.promotable) {
+      const targetVersion = isHosted() ? state.version : b.default_stable_version;
+      actions.push(el("button", {
+        type: "button",
+        class: "small pub-stable",
+        onclick: () => (isHosted() ? promoteHosted(b) : promoteGithub(b)),
+      }, fmt(s.promote, { version: targetVersion })));
+    }
+    if (b.role === "latest" || b.role === "stable") {
+      actions.push(el("button", { type: "button", class: "secondary small", onclick: () => copy(state.short_url ?? state.share_url) }, s.copyLink));
+    }
+    let meta;
+    if (b.source?.kind === "promoted") {
+      meta = `${fmt(s.promotedFrom, { tag: b.source.from_tag ?? "" })} · ${moment(lang, b.created_at)}`;
+    } else if (b.channel === "stable" && isHosted() && b.build != null) {
+      meta = `${fmt(s.fromBuild, { n: b.build })} · ${moment(lang, b.created_at)}`;
+    } else {
+      const src = s.sources[b.source?.kind] ?? b.source?.kind ?? "";
+      meta = `${src}${b.source?.commit ? ` · ${b.source.commit.slice(0, 7)}` : ""} · ${moment(lang, b.created_at)}`;
+    }
     return el("div", { class: `pub-build${b.role === "failed" ? " bad" : ""}` },
-      el("span", { class: "pub-n" }, b.channel === "dev" ? `#${b.build}` : ""),
+      el("span", { class: "pub-n" }, b.channel === "dev" && b.build != null ? `#${b.build}` : ""),
       el("div", {},
         el("code", { class: "pub-tag" }, b.tag),
         el("span", { class: "pub-chips" }, ...b.platforms.map((p) => el("i", {}, s.short[p]))),
@@ -346,18 +357,17 @@ export function mount(root, signal) {
     say(s.copied);
   }
 
-  // --- Reading a project folder ------------------------------------------------------------------------
-  function chooseFolder(purpose) {
-    folderFor = purpose;
+  // --- Reading a project folder --------------------------------------------------------------------
+  function chooseFolder() {
     folderInput.value = "";
     folderInput.click();
   }
   folderInput.addEventListener("change", () => {
     const files = [...folderInput.files].map((file) => ({ path: file.webkitRelativePath || file.name, file }));
-    readProject(files, folderFor);
+    readProject(files);
   }, { signal });
 
-  async function readProject(files, purpose) {
+  async function readProject(files) {
     const tomls = files.filter((f) => f.path.split("/").at(-1) === "gizlet.toml").sort((a, b) => a.path.split("/").length - b.path.split("/").length);
     if (!tomls.length) return say(s.noToml);
     const base = tomls[0].path.slice(0, -"gizlet.toml".length);
@@ -369,17 +379,20 @@ export function mount(root, signal) {
       return say(err.message);
     }
     const name = base.split("/").filter(Boolean).at(-1) ?? "gizlet";
-    if (purpose === "create") return createDialog({ inspected, name });
     const problems = [];
     if (inspected.id !== state.id) problems.push(fmt(s.idMismatch, { id: inspected.id, name: state.name, mine: state.id }));
-    if (inspected.hosted && inspected.hosted !== state.repo) problems.push(fmt(s.hostedMismatch, { hosted: inspected.hosted, repo: state.repo }));
+    if (isHosted()) {
+      if (inspected.hosted && inspected.hosted !== state.repo) problems.push(fmt(s.hostedMismatch, { hosted: inspected.hosted, repo: state.repo }));
+    } else {
+      if (inspected.hosted) problems.push(fmt(s.hostedMismatch, { hosted: inspected.hosted, repo: state.repo }));
+      if (!PLAIN_VERSION.test(inspected.version)) problems.push(s.errors.bad_version);
+    }
     const art = [];
     for (const path of inspected.files) {
       const file = rel.get(path);
       if (file) art.push({ path, file });
       else problems.push(fmt(s.missingArt, { path }));
     }
-    // Packages in dist/, else at the project's root; the newest file for each target and tier.
     const inDist = [...rel].filter(([p]) => /^dist\/[^/]+\.gzl$/i.test(p));
     const candidates = inDist.length ? inDist : [...rel].filter(([p]) => /^[^/]+\.gzl$/i.test(p));
     const found = new Map();
@@ -394,13 +407,13 @@ export function mount(root, signal) {
       }
     }
     const packages = inspected.packages.map((p) => ({ ...p, file: found.get(`${p.target} ${p.tier}`)?.file ?? null }));
-    project = { name, toml: await tomls[0].file.text(), art, packages, problems };
+    project = { name, version: inspected.version, toml: await tomls[0].file.text(), art, packages, problems };
     tab = "builds";
     renderHead();
     renderBuilds();
   }
 
-  // --- Uploading a build ---------------------------------------------------------------------------------
+  // --- Uploading a build ---------------------------------------------------------------------------
   function put(url, blob, onProgress) {
     return new Promise((ok, no) => {
       const xhr = new XMLHttpRequest();
@@ -427,7 +440,7 @@ export function mount(root, signal) {
       }
       uploading.label = s.opening;
       renderBuilds();
-      const open = await api("POST", `${H()}/builds`, {
+      const open = await api("POST", `${H}/builds`, {
         gizlet_toml: p.toml,
         files: files.filter((f) => f.art).map((f) => ({ path: f.art.path, size: f.file.size, sha256: f.sha256 })),
         packages: files.filter((f) => f.pkg).map((f) => ({ target: f.pkg.target, tier: f.pkg.tier, size: f.file.size, sha256: f.sha256 })),
@@ -443,7 +456,7 @@ export function mount(root, signal) {
             const slice = f.file.slice((part - 1) * open.part_size, part * open.part_size);
             for (let attempt = 1; ; attempt++) {
               try {
-                await put(`${H()}/blobs/${m.sha256}/${part}`, slice, (n) => {
+                await put(`${H}/blobs/${m.sha256}/${part}`, slice, (n) => {
                   if (row) row.done = Math.min(1, ((part - 1) * open.part_size + n) / m.size);
                   renderUpload();
                 });
@@ -465,11 +478,11 @@ export function mount(root, signal) {
       uploading.label = s.submitting;
       renderUpload();
       try {
-        await api("POST", `${H()}/builds/${open.build}/submit`);
+        await api("POST", `${H}/builds/${open.build}/submit`);
       } catch (err) {
         if (err.code !== "incomplete") throw err;
         await send(open.missing);
-        await api("POST", `${H()}/builds/${open.build}/submit`);
+        await api("POST", `${H}/builds/${open.build}/submit`);
       }
       project = null;
       say(fmt(s.submitted, { n: open.build }));
@@ -477,8 +490,7 @@ export function mount(root, signal) {
       say(err.message);
     } finally {
       uploading = null;
-      // Whatever happened, show the builds as the server has them now.
-      await loadList(current);
+      await loadState();
     }
   }
 
@@ -486,54 +498,23 @@ export function mount(root, signal) {
     if (tab === "builds" && uploading) panel("builds").querySelector(".pub-upload")?.replaceWith(uploadCard());
   }
 
-  // --- Dialogs ---------------------------------------------------------------------------------------
-  function open(title, nodes, actions) {
-    dialog.replaceChildren(el("h2", {}, title), ...nodes, el("div", { class: "pub-actions" }, el("button", { type: "button", class: "secondary", onclick: () => dialog.close() }, s.cancel), ...actions));
+  // --- Dialogs -------------------------------------------------------------------------------------
+  function openModal(title, nodes, actions) {
+    dialog.replaceChildren(
+      el("h2", {}, title),
+      ...nodes.filter(Boolean),
+      el("div", { class: "pub-actions" }, el("button", { type: "button", class: "secondary", onclick: () => dialog.close() }, s.cancel), ...actions),
+    );
     dialog.showModal();
   }
 
-  function newGizlet() {
-    open(s.createTitle, [el("p", {}, s.createText), el("button", { type: "button", class: "secondary", onclick: () => { dialog.close(); chooseFolder("create"); } }, s.chooseFolder)], []);
-  }
-
-  function createDialog({ inspected, name }) {
-    const slug = el("input", { value: inspected.hosted?.split("/")[2] ?? name.toLowerCase().replace(/[^a-z0-9._-]+/g, "-"), autocomplete: "off", spellcheck: "false", "aria-describedby": "pub-slug-hint" });
-    const hint = el("small", { id: "pub-slug-hint", class: "note" }, s.slugHint);
-    const go = el("button", { type: "button" }, s.createGo);
-    const valid = () => /^[A-Za-z0-9._-]{1,100}$/.test(slug.value) && slug.value !== "." && slug.value !== "..";
-    slug.addEventListener("input", () => { go.disabled = !valid(); hint.textContent = valid() ? s.slugHint : s.badSlug; hint.classList.toggle("bad", !valid()); });
-    go.addEventListener("click", async () => {
-      go.disabled = true;
-      try {
-        const made = await api("POST", HOSTED, { slug: slug.value, id: inspected.id, name: inspected.name });
-        dialog.close();
-        say(fmt(s.created, { repo: made.repo }));
-        await loadList(made.repo);
-        if (inspected.hosted !== made.repo) hostedHint(made.repo);
-      } catch (err) {
-        say(err.message);
-        go.disabled = false;
-      }
-    });
-    open(s.createTitle, [
-      el("p", { class: "pub-read" }, `gizlet.toml: `, el("b", {}, inspected.name), ` · `, el("code", {}, inspected.id), ` · ${fmt(s.platformCount, { n: inspected.packages.length })}`),
-      el("label", { class: "pub-field" }, s.address, el("span", { class: "pub-input" }, el("span", {}, `gizlet.io/${handle}/`), slug)),
-      hint,
-    ], [go]);
-  }
-
-  function hostedHint(repo) {
-    const line = `hosted = "${repo}"`;
-    open(s.hostedTitle, [el("p", {}, s.hostedText), el("pre", {}, el("code", {}, line))], [el("button", { type: "button", onclick: () => copy(line).then(() => dialog.close()) }, s.copy)]);
-  }
-
-  function promote(b) {
+  function promoteHosted(b) {
     const [x, y, z] = state.version.split(".").map(Number);
     const go = el("button", { type: "button", class: "pub-stable" }, fmt(s.promote, { version: state.version }));
     go.addEventListener("click", async () => {
       go.disabled = true;
       try {
-        await api("POST", `${H()}/stable`, { build: b.build });
+        await api("POST", `${H}/stable`, { build: b.build });
         dialog.close();
         say(fmt(s.promoting, { version: state.version }));
         await loadState();
@@ -542,10 +523,49 @@ export function mount(root, signal) {
         go.disabled = false;
       }
     });
-    open(fmt(s.promoteTitle, { version: state.version }), [
+    openModal(fmt(s.promoteTitle, { version: state.version }), [
       el("p", {}, fmt(s.promoteText, { n: b.build, tag: b.tag, version: state.version })),
       el("ul", {}, el("li", {}, s.promoteDevices), el("li", {}, fmt(s.promoteBytes, { n: b.build })), el("li", {}, fmt(s.promoteNext, { next: `${x}.${y}.${z + 1}` }))),
       b.role === "spare" ? el("p", { class: "note" }, s.promoteSpare) : null,
+    ], [go]);
+  }
+
+  function promoteGithub(b) {
+    const initial = b.default_stable_version ?? b.version.split("-")[0];
+    const verInput = el("input", { value: initial, autocomplete: "off", spellcheck: "false", "aria-label": s.stableVersionLabel });
+    const hint = el("small", { class: "note" }, s.promoteGithubHint);
+    const go = el("button", { type: "button", class: "pub-stable" }, fmt(s.promote, { version: initial }));
+    const validate = () => {
+      const v = verInput.value.trim();
+      const ok = PLAIN_VERSION.test(v);
+      go.disabled = !ok;
+      go.textContent = ok ? fmt(s.promote, { version: v }) : fmt(s.promote, { version: initial });
+      hint.textContent = ok ? s.promoteGithubHint : s.errors.bad_version;
+      hint.classList.toggle("bad", !ok);
+    };
+    verInput.addEventListener("input", validate);
+    go.addEventListener("click", async () => {
+      const version = verInput.value.trim();
+      if (!PLAIN_VERSION.test(version)) return;
+      go.disabled = true;
+      try {
+        await api("POST", `${H}/stable`, { from_tag: b.tag, version });
+        dialog.close();
+        say(fmt(s.promoting, { version }));
+        await loadState();
+      } catch (err) {
+        say(err.message);
+        go.disabled = false;
+      }
+    });
+    openModal(fmt(s.promoteTitle, { version: initial }), [
+      el("p", {}, fmt(s.promoteGithubText, { tag: b.tag })),
+      el("label", { class: "pub-field" }, s.stableVersionLabel, el("span", { class: "pub-input" }, el("span", {}, "v"), verInput)),
+      hint,
+      el("ul", {},
+        el("li", {}, s.promoteDevices),
+        el("li", {}, s.promoteGithubBytes),
+        el("li", {}, s.promoteGithubNoTag)),
     ], [go]);
   }
 
@@ -562,7 +582,7 @@ export function mount(root, signal) {
       const version = picked === "custom" ? custom.value.trim() : picked;
       go.disabled = true;
       try {
-        await api("PUT", `${H()}/version`, { version });
+        await api("PUT", `${H}/version`, { version });
         dialog.close();
         say(fmt(s.versionChanged, { version }));
         await loadState();
@@ -571,12 +591,41 @@ export function mount(root, signal) {
         go.disabled = false;
       }
     });
-    open(s.newVersion, [el("p", {}, fmt(s.versionText, { version: state.version })), ...radios, own], [go]);
+    openModal(s.newVersion, [el("p", {}, fmt(s.versionText, { version: state.version })), ...radios, own], [go]);
   }
 
-  // --- GitHub tab ------------------------------------------------------------------------------------
+  // --- GitHub tab ----------------------------------------------------------------------------------
+  async function linkGithubSocial() {
+    const { url } = await call("/link-social", {
+      provider: "github",
+      callbackURL: `${location.pathname}#github`,
+      errorCallbackURL: `${location.pathname}#github`,
+    });
+    location.assign(url);
+  }
+
+  for (const btn of root.querySelectorAll(".link-github")) {
+    btn.addEventListener("click", () => {
+      btn.disabled = true;
+      linkGithubSocial().catch((err) => { say(err.message); btn.disabled = false; });
+    }, { signal });
+  }
+
   async function renderGithub() {
     const box = panel("github");
+    if (!isHosted()) {
+      const repoName = `${state.owner}/${state.slug}`;
+      box.replaceChildren(
+        el("p", { class: "lede pub-lead" }, s.githubManagedLead),
+        el("div", { class: "pub-card" },
+          el("p", {},
+            el("a", { href: `https://github.com/${repoName}`, target: "_blank", rel: "noopener" }, el("b", {}, `github.com/${repoName}`)),
+            state.github?.private ? el("span", { class: "gm-pill" }, s.private) : null),
+          el("p", { class: "note" }, state.can_manage ? s.githubManagedPermOk : s.readOnlyNote),
+          el("p", { class: "note" }, s.githubManagedActions)),
+      );
+      return;
+    }
     const lead = el("p", { class: "lede pub-lead" }, s.githubLead);
     if (state.github) {
       const yaml = "  upload:\n    needs: packages\n    if: github.event_name == 'push'\n    permissions:\n      contents: read\n      id-token: write\n    uses: gizlet/.github/.github/workflows/hosted-build.yml@latest";
@@ -595,7 +644,12 @@ export function mount(root, signal) {
     } catch (err) {
       return box.replaceChildren(lead, el("p", { class: "pub-problem" }, err.message));
     }
-    if (!repos.linked) return box.replaceChildren(lead, el("div", { class: "pub-card" }, el("p", {}, s.noGithub), el("a", { class: "btn small cobalt", href: "/account#profile" }, s.connectGithub)));
+    if (!repos.linked) {
+      const connectBtn = page.dataset.githubEnabled
+        ? el("button", { type: "button", class: "btn small cobalt", onclick: (e) => { e.target.disabled = true; linkGithubSocial().catch((err) => { say(err.message); e.target.disabled = false; }); } }, s.connectGithub)
+        : null;
+      return box.replaceChildren(lead, el("div", { class: "pub-card" }, el("p", {}, s.noGithub), connectBtn));
+    }
     const search = el("input", { type: "search", placeholder: s.searchRepos, "aria-label": s.searchRepos, class: "pub-search" });
     const rows = repos.repos.map((r) => el("div", { class: `pub-repo${r.bindable ? "" : " off"}`, "data-name": r.repo.toLowerCase() },
       el("div", {}, el("b", {}, r.repo), el("small", { class: "note" }, `${r.permission}${r.private ? ` · ${s.private}` : ""}`)),
@@ -615,7 +669,7 @@ export function mount(root, signal) {
     go.addEventListener("click", async () => {
       go.disabled = true;
       try {
-        await api("PUT", `${H()}/github`, { repo });
+        await api("PUT", `${H}/github`, { repo });
         dialog.close();
         repos = null;
         say(fmt(s.bound, { repo }));
@@ -625,7 +679,7 @@ export function mount(root, signal) {
         go.disabled = false;
       }
     });
-    open(fmt(s.bindTitle, { repo }), [el("ul", {}, el("li", {}, fmt(s.bindSource, { repo })), el("li", {}, s.bindActions), el("li", {}, s.bindWrite))], [go]);
+    openModal(fmt(s.bindTitle, { repo }), [el("ul", {}, el("li", {}, fmt(s.bindSource, { repo })), el("li", {}, s.bindActions), el("li", {}, s.bindWrite))], [go]);
   }
 
   function unbind() {
@@ -633,7 +687,7 @@ export function mount(root, signal) {
     go.addEventListener("click", async () => {
       go.disabled = true;
       try {
-        await api("DELETE", `${H()}/github`);
+        await api("DELETE", `${H}/github`);
         dialog.close();
         repos = null;
         await loadState();
@@ -642,48 +696,167 @@ export function mount(root, signal) {
         go.disabled = false;
       }
     });
-    open(fmt(s.unbindTitle, { repo: state.github.repo }), [el("p", {}, s.unbindText)], [go]);
+    openModal(fmt(s.unbindTitle, { repo: state.github.repo }), [el("p", {}, s.unbindText)], [go]);
   }
 
-  // --- Settings tab ----------------------------------------------------------------------------------
-  function renderSettings() {
-    const kv = (label, value, note) => el("div", {}, el("span", {}, label), el("code", {}, value), el("small", { class: "note" }, note));
-    const remove = el("button", { type: "button", class: "danger small" }, s.delete);
-    remove.addEventListener("click", () => {
-      const confirm = el("input", { autocomplete: "off", spellcheck: "false", "aria-label": s.deleteConfirm });
-      const go = el("button", { type: "button", class: "danger", disabled: true }, s.delete);
-      confirm.addEventListener("input", () => { go.disabled = confirm.value !== state.slug; });
-      go.addEventListener("click", async () => {
-        go.disabled = true;
-        try {
-          await api("DELETE", H(), { confirm: state.slug });
-          dialog.close();
-          say(fmt(s.deleted, { repo: state.repo }));
-          current = null;
-          await loadList();
-        } catch (err) {
-          say(err.message);
-          go.disabled = false;
+  // --- Settings tab: Gizlet ID form (SSR'd) + immutable details + delete --------------------------
+  function wireGizletIdForm() {
+    const form = root.querySelector("#gm-link-form");
+    if (!form) return;
+    const input = form.elements.id;
+    const stateEl = form.querySelector(".link-state");
+    const tools = form.querySelector(".link-tools");
+    const shown = tools.querySelector(".link-url");
+    const copyBtn = tools.querySelector(".copy-btn");
+    let timer;
+    let asked = 0;
+
+    const problem = (id) => {
+      if (id.length > 32) return t.linkLong;
+      if (!LINK_ID.test(id)) return t.linkFormat;
+      if (id.length < MIN) return fmt(t.linkShort, { min: MIN });
+      return null;
+    };
+    const setState = (text, kind = "") => {
+      stateEl.textContent = text;
+      stateEl.className = `link-state ${kind}`.trim();
+    };
+    const setCurrent = (id, url) => {
+      form.dataset.current = id;
+      input.value = id;
+      tools.hidden = !id;
+      shown.href = `/${id}`;
+      shown.textContent = `${HOST}/${id}`;
+      copyBtn.dataset.copy = url;
+      state.gizlet_id = id || null;
+      state.short_link = id || null;
+      state.short_url = url || null;
+      renderHead();
+    };
+
+    input.addEventListener("input", () => {
+      clearTimeout(timer);
+      const id = input.value.trim().toLowerCase();
+      const ask = ++asked;
+      if (!id || id === form.dataset.current) return setState(id ? t.linkMine : "", "ok");
+      const bad = problem(id);
+      if (bad) return setState(bad, "bad");
+      setState(t.linkChecking);
+      timer = setTimeout(async () => {
+        const res = await fetch(`/api/v1/links/${encodeURIComponent(id)}`, { credentials: "same-origin" }).catch(() => null);
+        const data = await res?.json().catch(() => null);
+        if (ask !== asked || !res) return;
+        const url = `${HOST}/${id}`;
+        if (res.ok) {
+          if (data.repo === state.repo) return setState(data.current ? t.linkMine : fmt(t.linkFree, { url }), "ok");
+          return setState(fmt(t.linkTaken, { url }), "bad");
         }
-      });
-      open(fmt(s.deleteTitle, { repo: state.repo }), [el("p", {}, s.deleteText), el("label", { class: "pub-field" }, fmt(s.deleteConfirm, { slug: state.slug }), confirm)], [go]);
-    });
-    panel("settings").replaceChildren(
-      el("div", { class: "pub-card pub-kv" },
-        kv(s.address, state.repo, s.fixed),
-        kv("id", state.id, s.idFixed),
-        kv(s.shortLink, state.short_link ? `${new URL(state.share_url).host}/${state.short_link}` : "—", state.short_link ? s.shortManage : s.shortLater)),
-      el("div", { class: "pub-card pub-danger" }, el("b", {}, s.deleteTitleShort), el("p", {}, fmt(s.deleteWhat, { repo: state.repo })), remove));
+        if (res.status === 404) return data?.error?.available ? setState(fmt(t.linkFree, { url }), "ok") : setState(fmt(t.linkTaken, { url }), "bad");
+        setState(data?.error?.code === "reserved" ? fmt(t.linkReserved, { id }) : t.linkFormat, "bad");
+      }, 300);
+    }, { signal });
+
+    form.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const id = input.value.trim().toLowerCase();
+      if (!id || id === form.dataset.current) return;
+      const bad = problem(id);
+      if (bad) return setState(bad, "bad");
+      clearTimeout(timer);
+      asked++;
+      const btn = form.querySelector('button[type="submit"]');
+      btn.disabled = true;
+      accountApi("PUT", `/api/v1/me/gizlets/${state.repo}/link`, { id })
+        .then((link) => {
+          setCurrent(link.id, link.url);
+          setState("");
+          say(fmt(t.linkSaved, { url: `${HOST}/${link.id}`, name: state.name }));
+        })
+        .catch((err) => setState(err.message, "bad"))
+        .finally(() => { btn.disabled = false; });
+    }, { signal });
+
+    const removeBtn = tools.querySelector(".remove-link");
+    removeBtn?.addEventListener("click", () => {
+      const old = form.dataset.current;
+      removeBtn.disabled = true;
+      accountApi("DELETE", `/api/v1/me/gizlets/${state.repo}/link`)
+        .then(() => {
+          setCurrent("", "");
+          setState("");
+          say(fmt(t.linkRemoved, { url: `${HOST}/${old}` }));
+        })
+        .catch((err) => say(err.message))
+        .finally(() => { removeBtn.disabled = false; });
+    }, { signal });
   }
 
-  // --- Wiring ----------------------------------------------------------------------------------------
+  function renderSettingsExtra() {
+    const extra = root.querySelector("#gm-settings-extra");
+    if (!extra) return;
+    const kv = (label, value, note) => el("div", {}, el("span", {}, label), el("code", {}, value), el("small", { class: "note" }, note));
+    const kvRows = [
+      kv(s.address, state.repo, s.fixed),
+      kv("id", state.id, s.idFixed),
+    ];
+    if (isHosted()) {
+      const line = `hosted = "${state.repo}"`;
+      kvRows.push(
+        el("div", {},
+          el("span", {}, "gizlet.toml"),
+          el("code", {}, line),
+          el("button", { type: "button", class: "secondary small", onclick: () => copy(line) }, s.copy)),
+      );
+    }
+    const nodes = [el("div", { class: "pub-card pub-kv" }, ...kvRows)];
+    if (isHosted()) {
+      const remove = el("button", { type: "button", class: "danger small" }, s.delete);
+      remove.addEventListener("click", () => {
+        const confirm = el("input", { autocomplete: "off", spellcheck: "false", "aria-label": fmt(s.deleteConfirm, { slug: state.slug }) });
+        const go = el("button", { type: "button", class: "danger", disabled: true }, s.delete);
+        confirm.addEventListener("input", () => { go.disabled = confirm.value !== state.slug; });
+        go.addEventListener("click", async () => {
+          go.disabled = true;
+          try {
+            await api("DELETE", H, { confirm: state.slug });
+            dialog.close();
+            await router.forget();
+            say(fmt(s.deleted, { repo: state.repo }));
+            router.navigate("/account#gizlets");
+          } catch (err) {
+            say(err.message);
+            go.disabled = false;
+          }
+        });
+        openModal(fmt(s.deleteTitle, { repo: state.repo }), [el("p", {}, s.deleteText), el("label", { class: "pub-field" }, fmt(s.deleteConfirm, { slug: state.slug }), confirm)], [go]);
+      });
+      nodes.push(el("div", { class: "pub-card pub-danger" }, el("b", {}, s.deleteTitleShort), el("p", {}, fmt(s.deleteWhat, { repo: state.repo })), remove));
+    }
+    extra.replaceChildren(...nodes);
+  }
+
+  // --- Wiring --------------------------------------------------------------------------------------
   for (const b of root.querySelectorAll("[data-tab]")) {
     b.addEventListener("click", () => {
       tab = b.dataset.tab;
+      history.replaceState(history.state, "", `${location.pathname}${location.search}#${tab}`);
       renderHead();
       renderTab();
     }, { signal });
   }
+  addEventListener("hashchange", () => {
+    const next = location.hash.slice(1);
+    if (["builds", "github", "settings"].includes(next) && next !== tab) {
+      tab = next;
+      renderHead();
+      renderTab();
+    }
+  }, { signal });
+
+  wireGizletIdForm();
+  renderHead();
+  renderTab();
+  renderSettingsExtra();
+  if (state.builds.some((b) => b.role === "pending")) poll = setTimeout(() => loadState(), POLL_MS);
   page.dataset.ready = "1";
-  start();
 }

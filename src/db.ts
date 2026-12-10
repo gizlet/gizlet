@@ -95,11 +95,15 @@ export interface GizletRow {
   checked_at: number;
 }
 
+export type ReleaseSource = "github" | "uploaded" | "promoted";
+
 export interface ReleaseRow {
   repo: string;
   tag: string;
   version: string;
   status: "pending" | "mirroring" | "checking" | "ready" | "failed";
+  /** Where this release's bytes came from: GitHub Release, uploaded build, or in-page R2 promotion. */
+  source?: ReleaseSource;
   /** Bumped each time the release is indexed again; mirror jobs carry the one they were queued for. */
   revision: number;
   error: string | null;

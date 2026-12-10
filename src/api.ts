@@ -1,6 +1,6 @@
 import { Hono, type Context } from "hono";
 import { cors } from "hono/cors";
-import { githubAccount, lanHandheld, myDevices, myGizlets, myWants, setDeviceInfo, signInMethods, signOutDevice, type AccountUser } from "./account";
+import { githubAccount, gizletManageAccess, lanHandheld, myDevices, myGizlets, myWants, setDeviceInfo, signInMethods, signOutDevice, type AccountUser } from "./account";
 import { browserName, COMPUTER_CLIENTS, HANDHELD_CLIENT, LAN_KEY, lanKeys, lanOrigin, NONCE, parseLan, signTicket, TICKET_SECONDS } from "./lan";
 import { createAuth, DEVICE_CLIENTS, DEVICE_ID, devGithubUrl, devOutbox, linkOrigin, PUBLISH_CLIENT, PUBLISH_IDLE_MS, siteDomains } from "./auth";
 import { apiKeyAccount, apiKeyName, apiKeyScopes, apiKeyUser, createApiKey, listApiKeys, personalBearer, revokeApiKey } from "./api-keys";
@@ -16,12 +16,16 @@ import {
   inspect,
   listHosted,
   openBuild,
+  openRepoBuild,
   ownHosted,
+  promoteRepoStable,
   publishStable,
   putPart,
+  repoManageState,
   setVersion,
   SOURCES,
   submitBuild,
+  submitRepoBuild,
   unbindGithub,
   type HostedRow,
   type Source,
@@ -259,10 +263,12 @@ api.get("/api/v1", (c) =>
       "POST /api/v1/publish",
       "POST /api/v1/hosted/inspect",
       "GET, POST /api/v1/hosted",
-      "GET, POST /api/v1/gizlets/gizlet.io/{owner}/{slug}/builds",
-      "PUT /api/v1/gizlets/gizlet.io/{owner}/{slug}/blobs/{sha256}/{part}",
-      "POST /api/v1/gizlets/gizlet.io/{owner}/{slug}/builds/{build}/submit",
-      "POST /api/v1/gizlets/gizlet.io/{owner}/{slug}/stable",
+      "GET /api/v1/gizlets/{github.com|gizlet.io}/{owner}/{repo}/manage",
+      "GET /api/v1/gizlets/gizlet.io/{owner}/{slug}/builds",
+      "POST /api/v1/gizlets/{github.com|gizlet.io}/{owner}/{repo}/builds",
+      "PUT /api/v1/gizlets/{github.com|gizlet.io}/{owner}/{repo}/blobs/{sha256}/{part}",
+      "POST /api/v1/gizlets/{github.com|gizlet.io}/{owner}/{repo}/builds/{build}/submit",
+      "POST /api/v1/gizlets/{github.com|gizlet.io}/{owner}/{repo}/stable",
       "PUT /api/v1/gizlets/gizlet.io/{owner}/{slug}/version",
       "PUT|DELETE /api/v1/gizlets/gizlet.io/{owner}/{slug}/github",
       "DELETE /api/v1/gizlets/gizlet.io/{owner}/{slug}",
@@ -275,7 +281,7 @@ api.get("/api/v1", (c) =>
       "GET /api/v1/ai/docs",
       "GET /api/v1/ai/openapi.json",
       "GET /api/v1/me/gizlets",
-      "PUT|DELETE /api/v1/me/gizlets/github.com/{owner}/{repo}/link",
+      "PUT|DELETE /api/v1/me/gizlets/{github.com|gizlet.io}/{owner}/{repo}/link",
       "GET /api/v1/me/devices",
       "DELETE /api/v1/me/devices/{id}",
       "PUT /api/v1/me/device",
@@ -893,6 +899,34 @@ async function hostedFor(c: C, caller: HostedCaller, { freshBranch = false } = {
   return row;
 }
 
+/** The GitHub gizlet the route names, when this user has admin/maintain permission on its repo now. */
+async function managedGithubForUpload(c: C, caller: Extract<HostedCaller, { kind: "user" }>): Promise<GizletRow> {
+  const r = ref(c);
+  if (!r || isHostedKey(r.key)) throw new HostedProblem(400, "bad_request", "not a GitHub repository");
+  const g = await getGizlet(c.env, r.key);
+  if (!g) throw new HostedProblem(404, "not_found", `${r.key} is not a gizlet`);
+  if (isRemoved(g.visibility)) {
+    throw new HostedProblem(403, g.visibility, `${g.repo} is ${g.visibility === "blocked" ? "blocked" : "taken down"}: ${g.visibility_reason ?? (g.visibility === "blocked" ? "removed by Gizlet" : "it broke the rules")}`);
+  }
+  const account = caller.user.githubLogin ? await githubAccount(caller.pool, caller.user.id) : null;
+  if (!account) throw new HostedProblem(403, "github_not_linked", "link GitHub first");
+  const repo = { owner: g.owner, name: g.name_repo, key: g.repo };
+  let id: number | null;
+  try {
+    id = await canManage(c.env, account.token, repo, g.repository_id ?? null);
+    if (id === null && g.private === 1) {
+      const me = await githubUser(c.env, account.token);
+      if (String(me.id) === account.githubId) id = await appCanManage(c.env, repo, me.login, g.repository_id ?? null);
+    }
+  } catch (e) {
+    if (e instanceof UserTokenRejected) throw new HostedProblem(403, "github_relink", "GitHub no longer accepts the linked account; link GitHub again");
+    if (e instanceof UpstreamError) throw new HostedProblem(502, "upstream_error", e.message);
+    throw e;
+  }
+  if (id === null) throw new HostedProblem(403, "forbidden", `only admins and maintainers of ${g.owner}/${g.name_repo} can manage builds`);
+  return adoptRepositoryId(c.env, g, id);
+}
+
 const HOSTED = "/api/v1/gizlets/:host{gizlet\\.io}/:owner/:repo";
 
 /** What a gizlet.toml says, so a client needs no TOML parser. No credential needed. */
@@ -910,51 +944,94 @@ api.get("/api/v1/hosted", (c) => hostedCall(c, "publish", async (caller) => c.js
 
 api.post("/api/v1/hosted", (c) =>
   hostedCall(c, "publish", async (caller) => {
-    const { user, pool } = userOf(caller);
+    const { user, pool, via } = userOf(caller);
     const handle = await ensureHandle(c.env, pool, { id: user.id, githubLogin: user.githubLogin ?? null, handle: user.handle ?? null });
     if (!handle) throw new HostedProblem(403, "handle_required", "choose a handle in your account first: it is the first part of your gizlets' addresses");
-    const row = await createHosted(c.env, user, handle, await jsonBody(c));
+    const row = await createHosted(c.env, user, handle, await jsonBody(c), {
+      pool,
+      allowBindGithub: via === "browser" || via === "desktop",
+    });
     return c.json(await hostedState(c.env, row), 201, noStore);
+  }),
+);
+
+api.get(`${GIZLET}/manage`, (c) =>
+  hostedCall(c, "publish", async (caller) => {
+    const u = userOf(caller);
+    const r = ref(c);
+    if (!r) throw new HostedProblem(400, "bad_request", "invalid gizlet address");
+    if (isHostedKey(r.key)) return c.json(await hostedState(c.env, await ownHosted(c.env, r, u.user.id)), 200, noStore);
+    const access = await gizletManageAccess(c.env, u.pool, u.user, r);
+    if (!access || access.kind !== "github") {
+      const exists = await getGizlet(c.env, r.key);
+      if (!exists) throw new HostedProblem(404, "not_found", `${r.key} is not a gizlet`);
+      throw new HostedProblem(403, "forbidden", `you do not have access to manage ${r.key}`);
+    }
+    return c.json(await repoManageState(c.env, access.gizlet, access.canManage), 200, noStore);
   }),
 );
 
 api.get(`${HOSTED}/builds`, (c) => hostedCall(c, "publish", async (caller) => c.json(await hostedState(c.env, await hostedFor(c, userOf(caller))), 200, noStore)));
 
-api.post(`${HOSTED}/builds`, (c) =>
+api.post(`${GIZLET}/builds`, (c) =>
   hostedCall(c, "upload", async (caller) => {
-    const row = await hostedFor(c, caller, { freshBranch: true });
-    const opener = caller.kind === "actions"
-      ? { source: "github-actions" as const, commit: typeof caller.claims.sha === "string" ? caller.claims.sha : null, by: `github:${caller.claims.repository_id}` }
-      : { source: caller.source, by: caller.user.id };
-    return c.json(await openBuild(c.env, row, opener, await jsonBody(c)), 201, noStore);
+    if (c.req.param("host") === HOSTED_HOST) {
+      const row = await hostedFor(c, caller, { freshBranch: true });
+      const opener = caller.kind === "actions"
+        ? { source: "github-actions" as const, commit: typeof caller.claims.sha === "string" ? caller.claims.sha : null, by: `github:${caller.claims.repository_id}` }
+        : { source: caller.source, by: caller.user.id };
+      return c.json(await openBuild(c.env, row, opener, await jsonBody(c)), 201, noStore);
+    }
+    if (caller.kind === "actions") throw new HostedProblem(403, "scope", "GitHub Actions publishes github.com gizlets through POST /api/v1/publish");
+    const g = await managedGithubForUpload(c, caller);
+    return c.json(await openRepoBuild(c.env, g, { source: caller.source, by: caller.user.id }, await jsonBody(c)), 201, noStore);
   }),
 );
 
-api.put(`${HOSTED}/blobs/:sha256/:part`, (c) =>
+api.put(`${GIZLET}/blobs/:sha256/:part`, (c) =>
   hostedCall(c, "upload", async (caller) => {
-    const row = await hostedFor(c, caller);
-    const done = await putPart(c.env, row, c.req.param("sha256"), c.req.param("part"), c.req.raw);
+    const target = c.req.param("host") === HOSTED_HOST
+      ? await hostedFor(c, caller)
+      : caller.kind === "actions"
+        ? (() => { throw new HostedProblem(403, "scope", "GitHub Actions publishes github.com gizlets through POST /api/v1/publish"); })()
+        : await managedGithubForUpload(c, caller);
+    const done = await putPart(c.env, target, c.req.param("sha256"), c.req.param("part"), c.req.raw);
     return done.complete ? c.json({ sha256: c.req.param("sha256"), size: done.size }, 201, noStore) : c.body(null, 204, noStore);
   }),
 );
 
-api.post(`${HOSTED}/builds/:build/submit`, (c) =>
+api.post(`${GIZLET}/builds/:build/submit`, (c) =>
   hostedCall(c, "upload", async (caller) => {
-    const row = await hostedFor(c, caller);
-    const n = /^\d{1,9}$/.test(c.req.param("build")) ? Number(c.req.param("build")) : -1;
-    if (caller.kind === "actions") {
-      // Actions submit only builds they opened.
-      const mine = await c.env.DB.prepare("SELECT 1 FROM hosted_builds WHERE repo = ? AND build = ? AND created_by = ?").bind(row.repo, n, `github:${caller.claims.repository_id}`).first();
-      if (!mine) throw new HostedProblem(403, "not_bound", "GitHub Actions can only submit the builds they opened");
+    const rawBuild = c.req.param("build");
+    const parsedBuild = /^\d{1,15}$/.test(rawBuild) ? Number(rawBuild) : -1;
+    const n = Number.isSafeInteger(parsedBuild) && parsedBuild > 0 ? parsedBuild : -1;
+    if (c.req.param("host") === HOSTED_HOST) {
+      const row = await hostedFor(c, caller);
+      if (caller.kind === "actions") {
+        // Actions submit only builds they opened.
+        const mine = await c.env.DB.prepare("SELECT 1 FROM hosted_builds WHERE repo = ? AND build = ? AND created_by = ?").bind(row.repo, n, `github:${caller.claims.repository_id}`).first();
+        if (!mine) throw new HostedProblem(403, "not_bound", "GitHub Actions can only submit the builds they opened");
+      }
+      return c.json(await submitBuild(c.env, row, n), 202, noStore);
     }
-    return c.json(await submitBuild(c.env, row, n), 202, noStore);
+    if (caller.kind === "actions") throw new HostedProblem(403, "scope", "GitHub Actions publishes github.com gizlets through POST /api/v1/publish");
+    const g = await managedGithubForUpload(c, caller);
+    return c.json(await submitRepoBuild(c.env, g, n), 202, noStore);
   }),
 );
 
-api.post(`${HOSTED}/stable`, (c) =>
+api.post(`${GIZLET}/stable`, (c) =>
   hostedCall(c, "publish", async (caller) => {
-    const row = await hostedFor(c, userOf(caller));
-    return c.json(await publishStable(c.env, row, (await jsonBody(c))?.build), 202, noStore);
+    const u = userOf(caller);
+    if (c.req.param("host") === HOSTED_HOST) {
+      const row = await hostedFor(c, u);
+      return c.json(await publishStable(c.env, row, (await jsonBody(c))?.build), 202, noStore);
+    }
+    if (u.via !== "browser" && u.via !== "desktop") {
+      throw new HostedProblem(403, "browser_required", "use gizlet.io or the Launcher to publish a stable release");
+    }
+    const g = await managedGithubForUpload(c, u);
+    return c.json(await promoteRepoStable(c.env, g, u.user.id, await jsonBody(c)), 202, noStore);
   }),
 );
 
@@ -1567,7 +1644,7 @@ function linkError(c: C, problem: LinkProblem, min = LINK_MIN) {
   return apiError(c, 400, code, problem === "too_short" ? `ids need at least ${min} characters` : LINK_MESSAGES[problem], { problem, min_length: min });
 }
 
-const linkJson = (c: C, id: string, g: GizletRow) => ({ id, url: shortUrl(c.env, id), repo: g.repo, share_url: `${c.env.SITE_ORIGIN}/${g.repo}` });
+const linkJson = (c: C, id: string, g: Pick<GizletRow, "repo">) => ({ id, url: shortUrl(c.env, id), repo: g.repo, share_url: `${c.env.SITE_ORIGIN}${pagePath(g.repo)}` });
 
 /** Where a short link leads. A 404 says whether the id could be claimed (`available`). */
 api.get("/api/v1/links/:id", async (c) => {
@@ -1592,16 +1669,20 @@ const MY_LINK = `/api/v1/me/gizlets/${KEY}/link`;
  * the app installed on it. A gizlet indexed without GitHub's repository id (read from the public
  * web) takes the id GitHub just gave, so its links are bound to the repository rather than its path.
  */
-async function managedGizlet(c: C, u: MeUser, pool: AuthPool): Promise<{ gizlet: GizletRow } | { error: Response }> {
+async function managedGizlet(c: C, u: MeUser, pool: AuthPool): Promise<{ gizlet: Pick<GizletRow, "repo" | "repository_id"> } | { error: Response }> {
   const r = ref(c);
   if (!r) return { error: apiError(c, 400, "bad_request", "not a GitHub repository") };
+  if (isHostedKey(r.key)) {
+    const hosted = await getHosted(c.env, r.key);
+    if (!hosted) return { error: apiError(c, 404, "not_found", `${r.key} is not a gizlet`) };
+    if (hosted.owner_user_id !== u.id) return { error: apiError(c, 403, "forbidden", `only the owner of ${r.key} can set its Gizlet ID`) };
+    const g = await getGizlet(c.env, r.key);
+    if (g && isRemoved(g.visibility)) return { error: removedError(c, g) };
+    return { gizlet: g ?? { repo: hosted.repo, repository_id: hosted.repository_id } };
+  }
   const g = await getGizlet(c.env, r.key);
   if (!g) return { error: apiError(c, 404, "not_found", `${r.key} is not a gizlet`) };
   if (isRemoved(g.visibility)) return { error: removedError(c, g) };
-  if (isHostedKey(r.key)) {
-    const hosted = await getHosted(c.env, r.key);
-    return hosted?.owner_user_id === u.id ? { gizlet: g } : { error: apiError(c, 403, "forbidden", `only the owner of ${r.key} can set its short link`) };
-  }
   const account = u.githubLogin ? await githubAccount(pool, u.id) : null;
   if (!account) return { error: apiError(c, 403, "github_not_linked", "link GitHub first") };
   let id: number | null;
@@ -1618,7 +1699,7 @@ async function managedGizlet(c: C, u: MeUser, pool: AuthPool): Promise<{ gizlet:
     if (e instanceof UserTokenRejected) return { error: apiError(c, 403, "github_relink", "GitHub no longer accepts the linked account; link GitHub again") };
     throw e;
   }
-  if (id === null) return { error: apiError(c, 403, "forbidden", `only admins and maintainers of ${g.owner}/${g.name_repo} can set its short link`) };
+  if (id === null) return { error: apiError(c, 403, "forbidden", `only admins and maintainers of ${g.owner}/${g.name_repo} can set its Gizlet ID`) };
   return { gizlet: await adoptRepositoryId(c.env, g, id) };
 }
 

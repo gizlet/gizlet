@@ -11,6 +11,7 @@ import * as developer from "./developer.js";
 import * as device from "./device.js";
 import * as explore from "./explore.js";
 import * as gizlet from "./gizlet.js";
+import * as gizletManage from "./gizlet-manage.js";
 import * as handheld from "./handheld.js";
 import * as home from "./home.js";
 import * as install from "./install.js";
@@ -18,8 +19,7 @@ import * as lan from "./lan.js";
 import * as login from "./login.js";
 import * as message from "./message.js";
 import * as post from "./post.js";
-import * as publish from "./publish.js";
 import * as shell from "./shell.js";
 import * as shop from "./shop.js";
 
-export const VIEWS = { account, blog, "blog-map": blogMap, "blog-section": blogSection, card, cloud, controllers, create, developer, device, explore, gizlet, handheld, home, install, lan, login, message, post, publish, shell, shop };
+export const VIEWS = { account, blog, "blog-map": blogMap, "blog-section": blogSection, card, cloud, controllers, create, developer, device, explore, gizlet, "gizlet-manage": gizletManage, handheld, home, install, lan, login, message, post, shell, shop };

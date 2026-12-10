@@ -60,8 +60,8 @@ export type Download = { url: string } | { response: Response };
 
 /** One repository's releases, read through the app or the public web. */
 export interface Reader {
-  /** GitHub through the app or the public web, or a hosted gizlet's uploads (src/hosted-reader.ts). */
-  readonly via: "app" | "web" | "hosted";
+  /** GitHub through the app or the public web, uploaded builds (src/hosted-reader.ts), or promoted R2 releases (src/promoted-reader.ts). */
+  readonly via: "app" | "web" | "hosted" | "promoted";
   /** Tag of the latest release, or null when it has none / does not exist / cannot be read. */
   latestTag(): Promise<string | null>;
   /** A release asset; 404 when the release or asset is missing. */

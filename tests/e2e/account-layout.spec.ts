@@ -120,7 +120,7 @@ test("narrow viewports render one scrollable tab row with zero page overflow and
       await page.keyboard.press("ArrowDown");
       await expect(page.locator("#tab-security")).toHaveAttribute("aria-selected", "true");
       await page.keyboard.press("ArrowLeft");
-      await expect(page.locator("#tab-links")).toHaveAttribute("aria-selected", "true");
+      await expect(page.locator("#tab-gizlets")).toHaveAttribute("aria-selected", "true");
       await page.keyboard.press("ArrowRight");
       await expect(page.locator("#tab-security")).toHaveAttribute("aria-selected", "true");
     } else {
@@ -128,12 +128,18 @@ test("narrow viewports render one scrollable tab row with zero page overflow and
     }
 
     // Check every other tab for horizontal page overflow too.
-    for (const tab of ["profile", "fame", "handhelds", "cloud", "gizlets", "links"]) {
+    for (const tab of ["profile", "fame", "handhelds", "cloud", "gizlets"]) {
       await page.locator(`#tab-${tab}`).click();
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
       expect(overflow, `no overflow on #${tab} at ${width}px`).toBe(false);
     }
   }
+
+  // Legacy #links hash redirects smoothly to the unified Gizlets tab.
+  await page.goto("/account#links");
+  await ready(page, "account");
+  await expect(page.locator("#tab-gizlets")).toHaveAttribute("aria-selected", "true");
+  expect(new URL(page.url()).hash).toBe("#gizlets");
 
   await expect(problems).toEqual([]);
 });
