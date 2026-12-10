@@ -1,10 +1,11 @@
 // The page around every view: the document head, the header with its navigation and language menu,
 // and the footer with the community dialogs (Discord, QQ). The Worker renders the whole document; the
 // browser re-renders the header and footer when it changes pages or language (router.js).
+import { contributorRow } from "./contributors.js";
 import { html, raw } from "./html.js";
 import { LOCALE_NAMES, LOCALES } from "./locales.js";
 import { rich } from "./text.js";
-import { copyButton, DISCORD_URL, GITHUB_URL, icon, mark, navLink, QQ_GROUP } from "./ui.js";
+import { copyButton, DISCORD_URL, GITHUB_URL, GIZLET_PAGE, icon, mark, navLink, QQ_GROUP } from "./ui.js";
 
 /**
  * What a page is rendered for. `path` and `search` are the page's URL (`search` without "?"); `version`
@@ -68,12 +69,16 @@ export function header(ctx) {
 /** Numbered steps, with *emphasis* on what to press. */
 const steps = (list) => html`<ol class="social-steps">${list.map((step) => html`<li>${rich(step)}</li>`)}</ol>`;
 
-function contributorList(s, platform, officialUrl = "") {
+/**
+ * A network's leaderboard (contributors.js fills it in): each entry opens its page on the site, and its
+ * icon its profile on the network.
+ */
+function contributorList(s, platform, network, officialUrl = "") {
   return html`<p class="social-ranking-note"><a href="/blog/earn-fame">${s.earnFame}</a></p>
-  <div class="contributor-list" data-platform="${platform}" data-official-url="${officialUrl}" data-official="${s.official}" data-loading="${s.loading}" data-empty="${s.empty}" data-error="${s.failed}" data-one="${s.gizletOne}" data-many="${s.gizletMany}" data-fame="${s.fameHelp}">
+  <div class="contributor-list" data-platform="${platform}" data-network="${network}" data-official-url="${officialUrl}" data-official="${s.official}" data-open="${s.openOn}" data-loading="${s.loading}" data-empty="${s.empty}" data-error="${s.failed}" data-one="${s.gizletOne}" data-many="${s.gizletMany}" data-fame="${s.fameHelp}">
     <div class="contributor-scope" role="group" aria-label="${s.scope.label}"><button type="button" class="small" data-scope="season" aria-pressed="true">${s.scope.season}</button><button type="button" class="small secondary" data-scope="total" aria-pressed="false">${s.scope.total}</button></div>
     <ol class="social-links contributor-links" aria-label="${s.ranking}"${officialUrl ? "" : raw(" hidden")}>
-      ${officialUrl ? html`<li class="official-contributor"><a href="${officialUrl}" target="_blank" rel="noopener noreferrer"><span class="contributor-rank">0</span><span class="contributor-identity"><b>Gizlet</b><small>${s.official}</small></span><span class="contributor-fame">${icon("arrow-square-out")}</span></a></li>` : ""}
+      ${officialUrl ? contributorRow({ official: true, name: "Gizlet", url: officialUrl, page: GIZLET_PAGE }, { official: s.official, open: s.openOn, network }) : ""}
     </ol>
     <p role="status">${s.loading}</p>
     <button type="button" class="link contributor-retry" hidden>${s.retry}</button>
@@ -86,7 +91,7 @@ function networkDialog(t, network) {
   <div class="social-head ${network.id}-head">${icon(`${network.id}-logo`)}<h2 id="${network.id}-title">${network.name}</h2></div>
   <div class="modal-body">
     <p>${s[network.id].what}</p>
-    ${network.ranked ? contributorList(s, network.id, network.official) : html`<p>${s.comingSoon}</p>`}
+    ${network.ranked ? contributorList(s, network.id, network.name, network.official) : html`<p>${s.comingSoon}</p>`}
     <form method="dialog" class="btns social-actions"><button class="link">${s.close}</button></form>
   </div>
 </dialog>`;
@@ -98,7 +103,7 @@ function socialDialogs(t) {
   <div class="social-head discord-head">${icon("discord-logo")}<h2 id="discord-title">${s.discord.title}</h2></div>
   <div class="modal-body">
     <p>${s.discord.what}</p>
-    ${contributorList(s, "discord", DISCORD_URL)}
+    ${contributorList(s, "discord", "Discord", DISCORD_URL)}
     <details class="social-help"><summary>${s.how}</summary>${steps(s.discord.steps)}
       <div class="social-code"><span>${s.discord.invite}</span><code>${DISCORD_URL.replace("https://", "")}</code>${copyButton(DISCORD_URL, s.copy, s.copied)}</div>
     </details>

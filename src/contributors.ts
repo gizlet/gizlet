@@ -1,6 +1,6 @@
 import type { Pool } from "pg";
 import { webListed } from "./db";
-import { contributorRanking, officialProfile, type Contribution, type LinkedSocialAccount, type SocialPlatform } from "./contributor-ranking";
+import { contributorRanking, officialProfile, type Contribution, type LinkedHandle, type LinkedSocialAccount, type SocialPlatform } from "./contributor-ranking";
 import type { Env } from "./env";
 import { currentSeason, fameOfLogins, seasonStats, type RankingScope } from "./fame";
 
@@ -34,18 +34,32 @@ export async function myContributions(env: Env, user: { id: string; githubLogin?
   return { gizlets: gizlets?.n ?? 0, fame: stats.fame };
 }
 
+/** The handles of the accounts linked to these GitHub logins, for their pages (gizlet.io/@<handle>). */
+async function linkedHandles(pool: Pool | null, logins: string[]): Promise<LinkedHandle[]> {
+  if (!pool || !logins.length) return [];
+  const { rows } = await pool.query<LinkedHandle>(
+    `SELECT DISTINCT ON (u.id) u."githubLogin" AS github_login, github."accountId" AS github_id, u.handle
+     FROM "user" u
+     JOIN account github ON github."userId" = u.id AND github."providerId" = 'github'
+     WHERE u.handle IS NOT NULL AND lower(u."githubLogin") = ANY($1::text[])
+     ORDER BY u.id, github."updatedAt" DESC`,
+    [logins.map((login) => login.toLowerCase())],
+  );
+  return rows;
+}
+
 export async function socialContributors(env: Env, platform: SocialPlatform, pool: Pool | null, scope: RankingScope = "season") {
   const totals = await contributions(env, pool, scope);
   const official = officialProfile(platform, env.GIZLET_X_URL);
   const excluded = official ? [official.url] : [];
-  if (platform === "github") return { official, contributors: contributorRanking(totals, platform, [], excluded) };
+  if (platform === "github") return { official, contributors: contributorRanking(totals, platform, [], excluded, await linkedHandles(pool, totals.map((row) => row.login))) };
   if (!pool) throw new Error("Social contributions require linked accounts");
   if (!totals.length) return { official, contributors: [] };
   const provider = platform === "x" ? "twitter" : "discord";
   const field = platform === "x" ? "xLogin" : "discordUsername";
   const { rows } = await pool.query<LinkedSocialAccount>(
     `SELECT DISTINCT ON (u.id) u."githubLogin" AS github_login, github."accountId" AS github_id,
-       u."${field}" AS social_login, social."accountId" AS social_id
+       u."${field}" AS social_login, social."accountId" AS social_id, u.handle
      FROM "user" u
      JOIN account github ON github."userId" = u.id AND github."providerId" = 'github'
      JOIN account social ON social."userId" = u.id AND social."providerId" = $1

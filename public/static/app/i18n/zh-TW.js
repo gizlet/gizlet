@@ -22,6 +22,7 @@ export default {
   social: {
     comingSoon: "即將上線",
     official: "官方",
+    openOn: "在 {network} 上開啟 {name}",
     earnFame: "獲得聲望上榜",
     close: "關閉",
     copy: "複製",

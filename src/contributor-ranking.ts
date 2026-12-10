@@ -11,7 +11,18 @@ export interface LinkedSocialAccount {
   github_id: string;
   social_login: string;
   social_id: string;
+  handle: string | null;
 }
+
+/** The handle of the account linked to a GitHub login, whose page is gizlet.io/@<handle>. */
+export interface LinkedHandle {
+  github_login: string;
+  github_id: string;
+  handle: string;
+}
+
+/** Whether an account linked to a GitHub login is that login's developer, not a later owner of a renamed login. */
+const sameGitHub = (row: Contribution, githubId: string) => row.github_id === null || String(row.github_id) === githubId;
 
 export function officialProfile(platform: SocialPlatform, xUrl?: string) {
   let url = platform === "github" ? GITHUB_URL : platform === "discord" ? DISCORD_URL : "";
@@ -25,23 +36,30 @@ export function officialProfile(platform: SocialPlatform, xUrl?: string) {
       return null;
     }
   }
-  return { rank: 0, official: true, name: "Gizlet", login: platform === "x" ? new URL(url).pathname.slice(1) : "gizlet", url };
+  return { rank: 0, official: true, name: "Gizlet", login: platform === "x" ? new URL(url).pathname.slice(1) : "gizlet", url, page: GIZLET_PAGE };
 }
 
-export function contributorRanking(rows: Contribution[], platform: SocialPlatform, accounts: LinkedSocialAccount[] = [], excludedUrls: string[] = []) {
+/**
+ * The leaderboard of a platform: each entry's profile there (`url`) and its page on the site (`page`),
+ * the person page of the account linked to its GitHub login or else that login's developer page.
+ */
+export function contributorRanking(rows: Contribution[], platform: SocialPlatform, accounts: LinkedSocialAccount[] = [], excludedUrls: string[] = [], handles: LinkedHandle[] = []) {
   const linked = new Map(accounts.map((account) => [account.github_login.toLowerCase(), account]));
-  const entries = new Map<string, { login: string; name: string; url: string; gizlets: number; fame: number }>();
+  const handleOf = new Map(handles.map((h) => [h.github_login.toLowerCase(), h]));
+  const entries = new Map<string, { login: string; name: string; url: string; page: string; gizlets: number; fame: number }>();
   for (const row of rows) {
     if (platform === "github") {
-      entries.set(row.login.toLowerCase(), { login: row.login, name: row.name || row.login, url: `https://github.com/${row.login}`, gizlets: row.gizlets, fame: row.fame });
+      const own = handleOf.get(row.login.toLowerCase());
+      const page = personPage(row.login, own && sameGitHub(row, own.github_id) ? own.handle : null);
+      entries.set(row.login.toLowerCase(), { login: row.login, name: row.name || row.login, url: `https://github.com/${row.login}`, page, gizlets: row.gizlets, fame: row.fame });
       continue;
     }
     const account = linked.get(row.login.toLowerCase());
-    if (!account || (row.github_id !== null && String(row.github_id) !== account.github_id)) continue;
+    if (!account || !sameGitHub(row, account.github_id)) continue;
     if (platform === "x" && !/^[A-Za-z0-9_]{1,15}$/.test(account.social_login)) continue;
     if (platform === "discord" && !/^\d{17,20}$/.test(account.social_id)) continue;
     const url = platform === "x" ? `https://x.com/${account.social_login}` : `https://discord.com/users/${account.social_id}`;
-    const entry = entries.get(account.social_id) ?? { login: account.social_login, name: row.name || row.login, url, gizlets: 0, fame: 0 };
+    const entry = entries.get(account.social_id) ?? { login: account.social_login, name: row.name || row.login, url, page: personPage(row.login, account.handle), gizlets: 0, fame: 0 };
     entry.gizlets += row.gizlets;
     entry.fame += row.fame;
     entries.set(account.social_id, entry);
@@ -53,7 +71,6 @@ export function contributorRanking(rows: Contribution[], platform: SocialPlatfor
     .slice(0, 20)
     .map((entry, index) => ({ rank: index + 1, ...entry }));
 }
-import { DISCORD_URL, GITHUB_URL } from "../public/static/app/ui.js";
+import { DISCORD_URL, GITHUB_URL, GIZLET_PAGE, personPage } from "../public/static/app/ui.js";
 
 export type SocialPlatform = "github" | "x" | "discord";
-

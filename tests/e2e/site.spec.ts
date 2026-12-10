@@ -1037,15 +1037,22 @@ test("community links stay free of underlines on hover", async ({ page }) => {
   await discordLink.click();
   const dialog = page.getByRole("dialog", { name: "加入 Gizlet 的 Discord" });
   await expect(dialog.locator(".contributor-list")).toHaveAttribute("aria-busy", "false");
-  const invite = dialog.locator(".official-contributor a");
-  await invite.hover();
-  await expect(invite).toHaveCSS("text-decoration-line", "none");
-  // After the guide and the ranking's season and all-time buttons, the list.
+  const gizletPage = dialog.locator(".official-contributor .contributor-page");
+  const invite = dialog.locator(".official-contributor .contributor-social");
+  for (const link of [gizletPage, invite]) {
+    await link.hover();
+    await expect(link).toHaveCSS("text-decoration-line", "none");
+  }
+  // After the guide and the ranking's season and all-time buttons, the list: Gizlet's page, then its invite.
   await expect(dialog.getByRole("link", { name: "获得声望上榜" })).toBeVisible();
   await dialog.locator('[data-scope="total"]').focus();
   await page.keyboard.press("Tab");
+  await expect(gizletPage).toBeFocused();
+  await expect(gizletPage).toHaveCSS("outline-style", "solid");
+  await page.keyboard.press("Tab");
   await expect(invite).toBeFocused();
   await expect(invite).toHaveCSS("outline-style", "solid");
+  await expect(invite).toHaveAccessibleName("在 Discord 上打开 Gizlet");
 });
 
 test.describe("offline", () => {
@@ -1126,8 +1133,8 @@ test.describe("offline", () => {
       await page.route("**/api/v1/social/contributors/*", async (route) => {
         const platform = new URL(route.request().url()).pathname.split("/").pop();
         const contributors = platform === "x"
-          ? [{ rank: 1, login: "idy0013", name: "idy", url: "https://x.com/idy0013", gizlets: 2, fame: 50 }]
-          : [{ rank: 1, login: "gizlet", name: "Gizlet", url: "https://github.com/gizlet", gizlets: 4, fame: 100 }, { rank: 2, login: "idy", name: "idy", url: "https://github.com/idy", gizlets: 2, fame: 50 }];
+          ? [{ rank: 1, login: "idy0013", name: "idy", url: "https://x.com/idy0013", page: "/@idy", gizlets: 2, fame: 50 }]
+          : [{ rank: 1, login: "gizlet", name: "Gizlet", url: "https://github.com/gizlet", page: "/github.com/gizlet", gizlets: 4, fame: 100 }, { rank: 2, login: "idy", name: "idy", url: "https://github.com/idy", page: "/@idy", gizlets: 2, fame: 50 }];
         await route.fulfill({ json: { platform, contributors } });
       });
       await page.goto("/");
@@ -1137,10 +1144,10 @@ test.describe("offline", () => {
       await expect(page.locator("footer > .wrap a, footer > .wrap .dialog-opener")).toHaveCount(0);
       await expect(page.locator('a[href="https://x.com/idy0013"], a[href="https://github.com/idy"]')).toHaveCount(0);
       const platforms = [
-        { name: "X", introduction: "Twitter", urls: ["https://x.com/idy0013"] },
-        { name: "GitHub", introduction: "sharing code", urls: ["https://github.com/gizlet", "https://github.com/idy"] },
-        { name: "YouTube", introduction: "video platform", urls: [] },
-        { name: "TikTok", introduction: "short videos", urls: [] },
+        { name: "X", introduction: "Twitter", urls: ["https://x.com/idy0013"], pages: ["/@idy"] },
+        { name: "GitHub", introduction: "sharing code", urls: ["https://github.com/gizlet", "https://github.com/idy"], pages: ["/github.com/gizlet", "/@idy"] },
+        { name: "YouTube", introduction: "video platform", urls: [], pages: [] },
+        { name: "TikTok", introduction: "short videos", urls: [], pages: [] },
       ];
       for (const network of platforms) {
         const opener = header.getByRole("button", { name: network.name, exact: true });
@@ -1150,12 +1157,20 @@ test.describe("offline", () => {
         await expect(dialog).toBeVisible();
         expect(page.url()).toBe(before);
         await expect(dialog.locator(".modal-body > p").first()).toContainText(network.introduction);
-        const links = dialog.locator(".social-links a");
+        // Each entry opens its page on Gizlet in place; its icon, the profile on the network in a new tab.
+        const pages = dialog.locator(".social-links .contributor-page");
+        await expect(pages).toHaveCount(network.pages.length);
+        for (const [index, path] of network.pages.entries()) {
+          await expect(pages.nth(index)).toHaveAttribute("href", path);
+          await expect(pages.nth(index)).not.toHaveAttribute("target", /./);
+        }
+        const links = dialog.locator(".social-links .contributor-social");
         await expect(links).toHaveCount(network.urls.length);
         for (const [index, url] of network.urls.entries()) {
           await expect(links.nth(index)).toHaveAttribute("href", url);
           await expect(links.nth(index)).toHaveAttribute("target", "_blank");
           await expect(links.nth(index)).toHaveAttribute("rel", "noopener noreferrer");
+          await expect(links.nth(index)).toBeVisible();
         }
         if (!network.urls.length) await expect(dialog.getByText("Coming soon", { exact: true })).toBeVisible();
         await dialog.getByRole("button", { name: "Close", exact: true }).click();
@@ -1172,7 +1187,7 @@ test.describe("offline", () => {
         await header.getByRole("button", { name: network.name, exact: true }).click();
         const dialog = page.getByRole("dialog", { name: network.name, exact: true });
         await expect(dialog.locator(".modal-body > p").first()).toContainText("平台");
-        if (network.urls.length) await expect(dialog.locator(".social-links a")).toHaveCount(network.urls.length);
+        if (network.urls.length) await expect(dialog.locator(".social-links .contributor-social")).toHaveCount(network.urls.length);
         else await expect(dialog.getByText("即将上线", { exact: true })).toBeVisible();
         await page.keyboard.press("Escape");
         await expect(dialog).toBeHidden();

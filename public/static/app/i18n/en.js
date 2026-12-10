@@ -22,6 +22,7 @@ export default {
   social: {
     comingSoon: "Coming soon",
     official: "Official",
+    openOn: "Open {name} on {network}",
     earnFame: "Earn Fame to join the leaderboard",
     close: "Close",
     copy: "Copy",
