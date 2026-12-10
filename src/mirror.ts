@@ -20,7 +20,7 @@ import { adoptRepositoryId } from "./links";
 import type { RepoRef } from "./repo";
 import { readCapped, reader, repositoryIdAt, UpstreamError, type Reader } from "./github";
 import { artKey } from "./r2";
-import { deletePrefix, newPackageKey, packagesPrefix, pinnedPromotionSources, pruneTagRevisions } from "./r2";
+import { deletePrefix, newPackageKey, packagesPrefix, pinnedPromotionSources, pruneTagRevisions, TAINTED_LINEAGE_CTE } from "./r2";
 import { refreshLatest } from "./registry";
 import { channelOf, compareVersions, MAX_PACKAGE_BYTES, storedSpec, type GizletToml } from "./schema";
 
@@ -345,25 +345,13 @@ export async function reportInfected(env: Env, job: MirrorJob, report: string, e
       job.tag,
       job.revision,
     ),
+    // Propagate through every generation of package_lineage (both ancestors and rewritten descendants).
     env.DB.prepare(
-      "INSERT OR IGNORE INTO infected (sha256, repo, tag, error, created_at) SELECT sha256, repo, tag, ?, ? FROM packages WHERE repo = ? AND tag = ? AND revision = ? AND sha256 IS NOT NULL AND EXISTS (SELECT 1 FROM releases WHERE repo = ?3 AND tag = ?4 AND revision = ?5)",
-    ).bind(error, now, job.repo, job.tag, job.revision),
-    // Propagate back to the source package hashes this release was rewritten from (promotions & uploaded builds).
-    env.DB.prepare(
-      `INSERT OR IGNORE INTO infected (sha256, repo, tag, error, created_at)
-       SELECT l.source_sha256, l.repo, l.tag, ?1, ?2 FROM package_lineage l
-        WHERE l.repo = ?3 AND l.tag = ?4
-          AND EXISTS (SELECT 1 FROM releases WHERE repo = ?3 AND tag = ?4 AND revision = ?5)`,
-    ).bind(error, now, job.repo, job.tag, job.revision),
-    // Also record the rewritten zip hashes of any dependent releases derived from infected sources.
-    env.DB.prepare(
-      `INSERT OR IGNORE INTO infected (sha256, repo, tag, error, created_at)
-       SELECT p.sha256, p.repo, p.tag, ?1, ?2 FROM packages p
-         JOIN releases r ON r.repo = p.repo AND r.tag = p.tag AND r.revision = p.revision
-        WHERE p.sha256 IS NOT NULL
-          AND EXISTS (SELECT 1 FROM releases WHERE repo = ?3 AND tag = ?4 AND revision = ?5)
-          AND EXISTS (SELECT 1 FROM package_lineage l JOIN infected i ON i.sha256 = l.source_sha256 WHERE l.repo = r.repo AND l.tag = r.tag)`,
-    ).bind(error, now, job.repo, job.tag, job.revision),
+      `${TAINTED_LINEAGE_CTE}
+       INSERT OR IGNORE INTO infected (sha256, repo, tag, error, created_at)
+       SELECT sha256, ?1, ?2, ?4, ?5 FROM tainted
+        WHERE EXISTS (SELECT 1 FROM releases WHERE repo = ?1 AND tag = ?2 AND revision = ?3)`,
+    ).bind(job.repo, job.tag, job.revision, error, now),
     env.DB.prepare(
       `UPDATE releases SET status = 'failed', error = ?1, updated_at = ?2
         WHERE status != 'failed'
@@ -373,25 +361,13 @@ export async function reportInfected(env: Env, job: MirrorJob, report: string, e
   ])) as D1Result[];
   if (!res!.meta.changes) return false;
   const { results: affected } = await env.DB.prepare(
-    `WITH seed(sha256) AS (
-       SELECT sha256 FROM packages WHERE repo = ?1 AND tag = ?2 AND revision = ?3 AND sha256 IS NOT NULL
-       UNION
-       SELECT source_sha256 FROM package_lineage WHERE repo = ?1 AND tag = ?2
-     ),
-     reported(sha256) AS (
-       SELECT sha256 FROM seed
-       UNION
-       SELECT p.sha256 FROM packages p
-         JOIN releases r ON r.repo = p.repo AND r.tag = p.tag AND r.revision = p.revision
-         JOIN package_lineage l ON l.repo = r.repo AND l.tag = r.tag
-        WHERE p.sha256 IS NOT NULL AND l.source_sha256 IN (SELECT sha256 FROM seed)
-     )
+    `${TAINTED_LINEAGE_CTE}
      SELECT DISTINCT r.repo, r.tag, r.revision FROM releases r
       WHERE r.status = 'failed'
         AND (
           (r.repo = ?1 AND r.tag = ?2 AND r.revision = ?3)
-          OR EXISTS (SELECT 1 FROM packages p WHERE p.repo = r.repo AND p.tag = r.tag AND p.revision = r.revision AND p.sha256 IN (SELECT sha256 FROM reported))
-          OR EXISTS (SELECT 1 FROM package_lineage l WHERE l.repo = r.repo AND l.tag = r.tag AND l.source_sha256 IN (SELECT sha256 FROM reported))
+          OR EXISTS (SELECT 1 FROM packages p WHERE p.repo = r.repo AND p.tag = r.tag AND p.revision = r.revision AND p.sha256 IN (SELECT sha256 FROM tainted))
+          OR EXISTS (SELECT 1 FROM package_lineage l WHERE l.repo = r.repo AND l.tag = r.tag AND l.source_sha256 IN (SELECT sha256 FROM tainted))
         )`,
   )
     .bind(job.repo, job.tag, job.revision)

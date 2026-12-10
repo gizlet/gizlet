@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import type { Env } from "../../src/env.ts";
-import { deletePrefix, pinnedPromotionSources, PROMOTION_RESERVE_TTL_MS, pruneRevisions, pruneTagRevisions } from "../../src/r2.ts";
+import { deletePrefix, pinnedPromotionSources, PROMOTION_RESERVE_TTL_MS, pruneRevisions, pruneTagRevisions, TAINTED_LINEAGE_CTE } from "../../src/r2.ts";
 
 /** Just enough of an R2 bucket for list (with a delimiter, paged) and delete. */
 function bucket(keys: string[], pageSize = 2) {
@@ -104,6 +104,50 @@ test("pruneTagRevisions and pinnedPromotionSources protect reserved promotions b
     db.exec("UPDATE releases SET status = 'ready' WHERE repo = 'github.com/o/r' AND tag = 'v1.0.0'; UPDATE repo_upload_state SET promoting_tag = NULL, promoting_at = NULL");
     await pruneTagRevisions(env, "github.com/o/r", "v1.0.0-dev.1", 3, now + 2000);
     assert.deepEqual([...b.store].sort(), [`${root}r3/c/pkg.gzl`]);
+  } finally {
+    db.close();
+  }
+});
+
+test("TAINTED_LINEAGE_CTE closes multi-generation re-upload and promotion chains in both directions", () => {
+  const db = new DatabaseSync(":memory:");
+  try {
+    db.exec(`
+      CREATE TABLE releases (repo TEXT NOT NULL, tag TEXT NOT NULL, revision INTEGER NOT NULL, status TEXT NOT NULL, PRIMARY KEY (repo, tag));
+      CREATE TABLE packages (repo TEXT NOT NULL, tag TEXT NOT NULL, revision INTEGER NOT NULL, sha256 TEXT);
+      CREATE TABLE package_lineage (repo TEXT NOT NULL, tag TEXT NOT NULL, source_sha256 TEXT NOT NULL, PRIMARY KEY (repo, tag, source_sha256));
+      CREATE TABLE infected (sha256 TEXT PRIMARY KEY, repo TEXT NOT NULL, tag TEXT NOT NULL, error TEXT NOT NULL, created_at INTEGER NOT NULL);
+
+      -- Build 1: raw blob X rewritten to W1
+      INSERT INTO releases VALUES ('gizlet.io/a/g', 'v0.1.0-dev.1', 1, 'ready');
+      INSERT INTO packages VALUES ('gizlet.io/a/g', 'v0.1.0-dev.1', 1, 'W1');
+      INSERT INTO package_lineage VALUES ('gizlet.io/a/g', 'v0.1.0-dev.1', 'X');
+
+      -- Stable 1: promoted from X (rewritten to Y)
+      INSERT INTO releases VALUES ('gizlet.io/a/g', 'v0.1.0', 1, 'ready');
+      INSERT INTO packages VALUES ('gizlet.io/a/g', 'v0.1.0', 1, 'Y');
+      INSERT INTO package_lineage VALUES ('gizlet.io/a/g', 'v0.1.0', 'X');
+
+      -- Build 2: user downloads stable Y and re-uploads it as raw blob Y (rewritten to W2)
+      INSERT INTO releases VALUES ('gizlet.io/a/g', 'v0.2.0-dev.2', 1, 'ready');
+      INSERT INTO packages VALUES ('gizlet.io/a/g', 'v0.2.0-dev.2', 1, 'W2');
+      INSERT INTO package_lineage VALUES ('gizlet.io/a/g', 'v0.2.0-dev.2', 'Y');
+
+      -- Unrelated clean release
+      INSERT INTO releases VALUES ('gizlet.io/a/g', 'v0.3.0-dev.3', 1, 'ready');
+      INSERT INTO packages VALUES ('gizlet.io/a/g', 'v0.3.0-dev.3', 1, 'CLEAN');
+      INSERT INTO package_lineage VALUES ('gizlet.io/a/g', 'v0.3.0-dev.3', 'CLEAN_RAW');
+    `);
+
+    // Reporting Build 2 (W2) infected closes through Y -> X -> W1, leaving CLEAN untouched.
+    db.prepare(
+      `${TAINTED_LINEAGE_CTE}
+       INSERT OR IGNORE INTO infected (sha256, repo, tag, error, created_at)
+       SELECT sha256, ?1, ?2, ?4, ?5 FROM tainted`,
+    ).run("gizlet.io/a/g", "v0.2.0-dev.2", 1, "bad", 1);
+
+    const hashes = db.prepare("SELECT sha256 FROM infected ORDER BY sha256").all().map((r) => r.sha256);
+    assert.deepEqual(hashes, ["W1", "W2", "X", "Y"]);
   } finally {
     db.close();
   }

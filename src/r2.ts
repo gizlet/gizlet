@@ -56,6 +56,31 @@ export async function pruneRevisions(env: Env, repo: string, tag: string, revisi
 export const PROMOTION_RESERVE_TTL_MS = 2 * 60 * 1000;
 
 /**
+ * Recursive package-hash closure across packages and package_lineage for a reported release
+ * revision (?1 = repo, ?2 = tag, ?3 = revision), propagating quarantine across any number of
+ * rewrite/re-upload generations in both directions.
+ */
+export const TAINTED_LINEAGE_CTE = `WITH RECURSIVE
+  edges(a, b) AS (
+    SELECT p.sha256, l.source_sha256 FROM packages p
+      JOIN releases r ON r.repo = p.repo AND r.tag = p.tag AND r.revision = p.revision
+      JOIN package_lineage l ON l.repo = r.repo AND l.tag = r.tag
+     WHERE p.sha256 IS NOT NULL
+    UNION
+    SELECT l.source_sha256, p.sha256 FROM packages p
+      JOIN releases r ON r.repo = p.repo AND r.tag = p.tag AND r.revision = p.revision
+      JOIN package_lineage l ON l.repo = r.repo AND l.tag = r.tag
+     WHERE p.sha256 IS NOT NULL
+  ),
+  tainted(sha256) AS (
+    SELECT sha256 FROM packages WHERE repo = ?1 AND tag = ?2 AND revision = ?3 AND sha256 IS NOT NULL
+    UNION
+    SELECT source_sha256 FROM package_lineage WHERE repo = ?1 AND tag = ?2
+    UNION
+    SELECT e.b FROM tainted t JOIN edges e ON e.a = t.sha256
+  )`;
+
+/**
  * Source dev tags and revisions currently pinned by an active or freshly reserved in-page
  * promotion, including the window after `promoteRepoStable` reserves the snapshot and before
  * `indexRelease` creates or updates the destination release row.

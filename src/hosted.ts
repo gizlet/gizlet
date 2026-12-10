@@ -693,7 +693,7 @@ export async function openRepoBuild(env: Env, g: GizletRow, opener: Opener, body
   let minNext = (maxUploaded?.m ?? 0) + 1;
   for (const r of existingTags.results) {
     const tail = r.tag.slice(prefix.length);
-    if (/^\d+$/.test(tail)) minNext = Math.max(minNext, Number(tail) + 1);
+    if (/^\d{1,14}$/.test(tail)) minNext = Math.max(minNext, Number(tail) + 1);
   }
   const claimed = await env.DB.prepare(
     `INSERT INTO repo_upload_state (repo, next_build) VALUES (?1, ?2 + 1)

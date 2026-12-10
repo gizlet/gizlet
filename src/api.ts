@@ -1002,7 +1002,9 @@ api.put(`${GIZLET}/blobs/:sha256/:part`, (c) =>
 
 api.post(`${GIZLET}/builds/:build/submit`, (c) =>
   hostedCall(c, "upload", async (caller) => {
-    const n = /^\d{1,9}$/.test(c.req.param("build")) ? Number(c.req.param("build")) : -1;
+    const rawBuild = c.req.param("build");
+    const parsedBuild = /^\d{1,15}$/.test(rawBuild) ? Number(rawBuild) : -1;
+    const n = Number.isSafeInteger(parsedBuild) && parsedBuild > 0 ? parsedBuild : -1;
     if (c.req.param("host") === HOSTED_HOST) {
       const row = await hostedFor(c, caller);
       if (caller.kind === "actions") {
