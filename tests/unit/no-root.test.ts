@@ -105,7 +105,10 @@ test("a package's rootfs must be a SquashFS image stored as a regular file", asy
 });
 
 test("min_unprivileged: installs below a gizlet's lowest release without root", () => {
-  assert.deepEqual(MIN_UNPRIVILEGED, {}, "shipped empty until the releases are published");
+  for (const [key, min] of Object.entries(MIN_UNPRIVILEGED)) {
+    assert.equal(key, key.toLowerCase(), `${key} is in lower case`);
+    assert.ok(!min.includes("-"), `${key}'s minimum ${min} is a stable release`);
+  }
   const table = { "github.com/gizlet/retroarch": "1.22.2.1", "gizlet.io/someone/tunnel": "0.3.0-dev.4" };
   assert.equal(minUnprivileged("github.com/gizlet/retroarch", "1.22.2", table), "1.22.2.1");
   assert.equal(minUnprivileged("github.com/gizlet/retroarch", "1.22.2.1-dev.3", table), "1.22.2.1", "a prerelease of the minimum is below it");
@@ -117,5 +120,8 @@ test("min_unprivileged: installs below a gizlet's lowest release without root", 
   assert.equal(minUnprivileged("gizlet.io/someone/tunnel", "0.3.0", table), null);
   assert.equal(minUnprivileged("github.com/gizlet/overeaten", "0.0.1", table), null, "not listed");
   assert.equal(minUnprivileged("constructor", "0.0.1", table), null, "only the table's own keys");
-  assert.equal(minUnprivileged("github.com/gizlet/retroarch", "0.1.0"), null, "the shipped table lists nothing");
+  assert.equal(minUnprivileged("github.com/gizlet/retroarch", "1.22.2.6"), "1.22.2.7", "the shipped table");
+  assert.equal(minUnprivileged("github.com/gizlet/retroarch", "1.22.2.7-dev.26"), "1.22.2.7");
+  assert.equal(minUnprivileged("github.com/gizlet/retroarch", "1.22.2.7"), null);
+  assert.equal(minUnprivileged("github.com/gizlet/overeaten", "0.0.1"), null, "a gizlet that never needed root");
 });
