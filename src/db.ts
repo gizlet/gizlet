@@ -1,12 +1,12 @@
 import type { Env } from "./env";
-import { LEARNING, type Genre } from "./categories";
-import { appCategoryCondition, genreCondition, tagSql } from "./catalog-filters";
-import { deviceArtUrl } from "./device-art";
-import { parseFeaturedConfig } from "./featured-config";
-import { channelOf, compareVersions, stableVersionSql, storedClassification, tierRunsOn, type Channel, type Control, type Kind, type Tier } from "./schema";
-import { ratingAverage } from "./score";
-import { WEB_TARGET } from "./check";
-import { isHostedKey, pagePath } from "./repo";
+import { LEARNING, type Genre } from "./categories.ts";
+import { appCategoryCondition, genreCondition, tagSql } from "./catalog-filters.ts";
+import { deviceArtUrl } from "./device-art.ts";
+import { parseFeaturedConfig } from "./featured-config.ts";
+import { channelOf, compareVersions, stableVersionSql, storedClassification, storedSpec, tierRunsOn, type Channel, type Control, type GamePlatform, type Kind, type PackageSpec, type Tier } from "./schema.ts";
+import { ratingAverage } from "./score.ts";
+import { WEB_TARGET } from "./check.ts";
+import { isHostedKey, pagePath } from "./repo.ts";
 
 /**
  * Where a gizlet is shown. `published`: its page is on the web, Explore shows it, people like it and
@@ -92,6 +92,12 @@ export interface GizletRow {
   fame_base: number;
   /** Its flame: fame_base plus its Fame of every season, kept by src/fame.ts. */
   flame: number;
+  /** Top-level game platform (`native`, `portmaster`, `nes`, ...), or null. */
+  platform: string | null;
+  takedown_kind: string | null;
+  takedown_reference: string | null;
+  takedown_claimant: string | null;
+  takedown_at: number | null;
   created_at: number;
   updated_at: number;
   checked_at: number;
@@ -179,8 +185,12 @@ export function summary(env: Env, g: GizletRow) {
     description: g.description,
     descriptions: parse<Record<string, string>>(g.descriptions, {}),
     kind: g.kind,
-    /** How an app is presented in the store. */
-    category: g.kind === "service" ? null : category,
+    /** How an app is presented in the store; null for services and runtimes. */
+    category: g.kind === "app" ? category : null,
+    /** Top-level game platform (`native`, `portmaster`, `nes`, ...) when `kind === "app"` and `category === "game"`, else null. */
+    platform: g.kind === "app" && category === "game" ? (g.platform ?? null) : null,
+    /** Whether editors explicitly approved this gizlet for Store picks (`visibility === "listed"`), strictly separated from user self-published (`published`). */
+    curated: g.visibility === "listed",
     tags,
     color: g.color,
     license: g.license,
@@ -235,10 +245,36 @@ export function packageUrl(env: Env, p: Pick<PackageRow, "repo" | "tag" | "file"
   return `${dlUrl(env, p.repo, p.tag, p.file)}?sha256=${p.sha256}`;
 }
 
+/** Match a package row against its parsed `PackageSpec` inside `spec_json`. */
+export function packageSpecOf(specJson: string | null | undefined, repo: string, file: string, target: string, tier: Tier): PackageSpec | undefined {
+  if (!specJson) return undefined;
+  try {
+    const spec = storedSpec(specJson, repo);
+    return spec.packages.find((p) => p.file === file) ?? spec.packages.find((p) => p.target === target && p.tier === tier);
+  } catch {
+    return undefined;
+  }
+}
+
 /** A package; `size`, `sha256` and `url` are null until it is mirrored. */
-export function packageJson(env: Env, p: PackageRow) {
+export function packageJson(env: Env, p: PackageRow, pkgSpec?: PackageSpec) {
   const sha256 = p.sha256;
-  return { file: p.file, target: p.target, tier: p.tier, entry: p.entry, size: p.size, sha256, url: sha256 ? packageUrl(env, { ...p, sha256 }) : null };
+  return {
+    file: p.file,
+    target: p.target,
+    tier: p.tier,
+    entry: p.entry || null,
+    ...(pkgSpec?.rootfs ? { rootfs: pkgSpec.rootfs } : {}),
+    ...(pkgSpec?.capabilities?.length ? { capabilities: pkgSpec.capabilities } : {}),
+    ...(pkgSpec?.runner ? { runner: pkgSpec.runner } : {}),
+    ...(pkgSpec?.runtimes?.length ? { runtimes: pkgSpec.runtimes } : {}),
+    ...(pkgSpec?.args?.length ? { args: pkgSpec.args } : {}),
+    ...(pkgSpec?.payload ? { payload: pkgSpec.payload } : {}),
+    ...(pkgSpec?.mount_names?.length ? { mount_names: pkgSpec.mount_names } : {}),
+    size: p.size,
+    sha256,
+    url: sha256 ? packageUrl(env, { ...p, sha256 }) : null,
+  };
 }
 
 export async function getGizlet(env: Env, repo: string): Promise<GizletRow | null> {
@@ -252,8 +288,9 @@ export async function getPackages(env: Env, repo: string, tag: string): Promise<
 
 export async function gizletDetail(env: Env, g: GizletRow) {
   const hosted = isHostedKey(g.repo);
-  const [packages, channels, bound] = await Promise.all([
+  const [packages, latestRel, channels, bound] = await Promise.all([
     g.latest_tag ? getPackages(env, g.repo, g.latest_tag) : [],
+    g.latest_tag ? env.DB.prepare("SELECT spec_json FROM releases WHERE repo = ? AND tag = ?").bind(g.repo, g.latest_tag).first<{ spec_json: string }>() : null,
     releaseChannels(env, [g.repo]),
     hosted ? env.DB.prepare("SELECT github_repo FROM hosted_gizlets WHERE repo = ?").bind(g.repo).first<{ github_repo: string | null }>() : null,
   ]);
@@ -272,7 +309,7 @@ export async function gizletDetail(env: Env, g: GizletRow) {
     links: parse<Record<string, string>>(g.links, {}),
     // A private repository's files are not public on GitHub.
     readme_url: tag && !g.private && !hosted ? `${env.GITHUB_RAW}/${g.owner}/${g.name_repo}/${tag}/README.md` : null,
-    packages: packages.map((p) => packageJson(env, p)),
+    packages: packages.map((p) => packageJson(env, p, packageSpecOf(latestRel?.spec_json, g.repo, p.file, p.target, p.tier))),
     /** The other fields describe the shown release: the newest stable one, else the newest development release. */
     channels: channels.get(g.repo)!,
   };
@@ -290,7 +327,7 @@ export function releaseJson(env: Env, r: ReleaseRow, pkgs: PackageRow[]) {
     mirrored: r.mirrored === 1,
     scan: r.scan ? { result: r.scan, ...parse<Partial<ScanReport>>(r.scan_report, {}) } : null,
     published_at: new Date(r.published_at).toISOString(),
-    packages: pkgs.map((p) => packageJson(env, p)),
+    packages: pkgs.map((p) => packageJson(env, p, packageSpecOf(r.spec_json, r.repo, p.file, p.target, p.tier))),
   };
 }
 
@@ -323,6 +360,13 @@ export async function releaseChannels(env: Env, repos: readonly string[]): Promi
   return new Map(repos.map((repo) => [repo, channelsOf(results.filter((r) => r.repo === repo))]));
 }
 
+/** Whether a gizlet has a ready release on `channel`, and one on it still being mirrored or checked. */
+export async function channelState(env: Env, repo: string, channel: Channel): Promise<{ ready: boolean; pending: boolean }> {
+  const { results } = await env.DB.prepare("SELECT version, status FROM releases WHERE repo = ? AND status != 'failed'").bind(repo).all<Pick<ReleaseRow, "version" | "status">>();
+  const on = results.filter((r) => channel === "dev" || channelOf(r.version) === "stable");
+  return { ready: on.some((r) => r.status === "ready"), pending: on.some((r) => r.status !== "ready") };
+}
+
 export async function listReleases(env: Env, repo: string, limit = 50) {
   const { results } = await env.DB.prepare("SELECT * FROM releases WHERE repo = ? ORDER BY published_at DESC LIMIT ?").bind(repo, limit).all<ReleaseRow>();
   const { results: pkgs } = await env.DB.prepare("SELECT * FROM packages WHERE repo = ?").bind(repo).all<PackageRow>();
@@ -344,7 +388,7 @@ export async function listReleases(env: Env, repo: string, limit = 50) {
 export async function pickInstall(env: Env, repo: string, target: string, tier: Tier, { repositoryId, channel = "stable" }: { repositoryId?: number; channel?: Channel } = {}) {
   const { results } = await env.DB.prepare(
     `SELECT p.*, r.version AS version, r.published_at AS published_at, coalesce(json_extract(r.spec_json, '$.kind'), 'app') AS kind,
-            json_extract(r.spec_json, '$.id') AS app_id, r.repository_id AS repository_id FROM packages p
+            json_extract(r.spec_json, '$.id') AS app_id, r.repository_id AS repository_id, r.spec_json AS spec_json FROM packages p
        JOIN releases r ON r.repo = p.repo AND r.tag = p.tag AND r.revision = p.revision
        JOIN gizlets g ON g.repo = p.repo
       WHERE p.repo = ?1 AND p.target = ?2 AND r.status = 'ready' AND p.sha256 IS NOT NULL
@@ -352,7 +396,7 @@ export async function pickInstall(env: Env, repo: string, target: string, tier: 
         AND (?3 IS NULL OR r.repository_id = ?3)`,
   )
     .bind(repo, target, repositoryId ?? null)
-    .all<PackageRow & { size: number; sha256: string; version: string; published_at: number; kind: Kind; app_id: string; repository_id: number | null }>();
+    .all<PackageRow & { size: number; sha256: string; version: string; published_at: number; kind: Kind; app_id: string; repository_id: number | null; spec_json: string }>();
   const compatible = results
     .filter((p) => tierRunsOn(p.tier, tier) && (channel === "dev" || channelOf(p.version) === "stable"))
     .sort((a, b) => compareVersions(b.version, a.version) || b.published_at - a.published_at);
@@ -367,6 +411,8 @@ export interface ListQuery {
   kind?: Kind;
   /** Store category for foreground apps. */
   category?: string;
+  /** Game platform filter (`native`, `portmaster`, `nes`, ...). */
+  platform?: GamePlatform;
   target?: string;
   tier?: string;
   owner?: string;
@@ -428,21 +474,24 @@ const readyRelease = (table: string, channel?: Channel) =>
  * What handhelds browse (search, the Store's featured lists) of the gizlets table `g`: approved
  * gizlets whose shown release passed its checks. An approval outlives releases, so a gizlet whose
  * only ready release is being indexed again drops out of the lists until it is ready again.
+ * `runtime` packages are always excluded from discovery.
  */
-export const publicListed = (table: string, channel?: Channel) => `${table}.visibility = 'listed' AND ${table}.publish = 1 AND ${readyRelease(table, channel)}`;
+export const publicListed = (table: string, channel?: Channel) =>
+  `${table}.visibility = 'listed' AND ${table}.publish = 1 AND ${table}.kind != 'runtime' AND ${readyRelease(table, channel)}`;
 
 /**
  * What Explore on the web shows of the gizlets table `g`: listed gizlets, and published ones of
  * public repositories whose shown release passed its checks with no warnings (it has an icon and a
  * description). Their likes and comments are how editors find the ones to list.
+ * `runtime` packages are always excluded from discovery.
  */
 export const webListed = (g: string, channel?: Channel) =>
-  `(${g}.visibility = 'listed' OR (${g}.visibility = 'published' AND ${g}.private = 0)) AND ${g}.publish = 1 AND ${g}.latest_tag IS NOT NULL
+  `(${g}.visibility = 'listed' OR (${g}.visibility = 'published' AND ${g}.private = 0)) AND ${g}.publish = 1 AND ${g}.kind != 'runtime' AND ${g}.latest_tag IS NOT NULL
    AND EXISTS (SELECT 1 FROM releases lr WHERE lr.repo = ${g}.repo AND lr.tag = ${g}.latest_tag AND lr.status = 'ready' AND (${g}.visibility = 'listed' OR lr.warnings = '[]')${onChannel("lr", channel)})`;
 
-/** A developer's gizlets on their page: not taken down, of a public repository, with a ready release. */
+/** A developer's gizlets on their page: not taken down, of a public repository, with a ready release (excluding runtimes). */
 const developerListed = (g: string, channel?: Channel) =>
-  `${notRemoved(g)} AND ${g}.publish = 1 AND ${g}.private = 0 AND ${g}.latest_tag IS NOT NULL AND ${readyRelease(g, channel)}`;
+  `${notRemoved(g)} AND ${g}.publish = 1 AND ${g}.kind != 'runtime' AND ${g}.private = 0 AND ${g}.latest_tag IS NOT NULL AND ${readyRelease(g, channel)}`;
 
 const SCOPES = { device: publicListed, web: webListed, developer: developerListed };
 
@@ -504,6 +553,7 @@ export async function listGizlets(env: Env, query: ListQuery): Promise<GizletRow
   where.push(...deviceConditions("gizlets", query, bind, query.channel));
   if (query.category === "learning") where.push(genreCondition(LEARNING, bind));
   else if (query.category) where.push(appCategoryCondition(query.category, bind));
+  if (query.platform) where.push(`gizlets.kind = 'app' AND gizlets.platform = ${bind(query.platform)}`);
   if (query.owner) where.push(`owner = ${bind(query.owner)} COLLATE NOCASE`);
   if (query.host) where.push(`repo LIKE ${bind(`${query.host}/%`)}`);
   if (query.ownerUserId) where.push(`repo IN (SELECT repo FROM hosted_gizlets WHERE owner_user_id = ${bind(query.ownerUserId)} AND deleted_at IS NULL)`);

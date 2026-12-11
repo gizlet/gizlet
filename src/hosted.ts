@@ -9,7 +9,8 @@
  */
 import type { Pool } from "pg";
 import { githubAccount, type AccountUser } from "./account";
-import { dlUrl, isRemoved, parse, shownReason, type GizletRow, type PackageRow, type ReleaseSource } from "./db";
+import { dlUrl, getGizlet, isRemoved, parse, shownReason, type GizletRow, type PackageRow, type ReleaseSource } from "./db";
+import { assertIndexingAllowed, ownerKeyForUser, RemovedReleaseError, RepeatInfringerError, strikeStatus } from "./dmca";
 import { claimLink, currentLink, currentLinks, getLink, gizletKey, LINK_MAX, linkProblem, minLengthOf, normalizeLinkId, shortUrl, type LinkProblem } from "./links";
 import type { Env } from "./env";
 import { canManage, githubUser, appCanManage, repoDetails, userRepoList, UpstreamError, UserTokenRejected } from "./github";
@@ -143,9 +144,20 @@ export function inspect(text: unknown) {
     name: spec.name,
     version: spec.version,
     kind: spec.kind,
+    platform: spec.platform ?? null,
     hosted: spec.hosted ?? null,
     files: artPaths(spec),
-    packages: spec.packages.map((p) => ({ target: p.target, tier: p.tier, entry: p.entry, platform: platformOf(p.target) })),
+    packages: spec.packages.map((p) => ({
+      target: p.target,
+      tier: p.tier,
+      entry: p.entry ?? null,
+      platform: platformOf(p.target),
+      ...(p.runner ? { runner: p.runner } : {}),
+      ...(p.runtimes?.length ? { runtimes: p.runtimes } : {}),
+      ...(p.args?.length ? { args: p.args } : {}),
+      ...(p.payload ? { payload: p.payload } : {}),
+      ...(p.mount_names?.length ? { mount_names: p.mount_names } : {}),
+    })),
   };
 }
 
@@ -162,6 +174,10 @@ export async function createHosted(
   opts: { pool?: Pool; allowBindGithub?: boolean } = {},
 ): Promise<HostedRow> {
   if (!mayHost(user)) throw new HostedProblem(403, "unverified", "confirm your email address, or link GitHub, X or Discord, before creating a hosted gizlet");
+  const strikes = await strikeStatus(env, ownerKeyForUser(user.id));
+  if (strikes.blocked) {
+    throw new HostedProblem(403, "repeat_infringer", "this account is suspended under Gizlet's repeat-infringer policy");
+  }
   const rawGizletId = typeof body?.gizlet_id === "string" ? body.gizlet_id.trim() : "";
   const gizletId = rawGizletId ? normalizeLinkId(rawGizletId) : "";
   if (gizletId) {
@@ -838,8 +854,24 @@ async function buildPackageHashes(env: Env, repo: string, build: number): Promis
   return results.map((r) => r.sha256);
 }
 
+function rethrowIndexError(e: unknown): never {
+  if (e instanceof RepeatInfringerError) throw new HostedProblem(403, "repeat_infringer", e.message);
+  if (e instanceof RemovedReleaseError) throw new HostedProblem(403, e.visibility, e.message);
+  if (e instanceof IndexError) throw new HostedProblem(422, "bad_toml", e.message);
+  throw e;
+}
+
 /** Index one of a hosted gizlet's tags from `build`'s gizlet.toml and uploads. */
 async function indexTag(env: Env, row: HostedRow, build: BuildRow, tag: string): Promise<{ status: string }> {
+  try {
+    await assertIndexingAllowed(
+      env,
+      { repo: row.repo, owner: row.owner },
+      { ownerUserId: row.owner_user_id, accountSuspendedMessage: "this account is suspended under Gizlet's repeat-infringer policy" },
+    );
+  } catch (e) {
+    rethrowIndexError(e);
+  }
   const spec = parseToml(build.toml, row.repo);
   const ref = refOf(row);
   const base = baseOf(tag.replace(/^v/, ""));
@@ -855,16 +887,25 @@ async function indexTag(env: Env, row: HostedRow, build: BuildRow, tag: string):
       source: "uploaded",
       lineage,
       force: true,
+      validateDependencies: true,
     });
     return { status: RELEASE_STATUS[rel.status] };
   } catch (e) {
-    if (e instanceof IndexError) throw new HostedProblem(422, "bad_toml", e.message);
-    throw e;
+    rethrowIndexError(e);
   }
 }
 
 /** Index a manually uploaded dev build for a GitHub-linked gizlet. */
 async function indexRepoBuildTag(env: Env, g: GizletRow, build: BuildRow, tag: string): Promise<{ status: string }> {
+  try {
+    await assertIndexingAllowed(
+      env,
+      { repo: g.repo, owner: g.owner },
+      { existing: g, accountSuspendedMessage: "this repository owner is suspended under Gizlet's repeat-infringer policy" },
+    );
+  } catch (e) {
+    rethrowIndexError(e);
+  }
   const spec = parseToml(build.toml, g.repo);
   const ref: RepoRef = { owner: g.owner, name: g.name_repo, key: g.repo };
   const base = baseOf(tag.replace(/^v/, ""));
@@ -879,11 +920,11 @@ async function indexRepoBuildTag(env: Env, g: GizletRow, build: BuildRow, tag: s
       source: "uploaded",
       lineage,
       force: true,
+      validateDependencies: true,
     });
     return { status: RELEASE_STATUS[rel.status] };
   } catch (e) {
-    if (e instanceof IndexError) throw new HostedProblem(422, "bad_toml", e.message);
-    throw e;
+    rethrowIndexError(e);
   }
 }
 
@@ -948,6 +989,15 @@ async function releaseStaleRepoPromotion(env: Env, repo: string, now: number): P
  * a stable release v<version>, rewriting only manifest.json's version and CHECKSUMS (no GitHub tag needed).
  */
 export async function promoteRepoStable(env: Env, g: GizletRow, userId: string, body: Record<string, unknown> | null) {
+  try {
+    await assertIndexingAllowed(
+      env,
+      { repo: g.repo, owner: g.owner },
+      { existing: g, accountSuspendedMessage: "this repository owner is suspended under Gizlet's repeat-infringer policy" },
+    );
+  } catch (e) {
+    rethrowIndexError(e);
+  }
   const fromTag = typeof body?.from_tag === "string" ? body.from_tag.trim() : "";
   if (!fromTag) throw new HostedProblem(400, "bad_request", 'body must be {"from_tag": "v<version>-dev.<n>", "version"?: "<X.Y.Z>"}');
   const now = Date.now();
@@ -1048,6 +1098,7 @@ export async function promoteRepoStable(env: Env, g: GizletRow, userId: string, 
       source: "promoted",
       lineage,
       force: true,
+      validateDependencies: true,
     });
     return { tag, from: fromTag, status: RELEASE_STATUS[indexed.status], status_url: statusUrl(env, g.repo, tag) };
   } catch (e) {
@@ -1062,8 +1113,7 @@ export async function promoteRepoStable(env: Env, g: GizletRow, userId: string, 
           AND NOT EXISTS (SELECT 1 FROM releases WHERE repo = ?1 AND tag = ?2)`,
       ).bind(g.repo, tag),
     ]).catch(() => {});
-    if (e instanceof IndexError) throw new HostedProblem(422, "bad_toml", e.message);
-    throw e;
+    rethrowIndexError(e);
   }
 }
 
@@ -1129,6 +1179,15 @@ async function releaseStalePromotion(env: Env, repo: string, now: number): Promi
 /** POST H/stable: publish a kept dev build, unchanged but for its version, as v<next>. */
 export async function publishStable(env: Env, row: HostedRow, n: unknown) {
   if (typeof n !== "number" || !Number.isSafeInteger(n)) throw new HostedProblem(400, "bad_request", 'body must be {"build": <number>}');
+  try {
+    await assertIndexingAllowed(
+      env,
+      { repo: row.repo, owner: row.owner },
+      { ownerUserId: row.owner_user_id, accountSuspendedMessage: "this account is suspended under Gizlet's repeat-infringer policy" },
+    );
+  } catch (e) {
+    rethrowIndexError(e);
+  }
   const now = Date.now();
   await releaseStalePromotion(env, row.repo, now);
   const rels = (await releasesOf(env, [row.repo])).get(row.repo)!;

@@ -495,4 +495,183 @@ if (process.env.ADMIN_TOKEN) {
   log("admin", `bidirectional quarantine propagated: ${tcDev.tag} -> v0.4.2 (410) and v0.3.0 -> ${hgSub.tag} (410)`);
 }
 
+// 4) Hosted Schema 3 runtime + runner-backed hosted game (gizlet.io/<handle>/...)
+const rtSlug = `rt-${Date.now()}`;
+const rtId = `io.gizlet.rt${Date.now()}`;
+const rtRepo = `gizlet.io/${OWNER.toLowerCase()}/${rtSlug}`;
+await json(
+  await call("POST", "/api/v1/hosted", { token: web, origin: SITE, body: { slug: rtSlug, id: rtId, name: "Hosted Runtime" } }),
+  201,
+  "creating hosted runtime",
+);
+const rtToml = [
+  `id = "${rtId}"`,
+  'name = "Hosted Runtime"',
+  'version = "0.1.0"',
+  'kind = "runtime"',
+  "",
+  "[[packages]]",
+  `target = "${OS.target}"`,
+  `tier = "${OS.tier}"`,
+  'rootfs = "rt.sqfs"',
+  'entry = "bin/runner"',
+  'mount_names = ["hosted_rt.sqfs"]',
+].join("\n");
+const rtPkgRes = await fetch(
+  `${FIXTURE}/_fixture/gzl?${new URLSearchParams({
+    id: rtId,
+    name: "Hosted Runtime",
+    version: "0.1.0",
+    kind: "runtime",
+    target: OS.target,
+    tier: OS.tier,
+    rootfs: "rt.sqfs",
+    entry: "bin/runner",
+    mount_names: JSON.stringify(["hosted_rt.sqfs"]),
+  })}`,
+);
+if (!rtPkgRes.ok) fail(`fixture hosted runtime package: ${rtPkgRes.status}`);
+const rtPkgBytes = Buffer.from(await rtPkgRes.arrayBuffer());
+const rtOpen = await json(
+  await call("POST", `/api/v1/gizlets/${rtRepo}/builds`, {
+    token: web,
+    origin: SITE,
+    body: {
+      gizlet_toml: rtToml,
+      files: [],
+      packages: [{ target: OS.target, tier: OS.tier, size: rtPkgBytes.length, sha256: sha(rtPkgBytes) }],
+    },
+  }),
+  201,
+  "opening hosted runtime build",
+);
+await json(
+  await call("PUT", `/api/v1/gizlets/${rtRepo}/blobs/${sha(rtPkgBytes)}/1`, {
+    token: web,
+    origin: SITE,
+    raw: rtPkgBytes,
+    headers: { "content-type": "application/octet-stream" },
+  }),
+  201,
+  "uploading hosted runtime blob",
+);
+const rtSub = await json(await call("POST", `/api/v1/gizlets/${rtRepo}/builds/${rtOpen.build}/submit`, { token: web, origin: SITE }), 202, "submitting hosted runtime build");
+for (let i = 0; i < 120; i++) {
+  const rel = await json(await call("GET", `/api/v1/gizlets/${rtRepo}/releases/${encodeURIComponent(rtSub.tag)}`), 200);
+  if (rel.status === "ready") break;
+  if (rel.status === "failed") fail(`hosted runtime failed: ${rel.error}`);
+  await sleep(250);
+}
+
+const pmSlug = `pm-${Date.now()}`;
+const pmId = `io.gizlet.pm${Date.now()}`;
+const pmRepo = `gizlet.io/${OWNER.toLowerCase()}/${pmSlug}`;
+await json(
+  await call("POST", "/api/v1/hosted", { token: web, origin: SITE, body: { slug: pmSlug, id: pmId, name: "Hosted PM Game" } }),
+  201,
+  "creating hosted runner game",
+);
+const pmToml = [
+  `id = "${pmId}"`,
+  'name = "Hosted PM Game"',
+  'version = "0.1.0"',
+  'category = "game"',
+  'platform = "portmaster"',
+  "",
+  "[[packages]]",
+  `target = "${OS.target}"`,
+  `tier = "${OS.tier}"`,
+  'entry = "Sample Game.sh"',
+  `runner = "${rtRepo}"`,
+  'args = ["--hosted"]',
+].join("\n");
+const pmPkgRes = await fetch(
+  `${FIXTURE}/_fixture/gzl?${new URLSearchParams({
+    id: pmId,
+    name: "Hosted PM Game",
+    version: "0.1.0",
+    platform: "portmaster",
+    target: OS.target,
+    tier: OS.tier,
+    entry: "Sample Game.sh",
+    runner: rtRepo,
+    args: JSON.stringify(["--hosted"]),
+  })}`,
+);
+if (!pmPkgRes.ok) fail(`fixture hosted runner game package: ${pmPkgRes.status}`);
+const pmPkgBytes = Buffer.from(await pmPkgRes.arrayBuffer());
+const pmOpen = await json(
+  await call("POST", `/api/v1/gizlets/${pmRepo}/builds`, {
+    token: web,
+    origin: SITE,
+    body: {
+      gizlet_toml: pmToml,
+      files: [],
+      packages: [{ target: OS.target, tier: OS.tier, size: pmPkgBytes.length, sha256: sha(pmPkgBytes) }],
+    },
+  }),
+  201,
+  "opening hosted runner game build",
+);
+await json(
+  await call("PUT", `/api/v1/gizlets/${pmRepo}/blobs/${sha(pmPkgBytes)}/1`, {
+    token: web,
+    origin: SITE,
+    raw: pmPkgBytes,
+    headers: { "content-type": "application/octet-stream" },
+  }),
+  201,
+  "uploading hosted runner game blob",
+);
+const pmSub = await json(await call("POST", `/api/v1/gizlets/${pmRepo}/builds/${pmOpen.build}/submit`, { token: web, origin: SITE }), 202, "submitting hosted runner game build");
+for (let i = 0; i < 120; i++) {
+  const rel = await json(await call("GET", `/api/v1/gizlets/${pmRepo}/releases/${encodeURIComponent(pmSub.tag)}`), 200);
+  if (rel.status === "ready") break;
+  if (rel.status === "failed") fail(`hosted runner game failed: ${rel.error}`);
+  await sleep(250);
+}
+
+// Promoting consumer game to stable while hosted-rt only has dev MUST fail (422 bad_toml).
+const badPromote = await call("POST", `/api/v1/gizlets/${pmRepo}/stable`, { token: web, origin: SITE, body: { build: pmOpen.build } });
+if (badPromote.status !== 422) fail(`expected 422 promoting game with dev-only runtime, got ${badPromote.status}`);
+
+// Promote runtime to stable, then promote game to stable.
+await json(await call("POST", `/api/v1/gizlets/${rtRepo}/stable`, { token: web, origin: SITE, body: { build: rtOpen.build } }), 202, "promoting hosted runtime to stable");
+for (let i = 0; i < 120; i++) {
+  const rel = await json(await call("GET", `/api/v1/gizlets/${rtRepo}/releases/v0.1.0`), 200);
+  if (rel.status === "ready") break;
+  if (rel.status === "failed") fail(`hosted runtime stable failed: ${rel.error}`);
+  await sleep(250);
+}
+await json(await call("POST", `/api/v1/gizlets/${pmRepo}/stable`, { token: web, origin: SITE, body: { build: pmOpen.build } }), 202, "promoting hosted runner game to stable");
+for (let i = 0; i < 120; i++) {
+  const rel = await json(await call("GET", `/api/v1/gizlets/${pmRepo}/releases/v0.1.0`), 200);
+  if (rel.status === "ready") break;
+  if (rel.status === "failed") fail(`hosted runner game stable failed: ${rel.error}`);
+  await sleep(250);
+}
+
+const pmInstall = await json(await call("GET", `/api/v1/gizlets/${pmRepo}/install?target=${OS.target}&tier=${OS.tier}`), 200, "installing hosted runner game");
+if (pmInstall.platform !== "portmaster" || pmInstall.runtimes?.length !== 1 || pmInstall.runtimes[0].repo !== rtRepo) {
+  fail(`unexpected hosted runner install answer: ${JSON.stringify(pmInstall)}`);
+}
+const hostedUpdates = await json(
+  await call("POST", "/api/v1/updates", {
+    body: {
+      target: OS.target,
+      tier: OS.tier,
+      installed: [
+        { repo: rtRepo, repository_id: pmInstall.runtimes[0].repository_id, id: rtId, version: "0.0.1" },
+        { repo: pmRepo, repository_id: pmInstall.repository_id, id: pmId, version: "0.0.1" },
+      ],
+    },
+  }),
+  200,
+  "hosted runtime & runner game /updates",
+);
+if (hostedUpdates.gizlets[0].status !== "update" || hostedUpdates.gizlets[1].status !== "update" || hostedUpdates.gizlets[1].runtimes[0].repo !== rtRepo) {
+  fail(`unexpected hosted updates answer: ${JSON.stringify(hostedUpdates)}`);
+}
+log("developer", `hosted Schema 3 runtime (${rtRepo}) and runner game (${pmRepo}) passed install, stable promotion gating, and /updates`);
+
 console.log(`hosted simulation passed: ${step} steps`);

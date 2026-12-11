@@ -5,7 +5,8 @@ HTTP 200
 header "content-security-policy" contains "script-src 'self' https://static.cloudflareinsights.com/beacon.min.js https://static.cloudflareinsights.com/beacon.min.js/;"
 header "content-security-policy" contains "connect-src 'self';"
 xpath "string(//h1)" contains "One link."
-xpath "count(//footer/div[@class='wrap']/a)" == 0
+xpath "string(//footer/div[@class='wrap']/a/@href)" == "/dmca"
+xpath "count(//footer/div[@class='wrap']/a)" == 1
 body contains "href=\"/github.com/fixture-org/hello-gizlet\""
 body not contains "fixture-org/on-demand"
 body contains "gizlet/template"
@@ -55,7 +56,8 @@ Accept-Language: zh-CN
 HTTP 200
 [Asserts]
 xpath "string(//h1)" == "火箭蜗牛"
-xpath "count(//footer/div[@class='wrap']/a)" == 0
+xpath "string(//footer/div[@class='wrap']/a/@href)" == "/dmca"
+xpath "count(//footer/div[@class='wrap']/a)" == 1
 # One stylesheet for its colour and those of the developer's other gizlets below.
 xpath "string(//link[contains(@href, '/_theme/')]/@href)" == "/_theme/2/2fa37a-7b4dff.css"
 # The cartridge and the band take the colour from gizlet.toml.

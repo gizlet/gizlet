@@ -59,8 +59,9 @@ entry = "bin/rocket-snail"
 | `id` | yes | Reverse-DNS, lowercase: `io.gizlet.rocket-snail`. Never changes; a device keeps saves under it |
 | `name` | yes | At most 80 characters |
 | `version` | yes | The tag `v<version>` is a stable release. When `version` has no `-` or `+` suffix, the tag `v<version>-<prerelease>` (such as `v0.4.2-dev.17`, as CI tags a development release) is a development release of it. Either way the release's version is its tag without the `v`, and so is the version in its package names and `manifest.json`. See [Channels](#channels) |
-| `kind` | no | `app` or `service`; `app` if left out. See [Kinds](#kinds) |
-| `category` | no | How the store groups a foreground app. Choose `game` or `app` (default). Services omit this field. |
+| `kind` | no | `app`, `service`, or `runtime`; `app` if left out. See [Kinds](#kinds) |
+| `category` | no | How the store groups a foreground app. Choose `game` or `app` (default). Services and runtimes omit this field. |
+| `platform` | no | Games only (`kind = "app"` and `category = "game"`): `native`, `portmaster`, `nes`, `snes`, `gb`, `gba`, `pce`, `wswan`, or `psp`. Stored for game filtering and copied into `manifest.json` |
 | `description` | no | One or two sentences, at most 500 characters. Without one the gizlet stays unlisted |
 | `subcategories` | no | List of supported IDs for the gizlet's kind and category. See [Subcategories](#subcategories) |
 | `tags` | no | Deprecated. When `subcategories` is absent, the registry maps recognised legacy tags to subcategory IDs and ignores the rest |
@@ -78,8 +79,8 @@ entry = "bin/rocket-snail"
 | `[[controls]]` | no | Up to 12: `button` (`dpad`, `a`, `b`, `x`, `y`, `l`, `r`, `start`, `select`), `action` (at most 60 characters) and `actions` per language |
 | `[[packages]]` | yes | 1 to 32 packages, below |
 | `hosted` | no | `gizlet.io/<owner>/<slug>`, in lower case: this project is a [hosted gizlet](hosted-publish.md), published by uploading it to that address rather than from GitHub. A build uploaded there must have it or leave it out; a GitHub release that has it fails to index. Its `version` is the one Gizlet keeps (the publishing tools write it back), and the uploaded value is ignored. It is not written into `manifest.json` |
-| `web_play` | no | A public app without a web package can set `true` to add **Play online** to its cartridge, opening the repository's GitHub Pages game (`https://OWNER.github.io/REPO/`) in a separate window. An app whose release has a [web package](#web-packages) gets **Play online** for the gizlet.io player instead, and needs no `web_play`. |
-| `background` | no | Apps only: `["audio"]` lets the app keep playing on Gizlet OS after the player leaves it for the home screen. `audio` is the only value; a service with this field, or any other value, is an error. Copied into `manifest.json`. See [Background](#background) |
+| `web_play` | no | A public app without a web package can set `true` to add **Play online** to its cartridge, opening the repository's GitHub Pages game (`https://OWNER.github.io/REPO/`) in a separate window. An app whose release has a [web package](#web-packages) gets **Play online** for the gizlet.io player instead, and needs no `web_play`. Disallowed for `service` and `runtime` |
+| `background` | no | Apps only: `["audio"]` lets the app keep playing on Gizlet OS after the player leaves it for the home screen. `audio` is the only value; a service or runtime with this field, or any other value, is an error. Copied into `manifest.json`. See [Background](#background) |
 
 Unknown keys are refused, so a misspelt field is an error rather than silently ignored.
 
@@ -93,8 +94,7 @@ Repository paths are relative to the repository root, `/`-separated, with no emp
 | --- | --- | --- |
 | `app` | A foreground program the player opens, including games and learning apps | Installed and shown on the launcher's shelf; it takes the screen while it runs |
 | `service` | A background program with no screen of its own | Never shown or started as an app. From Gizlet OS v0.4.0, `gizlet install` installs it, systemd runs it in the background, and it starts at boot unless that is turned off in Settings → Services or with `gizlet service`. Earlier releases refuse to install one. The folders and environment it gets, its update and uninstall behavior are in [Services](https://github.com/gizlet/os/blob/main/launcher/README.md#services) |
-
-Every gizlet published before kinds existed is an app. ROM packages and platform categories for ROMs are not part of this format.
+| `runtime` | A shared runtime, interpreter, engine or emulator rootfs mounted for apps or other runtimes | Forced out of Store discovery (Explore, featured lists, search and rankings), yet installable and resolvable by exact key as a dependency of `runner` or `runtimes`. Disallows `category`, `subcategories`, `tags`, `background`, `web_play`, `settings`, `capabilities`, `runner`, `args`, `payload` and `platform` |
 
 ### Background
 
@@ -135,10 +135,15 @@ entry = "bin/rocket-snail"
 | --- | --- |
 | `target` | A target triple: `aarch64-unknown-linux-gnu`, `aarch64-unknown-linux-musl`, `x86_64-unknown-linux-gnu`, `aarch64-apple-darwin`, ... |
 | `tier` | `lite` (runs on every device) or `full` (needs a full-tier device) |
-| `entry` | A canonical relative path to the executable; on macOS and Windows, a hosted game module ending in `.wasm`; for `wasm32-unknown-emscripten`, the HTML page the web player opens |
-| `settings` | Services: the path inside the package of the service's settings program, its own full-screen interface for signing in and changing its configuration, which the launcher opens like an app. Gizlet OS v0.4.30 and newer require one: they refuse to install a service without it and show an installed one as needing an update. Earlier releases ignore it. What it gets and how it runs are in [Settings](https://github.com/gizlet/os/blob/main/launcher/README.md#settings). Apps have none |
-| `rootfs` | Apps: a canonical relative path inside the package to a SquashFS image (a regular file), the app's own root filesystem, such as `rootfs = "runtime.sqfs"`. Gizlet OS mounts it read-only before starting the app and sets `GIZLET_ROOTFS` to its mount point; the app then enters it as an unprivileged user (see [Users and permissions](#users-and-permissions)). Services have none |
-| `capabilities` | Services: the kernel capabilities the service runs with, from `CAP_NET_ADMIN`, `CAP_NET_BIND_SERVICE` and `CAP_NET_RAW` only, each at most once, such as `capabilities = ["CAP_NET_ADMIN"]`. A service that leaves it out (or lists none) runs with none. Publishing refuses any other capability, and so do handhelds when installing. Apps have none |
+| `entry` | Canonical relative path to the executable (`app` and `service` required; optional for `runtime`, which may live inside `rootfs`). When an `app` declares `runner`, `entry` may be a script, ROM, ISO or data path (no ELF check); if `payload` is declared, `entry` lives inside `payload` and need not appear in the outer zip. On macOS and Windows without `runner`, `.wasm` must be a hosted game module; for `wasm32-unknown-emscripten`, the HTML page the web player opens |
+| `settings` | Services: the path inside the package of the service's settings program, its own full-screen interface for signing in and changing its configuration, which the launcher opens like an app. Gizlet OS v0.4.30 and newer require one: they refuse to install a service without it and show an installed one as needing an update. Earlier releases ignore it. What it gets and how it runs are in [Settings](https://github.com/gizlet/os/blob/main/launcher/README.md#settings). Apps and runtimes have none |
+| `rootfs` | Apps (optional) and runtimes (required): a canonical relative path inside the package to a SquashFS image (`hsqs` magic, stored as a regular file), such as `rootfs = "runtime.sqfs"`. Services have none |
+| `capabilities` | Services: the kernel capabilities the service runs with, from `CAP_NET_ADMIN`, `CAP_NET_BIND_SERVICE` and `CAP_NET_RAW` only, each at most once, such as `capabilities = ["CAP_NET_ADMIN"]`. A service that leaves it out (or lists none) runs with none. Publishing refuses any other capability, and so do handhelds when installing. Apps and runtimes have none |
+| `runner` | Apps only: canonical lowercase Gizlet source key (`github.com/<owner>/<repo>` or `gizlet.io/<owner>/<slug>`) of a `kind = "runtime"` package that declares an `entry`. Auto-included in the package's runtime dependencies |
+| `runtimes` | Apps and runtimes: deduplicated list of up to 16 canonical lowercase source keys referencing `kind = "runtime"` dependencies. Transitive dependencies are resolved topologically without cycles on publish/submit and in `/install` and `/updates` |
+| `args` | Apps with `runner` only: list of up to 32 string arguments passed to the runner |
+| `payload` | Apps with `runner` only: canonical relative path inside the `.gzl` to a SquashFS payload (`hsqs` magic, regular file) holding the game assets and `entry` |
+| `mount_names` | Runtimes only: list of up to 16 single-segment filenames (no `/` or `..`, e.g. `["frt_3.5.2.squashfs"]`) for mounting the runtime SquashFS image |
 
 Each `target` and `tier` pair appears once. Its package is the release asset named
 
@@ -177,8 +182,9 @@ The build writes it at the root of each `.gzl`, beside `CHECKSUMS` (the SHA-256 
 | --- | --- | --- |
 | `1`, or left out | Not needed; if present, it must be `app` | An app. Every package built before schema 2 is one, and stays valid |
 | `2` | Required: `app` or `service` | The kind it names |
+| `3` | Required: `app`, `service`, or `runtime` | Schema 3 format supporting `kind = "runtime"`, `platform`, `runner`, `runtimes`, `args`, `payload` and `mount_names` |
 
-A build writes schema 1 for an app (schema 2 with `"kind": "app"` is equally valid) and must write schema 2 for a service. Readers refuse any other schema, a schema 2 manifest without `kind`, and a schema 1 manifest whose `kind` is not `app`. The kind must match `gizlet.toml`'s.
+A build writes schema 1 or 3 for an app (schema 2 with `"kind": "app"` is equally valid), schema 2 or 3 for a service, and **must write schema 3** for a `runtime`. Readers refuse any other schema, a schema 2/3 manifest without `kind`, and a schema 1 manifest whose `kind` is not `app`. The kind must match `gizlet.toml`'s, and all declared schema 3 fields (`platform`, `runner`, `runtimes`, `args`, `payload`, `mount_names`) must match `gizlet.toml`.
 
 An app, schema 1:
 
@@ -238,7 +244,7 @@ An app whose `[[packages]]` entry declares a root filesystem has `"rootfs": "run
 
 `icon` is a path inside the package (the build copies `gizlet.toml`'s icon there). The other fields have the same names and rules as in `gizlet.toml`. An app can include its `category` so the Launcher can group sideloaded packages. Store-only fields (`subcategories`, `tags`, `cover`, `screenshots`, `about`, `controls`, `license`, `publish`) are left out.
 
-The registry fails a package whose `manifest.json` is missing, is not a JSON object, has a schema or kind it cannot read (above), differs from the release's tag in `version` (the tag without its `v`, `0.4.2-dev.17` for `v0.4.2-dev.17`), or differs from `gizlet.toml` in `kind`, `id`, `name`, `runtime`, `target`, `tier`, `entry`, `settings`, `background` (left out on either side means `[]`), `rootfs` or `capabilities` (compared as a set), one whose `entry` is not an executable for its target, and one without its `settings` file. It also fails an app whose manifest declares `capabilities`, a service whose manifest declares `rootfs`, `capabilities` outside the three allowed or listed twice, and a `rootfs` that is not a SquashFS image stored as a regular file in the package. A `gizlet.toml` with `capabilities` on an app, `rootfs` on a service, or capabilities outside the three or listed twice is refused before anything is mirrored, for GitHub releases and hosted uploads alike.
+The registry fails a package whose `manifest.json` is missing, is not a JSON object, has a schema or kind it cannot read (above), differs from the release's tag in `version` (the tag without its `v`, `0.4.2-dev.17` for `v0.4.2-dev.17`), or differs from `gizlet.toml` in `kind`, `id`, `name`, `platform`, `runtime`, `target`, `tier`, `entry`, `settings`, `background` (left out on either side means `[]`), `rootfs`, `capabilities` (compared as a set), `runner`, `runtimes`, `args`, `payload` or `mount_names`, one whose `entry` (when required and not runner-backed) is not an executable for its target, one without its `settings` file, and a `rootfs` or `payload` that is not a SquashFS image stored as a regular file in the package. It also fails an app whose manifest declares `capabilities`, a service whose manifest declares `rootfs`, `capabilities` outside the three allowed or listed twice. Invalid `gizlet.toml` fields, or unresolved/non-ready/non-`runtime`/cyclic dependencies on `POST /api/v1/publish` or hosted submit/promote, are refused before mirroring.
 
 ## Users and permissions
 

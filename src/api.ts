@@ -99,7 +99,9 @@ import {
 import { authorCheck, authorOf } from "./fame-authors";
 import { parseThresholds, TIERS } from "./fame-rules";
 import { ensureHandle, findHandle, githubVerified, setHandle, userById, type HandleProblem } from "./handles";
-import { featured, getGizlet, gizletDetail, isRemoved, LIST_SORTS, listChannel, shownReason, shownVisibility, listGizlets, listReleases, packageJson, pickInstall, releaseChannels, releaseJson, rowClassification, summary, VISIBILITIES, type Channels, type GizletRow, type ListSort, type PackageRow, type ReleaseRow, type Visibility } from "./db";
+import { featured, getGizlet, gizletDetail, isRemoved, LIST_SORTS, listChannel, shownReason, shownVisibility, listGizlets, listReleases, packageJson, packageSpecOf, pickInstall, releaseChannels, releaseJson, rowClassification, summary, VISIBILITIES, type Channels, type GizletRow, type ListSort, type PackageRow, type ReleaseRow, type Visibility } from "./db";
+import { assertIndexingAllowed, DMCA_EMAIL, listTakedowns, ownerKeyForGithub, recordTakedown, RemovedReleaseError, RepeatInfringerError, TAKEDOWN_KINDS, type TakedownKind } from "./dmca";
+import { resolvePackageRuntimes } from "./runtimes";
 import { developerFor, developerJson } from "./developers";
 import { myContributions, socialContributors, type RankingScope } from "./contributors";
 import { deviceView, findCatalogHandheld, findHandheld, handheldImage, handheldJson, listHandhelds, needsR36Release, portProgress, wantCounts } from "./devices";
@@ -120,7 +122,7 @@ import { can, findStaffUser, GRANTABLE, isRole, rolesOf, setRole, staffMembers, 
 import { ADMIN_MARKS, MARKS, ratingAverage, rescore, type Mark } from "./score";
 import { HOSTED_HOST, hostedRef, isHostedKey, pagePath, parseRepoAddress, repoRef, type RepoRef } from "./repo";
 import { canonicalCategory, GENRES } from "./categories";
-import { CATEGORIES, channelOf, CHANNELS, compareVersions, IndexError, KINDS, type Category, type Channel, type Kind, type Tier } from "./schema";
+import { CATEGORIES, channelOf, CHANNELS, compareVersions, DISCOVERY_KINDS, GAME_PLATFORMS, IndexError, KINDS, storedSpec, type Category, type Channel, type GamePlatform, type Kind, type Tier } from "./schema";
 
 export const VERSION = "2.5.0";
 
@@ -251,7 +253,7 @@ api.get("/api/v1", (c) =>
     source: "https://github.com/gizlet/gizlet",
     endpoints: [
       "GET /api/v1/featured?kind=&target=&tier=&channel=",
-      "GET /api/v1/gizlets?q=&kind=&category=&tag=&target=&tier=&mark=&sort=&scope=&channel=&limit=&cursor=",
+      "GET /api/v1/gizlets?q=&kind=&category=&platform=&tag=&target=&tier=&mark=&sort=&scope=&channel=&limit=&cursor=",
       "GET /api/v1/gizlets/github.com/{owner}/{repo}",
       "GET /api/v1/gizlets/github.com/{owner}/{repo}/releases",
       "GET /api/v1/gizlets/github.com/{owner}/{repo}/releases/{tag}",
@@ -364,12 +366,12 @@ api.get("/api/v1/dev/mail", (c) => {
   return c.json({ ...mail, link: /https?:\/\/\S+/.exec(mail.text)?.[0] ?? null }, 200, { "cache-control": "no-store" });
 });
 
-/** Kind, target and tier from the query, as a device names what it can install. */
+/** Kind, target and tier from the query, as a device names what it can install (`runtime` is never discovered). */
 function deviceFilter(c: C): { kind?: Kind; target?: string; tier?: Tier } | { error: Response } {
   const kind = (c.req.query("kind") || undefined) as Kind | undefined;
   const target = c.req.query("target") || undefined;
   const tier = (c.req.query("tier") || undefined) as Tier | undefined;
-  if (kind && !KINDS.includes(kind)) return { error: apiError(c, 400, "bad_request", `kind must be ${KINDS.join(" or ")}`) };
+  if (kind && !DISCOVERY_KINDS.includes(kind)) return { error: apiError(c, 400, "bad_request", `kind must be ${DISCOVERY_KINDS.join(" or ")}`) };
   if (tier && tier !== "lite" && tier !== "full") return { error: apiError(c, 400, "bad_request", "tier must be lite or full") };
   if (target && !TARGET.test(target)) return { error: apiError(c, 400, "bad_request", "target must be a target triple") };
   return { kind, target, tier };
@@ -399,6 +401,7 @@ api.get("/api/v1/featured", async (c) => {
 api.get("/api/v1/gizlets", async (c) => {
   const q = c.req.query("q")?.trim().slice(0, 100) || undefined;
   const category = c.req.query("category") || undefined;
+  const platform = c.req.query("platform")?.trim().toLowerCase() || undefined;
   const mark = c.req.query("mark") || undefined;
   const sort = (c.req.query("sort") || "updated") as ListSort;
   const scope = c.req.query("scope") || "device";
@@ -413,10 +416,13 @@ api.get("/api/v1/gizlets", async (c) => {
   if (scope !== "device" && scope !== "web") return apiError(c, 400, "bad_request", "scope must be device or web");
   if (category && !CATEGORIES.includes(canonicalCategory(category) as Category)) return apiError(c, 400, "bad_request", `category must be one of ${CATEGORIES.join(", ")}`);
   if (category && kind === "service") return apiError(c, 400, "bad_request", "category is for apps; services have none");
+  if (platform && !GAME_PLATFORMS.includes(platform as GamePlatform)) return apiError(c, 400, "bad_request", `platform must be one of ${GAME_PLATFORMS.join(", ")}`);
+  if (platform && kind === "service") return apiError(c, 400, "bad_request", "platform is for games; services have none");
+  if (platform && category && canonicalCategory(category) !== "game") return apiError(c, 400, "bad_request", 'platform is only for apps with category "game"');
   const limit = Math.min(Math.max(Number.parseInt(c.req.query("limit") ?? "24", 10) || 24, 1), 100);
   const offset = Math.max(Number.parseInt(c.req.query("cursor") ?? "0", 10) || 0, 0);
   const genres = tag ? GENRES.filter((genre) => genre.tags.includes(tag)) : undefined;
-  const rows = await listGizlets(c.env, { q, kind, category, target, tier, mark, sort, scope, genres, channel: listChannel(channel), hosted: c.req.query("hosted") === "1", limit: limit + 1, offset });
+  const rows = await listGizlets(c.env, { q, kind, category, platform: platform as GamePlatform | undefined, target, tier, mark, sort, scope, genres, channel: listChannel(channel), hosted: c.req.query("hosted") === "1", limit: limit + 1, offset });
   const cards = rows.slice(0, limit).map((g) => summary(c.env, g));
   return c.json({ gizlets: channel === "dev" ? cards.map(await addChannels(c.env, cards)) : cards, next_cursor: rows.length > limit ? String(offset + limit) : null });
 });
@@ -616,8 +622,29 @@ api.get(`${GIZLET}/install`, async (c) => {
     if (!on.ready) return apiError(c, 404, "not_found", `${r.gizlet.repo} has no ${channel === "stable" ? "stable release yet" : "release that passed its checks"}`);
     return apiError(c, 404, "no_compatible_package", `${r.gizlet.name} has no package for ${target} (${tier})`);
   }
+  const spec = pkg.spec_json ? storedSpec(pkg.spec_json, r.gizlet.repo) : null;
+  const pkgSpec = packageSpecOf(pkg.spec_json, r.gizlet.repo, pkg.file, pkg.target, pkg.tier);
+  const closure = await resolvePackageRuntimes(c.env, r.gizlet.repo, pkgSpec, target, tier, channel);
+  if ("problem" in closure) return apiError(c, closure.problem.status, closure.problem.code, closure.problem.message);
+  const category = pkg.kind === "app" ? rowClassification(r.gizlet).category : null;
   // The picked release's id and name: an older release can be the newest one for this target.
-  return c.json({ repo: r.gizlet.repo, repository_id: pkg.repository_id, id: pkg.app_id, name: r.gizlet.name, kind: pkg.kind, category: pkg.kind === "app" ? rowClassification(r.gizlet).category : null, version: pkg.version, tag: pkg.tag, package: packageJson(c.env, pkg) }, 200, { "cache-control": "no-store" });
+  return c.json(
+    {
+      repo: r.gizlet.repo,
+      repository_id: pkg.repository_id,
+      id: pkg.app_id,
+      name: r.gizlet.name,
+      kind: pkg.kind,
+      category,
+      ...(category === "game" ? { platform: spec?.platform ?? r.gizlet.platform ?? null } : {}),
+      version: pkg.version,
+      tag: pkg.tag,
+      package: packageJson(c.env, pkg, pkgSpec),
+      runtimes: closure.runtimes,
+    },
+    200,
+    { "cache-control": "no-store" },
+  );
 });
 
 const MAX_UPDATES = 200;
@@ -703,9 +730,11 @@ api.post("/api/v1/updates", async (c) => {
     const channel = one.channel ?? "stable";
     const pkg = await pickInstall(c.env, g.repo, target, tier, { repositoryId: one.repository_id, channel });
     const s = summary(c.env, g);
-    const about = { name: s.name, names: s.names, category: s.category, color: s.color, visibility: s.visibility, device_icon_url: s.device_icon_url };
-    const update = (p: NonNullable<typeof pkg>, extra: { downgrade?: true } = {}) =>
-      gizlets.push({ ...base, ...about, repository_id: p.repository_id, status: "update", version: p.version, tag: p.tag, kind: p.kind, package: packageJson(c.env, p), ...extra });
+    const about = { name: s.name, names: s.names, category: s.category, ...(s.platform ? { platform: s.platform } : {}), color: s.color, visibility: s.visibility, device_icon_url: s.device_icon_url };
+    const pkgSpec = pkg ? packageSpecOf(pkg.spec_json, g.repo, pkg.file, pkg.target, pkg.tier) : undefined;
+    const closure = pkg ? await resolvePackageRuntimes(c.env, g.repo, pkgSpec, target, tier, channel) : null;
+    const update = (p: NonNullable<typeof pkg>, runtimes: NonNullable<Exclude<typeof closure, null | { problem: unknown }>>["runtimes"], extra: { downgrade?: true } = {}) =>
+      gizlets.push({ ...base, ...about, repository_id: p.repository_id, status: "update", version: p.version, tag: p.tag, kind: p.kind, package: packageJson(c.env, p, pkgSpec), runtimes, ...extra });
     // A device that names a channel switched it on purpose: with nothing stable yet it keeps its
     // development release, and back on stable it takes the stable release even when that is older.
     const switchedToStable = one.channel === "stable" && channelOf(one.version) === "dev";
@@ -713,9 +742,16 @@ api.post("/api/v1/updates", async (c) => {
       if (one.channel === "stable" && !(await channelState(c.env, g.repo, "stable")).ready) gizlets.push({ ...base, ...about, status: "current", version: one.version });
       else gizlets.push({ ...base, ...about, status: "no_package" });
     } else if (pkg.app_id !== one.id) gizlets.push({ ...base, ...about, status: "id_changed", version: pkg.version });
-    else if (switchedToStable && pkg.version !== one.version) update(pkg, compareVersions(pkg.version, one.version) < 0 ? { downgrade: true } : {});
-    else if (compareVersions(pkg.version, one.version) <= 0) gizlets.push({ ...base, ...about, status: "current", version: pkg.version });
-    else update(pkg);
+    else if (switchedToStable && pkg.version !== one.version) {
+      if (closure && "problem" in closure) gizlets.push({ ...base, ...about, status: "no_package" });
+      else update(pkg, closure && "runtimes" in closure ? closure.runtimes : [], compareVersions(pkg.version, one.version) < 0 ? { downgrade: true } : {});
+    } else if (compareVersions(pkg.version, one.version) <= 0) {
+      gizlets.push({ ...base, ...about, status: "current", version: pkg.version, runtimes: closure && "runtimes" in closure ? closure.runtimes : [] });
+    } else if (closure && "problem" in closure) {
+      gizlets.push({ ...base, ...about, status: "no_package" });
+    } else {
+      update(pkg, closure && "runtimes" in closure ? closure.runtimes : []);
+    }
   }
   return c.json({ gizlets }, 200, { "cache-control": "no-store" });
 });
@@ -790,7 +826,13 @@ api.post("/api/v1/publish", async (c) => {
   const r = repoRef(owner, name);
   if (!r) return apiError(c, 400, "bad_request", `unsupported repository ${claims.repository}`);
   const g = await getGizlet(c.env, r.key);
-  if (g?.visibility === "blocked") return apiError(c, 403, "blocked", `${r.key} is blocked: ${g.visibility_reason ?? "removed by Gizlet"}`);
+  try {
+    await assertIndexingAllowed(c.env, { repo: r.key, owner }, { existing: g });
+  } catch (e) {
+    if (e instanceof RepeatInfringerError) return apiError(c, 403, "repeat_infringer", e.message);
+    if (e instanceof RemovedReleaseError) return apiError(c, 403, e.visibility, e.message);
+    throw e;
+  }
   if (!g && await isDeletedGizlet(c.env, r.key)) return apiError(c, 404, "not_found", "gizlet was deleted");
   // A private repository is read through the GitHub App, which must be installed on it.
   const src = await reader(c.env, r);
@@ -807,11 +849,14 @@ api.post("/api/v1/publish", async (c) => {
       repositoryId: Number(claims.repository_id),
       display: { owner, name },
       force: true,
+      validateDependencies: true,
       reader: src,
       info: info ?? { id: Number(claims.repository_id), owner, name, private: isPrivate },
     });
   } catch (e) {
     if (e instanceof NotFound) return apiError(c, 404, "not_found", e.message);
+    if (e instanceof RepeatInfringerError) return apiError(c, 403, "repeat_infringer", e.message);
+    if (e instanceof RemovedReleaseError) return apiError(c, 403, e.visibility, e.message);
     if (e instanceof IndexError) return apiError(c, 422, "invalid_index", e.message);
     throw e;
   }
@@ -2294,19 +2339,22 @@ api.post(`/api/v1/me/apps/${KEY}/visibility`, (c) =>
     if (notJson(c)) return apiError(c, 400, "bad_request", "send application/json");
     const r = ref(c);
     if (!r || !(await getGizlet(c.env, r.key))) return apiError(c, 404, "not_found", "gizlet is not indexed");
-    const b = await c.req.json<{ visibility?: unknown; reason?: unknown }>().catch(() => null);
+    const b = await c.req.json<{ visibility?: unknown; reason?: unknown; dmca?: unknown; takedown_kind?: unknown; claimant?: unknown; reference?: unknown }>().catch(() => null);
     const v = b?.visibility;
     if (v !== "auto" && !VISIBILITIES.includes(v as Visibility)) return apiError(c, 400, "bad_request", `visibility must be ${VISIBILITIES.join(", ")} or auto`);
     const admin = roles.includes("admin");
     const denied = () => apiError(c, 403, "admin_only", "only admins can block or unblock a gizlet");
     if (v === "blocked" && !admin) return denied();
-    const reason = typeof b?.reason === "string" && b.reason.trim() ? b.reason.trim().slice(0, 500) : null;
+    const td = parseTakedownOptions(b, v);
+    if ("error" in td) return apiError(c, 400, "bad_request", td.error);
+    const existing = (await getGizlet(c.env, r.key))!;
     // A curator's change leaves a blocked gizlet blocked, in the same write: an admin may block it meanwhile.
-    const changed = await setVisibility(c.env, r.key, v as Visibility | "auto", reason, { keepBlocked: !admin, actor: actorOf(user), pool });
+    const changed = await setVisibility(c.env, r.key, v as Visibility | "auto", td.reason, { keepBlocked: !admin, actor: actorOf(user), pool });
     const gizlet = await getGizlet(c.env, r.key);
     if (!gizlet) return apiError(c, 404, "not_found", "gizlet is not indexed");
     if (!changed) return denied();
-    return c.json({ gizlet: appJson(c.env, gizlet) }, 200, noStore);
+    const takedown = td.record ? await recordTakedown(c.env, existing, { ...td.record, visibility: v as "unpublished" | "blocked", actor: user.handle ?? user.name }) : null;
+    return c.json({ gizlet: appJson(c.env, gizlet), ...(takedown ? { takedown, repeat_infringer_count: takedown.strikeCount, repeat_infringer: takedown.repeatInfringer } : {}) }, 200, noStore);
   }),
 );
 
@@ -2389,20 +2437,85 @@ function isCalendarDate(value: unknown): value is string {
 /** Older names of visibilities: `listing` is listed, and `unlisted` is what is now published. */
 const VISIBILITY_ALIASES: Record<string, Visibility> = { listing: "listed", unlisted: "published" };
 
+function optMeta(v: unknown, max: number): string | null {
+  return typeof v === "string" && v.trim() ? v.trim().slice(0, max) : null;
+}
+
+function parseTakedownOptions(
+  b: { reason?: unknown; dmca?: unknown; takedown_kind?: unknown; claimant?: unknown; reference?: unknown } | null,
+  v: unknown,
+): { reason: string | null; record: { kind: TakedownKind; claimant: string | null; reference: string | null; reason: string | null } | null } | { error: string } {
+  const reason = optMeta(b?.reason, 500);
+  const claimant = optMeta(b?.claimant, 200);
+  const reference = optMeta(b?.reference, 120);
+  const rawKind = b?.takedown_kind;
+  if (rawKind !== undefined && !TAKEDOWN_KINDS.includes(rawKind as TakedownKind)) {
+    return { error: `takedown_kind must be ${TAKEDOWN_KINDS.join(", ")}` };
+  }
+  const removing = v === "unpublished" || v === "blocked";
+  if (!removing) return { reason, record: null };
+  const isDmca = rawKind === "dmca" || b?.dmca === true || Boolean(claimant) || Boolean(reference) || /\bdmca\b|\bcopyright\b|\binfringement\b/i.test(reason ?? "");
+  const kind: TakedownKind | null = rawKind ? (rawKind as TakedownKind) : isDmca ? "dmca" : null;
+  return { reason, record: kind ? { kind, claimant, reference, reason } : null };
+}
+
 /**
- * Body: {"visibility": "published" | "listed" | "unpublished" | "blocked" | "auto", "reason"?: string}.
- * Unpublishing takes a gizlet down for its content; blocking, for malware, also deletes its files.
+ * Body: {"visibility": "published" | "listed" | "unpublished" | "blocked" | "auto", "reason"?: string, "takedown_kind"?: "dmca" | "malware" | "policy", "claimant"?: string, "reference"?: string, "dmca"?: boolean}.
+ * Unpublishing takes a gizlet down for its content; blocking, for malware or severe abuse, also deletes its files.
  */
 api.post(`/api/v1/admin/gizlets/${KEY}/visibility`, async (c) => {
   const r = ref(c);
-  if (!r || !(await getGizlet(c.env, r.key))) return apiError(c, 404, "not_found", "gizlet is not indexed");
-  const b = await c.req.json<{ visibility?: string; reason?: unknown }>().catch(() => null);
+  const existing = r ? await getGizlet(c.env, r.key) : null;
+  if (!r || !existing) return apiError(c, 404, "not_found", "gizlet is not indexed");
+  const b = await c.req.json<{ visibility?: string; reason?: unknown; dmca?: unknown; takedown_kind?: unknown; claimant?: unknown; reference?: unknown }>().catch(() => null);
   const v = VISIBILITY_ALIASES[b?.visibility ?? ""] ?? b?.visibility;
   if (v !== "auto" && !VISIBILITIES.includes(v as Visibility)) return apiError(c, 400, "bad_request", `visibility must be ${VISIBILITIES.join(", ")} or auto`);
-  const reason = typeof b?.reason === "string" && b.reason.trim() ? b.reason.trim().slice(0, 500) : null;
-  await withAuth(c, ({ pool }) => setVisibility(c.env, r.key, v as Visibility | "auto", reason, { pool }));
+  const td = parseTakedownOptions(b, v);
+  if ("error" in td) return apiError(c, 400, "bad_request", td.error);
+  await withAuth(c, ({ pool }) => setVisibility(c.env, r.key, v as Visibility | "auto", td.reason, { pool }));
+  const takedown = td.record ? await recordTakedown(c.env, existing, { ...td.record, visibility: v as "unpublished" | "blocked", actor: "admin" }) : null;
   const g = (await getGizlet(c.env, r.key))!;
-  return c.json({ repo: g.repo, visibility: shownVisibility(g), visibility_reason: shownReason(g), locked: g.visibility_locked === 1, publish: g.publish !== 0 });
+  return c.json({
+    repo: g.repo,
+    visibility: shownVisibility(g),
+    visibility_reason: shownReason(g),
+    locked: g.visibility_locked === 1,
+    publish: g.publish !== 0,
+    ...(takedown ? { takedown, repeat_infringer_count: takedown.strikeCount, repeat_infringer: takedown.repeatInfringer } : {}),
+  });
+});
+
+/** Dedicated DMCA takedown endpoint (defaults visibility to `unpublished`, supports `blocked`, records strike). */
+api.post(`/api/v1/admin/gizlets/${KEY}/dmca`, async (c) => {
+  const r = ref(c);
+  const existing = r ? await getGizlet(c.env, r.key) : null;
+  if (!r || !existing) return apiError(c, 404, "not_found", "gizlet is not indexed");
+  const b = await c.req.json<{ visibility?: unknown; reason?: unknown; claimant?: unknown; reference?: unknown }>().catch(() => null);
+  const v = b?.visibility === undefined ? "unpublished" : b.visibility;
+  if (v !== "unpublished" && v !== "blocked") return apiError(c, 400, "bad_request", "visibility must be unpublished or blocked");
+  const reason = optMeta(b?.reason, 500) ?? "DMCA copyright takedown notice";
+  const claimant = optMeta(b?.claimant, 200);
+  const reference = optMeta(b?.reference, 120);
+  await withAuth(c, ({ pool }) => setVisibility(c.env, r.key, v, reason, { pool }));
+  const takedown = await recordTakedown(c.env, existing, { kind: "dmca", visibility: v, claimant, reference, reason, actor: "admin" });
+  const g = (await getGizlet(c.env, r.key))!;
+  return c.json({
+    repo: g.repo,
+    visibility: shownVisibility(g),
+    visibility_reason: shownReason(g),
+    contact_email: DMCA_EMAIL,
+    takedown,
+    repeat_infringer_count: takedown.strikeCount,
+    repeat_infringer: takedown.repeatInfringer,
+  });
+});
+
+api.get("/api/v1/admin/dmca", async (c) => {
+  const repo = c.req.query("repo")?.trim().toLowerCase() || undefined;
+  const ownerKey = c.req.query("owner")?.trim().toLowerCase() || undefined;
+  const activeOnly = c.req.query("active") === "1";
+  const data = await listTakedowns(c.env, { repo, ownerKey, activeOnly });
+  return c.json({ contact_email: DMCA_EMAIL, ...data });
 });
 
 const ADMIN_GIZLET = `/api/v1/admin/gizlets/${KEY}`;

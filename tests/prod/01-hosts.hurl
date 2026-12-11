@@ -63,6 +63,19 @@ jsonpath "$.gizlets" exists
 GET https://gizlet.io/api/v1/gizlets?kind=rom
 HTTP 400
 
+GET https://gizlet.io/api/v1/gizlets?kind=runtime
+HTTP 400
+
+GET https://gizlet.io/api/v1/gizlets?category=game&platform=portmaster
+HTTP 200
+[Asserts]
+jsonpath "$.gizlets" exists
+
+GET https://gizlet.io/dmca
+HTTP 200
+[Asserts]
+body contains "dmca@gizlet.io"
+
 GET https://gizlet.io/explore?kind=service&lang=en
 HTTP 200
 [Asserts]

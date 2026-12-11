@@ -1141,7 +1141,7 @@ test.describe("offline", () => {
       await ready(page, "home");
       const header = page.locator("header.wrap");
       await expect(header.locator(".social-link")).toHaveCount(6);
-      await expect(page.locator("footer > .wrap a, footer > .wrap .dialog-opener")).toHaveCount(0);
+      await expect(page.locator('footer > .wrap a:not([href="/dmca"]), footer > .wrap .dialog-opener')).toHaveCount(0);
       await expect(page.locator('a[href="https://x.com/idy0013"], a[href="https://github.com/idy"]')).toHaveCount(0);
       const platforms = [
         { name: "X", introduction: "Twitter", urls: ["https://x.com/idy0013"], pages: ["/@idy"] },
@@ -1192,7 +1192,7 @@ test.describe("offline", () => {
         await page.keyboard.press("Escape");
         await expect(dialog).toBeHidden();
       }
-      await expect(page.locator("footer > .wrap a, footer > .wrap .dialog-opener")).toHaveCount(0);
+      await expect(page.locator('footer > .wrap a:not([href="/dmca"]), footer > .wrap .dialog-opener')).toHaveCount(0);
     });
   }
 

@@ -274,14 +274,20 @@ export async function mirrorRelease(env: Env, job: MirrorJob, attempt: number): 
         name: spec.name,
         version: rel.version,
         kind: spec.kind,
+        platform: spec.platform ?? null,
         runtime: spec.runtime,
         target: p.target,
         tier: p.tier,
-        entry: p.entry,
+        entry: declared?.entry ?? (p.entry || null),
         settings: declared?.settings ?? null,
         background: spec.background ?? [],
         rootfs: declared?.rootfs ?? null,
         capabilities: declared?.capabilities ?? null,
+        runner: declared?.runner ?? null,
+        runtimes: declared?.runtimes ?? null,
+        args: declared?.args ?? null,
+        payload: declared?.payload ?? null,
+        mount_names: declared?.mount_names ?? null,
       });
       errors.push(...found.errors);
       warnings.push(...found.warnings);
