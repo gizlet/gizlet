@@ -11,7 +11,17 @@
  */
 import { compareVersions } from "./schema.ts";
 
-export const MIN_UNPRIVILEGED: Readonly<Record<string, string>> = {};
+export const MIN_UNPRIVILEGED: Readonly<Record<string, string>> = {
+  // Mounted runtime.sqfs as root, then dropped to nobody; now declare `rootfs`.
+  "github.com/gizlet/browser": "0.1.5",
+  "github.com/gizlet/ppsspp": "1.20.4.5",
+  "github.com/gizlet/retroarch": "1.22.2.7",
+  "github.com/gizlet/supertux": "0.7.0.4",
+  // Installed emulators with `gizlet install FILE`; now asks through `gizlet store install`.
+  "github.com/gizlet/emulation-center": "0.2.9",
+  // Set up its TUN device and routes as root; now declares CAP_NET_ADMIN.
+  "github.com/idy/tailsplit-gizlet": "0.1.2",
+};
 
 /** The version `installed` of the gizlet `key` must update to before it runs without root, or null when it needs none. */
 export function minUnprivileged(key: string, installed: string, table: Readonly<Record<string, string>> = MIN_UNPRIVILEGED): string | null {
