@@ -77,9 +77,6 @@ export async function resolvePackageRuntimes(
     if (isRemoved(g.visibility)) {
       return { status: 422, code: "dependency_unavailable", message: `runtime dependency ${repo} is ${g.visibility}` };
     }
-    if (g.kind !== "runtime") {
-      return { status: 422, code: "dependency_unavailable", message: `${repo} has kind "${g.kind}", expected "runtime"` };
-    }
 
     const picked = await pickInstall(env, repo, target, tier, { channel });
     if (!picked) {
@@ -95,6 +92,10 @@ export async function resolvePackageRuntimes(
     }
 
     const spec = storedSpec(picked.spec_json, repo);
+    const pickedKind = picked.kind ?? spec.kind;
+    if (pickedKind !== "runtime") {
+      return { status: 422, code: "dependency_unavailable", message: `${repo} has kind "${pickedKind}", expected "runtime"` };
+    }
     const pkgSpec = findPackageSpec(spec, picked.file, picked.target, picked.tier);
     const entry = (picked.entry || pkgSpec?.entry || "").trim() || null;
     if (asRunner && !entry) {

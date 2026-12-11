@@ -1,7 +1,14 @@
 /** Indexing releases into the registry, and deciding what is listed. */
 import { WEB_TARGET } from "./check";
 import { channelState, isRemoved, notRemoved, parse, pickInstall, type GizletRow, type ReleaseRow, type ReleaseSource, type Visibility } from "./db";
-import { clearTakedown } from "./dmca";
+import {
+  assertIndexingAllowed,
+  clearTakedown,
+  ownerKeyForGithub,
+  RemovedReleaseError,
+  RepeatInfringerError,
+  strikeStatus,
+} from "./dmca";
 import type { Env, Waiter } from "./env";
 import { listingState, noteListing, type Actor } from "./fame";
 import { authorCheck } from "./fame-authors";
@@ -53,6 +60,10 @@ export interface IndexOptions {
 
 /** Record a release from its gizlet.toml, point the gizlet at its newest release and queue mirroring. */
 export async function indexRelease(env: Env, ref: RepoRef, tag: string, opts: IndexOptions = {}): Promise<ReleaseRow> {
+  const { existing: existingGizlet } = await assertIndexingAllowed(env, {
+    repo: ref.key,
+    owner: opts.display?.owner ?? ref.owner,
+  });
   const src = opts.reader ?? (await reader(env, ref));
   const toml = opts.toml ?? (await fetchGizletToml(src, ref, tag));
   // `hosted` says the project is published by uploading it to that hosted gizlet, never from GitHub.
@@ -80,7 +91,7 @@ export async function indexRelease(env: Env, ref: RepoRef, tag: string, opts: In
   // A release indexed from another repository than the one at the path now (it was deleted or
   // renamed, and another created there) is indexed again from this one, whatever its gizlet.toml.
   const learnedId = opts.repositoryId ?? opts.info?.id ?? null;
-  const boundId = learnedId ?? (await env.DB.prepare("SELECT repository_id FROM gizlets WHERE repo = ?").bind(ref.key).first<{ repository_id: number | null }>())?.repository_id ?? null;
+  const boundId = learnedId ?? existingGizlet?.repository_id ?? null;
   const sameRepository = (existing?.repository_id ?? null) === boundId;
   if (existing?.status === "failed" && sameRepository && sameSpec(existing.spec_json, spec, ref.key) && !opts.force) return existing;
   const unchanged = existing && sameRepository && sameSpec(existing.spec_json, spec, ref.key) && !opts.force;
@@ -361,12 +372,14 @@ export async function ensureGizlet(env: Env, ref: RepoRef, ctx?: Waiter): Promis
   if (g && Date.now() - g.checked_at < MISS_TTL_MS) return null;
   const miss = await env.DB.prepare("SELECT checked_at FROM misses WHERE repo = ?").bind(ref.key).first<{ checked_at: number }>();
   if (miss && Date.now() - miss.checked_at < MISS_TTL_MS) return null;
+  if ((await strikeStatus(env, ownerKeyForGithub(ref.owner))).blocked) return null;
   try {
     const src = await reader(env, ref);
     const tag = await src.latestTag();
     if (!tag) throw new NotFound(`${ref.key} has no releases`);
     await indexRelease(env, ref, tag, { reader: src, info: await src.info() });
   } catch (e) {
+    if (e instanceof RepeatInfringerError || e instanceof RemovedReleaseError) return null;
     if (e instanceof NotFound || e instanceof IndexError) {
       await env.DB.prepare("INSERT OR REPLACE INTO misses (repo, checked_at) VALUES (?, ?)").bind(ref.key, Date.now()).run();
       return null;

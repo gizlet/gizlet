@@ -1,7 +1,26 @@
 /** DMCA takedown metadata, counter-notice restoration, and repeat-infringer strike enforcement. */
-import type { GizletRow } from "./db";
+import { isRemoved, type GizletRow, type Visibility } from "./db.ts";
 import type { Env } from "./env";
 import { isHostedKey } from "./repo.ts";
+import { IndexError } from "./schema.ts";
+
+/** Thrown when an owner/account is suspended under Gizlet's repeat-infringer policy. */
+export class RepeatInfringerError extends IndexError {
+  constructor(message = "this owner is suspended under Gizlet's repeat-infringer policy") {
+    super(message);
+  }
+}
+
+/** Thrown when a gizlet is blocked or taken down under DMCA and cannot accept new releases. */
+export class RemovedReleaseError extends IndexError {
+  readonly visibility: Visibility;
+  constructor(visibility: Visibility, message: string) {
+    super(message);
+    this.visibility = visibility;
+  }
+}
+
+export type IndexingGizletCheck = Pick<GizletRow, "repo" | "owner" | "repository_id" | "visibility" | "visibility_reason" | "takedown_kind">;
 
 export const DMCA_EMAIL = "dmca@gizlet.io";
 /** Number of active DMCA takedowns before an owner/account is suspended as a repeat infringer. */
@@ -44,25 +63,19 @@ export async function ownerKeyForGizlet(env: Env, g: Pick<GizletRow, "repo" | "o
   return ownerKeyForGithub(g.owner);
 }
 
-/** Recompute an owner's active DMCA takedown strike count and repeat-infringer suspension state. */
-async function syncStrikes(env: Env, ownerKey: string, now: number): Promise<number> {
-  const row = await env.DB.prepare(
-    "SELECT count(*) AS count FROM takedowns WHERE owner_key = ? AND kind = 'dmca' AND reversed_at IS NULL",
-  )
-    .bind(ownerKey)
-    .first<{ count: number }>();
-  const count = Number(row?.count ?? 0);
-  await env.DB.prepare(
+/** Build the atomic upsert statement that recomputes an owner's active DMCA strikes inside a D1 batch. */
+function strikeSyncStmt(env: Env, ownerKey: string, now: number): D1PreparedStatement {
+  return env.DB.prepare(
     `INSERT INTO infringer_strikes (owner_key, strike_count, last_takedown_at, blocked_at)
-     VALUES (?1, ?2, ?3, CASE WHEN ?2 >= ?4 THEN ?3 ELSE NULL END)
+     SELECT ?1, count(*), coalesce(max(created_at), ?2), CASE WHEN count(*) >= ?3 THEN ?2 ELSE NULL END
+       FROM takedowns
+      WHERE owner_key = ?1 AND kind = 'dmca' AND reversed_at IS NULL
      ON CONFLICT (owner_key) DO UPDATE SET
        strike_count = excluded.strike_count,
        last_takedown_at = CASE WHEN excluded.strike_count > 0 THEN excluded.last_takedown_at ELSE infringer_strikes.last_takedown_at END,
-       blocked_at = CASE WHEN excluded.strike_count >= ?4 THEN coalesce(infringer_strikes.blocked_at, excluded.last_takedown_at) ELSE NULL END`,
-  )
-    .bind(ownerKey, count, now, REPEAT_INFRINGER_THRESHOLD)
-    .run();
-  return count;
+       blocked_at = CASE WHEN excluded.strike_count >= ?3 THEN coalesce(infringer_strikes.blocked_at, ?2) ELSE NULL END
+     RETURNING strike_count`,
+  ).bind(ownerKey, now, REPEAT_INFRINGER_THRESHOLD);
 }
 
 export interface TakedownInput {
@@ -82,7 +95,7 @@ export async function recordTakedown(
 ): Promise<{ ownerKey: string; strikeCount: number; repeatInfringer: boolean; at: number }> {
   const now = Date.now();
   const ownerKey = await ownerKeyForGizlet(env, g);
-  await env.DB.batch([
+  const [, , sync] = await env.DB.batch<{ strike_count: number }>([
     env.DB.prepare(
       `INSERT INTO takedowns (repo, owner_key, kind, visibility, claimant, reference, reason, actor, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -90,8 +103,9 @@ export async function recordTakedown(
     env.DB.prepare(
       "UPDATE gizlets SET takedown_kind = ?, takedown_reference = ?, takedown_claimant = ?, takedown_at = ? WHERE repo = ?",
     ).bind(input.kind, input.reference, input.claimant, now, g.repo),
+    strikeSyncStmt(env, ownerKey, now),
   ]);
-  const strikeCount = await syncStrikes(env, ownerKey, now);
+  const strikeCount = Number(sync?.results[0]?.strike_count ?? 0);
   return { ownerKey, strikeCount, repeatInfringer: strikeCount >= REPEAT_INFRINGER_THRESHOLD, at: now };
 }
 
@@ -99,13 +113,14 @@ export async function recordTakedown(
 export async function clearTakedown(env: Env, g: Pick<GizletRow, "repo" | "owner">, reason: string | null): Promise<number> {
   const now = Date.now();
   const ownerKey = await ownerKeyForGizlet(env, g);
-  await env.DB.batch([
+  const [, , sync] = await env.DB.batch<{ strike_count: number }>([
     env.DB.prepare("UPDATE gizlets SET takedown_kind = NULL, takedown_reference = NULL, takedown_claimant = NULL, takedown_at = NULL WHERE repo = ?")
       .bind(g.repo),
     env.DB.prepare("UPDATE takedowns SET reversed_at = ?, reversed_reason = ? WHERE repo = ? AND reversed_at IS NULL")
       .bind(now, reason, g.repo),
+    strikeSyncStmt(env, ownerKey, now),
   ]);
-  return syncStrikes(env, ownerKey, now);
+  return Number(sync?.results[0]?.strike_count ?? 0);
 }
 
 /** Whether `ownerKey` has reached the repeat-infringer suspension threshold. */
@@ -115,6 +130,40 @@ export async function strikeStatus(env: Env, ownerKey: string): Promise<{ blocke
     .first<{ strike_count: number; blocked_at: number | null }>();
   const strikeCount = row?.strike_count ?? 0;
   return { blocked: Boolean(row?.blocked_at) || strikeCount >= REPEAT_INFRINGER_THRESHOLD, strikeCount, blockedAt: row?.blocked_at ?? null };
+}
+
+/**
+ * Enforce that `repo` is neither blocked nor taken down under DMCA, and that its owner/account
+ * is not suspended under the repeat-infringer policy.
+ */
+export async function assertIndexingAllowed(
+  env: Env,
+  ref: { repo: string; owner: string },
+  opts: { existing?: IndexingGizletCheck | null; ownerUserId?: string; accountSuspendedMessage?: string } = {},
+): Promise<{ existing: IndexingGizletCheck | null; ownerKey: string }> {
+  const existing =
+    opts.existing !== undefined
+      ? opts.existing
+      : await env.DB.prepare(
+          "SELECT repo, owner, repository_id, visibility, visibility_reason, takedown_kind FROM gizlets WHERE repo = ?",
+        )
+          .bind(ref.repo)
+          .first<IndexingGizletCheck>();
+  if (existing && (existing.visibility === "blocked" || (existing.takedown_kind === "dmca" && isRemoved(existing.visibility)))) {
+    const verb = existing.takedown_kind === "dmca" && existing.visibility !== "blocked" ? "was taken down under DMCA" : `is ${existing.visibility}`;
+    throw new RemovedReleaseError(
+      existing.visibility,
+      `${ref.repo} ${verb}: ${existing.visibility_reason ?? "removed by Gizlet"}`,
+    );
+  }
+  const ownerKey = opts.ownerUserId
+    ? ownerKeyForUser(opts.ownerUserId)
+    : await ownerKeyForGizlet(env, { repo: ref.repo, owner: ref.owner || existing?.owner || "" });
+  const strikes = await strikeStatus(env, ownerKey);
+  if (strikes.blocked) {
+    throw new RepeatInfringerError(opts.accountSuspendedMessage);
+  }
+  return { existing, ownerKey };
 }
 
 /** Recent takedowns and active repeat-infringer counts for admin reporting. */

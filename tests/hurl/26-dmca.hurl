@@ -172,7 +172,7 @@ jsonpath "$.takedowns" count == 3
 jsonpath "$.strikes[0].owner_key" == "github:dmca-dev"
 jsonpath "$.strikes[0].strike_count" == 3
 
-# Repeat infringer cannot publish rom-4.
+# Repeat infringer cannot publish rom-4 or passively index it via share-link lookup.
 GET {{fixture}}/token?repo=dmca-dev/rom-4&ref=refs/tags/v1.0.0
 HTTP 200
 [Captures]
@@ -184,3 +184,26 @@ Authorization: Bearer {{rom4_token}}
 HTTP 403
 [Asserts]
 jsonpath "$.error.code" == "repeat_infringer"
+
+GET {{base}}/api/v1/gizlets/github.com/dmca-dev/rom-4
+HTTP 404
+
+# Restoring one DMCA takedown (counter-notice) drops active strikes to 2 and lifts the owner block.
+POST {{base}}/api/v1/admin/gizlets/github.com/dmca-dev/rom-2/visibility
+Authorization: Bearer {{admin_token}}
+{"visibility": "published", "reason": "valid counter-notice accepted"}
+HTTP 200
+[Asserts]
+jsonpath "$.visibility" == "published"
+
+GET {{base}}/api/v1/admin/dmca?owner=github:dmca-dev&active=1
+Authorization: Bearer {{admin_token}}
+HTTP 200
+[Asserts]
+jsonpath "$.takedowns" count == 2
+jsonpath "$.strikes[0].strike_count" == 2
+
+GET {{base}}/api/v1/gizlets/github.com/dmca-dev/rom-4
+HTTP 200
+[Asserts]
+jsonpath "$.repo" == "github.com/dmca-dev/rom-4"

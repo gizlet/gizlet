@@ -100,7 +100,7 @@ import { authorCheck, authorOf } from "./fame-authors";
 import { parseThresholds, TIERS } from "./fame-rules";
 import { ensureHandle, findHandle, githubVerified, setHandle, userById, type HandleProblem } from "./handles";
 import { featured, getGizlet, gizletDetail, isRemoved, LIST_SORTS, listChannel, shownReason, shownVisibility, listGizlets, listReleases, packageJson, packageSpecOf, pickInstall, releaseChannels, releaseJson, rowClassification, summary, VISIBILITIES, type Channels, type GizletRow, type ListSort, type PackageRow, type ReleaseRow, type Visibility } from "./db";
-import { DMCA_EMAIL, listTakedowns, ownerKeyForGithub, recordTakedown, strikeStatus, TAKEDOWN_KINDS, type TakedownKind } from "./dmca";
+import { assertIndexingAllowed, DMCA_EMAIL, listTakedowns, ownerKeyForGithub, recordTakedown, RemovedReleaseError, RepeatInfringerError, TAKEDOWN_KINDS, type TakedownKind } from "./dmca";
 import { resolvePackageRuntimes } from "./runtimes";
 import { developerFor, developerJson } from "./developers";
 import { myContributions, socialContributors, type RankingScope } from "./contributors";
@@ -826,12 +826,13 @@ api.post("/api/v1/publish", async (c) => {
   const r = repoRef(owner, name);
   if (!r) return apiError(c, 400, "bad_request", `unsupported repository ${claims.repository}`);
   const g = await getGizlet(c.env, r.key);
-  if (g?.visibility === "blocked") return apiError(c, 403, "blocked", `${r.key} is blocked: ${g.visibility_reason ?? "removed by Gizlet"}`);
-  if (g?.takedown_kind === "dmca" && isRemoved(g.visibility)) {
-    return apiError(c, 403, g.visibility as "unpublished", `${r.key} was taken down under DMCA: ${g.visibility_reason ?? "removed by Gizlet"}`);
+  try {
+    await assertIndexingAllowed(c.env, { repo: r.key, owner }, { existing: g });
+  } catch (e) {
+    if (e instanceof RepeatInfringerError) return apiError(c, 403, "repeat_infringer", e.message);
+    if (e instanceof RemovedReleaseError) return apiError(c, 403, e.visibility, e.message);
+    throw e;
   }
-  const strikes = await strikeStatus(c.env, ownerKeyForGithub(owner));
-  if (strikes.blocked) return apiError(c, 403, "repeat_infringer", "this owner is suspended under Gizlet's repeat-infringer policy");
   if (!g && await isDeletedGizlet(c.env, r.key)) return apiError(c, 404, "not_found", "gizlet was deleted");
   // A private repository is read through the GitHub App, which must be installed on it.
   const src = await reader(c.env, r);
@@ -854,6 +855,8 @@ api.post("/api/v1/publish", async (c) => {
     });
   } catch (e) {
     if (e instanceof NotFound) return apiError(c, 404, "not_found", e.message);
+    if (e instanceof RepeatInfringerError) return apiError(c, 403, "repeat_infringer", e.message);
+    if (e instanceof RemovedReleaseError) return apiError(c, 403, e.visibility, e.message);
     if (e instanceof IndexError) return apiError(c, 422, "invalid_index", e.message);
     throw e;
   }

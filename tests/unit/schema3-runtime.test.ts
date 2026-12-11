@@ -2,7 +2,15 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { checkPackage, manifestMismatches } from "../../src/check.ts";
 import { exploreFacets, featured, listGizlets } from "../../src/db.ts";
-import { clearTakedown, ownerKeyForGithub, recordTakedown, strikeStatus } from "../../src/dmca.ts";
+import {
+  assertIndexingAllowed,
+  clearTakedown,
+  ownerKeyForGithub,
+  recordTakedown,
+  RemovedReleaseError,
+  RepeatInfringerError,
+  strikeStatus,
+} from "../../src/dmca.ts";
 import { isListed } from "../../src/fame.ts";
 import { resolvePackageRuntimes, validateSpecDependencies } from "../../src/runtimes.ts";
 import { GAME_PLATFORMS, parseGizletToml, sameSpec } from "../../src/schema.ts";
@@ -537,6 +545,42 @@ test("dependency validation, topological closure, channel fallback, and discover
       runtimes = ["github.com/org/godot"]
     `);
     await assert.rejects(() => validateSpecDependencies(env, "github.com/org/mesa", twoHopCycle), /cycle/);
+
+    // Selected release kind check (not stale gizlets.kind):
+    // 1) gizlets row says 'app', but the selected release's spec_json has kind 'runtime' -> allowed
+    seedGizlet(db, { repo: "github.com/org/mixed-ok", kind: "runtime", visibility: "published", entry: "bin/rt" });
+    db.prepare("UPDATE gizlets SET kind = 'app' WHERE repo = 'github.com/org/mixed-ok'").run();
+    const mixedOkSpec = parseGizletToml(`
+      id = "dev.org.mixedok"
+      name = "MixedOk"
+      version = "1.0.0"
+      [[packages]]
+      target = "${TARGET}"
+      tier = "lite"
+      entry = "game.sh"
+      runner = "github.com/org/mixed-ok"
+    `);
+    await validateSpecDependencies(env, "github.com/org/mixedok", mixedOkSpec);
+    const mixedOkRes = await resolvePackageRuntimes(env, "github.com/org/mixedok", mixedOkSpec.packages[0]!, TARGET, "lite", "stable");
+    assert.ok("runtimes" in mixedOkRes);
+    assert.equal(mixedOkRes.runtimes[0]!.repo, "github.com/org/mixed-ok");
+
+    // 2) gizlets row says 'runtime', but the selected release's spec_json has kind 'app' -> rejected
+    seedGizlet(db, { repo: "github.com/org/mixed-bad", kind: "app", visibility: "published", entry: "bin/app" });
+    db.prepare("UPDATE gizlets SET kind = 'runtime' WHERE repo = 'github.com/org/mixed-bad'").run();
+    const mixedBadSpec = parseGizletToml(`
+      id = "dev.org.mixedbad"
+      name = "MixedBad"
+      version = "1.0.0"
+      [[packages]]
+      target = "${TARGET}"
+      tier = "lite"
+      entry = "game.sh"
+      runner = "github.com/org/mixed-bad"
+    `);
+    await assert.rejects(() => validateSpecDependencies(env, "github.com/org/mixedbad", mixedBadSpec), /expected "runtime"/);
+    const mixedBadRes = await resolvePackageRuntimes(env, "github.com/org/mixedbad", mixedBadSpec.packages[0]!, TARGET, "lite", "stable");
+    assert.ok("problem" in mixedBadRes && mixedBadRes.problem.status === 422);
   } finally {
     db.close();
   }
@@ -589,6 +633,63 @@ test("DMCA takedown metadata and repeat-infringer strike counting", async () => 
     const afterRestore = await strikeStatus(env, ownerKeyForGithub("badactor"));
     assert.equal(afterRestore.blocked, false);
     assert.equal(afterRestore.strikeCount, 2);
+  } finally {
+    db.close();
+  }
+});
+
+test("atomic concurrent DMCA takedowns and shared assertIndexingAllowed enforcement", async () => {
+  const db = migrated();
+  try {
+    const env = { DB: d1(db) } as never;
+    for (const n of [1, 2, 3, 4]) {
+      seedGizlet(db, { repo: `github.com/concurrent/rom${n}`, category: "game", platform: "nes" });
+    }
+
+    // Concurrent DMCA takedowns must atomically compute strikes without losing increments.
+    await Promise.all(
+      [1, 2, 3].map((n) =>
+        recordTakedown(env, { repo: `github.com/concurrent/rom${n}`, owner: "concurrent" }, {
+          kind: "dmca",
+          visibility: "unpublished",
+          claimant: "Rights Holder",
+          reference: `DMCA-C${n}`,
+          reason: "DMCA notice",
+          actor: "admin",
+        }),
+      ),
+    );
+    db.prepare("UPDATE gizlets SET visibility = 'unpublished' WHERE repo IN ('github.com/concurrent/rom1', 'github.com/concurrent/rom2', 'github.com/concurrent/rom3')").run();
+
+    const blockedStatus = await strikeStatus(env, ownerKeyForGithub("concurrent"));
+    assert.equal(blockedStatus.strikeCount, 3);
+    assert.equal(blockedStatus.blocked, true);
+
+    // Other repos by the suspended owner are blocked (including unindexed repos via passive lookup),
+    // while DMCA-removed repos throw RemovedReleaseError.
+    await assert.rejects(
+      () => assertIndexingAllowed(env, { repo: "github.com/concurrent/rom4", owner: "concurrent" }),
+      RepeatInfringerError,
+    );
+    await assert.rejects(
+      () => assertIndexingAllowed(env, { repo: "github.com/concurrent/never-indexed", owner: "concurrent" }),
+      RepeatInfringerError,
+    );
+    await assert.rejects(
+      () => assertIndexingAllowed(env, { repo: "github.com/concurrent/rom1", owner: "concurrent" }),
+      RemovedReleaseError,
+    );
+
+    // Clearing one takedown drops strikes to 2 and unblocks rom4 / unindexed repos immediately,
+    // while rom1 remains blocked due to its active DMCA takedown.
+    const remaining = await clearTakedown(env, { repo: "github.com/concurrent/rom3", owner: "concurrent" }, "valid counter-notice");
+    assert.equal(remaining, 2);
+    await assertIndexingAllowed(env, { repo: "github.com/concurrent/rom4", owner: "concurrent" });
+    await assertIndexingAllowed(env, { repo: "github.com/concurrent/never-indexed", owner: "concurrent" });
+    await assert.rejects(
+      () => assertIndexingAllowed(env, { repo: "github.com/concurrent/rom1", owner: "concurrent" }),
+      RemovedReleaseError,
+    );
   } finally {
     db.close();
   }
