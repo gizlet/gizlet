@@ -65,6 +65,12 @@ test("an editor writes, previews and publishes a post, which readers find in pla
   await expect(page.locator("#blog-problem")).toBeHidden();
   await expect(page.locator("#blog-view")).toHaveAttribute("href", new RegExp(`/blog/${slug}$`));
   await expect(page.locator("#blog-posts li", { hasText: "Written in the browser" })).toBeVisible();
+  expect(
+    await page.locator("#blog-delete").evaluate((el) => {
+      const s = getComputedStyle(el);
+      return { color: s.color, backgroundColor: s.backgroundColor };
+    }),
+  ).toEqual({ color: "rgb(195, 50, 31)", backgroundColor: "rgba(0, 0, 0, 0)" });
 
   await expect(page.locator("#blog-posts li", { hasText: "Written in the browser" }).locator("small")).toContainText("News & releases");
 
@@ -845,6 +851,12 @@ test("an admin blocks, unblocks and permanently deletes a single gizlet", async 
   await expect(row.locator(".pill")).toHaveText("Published");
   expect((await page.request.get(`/api/v1/gizlets/${repo}`)).status()).toBe(200);
   const remove = row.getByRole("button", { name: "Delete" });
+  expect(
+    await remove.evaluate((el) => {
+      const s = getComputedStyle(el);
+      return { color: s.color, backgroundColor: s.backgroundColor, borderColor: s.borderTopColor };
+    }),
+  ).toEqual({ color: "rgb(195, 50, 31)", backgroundColor: "rgb(255, 255, 255)", borderColor: "rgb(195, 50, 31)" });
   page.once("dialog", (dialog) => dialog.dismiss());
   await remove.click();
   await expect(row).toBeVisible();

@@ -65,6 +65,12 @@ test("delete a same-name GitHub-only user, release its identity and preserve the
     await authorize(page, '.deletion-social[data-provider="github"]', githubChoice);
     await expect(page.locator("#deletion-confirm")).toContainText(githubEmail);
     expect((await me(page)).sign_in_methods).toEqual(["github"]);
+    expect(
+      await page.locator("#delete-permanently").evaluate((el) => {
+        const s = getComputedStyle(el);
+        return { color: s.color, backgroundColor: s.backgroundColor };
+      }),
+    ).toEqual({ color: "rgb(255, 255, 255)", backgroundColor: "rgb(195, 50, 31)" });
     await page.locator("#delete-permanently").click();
     await ready(page, "login");
     await expect(page.locator("#message")).toContainText("has been deleted");
