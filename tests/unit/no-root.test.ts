@@ -55,7 +55,7 @@ test("manifest.json: rootfs must match gizlet.toml and is for apps", () => {
   assert.deepEqual(manifestMismatches(app, { ...app, rootfs: "runtime.sqfs" }), ['manifest.json has rootfs null, gizlet.toml says "runtime.sqfs"']);
   assert.deepEqual(manifestMismatches({ ...app, rootfs: "other.sqfs" }, { ...app, rootfs: "runtime.sqfs" }), ['manifest.json has rootfs "other.sqfs", gizlet.toml says "runtime.sqfs"']);
   assert.deepEqual(manifestMismatches({ ...app, rootfs: "../runtime.sqfs" }, app), ['manifest.json rootfs "../runtime.sqfs" is not a canonical path inside the package']);
-  assert.deepEqual(manifestMismatches({ ...serviceManifest, rootfs: "runtime.sqfs" }, service), ["manifest.json rootfs is for apps; a service has no root filesystem of its own"]);
+  assert.deepEqual(manifestMismatches({ ...serviceManifest, rootfs: "runtime.sqfs" }, service), ["manifest.json rootfs is for apps and runtimes; a service has no root filesystem of its own"]);
 });
 
 test("manifest.json: capabilities must match gizlet.toml and are for services", () => {

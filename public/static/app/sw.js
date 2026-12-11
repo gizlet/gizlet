@@ -27,7 +27,7 @@ const NOT_PAGES = /^\/(?:assets|api|static|blog-frame\/|_[a-z]|status(?:$|[/?])|
 /** The scripts pages load and render with (public/static/app); the empty page names the rest. */
 const APP_FILES = [
   "main.js", "router.js", "auth.js", "nav.js", "locales.js", "html.js", "text.js", "theme.js", "ui.js", "components.js", "picker.js", "tabs.js", "menu.js", "copy.js", "dialog.js", "layout.js", "community.js", "sfx.js", "contributors.js", "staff.js",
-  ...["home", "explore", "gizlet", "gizlet-manage", "developer", "install", "handheld", "create", "os", "account", "login", "device", "lan", "message", "shell"].map((v) => `views/${v}.js`),
+  ...["home", "explore", "gizlet", "gizlet-manage", "developer", "install", "handheld", "create", "os", "dmca", "account", "login", "device", "lan", "message", "shell"].map((v) => `views/${v}.js`),
   ...["ticker", "explore-tags", "sheet", "community", "devices", "flash-steps", "details-target", "login", "device", "lan", "account", "gizlet-manage", "api-keys"].map((b) => `behaviors/${b}.js`),
 ];
 

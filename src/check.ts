@@ -4,7 +4,7 @@
  * served, not even by link. Warnings keep the gizlet out of search and featured lists.
  */
 import type { Env } from "./env";
-import { privilegeProblem, type Kind } from "./schema.ts";
+import { KINDS, privilegeProblem, schema3PackageProblem, type GamePlatform, type Kind } from "./schema.ts";
 
 export interface Findings {
   errors: string[];
@@ -18,20 +18,33 @@ export interface Expected {
   /** The release's version: its tag without the `v` (src/schema.ts tagVersion). */
   version: string;
   kind: Kind;
+  /** Game platform classification (`app` + `category = "game"`), or none. */
+  platform?: GamePlatform | null;
   runtime: number;
   target: string;
   tier: string;
-  entry: string;
+  /** Package entry path, or null/undefined when omitted on a runtime. */
+  entry?: string | null;
   /** A service's settings program, or none. */
   settings?: string | null;
   /** gizlet.toml's `background`; none when left out. */
   background?: readonly string[];
-  /** An app's SquashFS root filesystem inside the package, or none. */
+  /** A SquashFS root filesystem inside the package, or none. */
   rootfs?: string | null;
   /** A service's kernel capabilities; none when left out or empty. */
   capabilities?: readonly string[] | null;
+  /** App runner source key, or none. */
+  runner?: string | null;
+  /** Runtime dependency source keys, or none. */
+  runtimes?: readonly string[] | null;
+  /** Runner arguments, or none. */
+  args?: readonly string[] | null;
+  /** App SquashFS payload inside the package, or none. */
+  payload?: string | null;
+  /** Runtime mount filenames, or none. */
+  mount_names?: readonly string[] | null;
 }
-const EXPECTED_KEYS = ["id", "name", "version", "runtime", "target", "tier", "entry"] as const;
+const EXPECTED_KEYS = ["id", "name", "version", "runtime", "target", "tier"] as const;
 
 const EOCD = 0x06054b50;
 const CENTRAL = 0x02014b50;
@@ -324,12 +337,19 @@ export function manifestKind(manifest: Record<string, unknown>): Kind | { proble
     if (manifest.kind !== "app" && manifest.kind !== "service") return { problem: `manifest.json has kind ${JSON.stringify(manifest.kind)}, not app or service` };
     return manifest.kind as Kind;
   }
-  return { problem: `manifest.json has schema ${JSON.stringify(schema)}; only 1 and 2 are supported` };
+  if (schema === 3) {
+    if (manifest.kind === undefined) return { problem: "manifest.json schema 3 must name its kind (app, service or runtime)" };
+    if (!KINDS.includes(manifest.kind as Kind)) return { problem: `manifest.json has kind ${JSON.stringify(manifest.kind)}, not app, service or runtime` };
+    return manifest.kind as Kind;
+  }
+  return { problem: `manifest.json has schema ${JSON.stringify(schema)}; only 1, 2 and 3 are supported` };
 }
+
+const kindArticle = (k: Kind) => (k === "app" ? "an app" : k === "service" ? "a service" : "a runtime");
 
 /**
  * How a manifest differs from what gizlet.toml says it holds (`runtime` defaults to 1, as on the
- * device, and `background` to none). Its kind follows its schema: 1 (or none) is an app, 2 names it.
+ * device, and `background` to none). Its kind follows its schema: 1 (or none) is an app, 2/3 name it.
  */
 export function manifestMismatches(manifest: Record<string, unknown>, expected: Expected): string[] {
   const kind = manifestKind(manifest);
@@ -341,6 +361,9 @@ export function manifestMismatches(manifest: Record<string, unknown>, expected: 
       ? `manifest.json has version ${JSON.stringify(manifest.version ?? null)}, the release's tag says ${JSON.stringify(expected.version)}`
       : `manifest.json has ${k} ${JSON.stringify(manifest[k] ?? null)}, gizlet.toml says ${JSON.stringify(expected[k])}`,
   );
+  if ((manifest.entry ?? null) !== (expected.entry ?? null)) {
+    out.push(`manifest.json has entry ${JSON.stringify(manifest.entry ?? null)}, gizlet.toml says ${JSON.stringify(expected.entry ?? null)}`);
+  }
   if ((manifest.settings ?? null) !== (expected.settings ?? null)) {
     out.push(`manifest.json has settings ${JSON.stringify(manifest.settings ?? null)}, gizlet.toml says ${JSON.stringify(expected.settings ?? null)}`);
   }
@@ -349,7 +372,10 @@ export function manifestMismatches(manifest: Record<string, unknown>, expected: 
   if (JSON.stringify(background) !== JSON.stringify(expected.background ?? [])) {
     out.push(`manifest.json has background ${JSON.stringify(background)}, gizlet.toml says ${JSON.stringify(expected.background ?? [])}`);
   }
-  if (kind !== expected.kind) out.push(`manifest.json is ${kind === "app" ? "an app" : "a service"}, gizlet.toml says kind ${JSON.stringify(expected.kind)}`);
+  if ((manifest.platform ?? null) !== (expected.platform ?? null)) {
+    out.push(`manifest.json has platform ${JSON.stringify(manifest.platform ?? null)}, gizlet.toml says ${JSON.stringify(expected.platform ?? null)}`);
+  }
+  if (kind !== expected.kind) out.push(`manifest.json is ${kindArticle(kind)}, gizlet.toml says kind ${JSON.stringify(expected.kind)}`);
   // A device reads these from the manifest alone, so its own kind decides what it may declare.
   const privilege = privilegeProblem(kind, manifest, "manifest.json ");
   if (privilege) out.push(privilege);
@@ -362,6 +388,28 @@ export function manifestMismatches(manifest: Record<string, unknown>, expected: 
     const want = [...(expected.capabilities ?? [])].sort();
     if (JSON.stringify(have) !== JSON.stringify(want)) {
       out.push(`manifest.json has capabilities ${JSON.stringify(have)}, gizlet.toml says ${JSON.stringify(want)}`);
+    }
+  }
+  const s3Problem = schema3PackageProblem(kind, manifest, "manifest.json ");
+  if (s3Problem) out.push(s3Problem);
+  else {
+    if ((manifest.runner ?? null) !== (expected.runner ?? null)) {
+      out.push(`manifest.json has runner ${JSON.stringify(manifest.runner ?? null)}, gizlet.toml says ${JSON.stringify(expected.runner ?? null)}`);
+    }
+    const haveRuntimes = Array.isArray(manifest.runtimes) ? [...new Set(manifest.runtimes)] : (manifest.runtimes ?? []);
+    if (JSON.stringify(haveRuntimes) !== JSON.stringify(expected.runtimes ?? [])) {
+      out.push(`manifest.json has runtimes ${JSON.stringify(haveRuntimes)}, gizlet.toml says ${JSON.stringify(expected.runtimes ?? [])}`);
+    }
+    const haveArgs = manifest.args === undefined ? [] : manifest.args;
+    if (JSON.stringify(haveArgs) !== JSON.stringify(expected.args ?? [])) {
+      out.push(`manifest.json has args ${JSON.stringify(haveArgs)}, gizlet.toml says ${JSON.stringify(expected.args ?? [])}`);
+    }
+    if ((manifest.payload ?? null) !== (expected.payload ?? null)) {
+      out.push(`manifest.json has payload ${JSON.stringify(manifest.payload ?? null)}, gizlet.toml says ${JSON.stringify(expected.payload ?? null)}`);
+    }
+    const haveMounts = Array.isArray(manifest.mount_names) ? [...new Set(manifest.mount_names)] : (manifest.mount_names ?? []);
+    if (JSON.stringify(haveMounts) !== JSON.stringify(expected.mount_names ?? [])) {
+      out.push(`manifest.json has mount_names ${JSON.stringify(haveMounts)}, gizlet.toml says ${JSON.stringify(expected.mount_names ?? [])}`);
     }
   }
   return out;
@@ -539,30 +587,33 @@ export async function checkPackage(env: Env, key: string, file: string, size: nu
   }
   for (const m of manifestMismatches(manifest, expected)) fail(m);
   if (errors.length) return { errors, warnings };
-  if (expected.rootfs) {
-    // Gizlet OS loop-mounts it read-only before starting the app (docs/gizlet-toml.md#packages).
-    const shown = JSON.stringify(expected.rootfs.slice(0, 120));
-    const image = names.get(expected.rootfs);
+  const checkSquashFs = async (path: string, field: "rootfs" | "payload") => {
+    const shown = JSON.stringify(path.slice(0, 120));
+    const image = names.get(path);
     const type = image?.mode == null ? null : image.mode & S_IFMT;
-    if (!image) fail(`has no rootfs file ${shown}`);
-    else if (type !== null && type !== 0 && type !== S_IFREG) fail(`rootfs ${shown} is not a regular file`);
+    if (!image) fail(`has no ${field} file ${shown}`);
+    else if (type !== null && type !== 0 && type !== S_IFREG) fail(`${field} ${shown} is not a regular file`);
     else {
       try {
         const head = await readHead(env, key, image, SQUASHFS_MAGIC.length);
-        if (!SQUASHFS_MAGIC.every((b, i) => head[i] === b)) fail(`rootfs ${shown} is not a SquashFS image`);
+        if (!SQUASHFS_MAGIC.every((b, i) => head[i] === b)) fail(`${field} ${shown} is not a SquashFS image`);
       } catch (e) {
         if (e instanceof Bad) fail(e.message);
         else throw e;
       }
     }
-  }
-  const entry = expected.entry;
-  const exe = names.get(entry);
+  };
+  if (expected.kind === "runtime" && !expected.rootfs) fail("runtime package has no rootfs");
+  if (expected.rootfs) await checkSquashFs(expected.rootfs, "rootfs");
+  if (expected.payload) await checkSquashFs(expected.payload, "payload");
+
+  const entry = expected.entry ?? null;
   if (expected.target === WEB_TARGET) {
     // A page the player opens in a sandboxed frame: no executable to check.
     if (expected.kind !== "app") fail(`targets ${WEB_TARGET}, which only apps can`);
-    if (!/\.html?$/i.test(entry)) fail(`entry ${JSON.stringify(entry.slice(0, 120))} is not an HTML page, which a ${WEB_TARGET} package starts from`);
-    if (!exe) fail(`has no entry file ${JSON.stringify(entry.slice(0, 120))}`);
+    if (!entry || !/\.html?$/i.test(entry)) fail(`entry ${JSON.stringify((entry ?? "").slice(0, 120))} is not an HTML page, which a ${WEB_TARGET} package starts from`);
+    const exe = entry ? names.get(entry) : undefined;
+    if (!exe) fail(`has no entry file ${JSON.stringify((entry ?? "").slice(0, 120))}`);
     if (size > MAX_WEB_PACKAGE) fail("is larger than 512 MiB, the limit for a web package");
     // The player serves files as they unpack (src/play.ts), and no more than this: a package that
     // passes must play.
@@ -571,26 +622,53 @@ export async function checkPackage(env: Env, key: string, file: string, size: nu
     if (unpacked > MAX_WEB_PACKAGE) fail("unpacks to more than 512 MiB, the limit for a web package");
     return { errors, warnings };
   }
-  if (!exe) fail(`has no entry file ${JSON.stringify(entry.slice(0, 120))}`);
-  else {
-    try {
-      const hosted = entry.endsWith(".wasm") && expected.kind === "app" &&
-        (expected.target.endsWith("-apple-darwin") || expected.target.includes("-pc-windows-"));
-      let problem: string | null;
-      if (hosted) {
-        if (exe.size > MAX_HOSTED_GAME) problem = "exceeds the 4 MiB hosted game limit";
-        else {
-          const bytes = await readHead(env, key, exe, exe.size + 1);
-          problem = bytes.length !== exe.size ? "has an invalid module length" : hostedGameProblem(bytes);
-        }
-      } else {
-        problem = executableProblem(expected.target, await readHead(env, key, exe, EXECUTABLE_HEAD_BYTES));
+  if (expected.kind === "runtime") {
+    // Runtime entries may live inside rootfs; validate only when present in the outer zip.
+    const exe = entry ? names.get(entry) : undefined;
+    if (exe && entry) {
+      try {
+        const problem = executableProblem(expected.target, await readHead(env, key, exe, EXECUTABLE_HEAD_BYTES));
+        if (problem) fail(`entry ${JSON.stringify(entry.slice(0, 120))} ${problem}`);
+        if (exe.mode !== null && !(exe.mode & 0o111)) warnings.push(`${file} entry ${JSON.stringify(entry.slice(0, 120))} is not executable`);
+      } catch (e) {
+        if (e instanceof Bad) fail(e.message);
+        else throw e;
       }
-      if (problem) fail(`entry ${JSON.stringify(entry.slice(0, 120))} ${problem}`);
-      if (!hosted && exe.mode !== null && !(exe.mode & 0o111)) warnings.push(`${file} entry ${JSON.stringify(entry.slice(0, 120))} is not executable`);
-    } catch (e) {
-      if (e instanceof Bad) fail(e.message);
-      else throw e;
+    }
+  } else if (expected.kind === "app" && expected.runner) {
+    // Runner-backed apps run scripts, ROMs, ISOs or payloads through their runner runtime; no ELF check.
+    if (!expected.payload) {
+      if (!entry) fail('has no entry file ""');
+      else {
+        const exe = names.get(entry);
+        const type = exe?.mode == null ? null : exe.mode & S_IFMT;
+        if (!exe) fail(`has no entry file ${JSON.stringify(entry.slice(0, 120))}`);
+        else if (type !== null && type !== 0 && type !== S_IFREG) fail(`entry ${JSON.stringify(entry.slice(0, 120))} is not a regular file`);
+      }
+    }
+  } else {
+    const exe = entry ? names.get(entry) : undefined;
+    if (!entry || !exe) fail(`has no entry file ${JSON.stringify((entry ?? "").slice(0, 120))}`);
+    else {
+      try {
+        const hosted = entry.endsWith(".wasm") && expected.kind === "app" &&
+          (expected.target.endsWith("-apple-darwin") || expected.target.includes("-pc-windows-"));
+        let problem: string | null;
+        if (hosted) {
+          if (exe.size > MAX_HOSTED_GAME) problem = "exceeds the 4 MiB hosted game limit";
+          else {
+            const bytes = await readHead(env, key, exe, exe.size + 1);
+            problem = bytes.length !== exe.size ? "has an invalid module length" : hostedGameProblem(bytes);
+          }
+        } else {
+          problem = executableProblem(expected.target, await readHead(env, key, exe, EXECUTABLE_HEAD_BYTES));
+        }
+        if (problem) fail(`entry ${JSON.stringify(entry.slice(0, 120))} ${problem}`);
+        if (!hosted && exe.mode !== null && !(exe.mode & 0o111)) warnings.push(`${file} entry ${JSON.stringify(entry.slice(0, 120))} is not executable`);
+      } catch (e) {
+        if (e instanceof Bad) fail(e.message);
+        else throw e;
+      }
     }
   }
   if (expected.settings) {

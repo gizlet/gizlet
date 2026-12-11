@@ -128,6 +128,7 @@ export function footer(ctx) {
   const pet = t.footer.peetty;
   return html`<footer><div class="wrap">
   <span class="brand small">${mark}Gizlet</span>
+  <a href="/dmca">${t.footer.dmca}</a>
   <button type="button" id="peetty-open" class="link" aria-haspopup="dialog" aria-controls="peetty-settings">${pet.title}</button>
   <button type="button" id="sfx-toggle" class="link"><span class="sfx-on">${t.footer.sound.on}</span><span class="sfx-off">${t.footer.sound.off}</span></button>
 </div>

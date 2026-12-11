@@ -73,7 +73,7 @@ test("gizlet.toml: defaults", () => {
 
 test("gizlet.toml: mistakes are refused", () => {
   const bad = (extra: string, pattern: RegExp) => assert.throws(() => parseGizletToml(`${extra}\n${minimal}`), pattern, extra);
-  bad('kind = "game"', /kind must be app or service/);
+  bad('kind = "game"', /kind must be app, service, runtime/);
   bad('kind = "service"\ncategory = "game"', /category is for apps; a service has none/);
   bad('icon = "/etc/icon.png"', /not a canonical repository path/);
   bad('icon = "store/../icon.png"', /not a canonical repository path/);

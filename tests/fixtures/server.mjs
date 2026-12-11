@@ -237,15 +237,41 @@ function gizletToml(spec, literal = false) {
 
 /**
  * The manifest.json a build writes into a package (docs/gizlet-toml.md): schema 1 for an app,
- * schema 2 with its kind for a service. `manifest` overrides fields, `undefined` leaving one out.
+ * schema 2 for a service, and schema 3 for runtimes or schema 3 fields. `manifest` overrides fields,
+ * `undefined` leaving one out.
  */
 function manifestJson(spec, pkg, manifest = {}) {
   const kind = spec.kind ?? "app";
-  const head = kind === "app" ? { schema: 1 } : { schema: 2, kind };
-  const m = { ...head, id: spec.id, name: spec.name, names: spec.names ?? {}, version: spec.version, description: spec.description, descriptions: spec.descriptions ?? {} };
+  const usesSchema3 = kind === "runtime" || spec.platform !== undefined || ["runner", "runtimes", "args", "payload", "mount_names"].some((k) => pkg[k] !== undefined);
+  const head = usesSchema3 ? { schema: 3, kind } : kind === "app" ? { schema: 1 } : { schema: 2, kind };
+  const m = {
+    ...head,
+    id: spec.id,
+    name: spec.name,
+    names: spec.names ?? {},
+    version: spec.version,
+    description: spec.description,
+    descriptions: spec.descriptions ?? {},
+    ...(spec.platform !== undefined ? { platform: spec.platform } : {}),
+  };
   const background = spec.background ? { background: spec.background } : {};
-  const own = Object.fromEntries(["rootfs", "capabilities"].filter((k) => pkg[k] !== undefined).map((k) => [k, pkg[k]]));
-  return { ...m, color: spec.color, runtime: spec.runtime ?? 1, target: pkg.target, tier: pkg.tier, entry: pkg.entry, ...own, icon: "icon.png", ...background, ...manifest };
+  const own = Object.fromEntries(
+    ["rootfs", "capabilities", "runner", "runtimes", "args", "payload", "mount_names"]
+      .filter((k) => pkg[k] !== undefined)
+      .map((k) => [k, pkg[k]]),
+  );
+  return {
+    ...m,
+    color: spec.color,
+    runtime: spec.runtime ?? 1,
+    target: pkg.target,
+    tier: pkg.tier,
+    ...(pkg.entry !== undefined ? { entry: pkg.entry } : {}),
+    ...own,
+    icon: "icon.png",
+    ...background,
+    ...manifest,
+  };
 }
 
 /**
@@ -253,24 +279,35 @@ function manifestJson(spec, pkg, manifest = {}) {
  * wrong-arch | traversal | alias (`./<entry>`, an x86-64 build, after the entry) | case (the
  * entry's name capitalized, after it) | unicode-path (an x86-64 `other` that a Unicode Path extra
  * field renames to the entry) | mismatch (manifest.json says another tier) | not-squashfs (the
- * package's `rootfs` is a text file). `manifest` overrides manifest.json fields.
+ * package's `rootfs` is a text file) | payload-not-squashfs. `manifest` overrides manifest.json fields.
  */
 function gzl(spec, pkg, { problem, files = {}, manifest: fields, extra = [] } = {}) {
   const manifest = manifestJson(spec, pkg, fields);
   if (problem === "mismatch") manifest.tier = pkg.tier === "lite" ? "full" : "lite";
   const exeTarget = problem === "wrong-arch" ? "x86_64-unknown-linux-gnu" : pkg.target;
   const other = executable("x86_64-unknown-linux-gnu");
+  const needOuterEntry =
+    pkg.entry !== undefined &&
+    !pkg.payload &&
+    !(spec.kind === "runtime" && pkg.entryInRootfs);
+  const entryData =
+    pkg.target === "wasm32-unknown-emscripten"
+      ? Buffer.from(WEB_GAME)
+      : pkg.runner
+        ? Buffer.from(pkg.entryBytes ?? "#!/bin/sh\necho running\n")
+        : executable(exeTarget);
   const entries = [
     { name: "manifest.json", data: Buffer.from(JSON.stringify(manifest, null, 2)), mode: 0o100644, deflate: true },
-    pkg.target === "wasm32-unknown-emscripten"
-      ? { name: pkg.entry, data: Buffer.from(WEB_GAME), mode: 0o100644, deflate: true }
-      : { name: pkg.entry, data: executable(exeTarget), mode: problem === "setuid" ? 0o104755 : 0o100755, deflate: true },
+    ...(needOuterEntry
+      ? [{ name: pkg.entry, data: entryData, mode: pkg.target === "wasm32-unknown-emscripten" ? 0o100644 : problem === "setuid" ? 0o104755 : pkg.runner ? 0o100644 : 0o100755, deflate: true }]
+      : []),
     ...(pkg.target === "wasm32-unknown-emscripten" ? [{ name: "art/badge.svg", data: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>document.cookie = "x=1"</script></svg>'), mode: 0o100644 }] : []),
     { name: "icon.png", data: files.icon ?? PNG, mode: 0o100644 },
     { name: "assets/", data: Buffer.alloc(0), mode: 0o040755 },
     { name: "assets/level.txt", data: Buffer.from("level 1\n"), mode: 0o100644 },
     ...extra,
     ...(pkg.rootfs ? [{ name: pkg.rootfs, data: problem === "not-squashfs" ? Buffer.from("not an image\n") : SQUASHFS, mode: 0o100644 }] : []),
+    ...(pkg.payload ? [{ name: pkg.payload, data: problem === "payload-not-squashfs" ? Buffer.from("not a payload\n") : SQUASHFS, mode: 0o100644 }] : []),
   ];
   if (problem === "symlink") entries.push({ name: "assets/passwd", data: Buffer.from("/etc/passwd"), mode: 0o120777 });
   if (problem === "traversal") entries.push({ name: "assets/../../escape", data: Buffer.from("x"), mode: 0o100644 });
@@ -311,7 +348,7 @@ function addTag(repo, tag, assets, files, spec = null, prerelease = false) {
  * `version`, while the tag (`tag`, by default v<version>-<prerelease>), the package names and their
  * manifest.json carry the full version, and the release is a GitHub pre-release.
  */
-function addRelease(repo, version, { kind, category = kind === "service" ? undefined : "game", targets, page = true, problem, manifest, literal, extra = [], icon = true, iconPath = "store/icon.png", description = true, missing = false, subcategories, tags = subcategories === undefined ? ["fixture", "arcade"] : undefined, publish, prerelease, tag, background, packageFields = {} } = {}) {
+function addRelease(repo, version, { kind, category = kind === "service" || kind === "runtime" ? undefined : "game", platform, targets, page = true, problem, manifest, literal, extra = [], icon = true, iconPath = "store/icon.png", description = true, missing = false, subcategories, tags = kind === "runtime" ? undefined : subcategories === undefined ? ["fixture", "arcade"] : undefined, publish, prerelease, tag, background, packageFields = {}, entry } = {}) {
   const hello = repo === "fixture-org/hello-gizlet";
   const files = new Map();
   if (icon) files.set("store/icon.png", PNG);
@@ -324,6 +361,7 @@ function addRelease(repo, version, { kind, category = kind === "service" ? undef
     version,
     kind,
     category,
+    platform,
     publish,
     background,
     description: description ? "A fixture gizlet for the tests." : undefined,
@@ -341,11 +379,22 @@ function addRelease(repo, version, { kind, category = kind === "service" ? undef
       ["aarch64-unknown-linux-gnu", "lite"],
       ["aarch64-apple-darwin", "lite"],
       ["aarch64-apple-darwin", "full"],
-    ]).map(([target, tier]) => ({ target, tier, entry: target === "wasm32-unknown-emscripten" ? "index.html" : "game", ...packageFields })),
+    ]).map(([target, tier]) => {
+      const { entryInRootfs, entryBytes, ...tomlFields } = packageFields;
+      const pkgEntry = entry !== undefined ? entry : target === "wasm32-unknown-emscripten" ? "index.html" : kind === "runtime" ? undefined : "game";
+      return {
+        target,
+        tier,
+        ...(pkgEntry === undefined ? {} : { entry: pkgEntry }),
+        ...tomlFields,
+      };
+    }),
   };
   files.set("gizlet.toml", Buffer.from(gizletToml(spec, literal)));
   // What CI packages: a development release's packages carry the tag's version.
-  const built = prerelease ? { ...spec, version: `${version}-${prerelease}` } : spec;
+  const built = prerelease
+    ? { ...spec, version: `${version}-${prerelease}`, packages: spec.packages.map((p) => ({ ...p, ...(packageFields.entryInRootfs ? { entryInRootfs: true } : {}), ...(packageFields.entryBytes ? { entryBytes: packageFields.entryBytes } : {}) })) }
+    : { ...spec, packages: spec.packages.map((p) => ({ ...p, ...(packageFields.entryInRootfs ? { entryInRootfs: true } : {}), ...(packageFields.entryBytes ? { entryBytes: packageFields.entryBytes } : {}) })) };
   const assets = new Map();
   // `missing`: the first package listed in gizlet.toml was never uploaded.
   for (const p of built.packages.slice(missing ? 1 : 0)) assets.set(packageFile(built, p), gzl(built, p, { problem, manifest }));
@@ -412,6 +461,73 @@ addRelease("fixture-org/service-as-v1", "1.0.0", { kind: "service", manifest: { 
 addRelease("fixture-org/v2-no-kind", "1.0.0", { manifest: { schema: 2 }, targets: handheld });
 addRelease("fixture-org/v1-service-kind", "1.0.0", { manifest: { kind: "service" }, targets: handheld });
 addRelease("fixture-org/schema-3", "1.0.0", { manifest: { schema: 3, kind: "app" }, targets: handheld });
+addRelease("fixture-org/schema-4", "1.0.0", { manifest: { schema: 4, kind: "app" }, targets: handheld });
+// Schema 3 runtimes and runner-backed games (tests/hurl/25-schema3-runtime.hurl).
+addRelease("fixture-org/mesa-rt", "1.0.0", { kind: "runtime", packageFields: { rootfs: "mesa.sqfs", mount_names: ["mesa_1.0.sqfs"] }, targets: handheld });
+addRelease("fixture-org/godot-runner", "1.0.0", {
+  kind: "runtime",
+  entry: "usr/bin/frt",
+  packageFields: { rootfs: "frt.sqfs", entryInRootfs: true, runtimes: ["github.com/fixture-org/mesa-rt"], mount_names: ["frt_3.5.2.squashfs", "frt_3.5.squashfs"] },
+  targets: handheld,
+});
+addRelease("fixture-org/godot-runner", "1.1.0", {
+  kind: "runtime",
+  entry: "usr/bin/frt",
+  packageFields: { rootfs: "frt.sqfs", entryInRootfs: true, runtimes: ["github.com/fixture-org/mesa-rt"], mount_names: ["frt_3.5.2.squashfs", "frt_3.5.squashfs"] },
+  targets: handheld,
+});
+addRelease("fixture-org/dev-rt", "1.0.0", { kind: "runtime", prerelease: "dev.1", entry: "bin/devrt", packageFields: { rootfs: "devrt.sqfs" }, targets: handheld });
+addRelease("fixture-org/portmaster-game", "1.0.0", {
+  kind: "app",
+  category: "game",
+  platform: "portmaster",
+  entry: "Sample Game.sh",
+  packageFields: { runner: "github.com/fixture-org/godot-runner", runtimes: ["github.com/fixture-org/mesa-rt"], args: ["--fullscreen"] },
+  targets: handheld,
+});
+addRelease("fixture-org/nes-payload-game", "1.0.0", {
+  kind: "app",
+  category: "game",
+  platform: "nes",
+  entry: "rom/game.nes",
+  packageFields: { runner: "github.com/fixture-org/godot-runner", payload: "game.squashfs" },
+  targets: handheld,
+});
+addRelease("fixture-org/bad-runner-no-entry", "1.0.0", {
+  kind: "app",
+  category: "game",
+  platform: "portmaster",
+  entry: "game.sh",
+  packageFields: { runner: "github.com/fixture-org/mesa-rt" },
+  targets: handheld,
+});
+addRelease("fixture-org/bad-stable-dev-rt", "1.0.0", {
+  kind: "app",
+  category: "game",
+  platform: "portmaster",
+  entry: "game.sh",
+  packageFields: { runner: "github.com/fixture-org/dev-rt" },
+  targets: handheld,
+});
+addRelease("fixture-org/bad-stable-dev-rt", "1.0.0", {
+  kind: "app",
+  category: "game",
+  platform: "portmaster",
+  entry: "game.sh",
+  prerelease: "dev.2",
+  packageFields: { runner: "github.com/fixture-org/dev-rt" },
+  targets: handheld,
+});
+addRelease("fixture-org/self-cycle-rt", "1.0.0", {
+  kind: "runtime",
+  packageFields: { rootfs: "rt.sqfs", runtimes: ["github.com/fixture-org/self-cycle-rt"] },
+  targets: handheld,
+});
+// DMCA takedown & repeat infringer test fixtures (tests/hurl/26-dmca.hurl).
+addRelease("dmca-dev/rom-1", "1.0.0", { category: "game", platform: "nes", targets: handheld });
+addRelease("dmca-dev/rom-2", "1.0.0", { category: "game", platform: "snes", targets: handheld });
+addRelease("dmca-dev/rom-3", "1.0.0", { category: "game", platform: "gba", targets: handheld });
+addRelease("dmca-dev/rom-4", "1.0.0", { category: "game", platform: "psp", targets: handheld });
 // Background audio (tests/hurl/23-background.hurl): an app that declares it in gizlet.toml and
 // manifest.json, one whose manifest.json leaves it out, and a service that declares it.
 addRelease("fixture-org/background-radio", "1.0.0", { category: "app", background: ["audio"], targets: handheld });
@@ -521,8 +637,27 @@ const server = createServer(async (req, res) => {
   if (url.pathname === "/_fixture/png") return send(200, PNG, { "content-type": "image/png", "content-length": String(PNG.length) });
   if (url.pathname === "/_fixture/gzl") {
     const q = url.searchParams;
-    const spec = { id: q.get("id"), name: q.get("name") ?? "Hosted Fixture", version: q.get("version") ?? "0.0.1", description: "A hosted fixture.", color: "#336699" };
-    const pkg = { target: q.get("target") ?? "aarch64-unknown-linux-gnu", tier: q.get("tier") ?? "lite", entry: q.get("entry") ?? "bin/game" };
+    const kind = q.get("kind") || undefined;
+    const spec = {
+      id: q.get("id"),
+      name: q.get("name") ?? "Hosted Fixture",
+      version: q.get("version") ?? "0.0.1",
+      kind,
+      platform: q.get("platform") || undefined,
+      description: "A hosted fixture.",
+      color: "#336699",
+    };
+    const pkg = {
+      target: q.get("target") ?? "aarch64-unknown-linux-gnu",
+      tier: q.get("tier") ?? "lite",
+      ...(q.has("entry") ? (q.get("entry") ? { entry: q.get("entry") } : {}) : kind === "runtime" ? {} : { entry: "bin/game" }),
+      ...(q.get("rootfs") ? { rootfs: q.get("rootfs") } : {}),
+      ...(q.get("runner") ? { runner: q.get("runner") } : {}),
+      ...(q.get("runtimes") ? { runtimes: JSON.parse(q.get("runtimes")) } : {}),
+      ...(q.get("args") ? { args: JSON.parse(q.get("args")) } : {}),
+      ...(q.get("payload") ? { payload: q.get("payload") } : {}),
+      ...(q.get("mount_names") ? { mount_names: JSON.parse(q.get("mount_names")) } : {}),
+    };
     const pad = Number(q.get("pad") ?? 0);
     const files = pad > 0 ? { padding: randomBytes(pad) } : {};
     const body = gzl(spec, pkg, { files, extra: files.padding ? [{ name: "assets/padding.bin", data: files.padding, mode: 0o100644 }] : [] });

@@ -4,29 +4,49 @@
  */
 import { parse as parseToml } from "smol-toml";
 import { canonicalCategory, EMULATOR, findGenre, GENRES, inGenre, subcategoryIds } from "./categories.ts";
-import { hostedRef, HOSTED_HOST } from "./repo.ts";
+import { hostedRef, HOSTED_HOST, refOfKey } from "./repo.ts";
 
 export type Tier = "lite" | "full";
-/** What a gizlet's packages are: `app`, a foreground program (games included), or `service`, a background one. */
-export type Kind = "app" | "service";
-export const KINDS: readonly Kind[] = ["app", "service"];
-/** How an app is presented in the store. Services have none. */
+/** What a gizlet's packages are: `app` (foreground programs and games), `service` (background), or `runtime` (shared/runner dependencies). */
+export type Kind = "app" | "service" | "runtime";
+export const KINDS: readonly Kind[] = ["app", "service", "runtime"];
+/** Kinds exposed in public catalog discovery (`Explore`, `/api/v1/featured`, `/api/v1/gizlets`). */
+export const DISCOVERY_KINDS: readonly Kind[] = ["app", "service"];
+/** How an app is presented in the store. Services and runtimes have none. */
 export const CATEGORIES = ["game", "app"] as const;
 export type Category = (typeof CATEGORIES)[number];
+/** Top-level game platform classifications for `kind = "app"` with `category = "game"`. */
+export const GAME_PLATFORMS = ["native", "portmaster", "nes", "snes", "gb", "gba", "pce", "wswan", "psp"] as const;
+export type GamePlatform = (typeof GAME_PLATFORMS)[number];
 
 export interface PackageSpec {
   target: string;
   tier: Tier;
-  /** The executable's path inside the package. */
-  entry: string;
+  /** The executable's path inside the package (or inside `rootfs`/`payload`); optional for `runtime`. */
+  entry?: string;
   /** A service's settings program inside the package, which the launcher's page for it runs; only when declared. */
   settings?: string;
-  /** An app's SquashFS root filesystem inside the package, which the OS mounts read-only for it; only when declared. */
+  /** A SquashFS root filesystem inside the package, which the OS mounts read-only; required for `runtime`, optional for `app`. */
   rootfs?: string;
   /** The kernel capabilities a service runs with (CAPABILITIES); only when it declares any. */
   capabilities?: Capability[];
+  /** An app's runner runtime source key (`github.com/<owner>/<repo>` or `gizlet.io/<owner>/<slug>`); only for `app`. */
+  runner?: string;
+  /** Deduplicated runtime dependency source keys; only for `app` or `runtime`. */
+  runtimes?: string[];
+  /** Static arguments passed to the runner; only for `app` with `runner`. */
+  args?: string[];
+  /** Canonical path to a SquashFS payload inside the `.gzl` package; only for `app` with `runner`. */
+  payload?: string;
+  /** Single-segment mount filenames for a `runtime` SquashFS rootfs (e.g. `frt_3.5.2.squashfs`). */
+  mount_names?: string[];
   /** The release asset: `<id>-<version>-<target>-<tier>.gzl`. */
   file: string;
+}
+
+/** Combined, deduplicated runtime dependencies of a package (`runner` auto-included alongside `runtimes`). */
+export function packageDependencies(p: Pick<PackageSpec, "runner" | "runtimes">): string[] {
+  return [...new Set([...(p.runner ? [p.runner] : []), ...(p.runtimes ?? [])])];
 }
 
 /**
@@ -44,12 +64,15 @@ export type Capability = (typeof CAPABILITIES)[number];
  * is for the package's checks (src/check.ts).
  */
 export function privilegeProblem(kind: Kind, p: { rootfs?: unknown; capabilities?: unknown }, field: string): string | null {
+  if (kind === "runtime" && p.rootfs === undefined) {
+    return `${field}rootfs is required for runtimes`;
+  }
   if (p.rootfs !== undefined) {
-    if (kind !== "app") return `${field}rootfs is for apps; a service has no root filesystem of its own`;
+    if (kind === "service") return `${field}rootfs is for apps and runtimes; a service has no root filesystem of its own`;
     if (typeof p.rootfs !== "string" || !isPackagePath(p.rootfs)) return `${field}rootfs ${JSON.stringify(p.rootfs)} is not a canonical path inside the package`;
   }
   if (p.capabilities !== undefined) {
-    if (kind !== "service") return `${field}capabilities is for services; an app runs with none`;
+    if (kind !== "service") return `${field}capabilities is for services; ${kind === "runtime" ? "a runtime" : "an app"} runs with none`;
     if (!Array.isArray(p.capabilities)) return `${field}capabilities must be a list of ${CAPABILITIES.join(", ")}`;
     const seen = new Set<unknown>();
     for (const [i, c] of p.capabilities.entries()) {
@@ -58,6 +81,63 @@ export function privilegeProblem(kind: Kind, p: { rootfs?: unknown; capabilities
       }
       if (seen.has(c)) return `${field}capabilities lists ${c} twice`;
       seen.add(c);
+    }
+  }
+  return null;
+}
+
+/** Whether `s` is a canonical lowercase Gizlet source key (`github.com/<o>/<r>` or `gizlet.io/<o>/<s>`). */
+export function isSourceKey(s: unknown): s is string {
+  if (typeof s !== "string" || !s) return false;
+  const r = refOfKey(s);
+  return Boolean(r && r.key === s && !s.endsWith(".git"));
+}
+
+/** Single-segment mount filename: non-empty, <= 200 chars, no `/`, `\`, `:`, control chars, `.`, or `..`. */
+export function isMountName(s: unknown): s is string {
+  return typeof s === "string" && isPackagePath(s) && !s.includes("/") && !s.includes("..") && !/[\u0000-\u001f\u007f]/.test(s);
+}
+
+/**
+ * Why a package or manifest's Schema 3 fields (`runner`, `runtimes`, `args`, `payload`, `mount_names`)
+ * are invalid for `kind`, or null when valid.
+ */
+export function schema3PackageProblem(
+  kind: Kind,
+  p: { runner?: unknown; runtimes?: unknown; args?: unknown; payload?: unknown; mount_names?: unknown },
+  field: string,
+): string | null {
+  if (p.runner !== undefined) {
+    if (kind !== "app") return `${field}runner is only for apps`;
+    if (!isSourceKey(p.runner)) return `${field}runner must be a lowercase source key (github.com/<owner>/<repo> or gizlet.io/<owner>/<slug>)`;
+  }
+  if (p.runtimes !== undefined) {
+    if (kind === "service") return `${field}runtimes is only for apps and runtimes`;
+    if (!Array.isArray(p.runtimes) || p.runtimes.length > 16) return `${field}runtimes must be a list of at most 16 source keys`;
+    for (const [i, rt] of p.runtimes.entries()) {
+      if (!isSourceKey(rt)) return `${field}runtimes[${i}] must be a lowercase source key (github.com/<owner>/<repo> or gizlet.io/<owner>/<slug>)`;
+    }
+  }
+  if (p.args !== undefined) {
+    if (kind !== "app") return `${field}args is only for apps`;
+    if (p.runner === undefined) return `${field}args requires runner`;
+    if (!Array.isArray(p.args) || p.args.length > 32) return `${field}args must be a list of at most 32 strings`;
+    for (const [i, arg] of p.args.entries()) {
+      if (typeof arg !== "string" || arg.length > 1024) return `${field}args[${i}] must be a string of at most 1024 characters`;
+    }
+  }
+  if (p.payload !== undefined) {
+    if (kind !== "app") return `${field}payload is only for apps`;
+    if (p.runner === undefined) return `${field}payload requires runner`;
+    if (typeof p.payload !== "string" || !isPackagePath(p.payload)) {
+      return `${field}payload ${JSON.stringify(p.payload)} is not a canonical path inside the package`;
+    }
+  }
+  if (p.mount_names !== undefined) {
+    if (kind !== "runtime") return `${field}mount_names is only for runtimes`;
+    if (!Array.isArray(p.mount_names) || p.mount_names.length > 16) return `${field}mount_names must be a list of at most 16 filenames`;
+    for (const [i, name] of p.mount_names.entries()) {
+      if (!isMountName(name)) return `${field}mount_names[${i}] ${JSON.stringify(name)} must be a single-segment filename without / or ..`;
     }
   }
   return null;
@@ -101,6 +181,8 @@ export interface GizletToml {
    * from the home screen. Left out when none, so releases indexed before it keep the same spec.
    */
   background?: Background[];
+  /** Optional game platform (`native`, `portmaster`, `nes`, ...); only for `kind = "app"` and `category = "game"`. */
+  platform?: GamePlatform;
 }
 
 /** What an app may declare in `background`: only `audio`. Services always run in the background. */
@@ -257,12 +339,13 @@ export function isPackagePath(s: string): boolean {
   return s.length > 0 && s.length <= 200 && !/[\\:\0]/.test(s) && s.split("/").every((p) => p !== "" && p !== "." && p !== "..");
 }
 
-const FIELDS = ["id", "name", "names", "version", "description", "descriptions", "kind", "category", "subcategories", "tags", "color", "license", "runtime", "publish", "web_play", "links", "icon", "cover", "pattern", "screenshots", "about", "controls", "packages", "hosted", "background"] as const;
+const FIELDS = ["id", "name", "names", "version", "description", "descriptions", "kind", "category", "subcategories", "tags", "color", "license", "runtime", "publish", "web_play", "links", "icon", "cover", "pattern", "screenshots", "about", "controls", "packages", "hosted", "background", "platform"] as const;
 
 /** `background`: a list of BACKGROUNDS, each at most once, and only for an app. Empty when left out. */
 function parseBackground(v: unknown, kind: unknown): Background[] {
   if (v === undefined) return [];
   if (kind === "service") throw new IndexError("background is for apps; a service already runs in the background");
+  if (kind === "runtime") throw new IndexError("background is for apps; a runtime has none");
   const out: Background[] = [];
   list(v, "background", 8).forEach((value, i) => {
     if (!BACKGROUNDS.includes(value as Background)) throw new IndexError(`background[${i}] must be one of ${BACKGROUNDS.join(", ")}`);
@@ -326,18 +409,29 @@ export function parseSpec(o: Table): GizletToml {
   const version = str(o.version, "version", 64);
   if (!VERSION.test(version)) throw new IndexError("version may only use letters, digits and . + -");
   const kind = o.kind ?? "app";
-  if (!KINDS.includes(kind as Kind)) throw new IndexError(`kind must be ${KINDS.join(" or ")}`);
-  if (kind === "service" && o.category !== undefined) throw new IndexError("category is for apps; a service has none");
+  if (!KINDS.includes(kind as Kind)) throw new IndexError(`kind must be ${KINDS.join(", ")}`);
+  if (kind !== "app" && o.category !== undefined) throw new IndexError(`category is for apps; a ${kind} has none`);
+  if (kind === "runtime" && o.subcategories !== undefined) throw new IndexError("subcategories are not allowed for runtimes");
+  if (kind === "runtime" && o.tags !== undefined) throw new IndexError("tags are not allowed for runtimes");
   const under = o.category ?? "app";
   const category = under === "learning" ? "app" : under;
   if (!CATEGORIES.includes(category as Category)) throw new IndexError(`category must be one of ${CATEGORIES.join(", ")}`);
-  const tags = parseSubcategories(o, kind === "service" ? kind : under as string);
+  const tags = kind === "runtime" ? [] : parseSubcategories(o, kind === "service" ? kind : under as string);
+  let platform: GamePlatform | undefined;
+  if (o.platform !== undefined) {
+    if (kind !== "app" || under !== "game") throw new IndexError('platform is only for apps with category = "game"');
+    if (typeof o.platform !== "string" || !GAME_PLATFORMS.includes(o.platform as GamePlatform)) {
+      throw new IndexError(`platform must be one of ${GAME_PLATFORMS.join(", ")}`);
+    }
+    platform = o.platform as GamePlatform;
+  }
   const color = optStr(o.color, "color", 7);
   if (color && !COLOR.test(color)) throw new IndexError("color must be #RRGGBB");
   const runtime = o.runtime ?? 1;
   if (typeof runtime !== "number" || !RUNTIMES.includes(runtime)) throw new IndexError(`runtime must be one of ${RUNTIMES.join(", ")}`);
   const publish = o.publish ?? true;
   if (o.web_play !== undefined && typeof o.web_play !== "boolean") throw new IndexError("web_play must be true or false");
+  if (kind === "runtime" && o.web_play !== undefined) throw new IndexError("web_play is for apps");
   if (o.web_play && kind === "service") throw new IndexError("web_play is for apps");
   if (typeof publish !== "boolean") throw new IndexError("publish must be true or false");
   const background = parseBackground(o.background, kind);
@@ -359,34 +453,46 @@ export function parseSpec(o: Table): GizletToml {
   const packages = pkgs.map((p, i): PackageSpec => {
     const f = `packages[${i}]`;
     if (!isTable(p)) throw new IndexError(`${f} must be a table`);
-    only(p, f, ["target", "tier", "entry", "settings", "rootfs", "capabilities"]);
+    only(p, f, ["target", "tier", "entry", "settings", "rootfs", "capabilities", "runner", "runtimes", "args", "payload", "mount_names"]);
     const target = str(p.target, `${f}.target`, 64);
     if (!TARGET.test(target)) throw new IndexError(`${f}.target is not a target triple`);
     if (p.tier !== "lite" && p.tier !== "full") throw new IndexError(`${f}.tier must be lite or full`);
-    const entry = str(p.entry, `${f}.entry`);
-    if (!isPackagePath(entry)) throw new IndexError(`${f}.entry ${JSON.stringify(entry)} is not a canonical path inside the package`);
+    let entry: string | undefined;
+    if (p.entry !== undefined || kind !== "runtime") {
+      entry = str(p.entry, `${f}.entry`);
+      if (!isPackagePath(entry)) throw new IndexError(`${f}.entry ${JSON.stringify(entry)} is not a canonical path inside the package`);
+    }
     let settings: string | undefined;
     if (p.settings !== undefined) {
-      if (kind !== "service") throw new IndexError(`${f}.settings is for services; an app has its own screen`);
+      if (kind !== "service") throw new IndexError(`${f}.settings is for services; ${kind === "runtime" ? "a runtime has none" : "an app has its own screen"}`);
       settings = str(p.settings, `${f}.settings`);
       if (!isPackagePath(settings)) throw new IndexError(`${f}.settings ${JSON.stringify(settings)} is not a canonical path inside the package`);
     }
     const privilege = privilegeProblem(kind as Kind, p, `${f}.`);
     if (privilege) throw new IndexError(privilege);
+    const s3 = schema3PackageProblem(kind as Kind, p, `${f}.`);
+    if (s3) throw new IndexError(s3);
     if (seen.has(`${target} ${p.tier}`)) throw new IndexError(`${f}: ${target} (${p.tier}) is listed twice`);
     seen.add(`${target} ${p.tier}`);
     const file = packageFile(id, version, target, p.tier);
     if (!isAssetName(file)) throw new IndexError(`${f}: the package name ${file} is too long`);
-    // Left out when not declared (capabilities also when empty), so releases indexed before these
-    // fields existed keep the same spec.
+    // Left out when not declared (or empty), so releases indexed before these fields keep the same spec.
     const capabilities = p.capabilities as Capability[] | undefined;
+    const runtimes = p.runtimes === undefined ? undefined : [...new Set(p.runtimes as string[])];
+    const args = p.args as string[] | undefined;
+    const mount_names = p.mount_names === undefined ? undefined : [...new Set(p.mount_names as string[])];
     return {
       target,
       tier: p.tier,
-      entry,
+      ...(entry === undefined ? {} : { entry }),
       ...(settings === undefined ? {} : { settings }),
       ...(p.rootfs === undefined ? {} : { rootfs: p.rootfs as string }),
       ...(capabilities?.length ? { capabilities: [...capabilities] } : {}),
+      ...(p.runner === undefined ? {} : { runner: p.runner as string }),
+      ...(runtimes?.length ? { runtimes } : {}),
+      ...(args?.length ? { args: [...args] } : {}),
+      ...(p.payload === undefined ? {} : { payload: p.payload as string }),
+      ...(mount_names?.length ? { mount_names } : {}),
       file,
     };
   });
@@ -398,7 +504,7 @@ export function parseSpec(o: Table): GizletToml {
     description: optStr(o.description, "description", 500),
     descriptions: langMap(o.descriptions, "descriptions", 500),
     kind: kind as Kind,
-    category: kind === "service" ? "app" : listingCategory(under as string, tags),
+    category: kind !== "app" ? "app" : listingCategory(under as string, tags),
     tags,
     color,
     license: optStr(o.license, "license", 64),
@@ -415,6 +521,7 @@ export function parseSpec(o: Table): GizletToml {
     ...(o.web_play ? { web_play: true as const } : {}),
     ...(hosted ? { hosted } : {}),
     ...(background.length ? { background } : {}),
+    ...(platform ? { platform } : {}),
   };
 }
 
@@ -431,8 +538,8 @@ export function storedClassification(spec: Listing, repo?: string) {
   const kind = spec.kind ?? "app";
   const under = spec.category ?? "app";
   const rawTags = spec.tags ?? [];
-  const category = kind === "service" ? "app" : listingCategory(under, rawTags);
-  const tags = under === "app" && category === "game" ? [EMULATOR.id] : subcategoryIds(kind === "service" ? kind : under, rawTags);
+  const category = kind !== "app" ? "app" : listingCategory(under, rawTags);
+  const tags = kind === "runtime" ? [] : under === "app" && category === "game" ? [EMULATOR.id] : subcategoryIds(kind === "service" ? kind : under, rawTags);
   return { kind, category, tags: browserReleaseTags(repo, spec, tags) };
 }
 

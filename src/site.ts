@@ -28,7 +28,7 @@ import { MAX_THEMES, patternRule, THEME_FILE, THEME_VERSION, themeCss } from "./
 import { DEFAULT_LOCALE, LOCALES, matchLocale, MESSAGES, requestLocale, type Locale } from "./i18n";
 import { ensureGizlet } from "./registry";
 import { currentLink, LINK_MAX, LINK_MIN, resolveLink, shortLinkIn } from "./links";
-import { cardPageData, developerData, exploreData, gizletData, homeData, sheetData } from "./pages";
+import { cardPageData, developerData, dmcaData, exploreData, gizletData, homeData, sheetData } from "./pages";
 import { HOSTED_HOST, hostedRef, pagePath, parseRepoAddress, refOfKey, repoRef, type RepoRef } from "./repo";
 import { shopRegions } from "./shop";
 import { siteVersion } from "./version";
@@ -125,6 +125,8 @@ site.get("/_shell", (c) => {
 });
 
 site.get("/shop", (c) => respond(c, "shop", { regions: shopRegions }));
+
+site.get("/dmca", (c) => respond(c, "dmca", dmcaData()));
 
 site.get("/status", (c) => {
   const destination = new URL("https://status.gizlet.io/");

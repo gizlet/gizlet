@@ -1,6 +1,7 @@
 /** Indexing releases into the registry, and deciding what is listed. */
 import { WEB_TARGET } from "./check";
-import { isRemoved, notRemoved, parse, pickInstall, type GizletRow, type ReleaseRow, type ReleaseSource, type Visibility } from "./db";
+import { channelState, isRemoved, notRemoved, parse, pickInstall, type GizletRow, type ReleaseRow, type ReleaseSource, type Visibility } from "./db";
+import { clearTakedown } from "./dmca";
 import type { Env, Waiter } from "./env";
 import { listingState, noteListing, type Actor } from "./fame";
 import { authorCheck } from "./fame-authors";
@@ -10,9 +11,12 @@ import { bindLinks } from "./links";
 import { queueMirror } from "./mirror";
 import { deletePrefix } from "./r2";
 import { isHostedKey, repoRef, type RepoRef } from "./repo";
+import { validateSpecDependencies } from "./runtimes";
 import { channelOf, compareVersions, IndexError, sameSpec, storedSpec, tagVersion, tierRunsOn, withVersion, type Channel, type GizletToml, type Tier } from "./schema";
 import { releasesSnapshot, releasesSnapshotSql } from "./release-snapshot";
 import { rescore } from "./score";
+
+export { channelState };
 
 const MISS_TTL_MS = 10 * 60 * 1000;
 /** The cron looks at gizlets nobody viewed for this long. */
@@ -43,6 +47,8 @@ export interface IndexOptions {
   source?: ReleaseSource;
   /** Source package sha256 hashes rewritten into this release (for bidirectional malware quarantine). */
   lineage?: string[];
+  /** Enforce that all `runner`/`runtimes` dependencies are ready, valid runtimes and acyclic. */
+  validateDependencies?: boolean;
 }
 
 /** Record a release from its gizlet.toml, point the gizlet at its newest release and queue mirroring. */
@@ -60,6 +66,7 @@ export async function indexRelease(env: Env, ref: RepoRef, tag: string, opts: In
     throw new IndexError(`tag ${tag} does not match gizlet.toml version ${toml.version}: it must be ${allowed}`);
   }
   const spec = withVersion(toml, version);
+  if (opts.validateDependencies) await validateSpecDependencies(env, ref.key, spec);
   const now = Date.now();
   const specJson = JSON.stringify(spec);
   const source: ReleaseSource = opts.source ?? (isHostedKey(ref.key) ? "uploaded" : "github");
@@ -117,7 +124,7 @@ export async function indexRelease(env: Env, ref: RepoRef, tag: string, opts: In
       ...spec.packages.map((p) =>
         env.DB.prepare(
           "INSERT INTO packages (repo, tag, file, target, tier, entry, revision) VALUES (?1, ?2, ?3, ?4, ?5, ?6, (SELECT revision FROM releases WHERE repo = ?1 AND tag = ?2))",
-        ).bind(ref.key, tag, p.file, p.target, p.tier, p.entry),
+        ).bind(ref.key, tag, p.file, p.target, p.tier, p.entry ?? ""),
       ),
     );
   }
@@ -186,7 +193,7 @@ async function copyLatest(env: Env, repo: string): Promise<{ written: boolean; n
     const targets = [...new Set(idx.packages.map((p) => p.target))].sort();
     const tiers = [...new Set(idx.packages.map((p) => p.tier))].sort();
     written = await env.DB.prepare(
-      `UPDATE gizlets SET app_id = ?, name = ?, names = ?, description = ?, descriptions = ?, kind = ?, category = ?, tags = ?, color = ?, license = ?, links = ?,
+      `UPDATE gizlets SET app_id = ?, name = ?, names = ?, description = ?, descriptions = ?, kind = ?, category = ?, platform = ?, tags = ?, color = ?, license = ?, links = ?,
          icon = ?, cover = ?, pattern = ?, screenshots = ?, about = ?, controls = ?, targets = ?, tiers = ?, version = ?, publish = ?, web_play = ?, background = ?,
          updated_at = CASE WHEN latest_tag IS ? THEN updated_at ELSE ? END, latest_tag = ?
        WHERE repo = ? AND ${unchanged}`,
@@ -199,6 +206,7 @@ async function copyLatest(env: Env, repo: string): Promise<{ written: boolean; n
         JSON.stringify(idx.descriptions),
         idx.kind,
         idx.category,
+        idx.kind === "app" && idx.category === "game" ? (idx.platform ?? null) : null,
         JSON.stringify(idx.tags),
         idx.color,
         idx.license,
@@ -236,12 +244,7 @@ function shownOf<T extends Pick<ReleaseRow, "version">>(sorted: T[]): T | undefi
   return sorted.find((r) => channelOf(r.version) === "stable") ?? sorted[0];
 }
 
-/** Whether a gizlet has a ready release on `channel`, and one on it still being mirrored or checked. */
-export async function channelState(env: Env, repo: string, channel: Channel): Promise<{ ready: boolean; pending: boolean }> {
-  const { results } = await env.DB.prepare("SELECT version, status FROM releases WHERE repo = ? AND status != 'failed'").bind(repo).all<Pick<ReleaseRow, "version" | "status">>();
-  const on = results.filter((r) => channel === "dev" || channelOf(r.version) === "stable");
-  return { ready: on.some((r) => r.status === "ready"), pending: on.some((r) => r.status !== "ready") };
-}
+/** What the newest ready release on `channel` offers. */
 
 /** Whether a release's gizlet.toml leaves `publish` at its default. */
 function optedIn(release: ReleaseRow): boolean {
@@ -291,9 +294,11 @@ export async function setVisibility(
   { keepBlocked = false, actor = null, pool = null }: { keepBlocked?: boolean; actor?: Actor | null; pool?: Pool | null } = {},
 ): Promise<boolean> {
   const unblocked = keepBlocked ? " AND visibility != 'blocked'" : "";
+  const target = await env.DB.prepare("SELECT repo, owner FROM gizlets WHERE repo = ?").bind(repo).first<Pick<GizletRow, "repo" | "owner">>();
   if (visibility === "auto") {
     const res = await env.DB.prepare(`UPDATE gizlets SET visibility_locked = 0 WHERE repo = ?${unblocked}`).bind(repo).run();
     if (!res.meta.changes) return false;
+    if (target) await clearTakedown(env, target, reason);
     await refreshLatest(env, repo);
     return true;
   }
@@ -301,6 +306,7 @@ export async function setVisibility(
   const res = await env.DB.prepare(`UPDATE gizlets SET visibility = ?, visibility_reason = ?, visibility_locked = 1 WHERE repo = ?${unblocked}`).bind(visibility, reason, repo).run();
   if (!res.meta.changes) return false;
   if (visibility === "blocked") await deletePrefix(env, `${repo}/`);
+  if ((visibility === "published" || visibility === "listed") && target) await clearTakedown(env, target, reason);
   await noteListing(env, repo, before, actor, authorCheck(env, pool)).catch((e: unknown) => console.error("listing event failed", repo, e));
   return true;
 }

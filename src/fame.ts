@@ -68,8 +68,9 @@ export const seasonJson = (s: SeasonRow, now = Date.now()) => ({
   tiers: parseThresholds(s.tiers),
 });
 
-/** Listed, and not kept out of the lists by its developer: only then does anything on it earn points. */
-export const isListed = (g: Pick<GizletRow, "visibility" | "publish">) => g.visibility === "listed" && g.publish !== 0;
+/** Listed, not kept out of the lists by its developer, and not a runtime: only then does anything on it earn points. */
+export const isListed = (g: Pick<GizletRow, "visibility" | "publish"> & { kind?: GizletRow["kind"] }) =>
+  g.visibility === "listed" && g.publish !== 0 && g.kind !== "runtime";
 
 /** Who did something, as they were then. */
 export interface Actor {
@@ -106,17 +107,17 @@ const FLAME = `fame_base
  * SQL: the record's gizlet is still on Gizlet. A gizlet taken down or blocked, or deleted, stops adding
  * to its developer's Fame (cards and the ranking alike); its own flame no longer shows anywhere.
  */
-const STILL_SHOWN = "EXISTS (SELECT 1 FROM gizlets shown WHERE shown.repo = fame_records.repo AND shown.visibility NOT IN ('unpublished', 'blocked'))";
+const STILL_SHOWN = "EXISTS (SELECT 1 FROM gizlets shown WHERE shown.repo = fame_records.repo AND shown.visibility NOT IN ('unpublished', 'blocked') AND shown.kind != 'runtime')";
 
-/** The gizlets `g` a developer's page shows (developerListed in src/db.ts): public, not opted out or taken down, with a ready release. */
+/** The gizlets `g` a developer's page shows (developerListed in src/db.ts): public, not opted out, runtime or taken down, with a ready release. */
 const ON_PAGES = (g: string) =>
-  `${g}.visibility NOT IN ('unpublished', 'blocked') AND ${g}.publish = 1 AND ${g}.private = 0 AND ${g}.latest_tag IS NOT NULL
+  `${g}.visibility NOT IN ('unpublished', 'blocked') AND ${g}.publish = 1 AND ${g}.kind != 'runtime' AND ${g}.private = 0 AND ${g}.latest_tag IS NOT NULL
    AND EXISTS (SELECT 1 FROM releases lr WHERE lr.repo = ${g}.repo AND lr.tag = ${g}.latest_tag AND lr.status = 'ready')`;
 
 const recountFlame = (env: Env, repo: string) => env.DB.prepare(`UPDATE gizlets SET flame = ${FLAME} WHERE repo = ?`).bind(repo);
 
-type GizletState = Pick<GizletRow, "repo" | "owner" | "visibility" | "publish">;
-const gizletState = (env: Env, repo: string) => env.DB.prepare("SELECT repo, owner, visibility, publish FROM gizlets WHERE repo = ?").bind(repo).first<GizletState>();
+type GizletState = Pick<GizletRow, "repo" | "owner" | "visibility" | "publish" | "kind">;
+const gizletState = (env: Env, repo: string) => env.DB.prepare("SELECT repo, owner, visibility, publish, kind FROM gizlets WHERE repo = ?").bind(repo).first<GizletState>();
 
 /** The day a record counts on: the event's, unless it happened before the season it is scored in. */
 const creditDay = (season: SeasonRow, at: number, now: number) => dayOf(at >= season.started_at ? at : now);
@@ -562,7 +563,7 @@ export async function fameParts(env: Env, logins: string[], userIds: string[], s
   const usersJson = JSON.stringify([...byAccount.keys()]);
   const seasonsJson = JSON.stringify(live);
   const loginsJson = JSON.stringify([...byLogin.keys()]);
-  const shown = "EXISTS (SELECT 1 FROM gizlets shown WHERE shown.repo = sg.repo AND shown.visibility NOT IN ('unpublished', 'blocked'))";
+  const shown = "EXISTS (SELECT 1 FROM gizlets shown WHERE shown.repo = sg.repo AND shown.visibility NOT IN ('unpublished', 'blocked') AND shown.kind != 'runtime')";
   const parts: [Map<string, number>, D1PreparedStatement][] = [
     [byLogin, env.DB.prepare(
       `SELECT owner AS k, sum(gizlet_points) AS p FROM fame_records WHERE season IN (SELECT value FROM json_each(?1)) AND repo LIKE 'github.com/%'

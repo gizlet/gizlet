@@ -1,0 +1,595 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { checkPackage, manifestMismatches } from "../../src/check.ts";
+import { exploreFacets, featured, listGizlets } from "../../src/db.ts";
+import { clearTakedown, ownerKeyForGithub, recordTakedown, strikeStatus } from "../../src/dmca.ts";
+import { isListed } from "../../src/fame.ts";
+import { resolvePackageRuntimes, validateSpecDependencies } from "../../src/runtimes.ts";
+import { GAME_PLATFORMS, parseGizletToml, sameSpec } from "../../src/schema.ts";
+import { d1, migrated } from "./d1-sqlite.ts";
+import { bucketEnv, zip } from "./zip-fixture.ts";
+
+const TARGET = "aarch64-unknown-linux-gnu";
+const SQUASHFS = new Uint8Array([0x68, 0x73, 0x71, 0x73, ...new Array(92).fill(0)]);
+
+function elf(): Uint8Array {
+  const head = new Uint8Array(64);
+  head.set([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1], 0);
+  head[16] = 2;
+  head[18] = 183;
+  return head;
+}
+
+function baseManifest(extra: Record<string, unknown> = {}) {
+  return {
+    schema: 3,
+    kind: "app",
+    id: "dev.test.schema3",
+    name: "Schema 3 Test",
+    version: "1.0.0",
+    runtime: 1,
+    target: TARGET,
+    tier: "lite",
+    ...extra,
+  };
+}
+
+test("schema 3: runtime kind parsing and restrictions", () => {
+  const ok = parseGizletToml(`
+    id = "dev.test.frt"
+    name = "Godot FRT"
+    version = "3.5.2"
+    kind = "runtime"
+
+    [[packages]]
+    target = "${TARGET}"
+    tier = "lite"
+    rootfs = "frt.squashfs"
+    mount_names = ["frt_3.5.2.squashfs", "frt_3.5.squashfs"]
+    runtimes = ["github.com/fixture-org/mesa", "github.com/fixture-org/mesa"]
+  `);
+  assert.equal(ok.kind, "runtime");
+  assert.equal(ok.packages[0]!.entry, undefined);
+  assert.equal(ok.packages[0]!.rootfs, "frt.squashfs");
+  assert.deepEqual(ok.packages[0]!.mount_names, ["frt_3.5.2.squashfs", "frt_3.5.squashfs"]);
+  assert.deepEqual(ok.packages[0]!.runtimes, ["github.com/fixture-org/mesa"]);
+
+  const withEntry = parseGizletToml(`
+    id = "dev.test.rt-entry"
+    name = "Runtime With Entry"
+    version = "1.0.0"
+    kind = "runtime"
+
+    [[packages]]
+    target = "${TARGET}"
+    tier = "lite"
+    rootfs = "runtime.sqfs"
+    entry = "bin/frt"
+  `);
+  assert.equal(withEntry.packages[0]!.entry, "bin/frt");
+
+  const minRt = (extraTop = "", extraPkg = "") => `
+    id = "dev.test.rt"
+    name = "RT"
+    version = "1.0.0"
+    kind = "runtime"
+    ${extraTop}
+    [[packages]]
+    target = "${TARGET}"
+    tier = "lite"
+    rootfs = "rt.sqfs"
+    ${extraPkg}
+  `;
+
+  for (const field of [
+    'category = "game"',
+    'subcategories = ["utility"]',
+    'tags = ["retro"]',
+    'background = ["audio"]',
+    "web_play = true",
+    "web_play = false",
+    'platform = "psp"',
+  ]) {
+    assert.throws(() => parseGizletToml(minRt(field)), Error, field);
+  }
+  assert.throws(() => parseGizletToml(minRt("", 'settings = "bin/s"')), /settings is for services/);
+  assert.throws(() => parseGizletToml(minRt("", 'capabilities = ["CAP_NET_ADMIN"]')), /capabilities is for services/);
+  assert.throws(() => parseGizletToml(minRt("", 'runner = "github.com/a/b"')), /runner is only for apps/);
+  assert.throws(() => parseGizletToml(minRt("", 'args = ["-x"]')), /args is only for apps/);
+  assert.throws(() => parseGizletToml(minRt("", 'payload = "game.sqfs"')), /payload is only for apps/);
+  assert.throws(
+    () =>
+      parseGizletToml(`
+      id = "dev.test.rt"
+      name = "No Rootfs"
+      version = "1.0.0"
+      kind = "runtime"
+      [[packages]]
+      target = "${TARGET}"
+      tier = "lite"
+      entry = "bin/rt"
+    `),
+    /rootfs is required for runtimes/,
+  );
+  assert.throws(() => parseGizletToml(minRt("", 'mount_names = ["sub/bad.sqfs"]')), /single-segment filename/);
+  assert.throws(() => parseGizletToml(minRt("", 'mount_names = ["bad..sqfs"]')), /single-segment filename/);
+  assert.throws(
+    () => parseGizletToml(minRt("", `mount_names = [${Array.from({ length: 17 }, (_, i) => `"f${i}.sqfs"`).join(", ")}]`)),
+    /at most 16/,
+  );
+});
+
+test("schema 3: app platform, runner, runtimes, args, payload rules and backward compatibility", () => {
+  for (const p of GAME_PLATFORMS) {
+    const parsed = parseGizletToml(`
+      id = "dev.test.game"
+      name = "Game"
+      version = "1.0.0"
+      category = "game"
+      platform = "${p}"
+      [[packages]]
+      target = "${TARGET}"
+      tier = "lite"
+      entry = "game.sh"
+      runner = "github.com/gizlet/portmaster"
+      runtimes = ["gizlet.io/idy/base-libs"]
+      args = ["--fullscreen", "--fps=60"]
+      payload = "payload.squashfs"
+    `);
+    assert.equal(parsed.platform, p);
+    assert.equal(parsed.packages[0]!.runner, "github.com/gizlet/portmaster");
+    assert.deepEqual(parsed.packages[0]!.args, ["--fullscreen", "--fps=60"]);
+    assert.equal(parsed.packages[0]!.payload, "payload.squashfs");
+  }
+
+  assert.throws(() => parseGizletToml(`
+    id = "dev.test.app"
+    name = "App"
+    version = "1.0.0"
+    platform = "nes"
+    [[packages]]
+    target = "${TARGET}"
+    tier = "lite"
+    entry = "bin/app"
+  `), /platform is only for apps with category = "game"/);
+
+  assert.throws(() => parseGizletToml(`
+    id = "dev.test.bad"
+    name = "Bad"
+    version = "1.0.0"
+    [[packages]]
+    target = "${TARGET}"
+    tier = "lite"
+    entry = "bin/app"
+    args = ["--x"]
+  `), /args requires runner/);
+
+  assert.throws(() => parseGizletToml(`
+    id = "dev.test.bad2"
+    name = "Bad2"
+    version = "1.0.0"
+    [[packages]]
+    target = "${TARGET}"
+    tier = "lite"
+    entry = "bin/app"
+    payload = "p.sqfs"
+  `), /payload requires runner/);
+
+  assert.throws(() => parseGizletToml(`
+    id = "dev.test.bad3"
+    name = "Bad3"
+    version = "1.0.0"
+    [[packages]]
+    target = "${TARGET}"
+    tier = "lite"
+    entry = "bin/app"
+    mount_names = ["a.sqfs"]
+  `), /mount_names is only for runtimes/);
+
+  assert.throws(() => parseGizletToml(`
+    id = "dev.test.bad4"
+    name = "Bad4"
+    version = "1.0.0"
+    [[packages]]
+    target = "${TARGET}"
+    tier = "lite"
+    entry = "bin/app"
+    runner = "https://github.com/gizlet/frt"
+  `), /lowercase source key/);
+
+  assert.throws(() => parseGizletToml(`
+    id = "dev.test.bad5"
+    name = "Bad5"
+    version = "1.0.0"
+    [[packages]]
+    target = "${TARGET}"
+    tier = "lite"
+    entry = "bin/app"
+    runner = "github.com/gizlet/frt"
+    args = [${Array.from({ length: 33 }, (_, i) => `"--arg${i}"`).join(", ")}]
+  `), /at most 32/);
+
+  assert.throws(() => parseGizletToml(`
+    id = "dev.test.bad6"
+    name = "Bad6"
+    version = "1.0.0"
+    [[packages]]
+    target = "${TARGET}"
+    tier = "lite"
+    entry = "bin/app"
+    runtimes = [${Array.from({ length: 17 }, (_, i) => `"github.com/gizlet/rt${i}"`).join(", ")}]
+  `), /at most 16/);
+
+  const v1 = parseGizletToml(`
+    id = "dev.test.v1"
+    name = "Legacy"
+    version = "1.0.0"
+    [[packages]]
+    target = "${TARGET}"
+    tier = "lite"
+    entry = "bin/app"
+  `);
+  assert.ok(sameSpec(JSON.stringify(v1), v1));
+  assert.ok(!("platform" in v1));
+  assert.ok(!("runner" in v1.packages[0]!));
+});
+
+test("checkPackage & manifestMismatches: runtime rootfs/optional entry and runner non-ELF/payload", async () => {
+  // 1. Runtime with rootfs only (no entry)
+  const rtManifest = baseManifest({
+    kind: "runtime",
+    id: "dev.test.rt",
+    name: "RT",
+    rootfs: "rt.sqfs",
+    mount_names: ["rt_1.0.sqfs"],
+  });
+  const rtExpected = {
+    id: "dev.test.rt",
+    name: "RT",
+    version: "1.0.0",
+    kind: "runtime" as const,
+    runtime: 1,
+    target: TARGET,
+    tier: "lite",
+    entry: null,
+    rootfs: "rt.sqfs",
+    mount_names: ["rt_1.0.sqfs"],
+  };
+  assert.deepEqual(manifestMismatches(rtManifest, rtExpected), []);
+  const rtZipNoEntry = zip({ "manifest.json": JSON.stringify(rtManifest), "rt.sqfs": SQUASHFS });
+  const rtRes1 = await checkPackage(bucketEnv({ "rt1.gzl": rtZipNoEntry }), "rt1.gzl", "rt1.gzl", rtZipNoEntry.length, rtExpected);
+  assert.deepEqual(rtRes1, { errors: [], warnings: [] });
+
+  // 2. Runtime with entry inside rootfs (absent from outer zip)
+  const rtEntryManifest = { ...rtManifest, entry: "usr/bin/frt" };
+  const rtEntryExpected = { ...rtExpected, entry: "usr/bin/frt" };
+  const rtZipInnerEntry = zip({ "manifest.json": JSON.stringify(rtEntryManifest), "rt.sqfs": SQUASHFS });
+  const rtRes2 = await checkPackage(bucketEnv({ "rt2.gzl": rtZipInnerEntry }), "rt2.gzl", "rt2.gzl", rtZipInnerEntry.length, rtEntryExpected);
+  assert.deepEqual(rtRes2, { errors: [], warnings: [] });
+
+  // 3. Runtime with outer entry that is NOT ELF fails executable check
+  const rtBadEntryZip = zip(
+    { "manifest.json": JSON.stringify(rtEntryManifest), "rt.sqfs": SQUASHFS, "usr/bin/frt": "#!/bin/sh\n" },
+    false,
+    { "usr/bin/frt": 0o100755 },
+  );
+  const rtRes3 = await checkPackage(bucketEnv({ "rt3.gzl": rtBadEntryZip }), "rt3.gzl", "rt3.gzl", rtBadEntryZip.length, rtEntryExpected);
+  assert.equal(rtRes3.errors.length, 1);
+
+  // 4. Runtime with outer entry that IS valid ELF passes cleanly
+  const rtGoodEntryZip = zip(
+    { "manifest.json": JSON.stringify(rtEntryManifest), "rt.sqfs": SQUASHFS, "usr/bin/frt": elf() },
+    false,
+    { "usr/bin/frt": 0o100755 },
+  );
+  const rtRes4 = await checkPackage(bucketEnv({ "rt4.gzl": rtGoodEntryZip }), "rt4.gzl", "rt4.gzl", rtGoodEntryZip.length, rtEntryExpected);
+  assert.deepEqual(rtRes4, { errors: [], warnings: [] });
+
+  // 5. App with runner and non-ELF shell/ROM entry passes without warning
+  const gameExpected = {
+    id: "dev.test.schema3",
+    name: "Schema 3 Test",
+    version: "1.0.0",
+    kind: "app" as const,
+    platform: "portmaster" as const,
+    runtime: 1,
+    target: TARGET,
+    tier: "lite",
+    entry: "Sample Game.sh",
+    runner: "github.com/gizlet/portmaster",
+    args: ["--go"],
+  };
+  const gameManifest = baseManifest({
+    platform: "portmaster",
+    entry: "Sample Game.sh",
+    runner: "github.com/gizlet/portmaster",
+    args: ["--go"],
+  });
+  const gameZip = zip({ "manifest.json": JSON.stringify(gameManifest), "Sample Game.sh": "#!/bin/sh\necho ok\n" });
+  const gameRes = await checkPackage(bucketEnv({ "g1.gzl": gameZip }), "g1.gzl", "g1.gzl", gameZip.length, gameExpected);
+  assert.deepEqual(gameRes, { errors: [], warnings: [] });
+
+  // 6. App with runner + payload SquashFS allows entry to live inside payload
+  const payloadExpected = { ...gameExpected, entry: "rom/game.nes", payload: "game.squashfs", platform: "nes" as const };
+  const payloadManifest = baseManifest({
+    platform: "nes",
+    entry: "rom/game.nes",
+    runner: "github.com/gizlet/portmaster",
+    args: ["--go"],
+    payload: "game.squashfs",
+  });
+  const payloadZip = zip({ "manifest.json": JSON.stringify(payloadManifest), "game.squashfs": SQUASHFS });
+  const payloadRes = await checkPackage(bucketEnv({ "g2.gzl": payloadZip }), "g2.gzl", "g2.gzl", payloadZip.length, payloadExpected);
+  assert.deepEqual(payloadRes, { errors: [], warnings: [] });
+
+  // 7. Mismatch checks on platform / args / runner / mount_names
+  assert.deepEqual(manifestMismatches({ ...gameManifest, platform: "psp" }, gameExpected), [
+    'manifest.json has platform "psp", gizlet.toml says "portmaster"',
+  ]);
+  assert.deepEqual(manifestMismatches({ ...gameManifest, args: ["--other"] }, gameExpected), [
+    'manifest.json has args ["--other"], gizlet.toml says ["--go"]',
+  ]);
+});
+
+function seedGizlet(
+  db: ReturnType<typeof migrated>,
+  {
+    repo,
+    kind = "app",
+    category = "app",
+    platform = null as string | null,
+    visibility = "published",
+    publish = 1,
+    tag = "v1.0.0",
+    version = "1.0.0",
+    entry = "bin/app" as string | null,
+    runner = undefined as string | undefined,
+    runtimes = undefined as string[] | undefined,
+    mount_names = undefined as string[] | undefined,
+  }: {
+    repo: string;
+    kind?: "app" | "service" | "runtime";
+    category?: "app" | "game";
+    platform?: string | null;
+    visibility?: "published" | "listed" | "unpublished" | "blocked";
+    publish?: number;
+    tag?: string;
+    version?: string;
+    entry?: string | null;
+    runner?: string;
+    runtimes?: string[];
+    mount_names?: string[];
+  },
+) {
+  const [owner, name] = repo.split("/").slice(1) as [string, string];
+  const id = `dev.test.${name.replace(/[^a-z0-9]/g, "")}`;
+  const spec = {
+    id,
+    name,
+    names: {},
+    version,
+    description: "Test",
+    descriptions: {},
+    kind,
+    category: kind === "app" ? category : "app",
+    tags: [],
+    color: null,
+    license: null,
+    links: {},
+    runtime: 1,
+    icon: null,
+    cover: null,
+    pattern: null,
+    screenshots: [],
+    about: {},
+    controls: [],
+    ...(platform ? { platform } : {}),
+    packages: [
+      {
+        target: TARGET,
+        tier: "lite",
+        ...(entry ? { entry } : {}),
+        ...(kind === "runtime" ? { rootfs: "rt.sqfs" } : {}),
+        ...(runner ? { runner } : {}),
+        ...(runtimes?.length ? { runtimes } : {}),
+        ...(mount_names?.length ? { mount_names } : {}),
+        file: `${id}-${version}-${TARGET}-lite.gzl`,
+      },
+    ],
+  };
+  const now = 1700000000000;
+  db.prepare(
+    `INSERT INTO gizlets (repo, owner, name_repo, repository_id, app_id, name, kind, category, platform, targets, tiers, latest_tag, version, visibility, publish, created_at, updated_at, checked_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '["aarch64-unknown-linux-gnu"]', '["lite"]', ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT (repo) DO UPDATE SET kind = excluded.kind, latest_tag = excluded.latest_tag, version = excluded.version, visibility = excluded.visibility, publish = excluded.publish, platform = excluded.platform`,
+  ).run(repo, owner, name, 1001, id, name, kind, kind === "app" ? category : "app", platform, tag, version, visibility, publish, now, now, now);
+  db.prepare(
+    `INSERT INTO releases (repo, tag, version, status, warnings, spec_json, mirrored, published_at, updated_at, repository_id)
+     VALUES (?, ?, ?, 'ready', '[]', ?, 1, ?, ?, 1001)`,
+  ).run(repo, tag, version, JSON.stringify(spec), now, now);
+  db.prepare(
+    `INSERT INTO packages (repo, tag, file, target, tier, entry, size, sha256, object, revision)
+     VALUES (?, ?, ?, ?, 'lite', ?, 1234, 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'obj', 1)`,
+  ).run(repo, tag, `${id}-${version}-${TARGET}-lite.gzl`, TARGET, entry ?? "");
+}
+
+test("dependency validation, topological closure, channel fallback, and discovery hiding", async () => {
+  const db = migrated();
+  try {
+    const env = { DB: d1(db), SITE_ORIGIN: "https://gizlet.io", DL_ORIGIN: "https://gizlet.io/assets" } as never;
+
+    // Leaf shared runtime + intermediate runner + top-level app (diamond DAG)
+    seedGizlet(db, { repo: "github.com/org/mesa", kind: "runtime", visibility: "listed", mount_names: ["mesa.sqfs"], entry: null });
+    seedGizlet(db, {
+      repo: "github.com/org/godot",
+      kind: "runtime",
+      visibility: "listed",
+      entry: "usr/bin/godot",
+      runtimes: ["github.com/org/mesa"],
+      mount_names: ["frt_3.5.sqfs"],
+    });
+    seedGizlet(db, {
+      repo: "github.com/org/no-entry-rt",
+      kind: "runtime",
+      visibility: "published",
+      entry: null,
+    });
+    seedGizlet(db, {
+      repo: "github.com/org/dev-rt",
+      kind: "runtime",
+      visibility: "published",
+      tag: "v1.0.0-dev.1",
+      version: "1.0.0-dev.1",
+      entry: "bin/devrt",
+    });
+
+    // Discovery hiding: even with visibility = 'listed' and publish = 1, runtimes never appear!
+    const listed = await listGizlets(env, { scope: "device", limit: 50, offset: 0 });
+    assert.equal(listed.length, 0);
+    const web = await listGizlets(env, { scope: "web", limit: 50, offset: 0 });
+    assert.equal(web.length, 0);
+    const facets = await exploreFacets(env, {});
+    assert.equal(facets.length, 0);
+    const feat = await featured(env);
+    assert.equal(feat.hero.length, 0);
+    assert.equal(feat.sections.length, 0);
+    assert.equal(isListed({ visibility: "listed", publish: 1, kind: "runtime" }), false);
+
+    // Transitive closure for app depending on godot (runner) + mesa (runtimes) -> deduped [mesa, godot]
+    const specValid = parseGizletToml(`
+      id = "dev.org.mygame"
+      name = "My Game"
+      version = "1.0.0"
+      category = "game"
+      platform = "portmaster"
+      [[packages]]
+      target = "${TARGET}"
+      tier = "lite"
+      entry = "game.pck"
+      runner = "github.com/org/godot"
+      runtimes = ["github.com/org/mesa"]
+    `);
+    await validateSpecDependencies(env, "github.com/org/mygame", specValid);
+    const closure = await resolvePackageRuntimes(env, "github.com/org/mygame", specValid.packages[0]!, TARGET, "lite", "stable");
+    assert.ok("runtimes" in closure);
+    assert.deepEqual(
+      closure.runtimes.map((r) => r.repo),
+      ["github.com/org/mesa", "github.com/org/godot"],
+    );
+    assert.deepEqual(closure.runtimes[0]!.mount_names, ["mesa.sqfs"]);
+    assert.deepEqual(closure.runtimes[1]!.mount_names, ["frt_3.5.sqfs"]);
+
+    // Runner without entry is rejected
+    const noEntryRunner = parseGizletToml(`
+      id = "dev.org.bad1"
+      name = "Bad1"
+      version = "1.0.0"
+      [[packages]]
+      target = "${TARGET}"
+      tier = "lite"
+      entry = "game.sh"
+      runner = "github.com/org/no-entry-rt"
+    `);
+    await assert.rejects(() => validateSpecDependencies(env, "github.com/org/bad1", noEntryRunner), /must declare an entry/);
+
+    // Stable release depending on dev-only runtime fails; dev release succeeds with fallback
+    const stableWithDevRt = parseGizletToml(`
+      id = "dev.org.devdep"
+      name = "DevDep"
+      version = "1.0.0"
+      [[packages]]
+      target = "${TARGET}"
+      tier = "lite"
+      entry = "game.sh"
+      runner = "github.com/org/dev-rt"
+    `);
+    await assert.rejects(() => validateSpecDependencies(env, "github.com/org/devdep", stableWithDevRt), /no ready stable runtime/);
+    const devWithDevRt = { ...stableWithDevRt, version: "1.0.0-dev.1" };
+    await validateSpecDependencies(env, "github.com/org/devdep", devWithDevRt);
+    // dev channel also falls back to stable godot/mesa when no newer dev release exists
+    const devFallback = await resolvePackageRuntimes(env, "github.com/org/mygame", specValid.packages[0]!, TARGET, "lite", "dev");
+    assert.ok("runtimes" in devFallback);
+    assert.equal(devFallback.runtimes.length, 2);
+
+    // Cycle detection (self and multi-hop)
+    const selfCycle = parseGizletToml(`
+      id = "dev.org.godot"
+      name = "godot"
+      version = "1.0.0"
+      kind = "runtime"
+      [[packages]]
+      target = "${TARGET}"
+      tier = "lite"
+      rootfs = "rt.sqfs"
+      runtimes = ["github.com/org/godot"]
+    `);
+    await assert.rejects(() => validateSpecDependencies(env, "github.com/org/godot", selfCycle), /cycle/);
+
+    const twoHopCycle = parseGizletToml(`
+      id = "dev.org.mesa"
+      name = "mesa"
+      version = "1.0.0"
+      kind = "runtime"
+      [[packages]]
+      target = "${TARGET}"
+      tier = "lite"
+      rootfs = "rt.sqfs"
+      runtimes = ["github.com/org/godot"]
+    `);
+    await assert.rejects(() => validateSpecDependencies(env, "github.com/org/mesa", twoHopCycle), /cycle/);
+  } finally {
+    db.close();
+  }
+});
+
+test("DMCA takedown metadata and repeat-infringer strike counting", async () => {
+  const db = migrated();
+  try {
+    const env = { DB: d1(db) } as never;
+    seedGizlet(db, { repo: "github.com/badactor/rom1", category: "game", platform: "nes" });
+    seedGizlet(db, { repo: "github.com/badactor/rom2", category: "game", platform: "snes" });
+    seedGizlet(db, { repo: "github.com/badactor/rom3", category: "game", platform: "gba" });
+
+    const s1 = await recordTakedown(env, { repo: "github.com/badactor/rom1", owner: "badactor" }, {
+      kind: "dmca",
+      visibility: "unpublished",
+      claimant: "Rights Holder",
+      reference: "DMCA-1",
+      reason: "DMCA notice",
+      actor: "admin",
+    });
+    assert.equal(s1.strikeCount, 1);
+    assert.equal(s1.repeatInfringer, false);
+
+    await recordTakedown(env, { repo: "github.com/badactor/rom2", owner: "badactor" }, {
+      kind: "dmca",
+      visibility: "unpublished",
+      claimant: "Rights Holder",
+      reference: "DMCA-2",
+      reason: "DMCA notice",
+      actor: "admin",
+    });
+    const s3 = await recordTakedown(env, { repo: "github.com/badactor/rom3", owner: "badactor" }, {
+      kind: "dmca",
+      visibility: "blocked",
+      claimant: "Rights Holder",
+      reference: "DMCA-3",
+      reason: "Repeat infringement",
+      actor: "admin",
+    });
+    assert.equal(s3.strikeCount, 3);
+    assert.equal(s3.repeatInfringer, true);
+    const status = await strikeStatus(env, ownerKeyForGithub("badactor"));
+    assert.equal(status.blocked, true);
+    assert.equal(status.strikeCount, 3);
+
+    // Reversal via counter-notice reduces active strike count below threshold
+    const left = await clearTakedown(env, { repo: "github.com/badactor/rom3", owner: "badactor" }, "counter-notice accepted");
+    assert.equal(left, 2);
+    const afterRestore = await strikeStatus(env, ownerKeyForGithub("badactor"));
+    assert.equal(afterRestore.blocked, false);
+    assert.equal(afterRestore.strikeCount, 2);
+  } finally {
+    db.close();
+  }
+});

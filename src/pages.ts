@@ -9,6 +9,7 @@ import { listComments } from "./community";
 import { exploreFacets, featured, getPackages, gizletDetail, listGizlets, packageJson, parse, summary, type GizletRow, type ListSort } from "./db";
 import { webArtUrl } from "./device-art";
 import { developerFor, developerJson, gizletLinks, mergeLinks, type Developer } from "./developers";
+import { DMCA_EMAIL } from "./dmca";
 import type { Env, Waiter } from "./env";
 import { gizletHistory, publicActivity } from "./fame";
 import type { Locale } from "./i18n";
@@ -16,7 +17,7 @@ import { artKey } from "./mirror";
 import { renderMarkdown } from "./markdown";
 import { AWAITING_APPROVAL } from "./registry";
 import { isHostedKey } from "./repo";
-import { BUTTONS, CATEGORIES, channelOf, KINDS, type Category, type Control, type Kind } from "./schema";
+import { BUTTONS, CATEGORIES, channelOf, DISCOVERY_KINDS, type Category, type Control, type Kind } from "./schema";
 import { localized } from "../public/static/app/text.js";
 import { SORTS } from "../public/static/app/views/explore.js";
 
@@ -65,7 +66,7 @@ type Sort = Extract<ListSort, "likes" | "updated" | "downloads" | "comments">;
 /** Explore's filters from its query; anything it does not know is left out. */
 function exploreFilters(query: Record<string, string | undefined>) {
   const q = query.q?.trim().slice(0, 100) || undefined;
-  const asKind = KINDS.includes(query.kind as Kind) ? (query.kind as Kind) : undefined;
+  const asKind = DISCOVERY_KINDS.includes(query.kind as Kind) ? (query.kind as Kind) : undefined;
   const requestedCategory = query.category && canonicalCategory(query.category);
   // A category is an app's; asking for one (as links from before kinds did) asks for apps.
   const category = asKind !== "service" && CATEGORIES.includes(requestedCategory as Category) ? (requestedCategory as Category) : undefined;
@@ -239,4 +240,9 @@ export async function developerData(env: Env, owner: string, ctx: Waiter) {
   if (!rows.length) return null;
   const developer = developerJson(env, rows[0]!.owner, await developerFor(env, rows[0]!.owner, ctx));
   return { developer, gizlets: rows.map((g) => card(env, summary(env, g))) };
+}
+
+/** Public DMCA policy and designated agent contact information (views/dmca.js). */
+export function dmcaData() {
+  return { contactEmail: DMCA_EMAIL };
 }

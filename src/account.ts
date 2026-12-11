@@ -179,6 +179,8 @@ function unreleasedHostedSummary(env: Env, h: HostedRow): ReturnType<typeof summ
     descriptions: {},
     kind: "app",
     category: "app",
+    platform: null,
+    curated: false,
     tags: [],
     color: null,
     license: null,

@@ -185,6 +185,7 @@ jsonpath "$.status" == "failed"
 jsonpath "$.error" contains "schema 1 is always an app"
 
 GET {{base}}/api/v1/gizlets/github.com/fixture-org/schema-3
+HTTP 200
 
 GET {{base}}/api/v1/gizlets/github.com/fixture-org/schema-3/releases/v1.0.0
 [Options]
@@ -192,10 +193,26 @@ retry: 40
 retry-interval: 250ms
 HTTP 200
 [Asserts]
-jsonpath "$.status" == "failed"
-jsonpath "$.error" contains "only 1 and 2 are supported"
+jsonpath "$.status" == "ready"
 
-GET {{base}}/api/v1/gizlets/github.com/fixture-org/schema-3/install?target=aarch64-unknown-linux-gnu
+GET {{base}}/api/v1/gizlets/github.com/fixture-org/schema-3/install?target=aarch64-unknown-linux-gnu&tier=lite
+HTTP 200
+[Asserts]
+jsonpath "$.kind" == "app"
+jsonpath "$.version" == "1.0.0"
+
+GET {{base}}/api/v1/gizlets/github.com/fixture-org/schema-4
+
+GET {{base}}/api/v1/gizlets/github.com/fixture-org/schema-4/releases/v1.0.0
+[Options]
+retry: 40
+retry-interval: 250ms
+HTTP 200
+[Asserts]
+jsonpath "$.status" == "failed"
+jsonpath "$.error" contains "only 1, 2 and 3 are supported"
+
+GET {{base}}/api/v1/gizlets/github.com/fixture-org/schema-4/install?target=aarch64-unknown-linux-gnu
 HTTP 404
 [Asserts]
 jsonpath "$.error.code" == "failed_checks"
@@ -288,6 +305,11 @@ jsonpath "$.gizlets" count == 1
 jsonpath "$.gizlets[0].kind" == "app"
 
 GET {{base}}/api/v1/gizlets?kind=rom
+HTTP 400
+[Asserts]
+jsonpath "$.error.message" == "kind must be app or service"
+
+GET {{base}}/api/v1/gizlets?kind=runtime
 HTTP 400
 [Asserts]
 jsonpath "$.error.message" == "kind must be app or service"

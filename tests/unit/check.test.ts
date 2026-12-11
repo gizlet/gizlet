@@ -52,17 +52,23 @@ test("manifest.json: background must match gizlet.toml, missing meaning none", (
   assert.deepEqual(manifestMismatches({ ...expected, background: null }, expected), ['manifest.json has background null, gizlet.toml says []']);
 });
 
-test("manifest.json: schema 1 (or none) is an app, schema 2 names its kind", () => {
+test("manifest.json: schema 1 (or none) is an app, schema 2 and 3 name their kind", () => {
   assert.equal(manifestKind({}), "app");
   assert.equal(manifestKind({ schema: 1 }), "app");
   assert.equal(manifestKind({ schema: 1, kind: "app" }), "app");
   assert.equal(manifestKind({ schema: 2, kind: "app" }), "app");
   assert.equal(manifestKind({ schema: 2, kind: "service" }), "service");
+  assert.equal(manifestKind({ schema: 3, kind: "app" }), "app");
+  assert.equal(manifestKind({ schema: 3, kind: "service" }), "service");
+  assert.equal(manifestKind({ schema: 3, kind: "runtime" }), "runtime");
   assert.deepEqual(manifestKind({ schema: 1, kind: "service" }), { problem: 'manifest.json schema 1 is always an app, but it has kind "service"; use schema 2' });
   assert.deepEqual(manifestKind({ schema: 2 }), { problem: "manifest.json schema 2 must name its kind (app or service)" });
   assert.deepEqual(manifestKind({ schema: 2, kind: "rom" }), { problem: 'manifest.json has kind "rom", not app or service' });
-  assert.deepEqual(manifestKind({ schema: 3, kind: "app" }), { problem: "manifest.json has schema 3; only 1 and 2 are supported" });
-  assert.deepEqual(manifestKind({ schema: "2", kind: "app" }), { problem: 'manifest.json has schema "2"; only 1 and 2 are supported' });
+  assert.deepEqual(manifestKind({ schema: 2, kind: "runtime" }), { problem: 'manifest.json has kind "runtime", not app or service' });
+  assert.deepEqual(manifestKind({ schema: 3 }), { problem: "manifest.json schema 3 must name its kind (app, service or runtime)" });
+  assert.deepEqual(manifestKind({ schema: 3, kind: "rom" }), { problem: 'manifest.json has kind "rom", not app, service or runtime' });
+  assert.deepEqual(manifestKind({ schema: 4, kind: "app" }), { problem: "manifest.json has schema 4; only 1, 2 and 3 are supported" });
+  assert.deepEqual(manifestKind({ schema: "2", kind: "app" }), { problem: 'manifest.json has schema "2"; only 1, 2 and 3 are supported' });
 });
 
 test("manifest.json: its kind must match gizlet.toml", () => {
