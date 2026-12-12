@@ -7,26 +7,42 @@ import { fmt, message } from "./auth.js";
 export const strings = async () => (await import(new URL(`./i18n/${document.documentElement.lang}.js`, import.meta.url).href)).default;
 
 export class ApiError extends Error {
-  constructor(text, code, field) {
+  constructor(text, code, field, extra) {
     super(text);
     this.code = code;
     this.field = field;
+    if (extra) {
+      if (extra.missing !== undefined) this.missing = extra.missing;
+      if (extra.files !== undefined) this.files = extra.files;
+      if (extra.packages !== undefined) this.packages = extra.packages;
+      if (extra.status !== undefined) this.status = extra.status;
+    }
   }
 }
 
 /** Calls to this site's API, with a JSON body or a file's bytes; `t` holds `errors` by code and `requestFailed`. */
 export const caller = (t) =>
-  async function api(method, path, body) {
+  async function api(method, path, body, extraHeaders) {
     const file = body instanceof Blob;
+    const headers = {
+      ...(body === undefined ? {} : { "content-type": file ? body.type : "application/json" }),
+      ...(extraHeaders ?? {}),
+    };
+    const hasAuth = Object.keys(headers).some((k) => k.toLowerCase() === "authorization");
     const res = await fetch(path, {
       method,
-      credentials: "same-origin",
-      headers: body === undefined ? {} : { "content-type": file ? body.type : "application/json" },
+      credentials: hasAuth ? "omit" : "same-origin",
+      headers,
       body: body === undefined ? undefined : file ? body : JSON.stringify(body),
     });
     if (res.ok) return res.status === 204 ? null : res.json();
     const error = (await res.json().catch(() => null))?.error;
-    throw new ApiError(t.errors?.[error?.code] ?? error?.message ?? fmt(t.requestFailed, { status: res.status }), error?.code, error?.field);
+    throw new ApiError(
+      t.errors?.[error?.code] ?? error?.message ?? fmt(t.requestFailed, { status: res.status }),
+      error?.code,
+      error?.field,
+      { ...error, status: res.status },
+    );
   };
 
 let hideToast;

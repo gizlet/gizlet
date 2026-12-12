@@ -869,3 +869,51 @@ test("0048_gizlet_management backfills release sources and cleans up management 
     db.close();
   }
 });
+
+test("0051_explicit_stable_and_direct_blobs backfills stable_tag/previous_stable_tag, drops legacy promotion tables, and keeps deletion trigger working", () => {
+  const migration = "0051_explicit_stable_and_direct_blobs.sql";
+  const db = before(migration);
+  try {
+    db.exec(`
+      INSERT INTO gizlets (repo, owner, name_repo, app_id, name, repository_id, created_at, updated_at, checked_at)
+      VALUES
+        ('github.com/o/multi', 'o', 'multi', 'io.gizlet.multi', 'Multi', 201, 1, 1, 1),
+        ('gizlet.io/alice/devonly', 'alice', 'devonly', 'io.gizlet.devonly', 'DevOnly', 1000000000202, 1, 1, 1),
+        ('github.com/o/promoted', 'o', 'promoted', 'io.gizlet.promoted', 'Promoted', 203, 1, 1, 1);
+      INSERT INTO releases (repo, tag, version, status, source, spec_json, published_at, updated_at)
+      VALUES
+        ('github.com/o/multi', 'v0.1.0', '0.1.0', 'ready', 'github', '{}', 100, 100),
+        ('github.com/o/multi', 'v0.2.0', '0.2.0', 'ready', 'github', '{}', 200, 200),
+        ('github.com/o/multi', 'v0.3.0-dev.1', '0.3.0-dev.1', 'ready', 'github', '{}', 300, 300),
+        ('github.com/o/multi', 'v0.4.0', '0.4.0', 'failed', 'github', '{}', 400, 400),
+        ('gizlet.io/alice/devonly', 'v0.1.0-dev.1', '0.1.0-dev.1', 'ready', 'uploaded', '{}', 100, 100),
+        ('github.com/o/promoted', 'v1.0.0', '1.0.0', 'ready', 'promoted', '{}', 100, 100);
+    `);
+
+    apply(db, migration);
+
+    const multi = db.prepare("SELECT stable_tag, previous_stable_tag FROM gizlets WHERE repo = 'github.com/o/multi'").get();
+    assert.deepEqual({ ...multi }, { stable_tag: "v0.2.0", previous_stable_tag: "v0.1.0" });
+
+    const devonly = db.prepare("SELECT stable_tag, previous_stable_tag FROM gizlets WHERE repo = 'gizlet.io/alice/devonly'").get();
+    assert.deepEqual({ ...devonly }, { stable_tag: null, previous_stable_tag: null });
+
+    const prom = db.prepare("SELECT stable_tag, previous_stable_tag FROM gizlets WHERE repo = 'github.com/o/promoted'").get();
+    assert.deepEqual({ ...prom }, { stable_tag: "v1.0.0", previous_stable_tag: null });
+    assert.equal(db.prepare("SELECT source FROM releases WHERE repo = 'github.com/o/promoted'").get()?.source, "uploaded");
+
+    assert.equal(db.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type = 'table' AND name IN ('promoted_releases', 'package_lineage')").get()?.n, 0);
+
+    // Deletion trigger works cleanly without referencing dropped tables.
+    db.exec(`
+      INSERT INTO repo_upload_state (repo, next_build) VALUES ('github.com/o/multi', 4);
+      INSERT INTO hosted_builds (repo, build, version, tag, status, toml, source, upload_token_hash, created_at, expires_at)
+      VALUES ('github.com/o/multi', 3, '0.3.0-dev.3', 'v0.3.0-dev.3', 'uploading', '', 'web', 'deadbeef', 1, 2);
+      INSERT INTO deleted_gizlets (repo, purged_at) VALUES ('github.com/o/multi', 1);
+    `);
+    assert.equal(db.prepare("SELECT count(*) AS n FROM repo_upload_state WHERE repo = 'github.com/o/multi'").get()?.n, 0);
+    assert.equal(db.prepare("SELECT count(*) AS n FROM hosted_builds WHERE repo = 'github.com/o/multi'").get()?.n, 0);
+  } finally {
+    db.close();
+  }
+});

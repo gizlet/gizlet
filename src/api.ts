@@ -9,6 +9,7 @@ import {
   bindGithub,
   createHosted,
   deleteHosted,
+  extractUploadToken,
   getHosted,
   githubRepos,
   hostedState,
@@ -18,15 +19,14 @@ import {
   openBuild,
   openRepoBuild,
   ownHosted,
-  promoteRepoStable,
-  publishStable,
-  putPart,
+  putBuildPart,
+  registerBuildPackages,
   repoManageState,
-  setVersion,
+  setStableTag,
   SOURCES,
-  submitBuild,
-  submitRepoBuild,
+  submitBuildByNumber,
   unbindGithub,
+  verifyBuildUploadToken,
   type HostedRow,
   type Source,
 } from "./hosted";
@@ -122,7 +122,7 @@ import { can, findStaffUser, GRANTABLE, isRole, rolesOf, setRole, staffMembers, 
 import { ADMIN_MARKS, MARKS, ratingAverage, rescore, type Mark } from "./score";
 import { HOSTED_HOST, hostedRef, isHostedKey, pagePath, parseRepoAddress, repoRef, type RepoRef } from "./repo";
 import { canonicalCategory, GENRES } from "./categories";
-import { CATEGORIES, channelOf, CHANNELS, compareVersions, DISCOVERY_KINDS, GAME_PLATFORMS, IndexError, KINDS, storedSpec, type Category, type Channel, type GamePlatform, type Kind, type Tier } from "./schema";
+import { CATEGORIES, CHANNELS, compareVersions, DISCOVERY_KINDS, GAME_PLATFORMS, IndexError, KINDS, storedSpec, type Category, type Channel, type GamePlatform, type Kind, type Tier } from "./schema";
 
 export const VERSION = "2.5.0";
 
@@ -267,12 +267,12 @@ api.get("/api/v1", (c) =>
       "POST /api/v1/hosted/inspect",
       "GET, POST /api/v1/hosted",
       "GET /api/v1/gizlets/{github.com|gizlet.io}/{owner}/{repo}/manage",
-      "GET /api/v1/gizlets/gizlet.io/{owner}/{slug}/builds",
+      "GET /api/v1/gizlets/{github.com|gizlet.io}/{owner}/{repo}/builds",
       "POST /api/v1/gizlets/{github.com|gizlet.io}/{owner}/{repo}/builds",
-      "PUT /api/v1/gizlets/{github.com|gizlet.io}/{owner}/{repo}/blobs/{sha256}/{part}",
+      "PUT /api/v1/gizlets/{github.com|gizlet.io}/{owner}/{repo}/builds/{build}/packages",
+      "PUT /api/v1/gizlets/{github.com|gizlet.io}/{owner}/{repo}/builds/{build}/blobs/{sha256}/{part}",
       "POST /api/v1/gizlets/{github.com|gizlet.io}/{owner}/{repo}/builds/{build}/submit",
       "POST /api/v1/gizlets/{github.com|gizlet.io}/{owner}/{repo}/stable",
-      "PUT /api/v1/gizlets/gizlet.io/{owner}/{slug}/version",
       "PUT|DELETE /api/v1/gizlets/gizlet.io/{owner}/{slug}/github",
       "DELETE /api/v1/gizlets/gizlet.io/{owner}/{slug}",
       "GET /api/v1/me/github/repos?q=",
@@ -735,22 +735,25 @@ api.post("/api/v1/updates", async (c) => {
     const closure = pkg ? await resolvePackageRuntimes(c.env, g.repo, pkgSpec, target, tier, channel) : null;
     const update = (p: NonNullable<typeof pkg>, runtimes: NonNullable<Exclude<typeof closure, null | { problem: unknown }>>["runtimes"], extra: { downgrade?: true } = {}) =>
       gizlets.push({ ...base, ...about, repository_id: p.repository_id, status: "update", version: p.version, tag: p.tag, kind: p.kind, package: packageJson(c.env, p, pkgSpec), runtimes, ...extra });
-    // A device that names a channel switched it on purpose: with nothing stable yet it keeps its
-    // development release, and back on stable it takes the stable release even when that is older.
-    const switchedToStable = one.channel === "stable" && channelOf(one.version) === "dev";
+    // Explicit stable_tag comparison: exact version match is current; newer is update; when the
+    // client explicitly requests channel = "stable", any older target (switch from dev or stable
+    // pointer rollback) is offered as an update with downgrade: true.
+    const cmp = pkg ? compareVersions(pkg.version, one.version) : 0;
     if (!pkg) {
       if (one.channel === "stable" && !(await channelState(c.env, g.repo, "stable")).ready) gizlets.push({ ...base, ...about, status: "current", version: one.version });
       else gizlets.push({ ...base, ...about, status: "no_package" });
-    } else if (pkg.app_id !== one.id) gizlets.push({ ...base, ...about, status: "id_changed", version: pkg.version });
-    else if (switchedToStable && pkg.version !== one.version) {
-      if (closure && "problem" in closure) gizlets.push({ ...base, ...about, status: "no_package" });
-      else update(pkg, closure && "runtimes" in closure ? closure.runtimes : [], compareVersions(pkg.version, one.version) < 0 ? { downgrade: true } : {});
-    } else if (compareVersions(pkg.version, one.version) <= 0) {
+    } else if (pkg.app_id !== one.id) {
+      gizlets.push({ ...base, ...about, status: "id_changed", version: pkg.version });
+    } else if (pkg.version === one.version) {
       gizlets.push({ ...base, ...about, status: "current", version: pkg.version, runtimes: closure && "runtimes" in closure ? closure.runtimes : [] });
-    } else if (closure && "problem" in closure) {
-      gizlets.push({ ...base, ...about, status: "no_package" });
+    } else if (cmp > 0) {
+      if (closure && "problem" in closure) gizlets.push({ ...base, ...about, status: "no_package" });
+      else update(pkg, closure && "runtimes" in closure ? closure.runtimes : []);
+    } else if (one.channel === "stable") {
+      if (closure && "problem" in closure) gizlets.push({ ...base, ...about, status: "no_package" });
+      else update(pkg, closure && "runtimes" in closure ? closure.runtimes : [], cmp < 0 ? { downgrade: true } : {});
     } else {
-      update(pkg, closure && "runtimes" in closure ? closure.runtimes : []);
+      gizlets.push({ ...base, ...about, status: "current", version: pkg.version, runtimes: closure && "runtimes" in closure ? closure.runtimes : [] });
     }
   }
   return c.json({ gizlets }, 200, { "cache-control": "no-store" });
@@ -1013,23 +1016,27 @@ api.post("/api/v1/hosted", (c) =>
   }),
 );
 
-api.get(`${GIZLET}/manage`, (c) =>
-  hostedCall(c, "publish", async (caller) => {
-    const u = userOf(caller);
-    const r = ref(c);
-    if (!r) throw new HostedProblem(400, "bad_request", "invalid gizlet address");
-    if (isHostedKey(r.key)) return c.json(await hostedState(c.env, await ownHosted(c.env, r, u.user.id)), 200, noStore);
-    const access = await gizletManageAccess(c.env, u.pool, u.user, r);
-    if (!access || access.kind !== "github") {
-      const exists = await getGizlet(c.env, r.key);
-      if (!exists) throw new HostedProblem(404, "not_found", `${r.key} is not a gizlet`);
-      throw new HostedProblem(403, "forbidden", `you do not have access to manage ${r.key}`);
-    }
-    return c.json(await repoManageState(c.env, access.gizlet, access.canManage), 200, noStore);
-  }),
-);
+function parseBuildParam(raw: string): number {
+  const parsed = /^\d{1,15}$/.test(raw) ? Number(raw) : -1;
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : -1;
+}
 
-api.get(`${HOSTED}/builds`, (c) => hostedCall(c, "publish", async (caller) => c.json(await hostedState(c.env, await hostedFor(c, userOf(caller))), 200, noStore)));
+async function handleManageState(c: C, caller: HostedCaller) {
+  const u = userOf(caller);
+  const r = ref(c);
+  if (!r) throw new HostedProblem(400, "bad_request", "invalid gizlet address");
+  if (isHostedKey(r.key)) return c.json(await hostedState(c.env, await ownHosted(c.env, r, u.user.id)), 200, noStore);
+  const access = await gizletManageAccess(c.env, u.pool, u.user, r);
+  if (!access || access.kind !== "github") {
+    const exists = await getGizlet(c.env, r.key);
+    if (!exists) throw new HostedProblem(404, "not_found", `${r.key} is not a gizlet`);
+    throw new HostedProblem(403, "forbidden", `you do not have access to manage ${r.key}`);
+  }
+  return c.json(await repoManageState(c.env, access.gizlet, access.canManage), 200, noStore);
+}
+
+api.get(`${GIZLET}/manage`, (c) => hostedCall(c, "publish", (caller) => handleManageState(c, caller)));
+api.get(`${GIZLET}/builds`, (c) => hostedCall(c, "publish", (caller) => handleManageState(c, caller)));
 
 api.post(`${GIZLET}/builds`, (c) =>
   hostedCall(c, "upload", async (caller) => {
@@ -1046,57 +1053,85 @@ api.post(`${GIZLET}/builds`, (c) =>
   }),
 );
 
-api.put(`${GIZLET}/blobs/:sha256/:part`, (c) =>
-  hostedCall(c, "upload", async (caller) => {
-    const target = c.req.param("host") === HOSTED_HOST
-      ? await hostedFor(c, caller)
-      : caller.kind === "actions"
-        ? (() => { throw new HostedProblem(403, "scope", "GitHub Actions publishes github.com gizlets through POST /api/v1/publish"); })()
-        : await managedGithubForUpload(c, caller);
-    const done = await putPart(c.env, target, c.req.param("sha256"), c.req.param("part"), c.req.raw);
-    return done.complete ? c.json({ sha256: c.req.param("sha256"), size: done.size }, 201, noStore) : c.body(null, 204, noStore);
-  }),
-);
+/** Stage 2: register patched packages using only the per-build upload_token (zero PG/GitHub calls). */
+api.put(`${GIZLET}/builds/:build/packages`, async (c) => {
+  c.header("cache-control", "no-store");
+  try {
+    const r = ref(c);
+    if (!r) throw new HostedProblem(400, "bad_request", "invalid gizlet address");
+    const n = parseBuildParam(c.req.param("build"));
+    const build = await verifyBuildUploadToken(c.env, r.key, n, c.req.raw);
+    return c.json(await registerBuildPackages(c.env, build, await jsonBody(c)), 200, noStore);
+  } catch (e) {
+    if (e instanceof HostedProblem) return apiError(c, e.status, e.code, e.message, e.extra);
+    throw e;
+  }
+});
 
-api.post(`${GIZLET}/builds/:build/submit`, (c) =>
-  hostedCall(c, "upload", async (caller) => {
-    const rawBuild = c.req.param("build");
-    const parsedBuild = /^\d{1,15}$/.test(rawBuild) ? Number(rawBuild) : -1;
-    const n = Number.isSafeInteger(parsedBuild) && parsedBuild > 0 ? parsedBuild : -1;
+/** Stage 3: upload one 16 MiB blob part using only the per-build upload_token (zero PG/GitHub calls). */
+api.put(`${GIZLET}/builds/:build/blobs/:sha256/:part`, async (c) => {
+  c.header("cache-control", "no-store");
+  try {
+    const r = ref(c);
+    if (!r) throw new HostedProblem(400, "bad_request", "invalid gizlet address");
+    const n = parseBuildParam(c.req.param("build"));
+    const build = await verifyBuildUploadToken(c.env, r.key, n, c.req.raw);
+    const done = await putBuildPart(c.env, build, c.req.param("sha256"), c.req.param("part"), c.req.raw);
+    return done.complete ? c.json({ sha256: c.req.param("sha256"), size: done.size }, 201, noStore) : c.body(null, 204, noStore);
+  } catch (e) {
+    if (e instanceof HostedProblem) return apiError(c, e.status, e.code, e.message, e.extra);
+    throw e;
+  }
+});
+
+/** Stage 4: submit a build via either its build upload_token or standard user/Actions credentials. */
+api.post(`${GIZLET}/builds/:build/submit`, async (c) => {
+  const n = parseBuildParam(c.req.param("build"));
+  if (extractUploadToken(c.req.raw)) {
+    c.header("cache-control", "no-store");
+    try {
+      const r = ref(c);
+      if (!r) throw new HostedProblem(400, "bad_request", "invalid gizlet address");
+      await verifyBuildUploadToken(c.env, r.key, n, c.req.raw, { allowSubmitted: true });
+      return c.json(await submitBuildByNumber(c.env, r.key, n), 202, noStore);
+    } catch (e) {
+      if (e instanceof HostedProblem) return apiError(c, e.status, e.code, e.message, e.extra);
+      throw e;
+    }
+  }
+  return hostedCall(c, "upload", async (caller) => {
     if (c.req.param("host") === HOSTED_HOST) {
       const row = await hostedFor(c, caller);
       if (caller.kind === "actions") {
-        // Actions submit only builds they opened.
         const mine = await c.env.DB.prepare("SELECT 1 FROM hosted_builds WHERE repo = ? AND build = ? AND created_by = ?").bind(row.repo, n, `github:${caller.claims.repository_id}`).first();
         if (!mine) throw new HostedProblem(403, "not_bound", "GitHub Actions can only submit the builds they opened");
       }
-      return c.json(await submitBuild(c.env, row, n), 202, noStore);
+      return c.json(await submitBuildByNumber(c.env, row.repo, n), 202, noStore);
     }
     if (caller.kind === "actions") throw new HostedProblem(403, "scope", "GitHub Actions publishes github.com gizlets through POST /api/v1/publish");
     const g = await managedGithubForUpload(c, caller);
-    return c.json(await submitRepoBuild(c.env, g, n), 202, noStore);
-  }),
-);
+    return c.json(await submitBuildByNumber(c.env, g.repo, n), 202, noStore);
+  });
+});
 
+/** Stage 5: synchronously point `gizlets.stable_tag` at any ready release (or roll back). */
 api.post(`${GIZLET}/stable`, (c) =>
   hostedCall(c, "publish", async (caller) => {
     const u = userOf(caller);
     if (c.req.param("host") === HOSTED_HOST) {
       const row = await hostedFor(c, u);
-      return c.json(await publishStable(c.env, row, (await jsonBody(c))?.build), 202, noStore);
-    }
-    if (u.via !== "browser" && u.via !== "desktop") {
-      throw new HostedProblem(403, "browser_required", "use gizlet.io or the Launcher to publish a stable release");
+      return c.json(
+        await setStableTag(c.env, { repo: row.repo, owner: row.owner, isHosted: true, ownerUserId: row.owner_user_id }, u.user.id, await jsonBody(c)),
+        200,
+        noStore,
+      );
     }
     const g = await managedGithubForUpload(c, u);
-    return c.json(await promoteRepoStable(c.env, g, u.user.id, await jsonBody(c)), 202, noStore);
-  }),
-);
-
-api.put(`${HOSTED}/version`, (c) =>
-  hostedCall(c, "publish", async (caller) => {
-    const row = await hostedFor(c, userOf(caller));
-    return c.json(await setVersion(c.env, row, (await jsonBody(c))?.version), 200, noStore);
+    return c.json(
+      await setStableTag(c.env, { repo: g.repo, owner: g.owner, isHosted: false, existingGizlet: g }, u.user.id, await jsonBody(c)),
+      200,
+      noStore,
+    );
   }),
 );
 

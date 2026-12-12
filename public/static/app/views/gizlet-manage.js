@@ -88,7 +88,8 @@ export function render(d, { t: all }) {
     </div>
   </section>
   <dialog class="modal pub-dialog" id="pub-dialog"></dialog>
-  <input type="file" id="pub-folder" webkitdirectory multiple hidden>
+  <input type="file" id="pub-files" multiple hidden>
+  <input type="file" id="pub-slot-file" hidden>
   <script type="application/json" id="gm-state">${safeJson(d.state)}</script>
 </div>
 <p id="message" class="toast" role="status"></p>`;

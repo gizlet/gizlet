@@ -142,8 +142,8 @@ export async function resolvePackageRuntimes(
  * releases require `stable` runtimes; `dev` allows `stable` or `dev`), `runner` must declare `entry`,
  * and dependency cycles are rejected. Throws `IndexError` on failure.
  */
-export async function validateSpecDependencies(env: Env, selfRepo: string, spec: GizletToml): Promise<void> {
-  const channel = channelOf(spec.version);
+export async function validateSpecDependencies(env: Env, selfRepo: string, spec: GizletToml, explicitChannel?: Channel): Promise<void> {
+  const channel = explicitChannel ?? channelOf(spec.version);
   for (const pkg of spec.packages) {
     const res = await resolvePackageRuntimes(env, selfRepo, pkg, pkg.target, pkg.tier, channel);
     if ("problem" in res) throw new IndexError(res.problem.message);

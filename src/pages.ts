@@ -17,7 +17,7 @@ import { artKey } from "./mirror";
 import { renderMarkdown } from "./markdown";
 import { AWAITING_APPROVAL } from "./registry";
 import { isHostedKey } from "./repo";
-import { BUTTONS, CATEGORIES, channelOf, DISCOVERY_KINDS, type Category, type Control, type Kind } from "./schema";
+import { BUTTONS, CATEGORIES, DISCOVERY_KINDS, type Category, type Control, type Kind } from "./schema";
 import { localized } from "../public/static/app/text.js";
 import { SORTS } from "../public/static/app/views/explore.js";
 
@@ -165,7 +165,7 @@ function gizletBasics(env: Env, g: GizletRow, d: Detail) {
     marks: d.marks,
     rating: d.rating,
     /** It has no stable release, so what the page shows is a development release. */
-    dev_only: !d.channels.stable && !!d.version && channelOf(d.version) === "dev",
+    dev_only: !d.channels.stable && !!d.channels.dev,
     // Thumbnails sized for the page; the full picture opens when one is pressed.
     screenshots: d.screenshots.map((full, i) => ({ full, src: tag ? webArtUrl(env, g.repo, tag, `screenshot-${i + 1}.webp`) : full })),
   };

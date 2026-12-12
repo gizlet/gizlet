@@ -50,10 +50,10 @@ export interface IndexOptions {
   info?: RepoInfo | null;
   /** The gizlet.toml to index, instead of reading it at the tag: a hosted build's (src/hosted.ts). */
   toml?: GizletToml;
-  /** Where the release's bytes come from: GitHub Release, uploaded build, or in-page R2 promotion. */
+  /** Where the release's bytes come from: GitHub Release or direct uploaded build. */
   source?: ReleaseSource;
-  /** Source package sha256 hashes rewritten into this release (for bidirectional malware quarantine). */
-  lineage?: string[];
+  /** Direct R2 blob references for uploaded packages (keyed by `${target} ${tier}`), avoiding copy. */
+  uploadedPackages?: ReadonlyMap<string, { object: string; size: number; sha256: string }>;
   /** Enforce that all `runner`/`runtimes` dependencies are ready, valid runtimes and acyclic. */
   validateDependencies?: boolean;
 }
@@ -64,8 +64,7 @@ export async function indexRelease(env: Env, ref: RepoRef, tag: string, opts: In
     repo: ref.key,
     owner: opts.display?.owner ?? ref.owner,
   });
-  const src = opts.reader ?? (await reader(env, ref));
-  const toml = opts.toml ?? (await fetchGizletToml(src, ref, tag));
+  const toml = opts.toml ?? (await fetchGizletToml(opts.reader ?? (await reader(env, ref)), ref, tag));
   // `hosted` says the project is published by uploading it to that hosted gizlet, never from GitHub.
   if (toml.hosted && !isHostedKey(ref.key)) throw new IndexError(`gizlet.toml says hosted = "${toml.hosted}": this project is published by uploading it there, not from GitHub`);
   if (!/^v?\d/.test(tag)) throw new IndexError(`tag ${tag} must be v<version>`);
@@ -77,10 +76,10 @@ export async function indexRelease(env: Env, ref: RepoRef, tag: string, opts: In
     throw new IndexError(`tag ${tag} does not match gizlet.toml version ${toml.version}: it must be ${allowed}`);
   }
   const spec = withVersion(toml, version);
-  if (opts.validateDependencies) await validateSpecDependencies(env, ref.key, spec);
+  const source: ReleaseSource = opts.source ?? (isHostedKey(ref.key) ? "uploaded" : "github");
+  if (opts.validateDependencies) await validateSpecDependencies(env, ref.key, spec, source === "uploaded" ? "dev" : channelOf(spec.version));
   const now = Date.now();
   const specJson = JSON.stringify(spec);
-  const source: ReleaseSource = opts.source ?? (isHostedKey(ref.key) ? "uploaded" : "github");
   const existing = await env.DB.prepare("SELECT * FROM releases WHERE repo = ? AND tag = ?").bind(ref.key, tag).first<ReleaseRow>();
   // Passive refreshes from GitHub must not overwrite a release created via in-page upload or promotion;
   // an explicit CI publish passes force: true and takes precedence.
@@ -126,17 +125,13 @@ export async function indexRelease(env: Env, ref: RepoRef, tag: string, opts: In
            scan = NULL, scan_report = NULL, repository_id = excluded.repository_id, source = excluded.source`,
       ).bind(ref.key, tag, spec.version, specJson, now, now, learned, source),
       env.DB.prepare("DELETE FROM packages WHERE repo = ? AND tag = ?").bind(ref.key, tag),
-      ...(source !== "promoted" ? [env.DB.prepare("DELETE FROM promoted_releases WHERE repo = ? AND tag = ?").bind(ref.key, tag)] : []),
-      env.DB.prepare("DELETE FROM package_lineage WHERE repo = ? AND tag = ?").bind(ref.key, tag),
-      ...[...new Set(opts.lineage ?? [])].map((sha) =>
-        env.DB.prepare("INSERT OR IGNORE INTO package_lineage (repo, tag, source_sha256) VALUES (?, ?, ?)").bind(ref.key, tag, sha),
-      ),
-      // Size, sha256 and the R2 object are filled in by the mirror job.
-      ...spec.packages.map((p) =>
-        env.DB.prepare(
-          "INSERT INTO packages (repo, tag, file, target, tier, entry, revision) VALUES (?1, ?2, ?3, ?4, ?5, ?6, (SELECT revision FROM releases WHERE repo = ?1 AND tag = ?2))",
-        ).bind(ref.key, tag, p.file, p.target, p.tier, p.entry ?? ""),
-      ),
+      // For uploaded builds, size, sha256 and direct blob object are known immediately; GitHub releases learn them during mirroring.
+      ...spec.packages.map((p) => {
+        const up = opts.uploadedPackages?.get(`${p.target} ${p.tier}`);
+        return env.DB.prepare(
+          "INSERT INTO packages (repo, tag, file, target, tier, entry, size, sha256, object, revision) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, (SELECT revision FROM releases WHERE repo = ?1 AND tag = ?2))",
+        ).bind(ref.key, tag, p.file, p.target, p.tier, p.entry ?? "", up?.size ?? null, up?.sha256 ?? null, up?.object ?? null);
+      }),
     );
   }
   try {
@@ -184,20 +179,30 @@ const COPY_ATTEMPTS = 4;
  * or before one changed state, must not overwrite what a newer refresh derived, such as an opt-out.
  */
 async function copyLatest(env: Env, repo: string): Promise<{ written: boolean; newestReady: ReleaseRow | null }> {
-  const { results: all } = await env.DB.prepare("SELECT * FROM releases WHERE repo = ?").bind(repo).all<ReleaseRow>();
-  const unchanged = `${releasesSnapshotSql("?")} = ?`;
+  const [g, { results: all }] = await Promise.all([
+    env.DB.prepare("SELECT stable_tag FROM gizlets WHERE repo = ?").bind(repo).first<{ stable_tag: string | null }>(),
+    env.DB.prepare("SELECT * FROM releases WHERE repo = ?").bind(repo).all<ReleaseRow>(),
+  ]);
+  const stableTag = g?.stable_tag ?? null;
+  const unchanged = `${releasesSnapshotSql("?")} = ? AND stable_tag IS ?`;
   const snapshot = releasesSnapshot(all);
   const results = all.filter((r) => r.status !== "failed");
   const ready = results.filter((r) => r.status === "ready").sort(byVersion);
-  // The shown release is the newest stable one, or while there is none, the newest development
-  // release: frequent development releases never change what a stable gizlet shows or scores.
-  const shownReady = shownOf(ready);
-  const latest = shownReady ?? shownOf([...results].sort(byVersion));
-  // An opt-out in the newest release of the shown one's channel takes effect at once.
-  const newest = [...all].filter((r) => !latest || channelOf(latest.version) === "dev" || channelOf(r.version) === "stable").sort(byVersion)[0];
+  // The shown release is `stable_tag` when it is ready, else the newest ready release, else the newest non-failed release.
+  const stableReady = stableTag ? ready.find((r) => r.tag === stableTag) : undefined;
+  const shownReady = stableReady ?? ready[0];
+  const latest = shownReady ?? [...results].sort(byVersion)[0];
+  // An opt-out in the newest release of the shown channel takes effect at once.
+  const newest = latest
+    ? stableReady
+      ? [...all].filter((r) => r.tag === latest.tag || ((r.source ?? "github") === "github" && channelOf(r.version) === "stable")).sort(byVersion)[0]
+      : [...all].sort(byVersion)[0]
+    : undefined;
   let written: D1Result;
   if (!latest) {
-    written = await env.DB.prepare(`UPDATE gizlets SET latest_tag = NULL, version = NULL WHERE repo = ? AND ${unchanged}`).bind(repo, repo, snapshot).run();
+    written = await env.DB.prepare(`UPDATE gizlets SET latest_tag = NULL, version = NULL WHERE repo = ? AND ${unchanged}`)
+      .bind(repo, repo, snapshot, stableTag)
+      .run();
   } else {
     const idx = storedSpec(latest.spec_json, repo);
     const publish = idx.publish !== false && optedIn(newest!);
@@ -241,6 +246,7 @@ async function copyLatest(env: Env, repo: string): Promise<{ written: boolean; n
         repo,
         repo,
         snapshot,
+        stableTag,
       )
       .run();
   }
@@ -249,11 +255,6 @@ async function copyLatest(env: Env, repo: string): Promise<{ written: boolean; n
 
 const byVersion = (a: Pick<ReleaseRow, "version" | "published_at">, b: Pick<ReleaseRow, "version" | "published_at">) =>
   compareVersions(b.version, a.version) || b.published_at - a.published_at;
-
-/** Of releases sorted newest first, the one a gizlet shows: the newest stable one, else the newest. */
-function shownOf<T extends Pick<ReleaseRow, "version">>(sorted: T[]): T | undefined {
-  return sorted.find((r) => channelOf(r.version) === "stable") ?? sorted[0];
-}
 
 /** What the newest ready release on `channel` offers. */
 
@@ -316,7 +317,10 @@ export async function setVisibility(
   const before = await listingState(env, repo);
   const res = await env.DB.prepare(`UPDATE gizlets SET visibility = ?, visibility_reason = ?, visibility_locked = 1 WHERE repo = ?${unblocked}`).bind(visibility, reason, repo).run();
   if (!res.meta.changes) return false;
-  if (visibility === "blocked") await deletePrefix(env, `${repo}/`);
+  if (visibility === "blocked") {
+    await deletePrefix(env, `${repo}/`);
+    await deletePrefix(env, `hosted/${repo}/`);
+  }
   if ((visibility === "published" || visibility === "listed") && target) await clearTakedown(env, target, reason);
   await noteListing(env, repo, before, actor, authorCheck(env, pool)).catch((e: unknown) => console.error("listing event failed", repo, e));
   return true;
@@ -491,14 +495,20 @@ export async function pickInstallRecovering(env: Env, g: GizletRow, target: stri
   const pkg = await pickInstall(env, g.repo, target, tier, { channel });
   if (pkg || g.repository_id == null) return pkg;
   const { results } = await env.DB.prepare(
-    `SELECT r.tag, r.version, p.tier FROM releases r JOIN packages p ON p.repo = r.repo AND p.tag = r.tag AND p.revision = r.revision
+    `SELECT r.tag, r.version, r.source, p.tier FROM releases r JOIN packages p ON p.repo = r.repo AND p.tag = r.tag AND p.revision = r.revision
       WHERE r.repo = ? AND p.target = ? AND r.status = 'ready' AND r.repository_id IS NOT ?`,
   )
     .bind(g.repo, target, g.repository_id)
-    .all<{ tag: string; version: string; tier: Tier }>();
+    .all<{ tag: string; version: string; source: ReleaseSource; tier: Tier }>();
+  const eligible = (p: { tag: string; version: string; source: ReleaseSource }) =>
+    channel === "dev" ||
+    (g.stable_tag != null &&
+      (p.tag === g.stable_tag || p.tag === g.previous_stable_tag || (p.source === "github" && channelOf(p.version) === "stable")));
+  const rank = (p: { tag: string }) =>
+    channel !== "stable" ? 0 : p.tag === g.stable_tag ? 0 : p.tag === g.previous_stable_tag ? 1 : 2;
   const newest = results
-    .filter((p) => tierRunsOn(p.tier, tier) && (channel === "dev" || channelOf(p.version) === "stable"))
-    .sort((a, b) => compareVersions(b.version, a.version))[0];
+    .filter((p) => tierRunsOn(p.tier, tier) && eligible(p))
+    .sort((a, b) => rank(a) - rank(b) || compareVersions(b.version, a.version))[0];
   if (!newest) return null;
   const ref = { owner: g.owner, name: g.name_repo, key: g.repo };
   await indexRelease(env, ref, newest.tag, { repositoryId: g.repository_id }).catch((e: unknown) => console.error("re-index under the repository id failed", ref.key, e));
