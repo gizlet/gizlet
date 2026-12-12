@@ -17,8 +17,8 @@ jsonpath "$.handhelds[*].id" contains "r36s"
 jsonpath "$.handhelds[*].id" contains "r36max2"
 jsonpath "$.handhelds[0].can_vote" == false
 jsonpath "$.handhelds[1].can_vote" == false
-jsonpath "$.handhelds[?(@.id == 'r36s')].download_url" endsWith "/boards/gameconsole/r36/gizlet-os-r36.img.gz"
-jsonpath "$.handhelds[?(@.id == 'r36max2')].download_url" endsWith "/boards/gameconsole/r36/gizlet-os-r36.img.gz"
+jsonpath "$.handhelds[?(@.id == 'r36s')].download_url" endsWith "/soc/rockchip/rk3326/gizlet-os-rk3326.img.gz"
+jsonpath "$.handhelds[?(@.id == 'r36max2')].download_url" endsWith "/soc/rockchip/rk3326/gizlet-os-rk3326.img.gz"
 
 GET {{base}}/api/v1/handhelds?status=released&q=max+2
 HTTP 200

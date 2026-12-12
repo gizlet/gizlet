@@ -28,8 +28,8 @@ xpath "string(//li[@id='step-3']//div[@class='image-pick']/b)" == "R36 镜像"
 xpath "string(//li[@id='step-3']//div[@class='image-pick'])" contains "R36MAX2 也用这个镜像"
 body contains "质子 OS 发布版本 <b>v0.2.10</b>"
 xpath "count(//a[contains(@href, '.img.gz')])" == 1
-xpath "string(//li[@id='step-3']//details[@class='manual']//a[contains(@href, '.img.gz')]/@href)" == "https://gizlet.io/assets/releases/v0.2.10/boards/gameconsole/r36/gizlet-os-r36.img.gz"
-xpath "string(//li[@id='step-3']//details[@class='manual']//a[contains(@href, 'SHA256SUMS')]/@href)" == "https://gizlet.io/assets/releases/v0.2.10/boards/gameconsole/r36/SHA256SUMS"
+xpath "string(//li[@id='step-3']//details[@class='manual']//a[contains(@href, '.img.gz')]/@href)" == "https://gizlet.io/assets/releases/v0.2.10/soc/rockchip/rk3326/gizlet-os-rk3326.img.gz"
+xpath "string(//li[@id='step-3']//details[@class='manual']//a[contains(@href, 'SHA256SUMS')]/@href)" == "https://gizlet.io/assets/releases/v0.2.10/soc/rockchip/rk3326/SHA256SUMS"
 # Step 4: its card slot and its own note, then on to the gizlets.
 xpath "string(//li[@id='step-4']//div[@class='boot-txt']/p)" contains "TF1"
 xpath "string(//li[@id='step-4']//dl[@class='boot-notes'])" contains "ST7703"
@@ -49,8 +49,8 @@ xpath "count(//li[@id='step-1']//li[@class='unfit'])" == 0
 xpath "string(//li[@id='step-1']//a[contains(@href, 'handhelds.wiki')]/@href)" == "https://handhelds.wiki/R36MAX_2"
 xpath "string(//li[@id='step-3']//div[@class='image-pick']/b)" == "R36 image"
 xpath "string(//li[@id='step-3']//div[@class='image-pick'])" contains "Shared with the R36S"
-xpath "string(//details[@class='manual']//a[contains(@href, '.img.gz')]/@href)" == "https://gizlet.io/assets/releases/v0.2.10/boards/gameconsole/r36/gizlet-os-r36.img.gz"
-xpath "string(//details[@class='manual']//a[contains(@href, 'SHA256SUMS')]/@href)" == "https://gizlet.io/assets/releases/v0.2.10/boards/gameconsole/r36/SHA256SUMS"
+xpath "string(//details[@class='manual']//a[contains(@href, '.img.gz')]/@href)" == "https://gizlet.io/assets/releases/v0.2.10/soc/rockchip/rk3326/gizlet-os-rk3326.img.gz"
+xpath "string(//details[@class='manual']//a[contains(@href, 'SHA256SUMS')]/@href)" == "https://gizlet.io/assets/releases/v0.2.10/soc/rockchip/rk3326/SHA256SUMS"
 body contains "Gizlet OS release <b>v0.2.10</b>"
 xpath "string(//li[@id='step-4']//dl[@class='boot-notes'])" contains "1024×768"
 
