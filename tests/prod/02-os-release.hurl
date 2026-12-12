@@ -11,11 +11,13 @@ jsonpath "$.signature_url" == "https://gizlet.io/assets/releases/{{os_tag}}/mani
 
 GET {{os_manifest}}
 HTTP 200
+[Captures]
+os_image_path: jsonpath "$.boards['rockchip','gameconsole']['rk3326','r36'].image.path"
 [Asserts]
 jsonpath "$.schema_version" == 1
 jsonpath "$.tag" == "{{os_tag}}"
-# The R36 family's one image (gameconsole.r36 since 0.4.50), which step 3 of the R36S's and R36MAX2's guides offers.
-jsonpath "$.boards.gameconsole.r36.image.path" exists
+# The RK3326 / R36 family's one image (rockchip.rk3326 since 0.8.0, gameconsole.r36 in 0.4.50–0.7.x).
+variable "os_image_path" matches "^(soc/rockchip/rk3326/gizlet-os-rk3326|boards/gameconsole/r36/gizlet-os-r36)\\.img\\.gz$"
 
 GET {{os_signature}}
 HTTP 200
@@ -57,7 +59,7 @@ GET https://gizlet.io/install/r36max2?lang=en
 HTTP 200
 [Asserts]
 xpath "string(//h1)" == "R36MAX2"
-xpath "string(//details[@class='manual']//a[contains(@href, '.img.gz')]/@href)" == "https://gizlet.io/assets/releases/{{os_version}}/boards/gameconsole/r36/gizlet-os-r36.img.gz"
+xpath "string(//details[@class='manual']//a[contains(@href, '.img.gz')]/@href)" == "https://gizlet.io/assets/releases/{{os_version}}/{{os_image_path}}"
 
 # Install is the first step: a card for each supported handheld, and no image to download.
 GET https://gizlet.io/install?lang=en

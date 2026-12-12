@@ -46,9 +46,9 @@ export async function latestOsRelease(bucket: R2Bucket, origin: string, channel:
 type BoardImage = { image?: { path?: string; checksum?: string } };
 
 /**
- * The R36 family's card image in the latest release, and the board it is listed under. Gizlet OS 0.4.50
- * builds one image for the R36S V30 and the R36MAX2 and lists it as `gameconsole.r36`; releases before
- * it list the R36S's own image as `gameconsole.r36s`.
+ * The RK3326 / R36 family's card image in the latest release, and the board it is listed under.
+ * Gizlet OS 0.8.0+ lists the shared RK3326 image as `rockchip.rk3326`; 0.4.50–0.7.x list it as
+ * `gameconsole.r36`; earlier releases list the R36S's own image as `gameconsole.r36s`.
  */
 export async function latestR36Release(bucket: R2Bucket, origin: string) {
   const tag = await latestOsTag(bucket);
@@ -57,11 +57,19 @@ export async function latestR36Release(bucket: R2Bucket, origin: string) {
   const data = await manifest?.json<{
     tag?: string;
     schema_version?: number;
-    boards?: { gameconsole?: { r36?: BoardImage; r36s?: BoardImage } };
+    boards?: {
+      rockchip?: { rk3326?: BoardImage };
+      gameconsole?: { r36?: BoardImage; r36s?: BoardImage };
+    };
   }>().catch(() => null);
-  const boards = data?.boards?.gameconsole;
-  const board = boards?.r36?.image ? "gameconsole.r36" : "gameconsole.r36s";
-  const image = boards?.r36?.image ?? boards?.r36s?.image;
+  const candidates: readonly [string, BoardImage["image"]][] = [
+    ["rockchip.rk3326", data?.boards?.rockchip?.rk3326?.image],
+    ["gameconsole.r36", data?.boards?.gameconsole?.r36?.image],
+    ["gameconsole.r36s", data?.boards?.gameconsole?.r36s?.image],
+  ];
+  const match = candidates.find(([, entry]) => entry !== undefined);
+  if (!match) return null;
+  const [board, image] = match;
   if (data?.schema_version !== 1 || data.tag !== tag || typeof image?.path !== "string" ||
       typeof image.checksum !== "string" || !OS_FILE.test(image.path) || !OS_FILE.test(image.checksum)) return null;
   const base = `${origin}/releases/${tag}`;
