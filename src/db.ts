@@ -3,7 +3,7 @@ import { LEARNING, type Genre } from "./categories.ts";
 import { appCategoryCondition, genreCondition, tagSql } from "./catalog-filters.ts";
 import { deviceArtUrl } from "./device-art.ts";
 import { parseFeaturedConfig } from "./featured-config.ts";
-import { channelOf, compareVersions, stableVersionSql, storedClassification, storedSpec, tierRunsOn, type Channel, type Control, type GamePlatform, type Kind, type PackageSpec, type Tier } from "./schema.ts";
+import { compareVersions, stableVersionSql, storedClassification, storedSpec, tierRunsOn, type Channel, type Control, type GamePlatform, type Kind, type PackageSpec, type Tier } from "./schema.ts";
 import { ratingAverage } from "./score.ts";
 import { WEB_TARGET } from "./check.ts";
 import { isHostedKey, pagePath } from "./repo.ts";
@@ -64,6 +64,8 @@ export interface GizletRow {
   about: string;
   controls: string;
   latest_tag: string | null;
+  stable_tag: string | null;
+  previous_stable_tag: string | null;
   version: string | null;
   targets: string;
   tiers: string;
@@ -103,17 +105,19 @@ export interface GizletRow {
   checked_at: number;
 }
 
-export type ReleaseSource = "github" | "uploaded" | "promoted";
+export type ReleaseSource = "github" | "uploaded";
 
 export interface ReleaseRow {
   repo: string;
   tag: string;
   version: string;
   status: "pending" | "mirroring" | "checking" | "ready" | "failed";
-  /** Where this release's bytes came from: GitHub Release, uploaded build, or in-page R2 promotion. */
+  /** Where this release's bytes came from: GitHub Release or direct uploaded build. */
   source?: ReleaseSource;
   /** Bumped each time the release is indexed again; mirror jobs carry the one they were queued for. */
   revision: number;
+  /** Revision already evaluated for automatic GitHub stable advancement (prevents duplicate deliveries undoing rollbacks). */
+  stable_checked_revision?: number | null;
   error: string | null;
   warnings: string;
   /** The release's gizlet.toml, parsed (GizletToml). */
@@ -126,6 +130,9 @@ export interface ReleaseRow {
   scan_report: string | null;
   /** GitHub's id for the repository it was indexed from; null while unknown. */
   repository_id: number | null;
+  /** When and by whom this release was explicitly marked as stable, if any. */
+  promoted_at?: number | null;
+  promoted_by?: string | null;
 }
 
 export interface ScanReport {
@@ -343,28 +350,53 @@ export interface Channels {
   dev: ChannelRelease | null;
 }
 
-/** What each channel offers of a gizlet's ready releases. */
-export function channelsOf(ready: readonly Pick<ReleaseRow, "tag" | "version" | "published_at">[]): Channels {
+/** What each channel offers of a gizlet's ready releases given its explicit `stable_tag` pointer. */
+export function channelsOf(ready: readonly Pick<ReleaseRow, "tag" | "version" | "published_at">[], stableTag: string | null = null): Channels {
   const sorted = [...ready].sort((a, b) => compareVersions(b.version, a.version) || b.published_at - a.published_at);
   const json = (r: (typeof sorted)[number] | undefined) => (r ? { version: r.version, tag: r.tag, published_at: new Date(r.published_at).toISOString() } : null);
+  const stable = stableTag ? sorted.find((r) => r.tag === stableTag) : undefined;
   const newest = sorted[0];
-  return { stable: json(sorted.find((r) => channelOf(r.version) === "stable")), dev: json(newest && channelOf(newest.version) === "dev" ? newest : undefined) };
+  return {
+    stable: json(stable),
+    dev: json(newest && (!stable || newest.tag !== stable.tag) ? newest : undefined),
+  };
 }
 
-/** Each of these gizlets' channels, by their ready releases. */
+/** Each of these gizlets' channels, by their explicit `stable_tag` pointer and ready releases. */
 export async function releaseChannels(env: Env, repos: readonly string[]): Promise<Map<string, Channels>> {
   if (!repos.length) return new Map();
-  const { results } = await env.DB.prepare("SELECT repo, tag, version, published_at FROM releases WHERE status = 'ready' AND repo IN (SELECT value FROM json_each(?))")
-    .bind(JSON.stringify([...new Set(repos)]))
-    .all<Pick<ReleaseRow, "repo" | "tag" | "version" | "published_at">>();
-  return new Map(repos.map((repo) => [repo, channelsOf(results.filter((r) => r.repo === repo))]));
+  const unique = JSON.stringify([...new Set(repos)]);
+  const [{ results: gizlets }, { results }] = await Promise.all([
+    env.DB.prepare("SELECT repo, stable_tag FROM gizlets WHERE repo IN (SELECT value FROM json_each(?))")
+      .bind(unique)
+      .all<{ repo: string; stable_tag: string | null }>(),
+    env.DB.prepare("SELECT repo, tag, version, published_at FROM releases WHERE status = 'ready' AND repo IN (SELECT value FROM json_each(?))")
+      .bind(unique)
+      .all<Pick<ReleaseRow, "repo" | "tag" | "version" | "published_at">>(),
+  ]);
+  const stableOf = new Map(gizlets.map((g) => [g.repo, g.stable_tag]));
+  return new Map(repos.map((repo) => [repo, channelsOf(results.filter((r) => r.repo === repo), stableOf.get(repo) ?? null)]));
 }
 
 /** Whether a gizlet has a ready release on `channel`, and one on it still being mirrored or checked. */
 export async function channelState(env: Env, repo: string, channel: Channel): Promise<{ ready: boolean; pending: boolean }> {
-  const { results } = await env.DB.prepare("SELECT version, status FROM releases WHERE repo = ? AND status != 'failed'").bind(repo).all<Pick<ReleaseRow, "version" | "status">>();
-  const on = results.filter((r) => channel === "dev" || channelOf(r.version) === "stable");
-  return { ready: on.some((r) => r.status === "ready"), pending: on.some((r) => r.status !== "ready") };
+  const [g, { results }] = await Promise.all([
+    env.DB.prepare("SELECT stable_tag FROM gizlets WHERE repo = ?").bind(repo).first<{ stable_tag: string | null }>(),
+    env.DB.prepare("SELECT tag, version, status, source FROM releases WHERE repo = ? AND status != 'failed'")
+      .bind(repo)
+      .all<Pick<ReleaseRow, "tag" | "version" | "status" | "source">>(),
+  ]);
+  if (channel === "dev") {
+    return { ready: results.some((r) => r.status === "ready"), pending: results.some((r) => r.status !== "ready") };
+  }
+  const stableTag = g?.stable_tag ?? null;
+  const ready = Boolean(stableTag && results.some((r) => r.tag === stableTag && r.status === "ready"));
+  const pending = results.some(
+    (r) =>
+      r.status !== "ready" &&
+      (r.tag === stableTag || ((r.source ?? "github") === "github" && !r.version.split("+", 1)[0]!.includes("-"))),
+  );
+  return { ready, pending };
 }
 
 export async function listReleases(env: Env, repo: string, limit = 50) {
@@ -386,20 +418,41 @@ export async function listReleases(env: Env, repo: string, limit = 50) {
  * is newer.
  */
 export async function pickInstall(env: Env, repo: string, target: string, tier: Tier, { repositoryId, channel = "stable" }: { repositoryId?: number; channel?: Channel } = {}) {
+  const stableClause =
+    channel === "stable"
+      ? `AND g.stable_tag IS NOT NULL AND (r.tag = g.stable_tag OR r.tag = g.previous_stable_tag OR (r.source = 'github' AND ${stableVersionSql("r.version")}))`
+      : "";
   const { results } = await env.DB.prepare(
     `SELECT p.*, r.version AS version, r.published_at AS published_at, coalesce(json_extract(r.spec_json, '$.kind'), 'app') AS kind,
-            json_extract(r.spec_json, '$.id') AS app_id, r.repository_id AS repository_id, r.spec_json AS spec_json FROM packages p
+            json_extract(r.spec_json, '$.id') AS app_id, r.repository_id AS repository_id, r.spec_json AS spec_json,
+            g.stable_tag AS stable_tag, g.previous_stable_tag AS previous_stable_tag FROM packages p
        JOIN releases r ON r.repo = p.repo AND r.tag = p.tag AND r.revision = p.revision
        JOIN gizlets g ON g.repo = p.repo
       WHERE p.repo = ?1 AND p.target = ?2 AND r.status = 'ready' AND p.sha256 IS NOT NULL
+        ${stableClause}
         AND r.repository_id IS g.repository_id
         AND (?3 IS NULL OR r.repository_id = ?3)`,
   )
     .bind(repo, target, repositoryId ?? null)
-    .all<PackageRow & { size: number; sha256: string; version: string; published_at: number; kind: Kind; app_id: string; repository_id: number | null; spec_json: string }>();
+    .all<
+      PackageRow & {
+        size: number;
+        sha256: string;
+        version: string;
+        published_at: number;
+        kind: Kind;
+        app_id: string;
+        repository_id: number | null;
+        spec_json: string;
+        stable_tag: string | null;
+        previous_stable_tag: string | null;
+      }
+    >();
+  const rank = (p: { tag: string; stable_tag: string | null; previous_stable_tag: string | null }) =>
+    channel !== "stable" ? 0 : p.tag === p.stable_tag ? 0 : p.tag === p.previous_stable_tag ? 1 : 2;
   const compatible = results
-    .filter((p) => tierRunsOn(p.tier, tier) && (channel === "dev" || channelOf(p.version) === "stable"))
-    .sort((a, b) => compareVersions(b.version, a.version) || b.published_at - a.published_at);
+    .filter((p) => tierRunsOn(p.tier, tier))
+    .sort((a, b) => rank(a) - rank(b) || compareVersions(b.version, a.version) || b.published_at - a.published_at);
   if (!compatible.length) return null;
   const newest = compatible[0]!.tag;
   const sameRelease = compatible.filter((p) => p.tag === newest);
@@ -459,16 +512,13 @@ const ORDER: Record<ListSort, string> = {
   comments: "comment_count DESC, like_count DESC, updated_at DESC, repo",
 };
 
-/** SQL: on `stable`, the release in `lr` is stable; otherwise nothing. */
-const onChannel = (lr: string, channel?: Channel) => (channel === "stable" ? ` AND ${stableVersionSql(`${lr}.version`)}` : "");
-
 /**
- * The shown release is ready; on `stable`, also stable. The shown release is stable whenever the
- * gizlet has a ready stable release (src/registry.ts), so `stable` keeps out exactly the gizlets
- * with only development releases.
+ * The shown release is ready; on `stable`, requires `stable_tag` to point at a ready release.
  */
 const readyRelease = (table: string, channel?: Channel) =>
-  `EXISTS (SELECT 1 FROM releases lr WHERE lr.repo = ${table}.repo AND lr.tag = ${table}.latest_tag AND lr.status = 'ready'${onChannel("lr", channel)})`;
+  channel === "stable"
+    ? `${table}.stable_tag IS NOT NULL AND EXISTS (SELECT 1 FROM releases lr WHERE lr.repo = ${table}.repo AND lr.tag = ${table}.stable_tag AND lr.status = 'ready')`
+    : `EXISTS (SELECT 1 FROM releases lr WHERE lr.repo = ${table}.repo AND lr.tag = ${table}.latest_tag AND lr.status = 'ready')`;
 
 /**
  * What handhelds browse (search, the Store's featured lists) of the gizlets table `g`: approved
@@ -486,8 +536,11 @@ export const publicListed = (table: string, channel?: Channel) =>
  * `runtime` packages are always excluded from discovery.
  */
 export const webListed = (g: string, channel?: Channel) =>
-  `(${g}.visibility = 'listed' OR (${g}.visibility = 'published' AND ${g}.private = 0)) AND ${g}.publish = 1 AND ${g}.kind != 'runtime' AND ${g}.latest_tag IS NOT NULL
-   AND EXISTS (SELECT 1 FROM releases lr WHERE lr.repo = ${g}.repo AND lr.tag = ${g}.latest_tag AND lr.status = 'ready' AND (${g}.visibility = 'listed' OR lr.warnings = '[]')${onChannel("lr", channel)})`;
+  channel === "stable"
+    ? `(${g}.visibility = 'listed' OR (${g}.visibility = 'published' AND ${g}.private = 0)) AND ${g}.publish = 1 AND ${g}.kind != 'runtime' AND ${g}.stable_tag IS NOT NULL
+   AND EXISTS (SELECT 1 FROM releases lr WHERE lr.repo = ${g}.repo AND lr.tag = ${g}.stable_tag AND lr.status = 'ready' AND (${g}.visibility = 'listed' OR lr.warnings = '[]'))`
+    : `(${g}.visibility = 'listed' OR (${g}.visibility = 'published' AND ${g}.private = 0)) AND ${g}.publish = 1 AND ${g}.kind != 'runtime' AND ${g}.latest_tag IS NOT NULL
+   AND EXISTS (SELECT 1 FROM releases lr WHERE lr.repo = ${g}.repo AND lr.tag = ${g}.latest_tag AND lr.status = 'ready' AND (${g}.visibility = 'listed' OR lr.warnings = '[]'))`;
 
 /** A developer's gizlets on their page: not taken down, of a public repository, with a ready release (excluding runtimes). */
 const developerListed = (g: string, channel?: Channel) =>
@@ -528,7 +581,12 @@ function deviceConditions(g: string, f: DeviceFilter, bind: (v: unknown) => stri
     ...(f.tier === "lite" ? ["dp.tier = 'lite'"] : []),
   ];
   if (fits.length) {
-    const releases = channel === "dev" ? `(dp.tag = ${g}.latest_tag OR (dr.status = 'ready' AND NOT ${stableVersionSql("dr.version")}))` : `dp.tag = ${g}.latest_tag`;
+    const releases =
+      channel === "dev"
+        ? `(dp.tag = ${g}.latest_tag OR dr.status = 'ready')`
+        : channel === "stable"
+          ? `dp.tag = ${g}.stable_tag`
+          : `dp.tag = ${g}.latest_tag`;
     where.push(
       `EXISTS (SELECT 1 FROM packages dp JOIN releases dr ON dr.repo = dp.repo AND dr.tag = dp.tag AND dr.revision = dp.revision
         WHERE dp.repo = ${g}.repo AND ${releases} AND ${fits.join(" AND ")})`,

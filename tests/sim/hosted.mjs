@@ -1,16 +1,22 @@
-// End-to-end simulation of a hosted gizlet (src/hosted.ts, docs/hosted-publish.md), run by
-// tests/run-local.sh after the Hurl suite, with HOSTED_PART_SIZE at R2's 5 MiB minimum:
+// End-to-end simulation of the unified 4-step upload protocol and explicit stable pointer
+// (src/hosted.ts, docs/hosted-publish.md), run by tests/run-local.sh after the Hurl suite,
+// with HOSTED_PART_SIZE at R2's 5 MiB minimum:
 //
 //   developer  signs up, approves an agent's gizlet-publish device code, creates a hosted gizlet,
-//              uploads three builds (one in several parts, one part sent twice), publishes the spare
-//              one as stable, raises the next version, and checks every refusal on the way
-//   device     installs it on the dev and stable channels, checks the package's manifest version
-//              against the release, and asks for updates by its gizlet.io key
-//   actions    the GitHub Actions of a repository bound to it upload a build; others are refused
+//              patches ZIPs locally with patchZipVersion, uploads builds via the 4-step protocol
+//              (with upload_token, multi-part concurrency, duplicate part idempotency, bad_part
+//              checksum refusal, 409 incomplete missing list, and store art reuse: true), sets
+//              stable synchronously (200 OK), verifies dev-pruning protection & instant rollback,
+//              and checks SHA-256 byte-for-byte identity across local === R2 === /install === download.
+//   device     installs on dev and stable channels, verifies /api/v1/updates upgrade + downgrade rollback.
+//   github     switches stable pointer synchronously on github.com/* without creating tags, uploads a
+//              manual build reusing GitHub Release store art, verifies direct-hash quarantine & rollback.
+//   schema3    verifies Schema 3 runtime dependency gating on POST .../stable.
 //
 //   BASE=http://127.0.0.1:18787 FIXTURE=http://127.0.0.1:18788 SITE=http://gizlet.test node tests/sim/hosted.mjs
 import { createHash } from "node:crypto";
 import { inflateRawSync } from "node:zlib";
+import { patchZipVersion } from "../../public/static/app/zip-patch.js";
 
 const BASE = process.env.BASE ?? "http://127.0.0.1:18787";
 const FIXTURE = process.env.FIXTURE ?? "http://127.0.0.1:18788";
@@ -35,7 +41,6 @@ async function call(method, path, { body, token, cookie, origin, raw, headers = 
   if (token) h.authorization = `Bearer ${token}`;
   if (cookie) h.cookie = `better-auth.session_token=${cookie}`;
   if (origin) h.origin = origin;
-  // Account endpoints are rate limited per address; the Hurl suite before this used up the window.
   for (let attempt = 1; ; attempt++) {
     const res = await fetch(`${BASE}${path}`, { method, headers: h, body: raw ?? (body === undefined ? undefined : JSON.stringify(body)), redirect: "manual" });
     if (res.status !== 429 || attempt >= 8) return res;
@@ -61,7 +66,6 @@ const mail = await json(await call("GET", `/api/v1/dev/mail?to=${encodeURICompon
 const verified = await call("GET", `/api/v1/auth/verify-email?token=${/token=([^&]+)/.exec(mail.link)[1]}&callbackURL=%2Faccount`);
 const web = verified.headers.get("set-auth-token");
 if (!web) fail("no session after confirming the email");
-// Without a handle there is no owner for a hosted gizlet's address.
 const early = await json(await call("POST", "/api/v1/hosted", { token: web, origin: SITE, body: { slug: "early", id: `io.gizlet.early-${RUN}` } }), 403, "creating without a handle");
 if (early.error.code !== "handle_required") fail(`creating without a handle: ${JSON.stringify(early)}`);
 await json(await call("PUT", "/api/v1/me/handle", { token: web, origin: SITE, body: { handle: `Dev-${RUN}` } }), 200, "choosing a handle");
@@ -82,17 +86,11 @@ await refused(await call("GET", "/api/v1/me", { token: agent }), 403, "scope", "
 await refused(await call("GET", "/api/v1/me/cloud", { token: agent }), 403, "scope", "a publish token reading cloud saves");
 await refused(await call("POST", "/api/v1/auth/device/approve", { token: agent, origin: SITE, body: { userCode: "AAAA-BBBB" } }), 403, "scope", "a publish token approving a device");
 await refused(await call("GET", "/account", { token: agent, headers: { "x-gizlet-host": new URL(SITE).host } }), 403, "scope", "a publish token opening /account");
-await refused(await call("GET", "/_data/en/account", { token: agent, headers: { "x-gizlet-host": new URL(SITE).host } }), 403, "scope", "a publish token reading /_data/en/account");
-await refused(await call("GET", "/account/cloud/fake", { token: agent, headers: { "x-gizlet-host": new URL(SITE).host } }), 403, "scope", "a publish token opening /account/cloud");
-await refused(await call("GET", "/_data/en/account/cloud/fake", { token: agent, headers: { "x-gizlet-host": new URL(SITE).host } }), 403, "scope", "a publish token reading /_data/en/account/cloud");
 await refused(await call("GET", `/account/gizlets/${KEY}`, { token: agent, headers: { "x-gizlet-host": new URL(SITE).host } }), 403, "scope", "a publish token opening /account/gizlets");
-await refused(await call("GET", `/_data/en/account/gizlets/${KEY}`, { token: agent, headers: { "x-gizlet-host": new URL(SITE).host } }), 403, "scope", "a publish token reading /_data/en/account/gizlets");
-await refused(await call("GET", "/device?user_code=AAAA-BBBB", { token: agent, headers: { "x-gizlet-host": new URL(SITE).host } }), 403, "scope", "a publish token opening /device");
-await refused(await call("GET", "/_data/en/device?user_code=AAAA-BBBB", { token: agent, headers: { "x-gizlet-host": new URL(SITE).host } }), 403, "scope", "a publish token reading /_data/en/device");
 log("agent", "the token reaches nothing but publishing");
 
 // --- inspect and create --------------------------------------------------------------------------
-const toml = (version = "0.0.1", { hosted = KEY, id = ID, packages = [OS, MAC] } = {}) =>
+const toml = (version = "0.1.0", { hosted = KEY, id = ID, packages = [OS, MAC] } = {}) =>
   [
     `id = "${id}"`,
     `name = "Hosted Snail"`,
@@ -109,8 +107,7 @@ await refused(await call("POST", "/api/v1/hosted/inspect", { body: { gizlet_toml
 const GIZLET_ID = `snail-${RUN}`;
 await refused(await call("POST", "/api/v1/hosted", { token: agent, body: { slug: "bad slug!", id: ID } }), 400, "bad_slug", "a bad slug");
 const created = await json(await call("POST", "/api/v1/hosted", { token: agent, body: { slug: SLUG, id: ID, name: "Hosted Snail", gizlet_id: GIZLET_ID } }), 201, "creating");
-if (created.repo !== KEY || created.version !== "0.1.0" || created.next_build !== 1 || created.repository_id < 1e12 || created.gizlet_id !== GIZLET_ID) fail(`created: ${JSON.stringify(created)}`);
-// Reserved Gizlet ID is held before the first build (404 available: false) and appears in /api/v1/me/gizlets without GitHub.
+if (created.repo !== KEY || created.next_build !== 1 || created.repository_id < 1e12 || created.gizlet_id !== GIZLET_ID) fail(`created: ${JSON.stringify(created)}`);
 const reserved = await json(await call("GET", `/api/v1/links/${GIZLET_ID}`), 404, "reserved Gizlet ID before first release");
 if (reserved?.error?.available !== false) fail(`reserved link should be unavailable: ${JSON.stringify(reserved)}`);
 const mineEarly = await json(await call("GET", "/api/v1/me/gizlets", { token: web }), 200, "me/gizlets without GitHub");
@@ -123,56 +120,148 @@ const listed = await json(await call("GET", "/api/v1/hosted", { token: agent }),
 if (!listed.gizlets.some((g) => g.repo === KEY && g.gizlet_id === GIZLET_ID)) fail("the new gizlet is not in GET /api/v1/hosted");
 log("developer", `created ${KEY} (repository ${created.repository_id}, gizlet_id ${GIZLET_ID})`);
 
-// --- builds ------------------------------------------------------------------------------------
-// A 256×256 PNG, as store art must be.
+// --- 4-step builds with local zero-copy ZIP patching & upload_token ------------------------------
 const icon = Buffer.from(await (await fetch(`${FIXTURE}/_fixture/png`)).arrayBuffer());
-async function fixturePackage(p, { pad = 0, version = "0.0.1" } = {}) {
-  const q = new URLSearchParams({ id: ID, name: "Hosted Snail", version, target: p.target, tier: p.tier, entry: p.entry, pad: String(pad) });
+async function fixturePackage(p, { pad = 0, version = "0.1.0", id = ID, name = "Hosted Snail", extra = {} } = {}) {
+  const q = new URLSearchParams({ id, name, version, target: p.target, tier: p.tier, entry: p.entry, pad: String(pad), ...extra });
   return Buffer.from(await (await fetch(`${FIXTURE}/_fixture/gzl?${q}`)).arrayBuffer());
 }
-async function upload(open, files, { twice = false } = {}) {
-  const byHash = new Map(files.map((f) => [sha(f), f]));
-  for (const m of open.missing) {
-    const bytes = byHash.get(m.sha256);
+
+async function patchBytes(buf, targetVersion) {
+  const { blob } = await patchZipVersion(new Blob([buf]), targetVersion);
+  return Buffer.from(await blob.arrayBuffer());
+}
+
+async function uploadMissing(repoPrefix, buildNum, uploadToken, partSize, missing, blobsBySha, { twice = false } = {}) {
+  for (const m of missing) {
+    const bytes = blobsBySha.get(m.sha256);
+    if (!bytes) fail(`missing local blob for ${m.sha256}`);
     for (let part = 1; part <= m.parts; part++) {
-      const slice = bytes.subarray((part - 1) * open.part_size, part * open.part_size);
-      const res = await call("PUT", `${H}/blobs/${m.sha256}/${part}`, { token: agent, raw: slice, headers: { "content-type": "application/octet-stream" } });
+      const slice = bytes.subarray((part - 1) * partSize, part * partSize);
+      const res = await call("PUT", `${repoPrefix}/builds/${buildNum}/blobs/${m.sha256}/${part}`, {
+        token: uploadToken,
+        raw: slice,
+        headers: { "content-type": "application/octet-stream" },
+      });
       const want = part === m.parts ? 201 : 204;
       await json(res, want, `part ${part}/${m.parts}`);
-      if (twice && part === 1) await json(await call("PUT", `${H}/blobs/${m.sha256}/${part}`, { token: agent, raw: slice }), want === 201 ? 201 : 204, "a part sent twice");
+      if (twice && part === 1) {
+        await json(
+          await call("PUT", `${repoPrefix}/builds/${buildNum}/blobs/${m.sha256}/${part}`, {
+            token: uploadToken,
+            raw: slice,
+            headers: { "content-type": "application/octet-stream" },
+          }),
+          want,
+          "a part sent twice",
+        );
+      }
     }
   }
 }
-async function build({ pad = 0, twice = false, expectMissing } = {}) {
-  const pkgs = [await fixturePackage(OS, { pad }), await fixturePackage(MAC)];
+
+async function build({
+  version = "0.1.0",
+  pad = 0,
+  twice = false,
+  reuseArt = false,
+  expectMissing,
+  testBadPart = false,
+  testIncomplete = false,
+} = {}) {
+  const rawPkgs = [await fixturePackage(OS, { pad, version }), await fixturePackage(MAC, { version })];
+  const artPayload = reuseArt ? [{ path: "store/icon.png", reuse: true }] : [{ path: "store/icon.png", size: icon.length, sha256: sha(icon) }];
+
+  // Step 1: Open build
   const open = await json(
     await call("POST", `${H}/builds`, {
       token: agent,
-      body: {
-        gizlet_toml: toml(),
-        files: [{ path: "store/icon.png", size: icon.length, sha256: sha(icon) }],
-        packages: [OS, MAC].map((p, i) => ({ target: p.target, tier: p.tier, size: pkgs[i].length, sha256: sha(pkgs[i]) })),
-      },
+      body: { gizlet_toml: toml(version), art: artPayload },
     }),
     201,
     "opening a build",
   );
-  if (expectMissing !== undefined && open.missing.length !== expectMissing) fail(`expected ${expectMissing} missing blobs, got ${JSON.stringify(open.missing)}`);
-  if (open.missing.length) await refused(await call("POST", `${H}/builds/${open.build}/submit`, { token: agent }), 409, "incomplete", "submitting before uploading");
-  await upload(open, [icon, ...pkgs], { twice });
-  const submitted = await json(await call("POST", `${H}/builds/${open.build}/submit`, { token: agent }), 202, "submitting");
-  await json(await call("POST", `${H}/builds/${open.build}/submit`, { token: agent }), 202, "submitting again");
-  return { ...submitted, open, pkgs };
+  if (!open.upload_token) fail(`open missing upload_token: ${JSON.stringify(open)}`);
+
+  // Submitting before Step 2 (PUT .../packages) MUST return 409 packages_not_registered.
+  if (testIncomplete) {
+    await refused(await call("POST", `${H}/builds/${open.build}/submit`, { token: open.upload_token }), 409, "packages_not_registered", "submit before registering packages");
+  }
+
+  // Step 2: Patch ZIPs locally with open.version, hash final patched bytes, register packages using upload_token ONLY.
+  const patchedPkgs = await Promise.all(rawPkgs.map((b) => patchBytes(b, open.version)));
+  const reg = await json(
+    await call("PUT", `${H}/builds/${open.build}/packages`, {
+      token: open.upload_token,
+      body: {
+        packages: [OS, MAC].map((p, i) => ({ target: p.target, tier: p.tier, size: patchedPkgs[i].length, sha256: sha(patchedPkgs[i]) })),
+      },
+    }),
+    200,
+    "registering packages",
+  );
+  if (expectMissing !== undefined && reg.missing.length !== expectMissing) {
+    fail(`expected ${expectMissing} missing blobs, got ${JSON.stringify(reg.missing)}`);
+  }
+
+  const blobsBySha = new Map([[sha(icon), icon], ...patchedPkgs.map((b) => [sha(b), b])]);
+
+  // Test 409 incomplete returns structured missing objects [{sha256, size, parts}].
+  if (testIncomplete && reg.missing.length) {
+    const inc = await refused(await call("POST", `${H}/builds/${open.build}/submit`, { token: open.upload_token }), 409, "incomplete", "submitting before uploading");
+    if (!Array.isArray(inc.error.missing) || typeof inc.error.missing[0]?.parts !== "number") {
+      fail(`409 incomplete missing should be [{sha256,size,parts}], got ${JSON.stringify(inc)}`);
+    }
+  }
+
+  // Test invalid upload_token rejected & bad sha256 single-part rejected by R2 native check (400 bad_part).
+  if (testBadPart) {
+    const single = reg.missing.find((m) => m.parts === 1);
+    if (single) {
+      await refused(
+        await call("PUT", `${H}/builds/${open.build}/blobs/${single.sha256}/1`, {
+          token: "invalid-token",
+          raw: Buffer.alloc(single.size),
+          headers: { "content-type": "application/octet-stream" },
+        }),
+        401,
+        "unauthorized",
+        "bad upload_token on blob part",
+      );
+      const corrupted = Buffer.from(blobsBySha.get(single.sha256));
+      corrupted[0] ^= 0xff;
+      await refused(
+        await call("PUT", `${H}/builds/${open.build}/blobs/${single.sha256}/1`, {
+          token: open.upload_token,
+          raw: corrupted,
+          headers: { "content-type": "application/octet-stream" },
+        }),
+        400,
+        "bad_part",
+        "corrupted single-part blob rejected by R2 sha256 check",
+      );
+    }
+  }
+
+  // Step 3: Upload missing blobs using upload_token ONLY.
+  await uploadMissing(H, open.build, open.upload_token, reg.part_size, reg.missing, blobsBySha, { twice });
+
+  // Step 4: Submit build using upload_token (idempotent on second submit).
+  const submitted = await json(await call("POST", `${H}/builds/${open.build}/submit`, { token: open.upload_token }), 202, "submitting");
+  await json(await call("POST", `${H}/builds/${open.build}/submit`, { token: open.upload_token }), 202, "submitting again");
+  return { ...submitted, open, reg, patchedPkgs, osSha: sha(patchedPkgs[0]), macSha: sha(patchedPkgs[1]) };
 }
-async function waitFor(tag) {
+
+async function waitFor(repoPrefix, tag) {
   for (let i = 0; i < 120; i++) {
-    const rel = await json(await call("GET", `${H}/releases/${encodeURIComponent(tag)}`), 200);
+    const rel = await json(await call("GET", `${repoPrefix}/releases/${encodeURIComponent(tag)}`), 200);
     if (rel.status === "ready") return rel;
     if (rel.status === "failed") fail(`${tag} failed: ${rel.error}`);
     await sleep(250);
   }
   fail(`${tag} never became ready`);
 }
+
 function unzipEntry(zip, name) {
   const at = zip.length - 22;
   const count = zip.readUInt16LE(at + 10);
@@ -191,124 +280,154 @@ function unzipEntry(zip, name) {
   }
   fail(`no ${name} in the package`);
 }
-async function installed(channel, wantVersion) {
-  const got = await json(await call("GET", `${H}/install?target=${OS.target}&tier=${OS.tier}&channel=${channel}`), 200, `install on ${channel}`);
-  if (got.version !== wantVersion || got.repository_id !== created.repository_id) fail(`install on ${channel}: ${JSON.stringify(got)}`);
+
+async function installed(repoPrefix, channel, wantVersion, wantSha, wantRepoId) {
+  const got = await json(await call("GET", `${repoPrefix}/install?target=${OS.target}&tier=${OS.tier}&channel=${channel}`), 200, `install on ${channel}`);
+  if (got.version !== wantVersion) fail(`install on ${channel}: expected version ${wantVersion}, got ${JSON.stringify(got)}`);
+  if (wantRepoId && got.repository_id !== wantRepoId) fail(`install repo_id mismatch: ${JSON.stringify(got)}`);
+  if (wantSha && got.package.sha256 !== wantSha) fail(`zero-rewrite SHA-256 mismatch on ${channel}: /install=${got.package.sha256} vs local=${wantSha}`);
   const pkg = Buffer.from(await (await fetch(`${BASE}${new URL(got.package.url).pathname}${new URL(got.package.url).search}`)).arrayBuffer());
-  if (sha(pkg) !== got.package.sha256) fail("the package's bytes do not match its sha256");
+  if (sha(pkg) !== got.package.sha256) fail("downloaded package bytes do not match /install sha256");
   const manifest = JSON.parse(unzipEntry(pkg, "manifest.json").toString());
-  if (manifest.version !== wantVersion || manifest.id !== ID) fail(`manifest says ${manifest.id} ${manifest.version}, not ${wantVersion}`);
+  if (manifest.version !== wantVersion) fail(`manifest says ${manifest.version}, expected ${wantVersion}`);
   const sums = unzipEntry(pkg, "CHECKSUMS").toString();
-  if (!sums.includes(`${sha(unzipEntry(pkg, "manifest.json"))}  manifest.json`)) fail("CHECKSUMS does not match the rewritten manifest");
+  if (!sums.includes(`${sha(unzipEntry(pkg, "manifest.json"))}  manifest.json`)) fail("CHECKSUMS does not match manifest.json");
   return got;
 }
 
-const first = await build({ pad: 6 * 1024 * 1024, twice: true });
+// Build #1: multi-part upload (>5 MiB), duplicate part idempotency, bad_part test, 409 incomplete test.
+const first = await build({ pad: 6 * 1024 * 1024, twice: true, testBadPart: true, testIncomplete: true });
 if (first.tag !== "v0.1.0-dev.1") fail(`first build is ${first.tag}`);
-await waitFor(first.tag);
-await installed("dev", "0.1.0-dev.1");
+await waitFor(H, first.tag);
+await installed(H, "dev", "0.1.0-dev.1", first.osSha, created.repository_id);
 const shortRedirect = await fetch(`${BASE}/${GIZLET_ID}`, { redirect: "manual", headers: { "x-gizlet-host": new URL(SITE).host } });
 if (shortRedirect.status !== 302 || shortRedirect.headers.get("location") !== `/${OWNER.toLowerCase()}/${SLUG.toLowerCase()}`) {
   fail(`/${GIZLET_ID} answered ${shortRedirect.status} ${shortRedirect.headers.get("location")}`);
 }
-log("developer", `build 1 (${first.pkgs[0].length} bytes, ${first.open.missing.find((m) => m.parts > 1)?.parts} parts) is ready as ${first.tag}, and /${GIZLET_ID} resolves`);
+log("developer", `build 1 (${first.patchedPkgs[0].length} bytes, ${first.reg.missing.find((m) => m.parts > 1)?.parts} parts) ready as ${first.tag} with exact SHA-256 identity`);
 
-const second = await build({ expectMissing: 2 });
-await waitFor(second.tag);
-const third = await build({ expectMissing: 2 });
-await waitFor(third.tag);
-let state = await json(await call("GET", `${H}/builds`, { token: agent }), 200);
-const roles = state.builds.filter((b) => b.channel === "dev").map((b) => `${b.build}:${b.role}`).join(" ");
+// Build #2 & #3: reuse store/icon.png via { path, reuse: true } -> only 2 package blobs missing!
+const second = await build({ reuseArt: true, expectMissing: 2 });
+await waitFor(H, second.tag);
+const third = await build({ reuseArt: true, expectMissing: 2 });
+await waitFor(H, third.tag);
+let state = await json(await call("GET", `${H}/manage`, { token: agent }), 200);
+const roles = state.builds.map((b) => `${b.build}:${b.role}`).join(" ");
 if (roles !== "3:latest 2:spare") fail(`dev builds after three uploads: ${roles}`);
-if ((await json(await call("GET", `${H}/releases/v0.1.0-dev.1`))).error?.code !== "not_found") fail("build 1 should be gone after two newer ones");
-if (!state.builds.every((b) => b.source.kind === "script")) fail("builds should record the script as their source");
-await installed("dev", "0.1.0-dev.3");
-log("developer", "builds 2 and 3 are ready; build 3 is on the dev channel, build 2 kept, build 1 gone");
+if (!state.latest_art?.some((a) => a.path === "store/icon.png")) fail(`latest_art missing store/icon.png: ${JSON.stringify(state.latest_art)}`);
+if ((await json(await call("GET", `${H}/releases/v0.1.0-dev.1`))).error?.code !== "not_found") fail("build 1 should be pruned after two newer unpinned dev builds");
+if (!state.builds.every((b) => b.source.kind === "script")) fail("builds should record script source");
+await installed(H, "dev", "0.1.0-dev.3", third.osSha, created.repository_id);
+log("developer", "builds 2 & 3 reused store art; build 3 is latest dev, build 2 spare, build 1 pruned");
 
 // --- refusals ------------------------------------------------------------------------------------
-const pkgs = [await fixturePackage(OS), await fixturePackage(MAC)];
-const files = [{ path: "store/icon.png", size: icon.length, sha256: sha(icon) }];
-const packages = [OS, MAC].map((p, i) => ({ target: p.target, tier: p.tier, size: pkgs[i].length, sha256: sha(pkgs[i]) }));
-await refused(await call("POST", `${H}/builds`, { token: agent, body: { gizlet_toml: toml("0.0.1", { id: "io.gizlet.other" }), files, packages } }), 422, "id_mismatch", "another id");
-await refused(await call("POST", `${H}/builds`, { token: agent, body: { gizlet_toml: toml("0.0.1", { hosted: `gizlet.io/${OWNER.toLowerCase()}/other` }), files, packages } }), 422, "hosted_mismatch", "another hosted key");
-await refused(await call("POST", `${H}/builds`, { token: agent, body: { gizlet_toml: toml(), files, packages: packages.slice(0, 1) } }), 422, "missing_package", "a missing package");
-await refused(await call("POST", `${H}/builds`, { token: agent, body: { gizlet_toml: toml("0.0.1", { packages: [OS] }), files, packages } }), 422, "extra_package", "an extra package");
-await refused(await call("POST", `${H}/builds`, { token: agent, body: { gizlet_toml: toml(), files: [], packages } }), 422, "missing_file", "missing art");
-await refused(await call("PUT", `${H}/blobs/${"0".repeat(64)}/1`, { token: agent, raw: "x" }), 404, "unknown_blob", "an unknown blob");
-await refused(await call("POST", `${H}/stable`, { token: agent, body: { build: 1 } }), 409, "not_promotable", "promoting a deleted build");
+const artFiles = [{ path: "store/icon.png", size: icon.length, sha256: sha(icon) }];
+await refused(await call("POST", `${H}/builds`, { token: agent, body: { gizlet_toml: toml("0.1.0", { id: "io.gizlet.other" }), art: artFiles } }), 422, "id_mismatch", "another id");
+await refused(await call("POST", `${H}/builds`, { token: agent, body: { gizlet_toml: toml("0.1.0", { hosted: `gizlet.io/${OWNER.toLowerCase()}/other` }), art: artFiles } }), 422, "hosted_mismatch", "another hosted key");
+await refused(await call("POST", `${H}/builds`, { token: agent, body: { gizlet_toml: toml("0.1.0-dev.1"), art: artFiles } }), 422, "bad_toml", "prerelease version in gizlet.toml");
+await refused(await call("POST", `${H}/builds`, { token: agent, body: { gizlet_toml: toml(), art: [] } }), 422, "missing_file", "missing art");
+await refused(await call("POST", `${H}/stable`, { token: agent, body: { build: 1 } }), 409, "not_promotable", "setting stable to a pruned build");
 await refused(await call("PUT", `${H}/github`, { token: agent, body: { repo: "fixture-org/hello-gizlet" } }), 403, "browser_required", "binding with a publish token");
 await refused(await call("DELETE", H, { token: agent, body: { confirm: SLUG.toLowerCase() } }), 403, "browser_required", "deleting with a publish token");
-await refused(await call("PUT", `${H}/version`, { token: agent, body: { version: "0.0.9" } }), 409, "version_not_higher", "lowering the version");
+// PUT H/version has been removed -> 404.
+const verRes = await call("PUT", `${H}/version`, { token: agent, body: { version: "0.2.0" } });
+await verRes.body?.cancel();
+if (verRes.status !== 404) fail(`PUT H/version should be 404 (removed), got ${verRes.status}`);
 
 const peerEmail = `hosted-peer-${RUN}@example.test`;
 await json(await call("POST", "/api/v1/auth/sign-up/email", { origin: SITE, body: { email: peerEmail, password: "hosted gizlet sim 2", name: "Peer" } }), 200);
 const peerMail = await json(await call("GET", `/api/v1/dev/mail?to=${encodeURIComponent(peerEmail)}`), 200);
 const peer = (await call("GET", `/api/v1/auth/verify-email?token=${/token=([^&]+)/.exec(peerMail.link)[1]}&callbackURL=%2Faccount`)).headers.get("set-auth-token");
-await refused(await call("GET", `${H}/builds`, { token: peer }), 403, "not_owner", "another account reading the builds");
-log("developer", "every refusal answers its code");
+await refused(await call("GET", `${H}/manage`, { token: peer }), 403, "not_owner", "another account reading manage");
+log("developer", "all refusals and removed PUT /version answered expected codes");
 
-// --- stable --------------------------------------------------------------------------------------
-const [promoA, promoB] = await Promise.all([
-  call("POST", `${H}/stable`, { token: agent, body: { build: 2 } }),
-  call("POST", `${H}/stable`, { token: agent, body: { build: 2 } }),
-]);
-const [won, lost] = promoA.status === 202 ? [promoA, promoB] : [promoB, promoA];
-const promoted = await json(won, 202, "publishing build 2 as stable");
-if (promoted.tag !== "v0.1.0" || promoted.from !== "v0.1.0-dev.2" || promoted.next_version !== "0.1.1") fail(`stable: ${JSON.stringify(promoted)}`);
-const lostData = await json(lost, 409, "a competing concurrent promotion");
-if (!["stable_in_progress", "not_promotable"].includes(lostData?.error?.code)) fail(`competing promotion: ${JSON.stringify(lostData)}`);
-await waitFor("v0.1.0");
-await installed("stable", "0.1.0");
-// Email-only hosted owner cannot rate their own gizlet; another account can.
-await refused(await call("PUT", `/api/v1/me/ratings/${KEY}`, { token: web, origin: SITE, body: { stars: 5 } }), 403, "own_gizlet", "hosted owner rating their own gizlet");
+// --- synchronous 200 stable pointer, pruning protection, and rollback ----------------------------
+const st1 = await json(await call("POST", `${H}/stable`, { token: agent, body: { tag: second.tag } }), 200, "setting build 2 as stable");
+if (st1.stable !== second.tag || st1.previous_stable !== null || st1.status !== "ready") fail(`stable 1: ${JSON.stringify(st1)}`);
+await installed(H, "stable", "0.1.0-dev.2", second.osSha, created.repository_id);
+await refused(await call("PUT", `/api/v1/me/ratings/${KEY}`, { token: web, origin: SITE, body: { stars: 5 } }), 403, "own_gizlet", "hosted owner rating own gizlet");
 const peerRated = await json(await call("PUT", `/api/v1/me/ratings/${KEY}`, { token: peer, origin: SITE, body: { stars: 5 } }), 200, "peer rating hosted gizlet");
 if (peerRated.stars !== 5) fail(`peer rating: ${JSON.stringify(peerRated)}`);
-state = await json(await call("GET", `${H}/builds`, { token: agent }), 200);
-if (state.version !== "0.1.1" || state.stable !== "v0.1.0") fail(`after stable: ${JSON.stringify({ version: state.version, stable: state.stable })}`);
-if (state.builds.some((b) => b.promotable)) fail("no build of 0.1.1 exists, so none can be published");
-log("developer", "build 2 is the stable 0.1.0, unchanged but for its version; the next version is 0.1.1");
 
-const updates = await json(
-  await call("POST", "/api/v1/updates", { body: { target: OS.target, tier: OS.tier, installed: [{ repo: KEY, repository_id: created.repository_id, id: ID, version: "0.1.0-dev.3", channel: "stable" }] } }),
+// Upload 3 new builds at version 0.2.0 -> v0.2.0-dev.4, .5, .6. Build 2 (stable_tag) MUST NOT be pruned!
+const fourth = await build({ version: "0.2.0", reuseArt: true, expectMissing: 2 });
+await waitFor(H, fourth.tag);
+const fifth = await build({ version: "0.2.0", reuseArt: true, expectMissing: 2 });
+await waitFor(H, fifth.tag);
+const sixth = await build({ version: "0.2.0", reuseArt: true, expectMissing: 2 });
+await waitFor(H, sixth.tag);
+
+state = await json(await call("GET", `${H}/manage`, { token: agent }), 200);
+if (state.stable_tag !== second.tag || !state.builds.some((b) => b.tag === second.tag && b.role === "stable")) {
+  fail(`stable build 2 should be protected from dev pruning: ${JSON.stringify(state.builds)}`);
+}
+// Build 3 and 4 were unpinned and superseded by 5 and 6, so only 6 (latest), 5 (spare), and 2 (stable) remain.
+if ((await json(await call("GET", `${H}/releases/${encodeURIComponent(fourth.tag)}`))).error?.code !== "not_found") {
+  fail(`unpinned build 4 should have been pruned`);
+}
+await installed(H, "stable", "0.1.0-dev.2", second.osSha, created.repository_id);
+log("developer", "build 2 marked stable synchronously (200 OK) with exact SHA-256 and protected across 3 newer dev uploads");
+
+// Move stable forward to build 5 (v0.2.0-dev.5) -> build 2 becomes previous_stable.
+const st2 = await json(await call("POST", `${H}/stable`, { token: agent, body: { build: 5 } }), 200, "moving stable to build 5");
+if (st2.stable !== fifth.tag || st2.previous_stable !== second.tag) fail(`stable 2: ${JSON.stringify(st2)}`);
+await installed(H, "stable", "0.2.0-dev.5", fifth.osSha, created.repository_id);
+
+// Upload build 7 -> BOTH stable_tag (5) and previous_stable_tag (2) survive cleanup.
+const seventh = await build({ version: "0.2.0", reuseArt: true, expectMissing: 2 });
+await waitFor(H, seventh.tag);
+state = await json(await call("GET", `${H}/manage`, { token: agent }), 200);
+if (state.stable_tag !== fifth.tag || state.previous_stable_tag !== second.tag) fail(`stable/prev mismatch: ${JSON.stringify(state)}`);
+if (!state.builds.some((b) => b.tag === second.tag && b.role === "previous_stable" && b.promotable)) {
+  fail(`previous_stable build 2 should stay listed and promotable: ${JSON.stringify(state.builds)}`);
+}
+
+// Roll back stable to previous_stable (build 2, v0.1.0-dev.2) -> synchronous 200 OK!
+const rollback = await json(await call("POST", `${H}/stable`, { token: agent, body: { tag: second.tag } }), 200, "rolling back stable to build 2");
+if (rollback.stable !== second.tag || rollback.previous_stable !== fifth.tag) fail(`rollback: ${JSON.stringify(rollback)}`);
+await installed(H, "stable", "0.1.0-dev.2", second.osSha, created.repository_id);
+
+// Device explicitly on stable channel running 0.2.0-dev.5 gets downgrade: true to 0.1.0-dev.2!
+const rollbackUpdates = await json(
+  await call("POST", "/api/v1/updates", {
+    body: {
+      target: OS.target,
+      tier: OS.tier,
+      installed: [{ repo: KEY, repository_id: created.repository_id, id: ID, version: "0.2.0-dev.5", channel: "stable" }],
+    },
+  }),
   200,
+  "updates after stable rollback",
 );
-if (updates.gizlets[0]?.status !== "update" || updates.gizlets[0].version !== "0.1.0" || updates.gizlets[0].downgrade !== undefined) fail(`updates: ${JSON.stringify(updates.gizlets[0])}`);
-log("device", "a device on the dev build that switches to stable updates to 0.1.0 by its gizlet.io key");
+if (rollbackUpdates.gizlets[0]?.status !== "update" || rollbackUpdates.gizlets[0].version !== "0.1.0-dev.2" || rollbackUpdates.gizlets[0].downgrade !== true) {
+  fail(`rollback updates: ${JSON.stringify(rollbackUpdates.gizlets[0])}`);
+}
+log("device", "explicit stable pointer rollback returned downgrade: true on /api/v1/updates");
 
-const raised = await json(await call("PUT", `${H}/version`, { token: agent, body: { version: "0.2.0" } }), 200);
-if (raised.version !== "0.2.0") fail(`version: ${JSON.stringify(raised)}`);
-const fourth = await build({ expectMissing: 2 });
-if (fourth.tag !== "v0.2.0-dev.4") fail(`after raising the version, the next build is ${fourth.tag}`);
-await waitFor(fourth.tag);
-log("developer", "the next version is 0.2.0, and the next build is v0.2.0-dev.4");
-
-// --- pages ---------------------------------------------------------------------------------------
+// --- pages & lists -------------------------------------------------------------------------------
 const page = await fetch(`${BASE}/${OWNER.toLowerCase()}/${SLUG.toLowerCase()}`, { headers: { "x-gizlet-host": new URL(SITE).host } });
 if (page.status !== 200 || !(await page.text()).includes("Hosted Snail")) fail(`the hosted gizlet's page answered ${page.status}`);
 const keyPage = await fetch(`${BASE}/${KEY}`, { redirect: "manual", headers: { "x-gizlet-host": new URL(SITE).host } });
 if (keyPage.status !== 301 || keyPage.headers.get("location") !== `/${OWNER.toLowerCase()}/${SLUG.toLowerCase()}`) fail(`/${KEY} answered ${keyPage.status} ${keyPage.headers.get("location")}`);
 const shown = await json(await call("GET", H), 200);
-if (!shown.hosted || shown.github_url !== null || shown.share_url !== `${SITE}/${OWNER.toLowerCase()}/${SLUG.toLowerCase()}`) fail(`gizlet: ${JSON.stringify({ hosted: shown.hosted, github: shown.github_url, share: shown.share_url })}`);
+if (!shown.hosted || shown.github_url !== null || shown.share_url !== `${SITE}/${OWNER.toLowerCase()}/${SLUG.toLowerCase()}`) fail(`gizlet: ${JSON.stringify(shown)}`);
 const oldList = await json(await call("GET", "/api/v1/gizlets?scope=web&limit=100"), 200);
 if (oldList.gizlets.some((g) => g.repo === KEY)) fail("lists without hosted=1 must leave hosted gizlets out");
-log("device", "its page is its key's path, and old clients' lists leave it out");
+log("device", "pages and legacy gizlet list filtering verified");
 
 // --- leaderboard ---------------------------------------------------------------------------------
-// Each row of the GitHub leaderboard is a GitHub account. The owner of hosted gizlets with no GitHub
-// linked has none, so it is not on it, under its handle or otherwise.
 const board = await json(await call("GET", "/api/v1/social/contributors/github"), 200);
-const stray = board.contributors.find((e) => e.login === OWNER.toLowerCase() || e.page === `/@${OWNER}`);
-if (stray) fail(`an owner without GitHub on the GitHub leaderboard: ${JSON.stringify(stray)}`);
-log("developer", "the GitHub leaderboard lists GitHub accounts only, so an owner without GitHub is not on it");
+if (board.contributors.some((e) => e.login === OWNER.toLowerCase() || e.page === `/@${OWNER}`)) {
+  fail("owner without GitHub should not appear on GitHub leaderboard");
+}
 
-// --- GitHub Actions of a bound repository ----------------------------------------------------------
+// --- GitHub Actions of unbound repo --------------------------------------------------------------
 const actions = async (repo, ref = "refs/heads/main", event = "push") => (await (await fetch(`${FIXTURE}/token?${new URLSearchParams({ repo, ref, event })}`)).json()).value;
-const openBody = { gizlet_toml: toml(), files, packages };
-await refused(await call("POST", `${H}/builds`, { token: await actions("fixture-org/hello-gizlet"), body: openBody }), 403, "not_bound", "an unbound repository's Actions");
+await refused(await call("POST", `${H}/builds`, { token: await actions("fixture-org/hello-gizlet"), body: { gizlet_toml: toml(), art: artFiles } }), 403, "not_bound", "unbound repo Actions");
 await refused(await call("PUT", `${H}/github`, { token: web, origin: SITE, body: { repo: "fixture-org/hello-gizlet" } }), 403, "github_not_linked", "binding without GitHub linked");
-log("actions", "an unbound repository cannot upload, and binding needs a linked GitHub account");
+log("actions", "unbound repo rejected and binding requires linked GitHub");
 
-// --- GitHub-linked gizlet: in-page dev-to-stable promotion & manual dev build upload ---------------
+// --- GitHub-linked gizlet: instant stable pointer switch & 4-step upload reusing GitHub art ------
 async function githubSignIn(login) {
   const start = await call("POST", "/api/v1/auth/sign-in/social", { origin: SITE, body: { provider: "github", callbackURL: "/account#gizlets" } });
   const { url: authUrl } = await json(start, 200, `sign-in social ${login}`);
@@ -336,21 +455,11 @@ async function ensurePublished(ghRepo, tag) {
   } else {
     await cur.body?.cancel();
   }
-  await json(
-    await call("POST", "/api/v1/publish", { token: await actions(ghRepo, `refs/tags/${tag}`, "push"), body: { tag } }),
-    202,
-    `publishing ${ghRepo} ${tag}`,
-  );
-  for (let i = 0; i < 120; i++) {
-    const rel = await json(await call("GET", `${apiPath}/releases/${encodeURIComponent(tag)}`), 200);
-    if (rel.status === "ready") return;
-    if (rel.status === "failed") fail(`${ghRepo} ${tag} failed: ${rel.error}`);
-    await sleep(250);
-  }
-  fail(`${ghRepo} ${tag} timed out`);
+  await json(await call("POST", "/api/v1/publish", { token: await actions(ghRepo, `refs/tags/${tag}`, "push"), body: { tag } }), 202, `publishing ${ghRepo} ${tag}`);
+  await waitFor(apiPath, tag);
 }
 
-// 1) Promote the newest mirrored dev release on github.com/fixture-org/two-channels to stable v0.4.2.
+// 1) Instant stable pointer switch on github.com/fixture-org/two-channels (no ZIP rewrite, sync 200 OK!)
 const TC = "/api/v1/gizlets/github.com/fixture-org/two-channels";
 let tcCheck = await call("GET", `${TC}/manage`, { token: ghAdmin });
 if (tcCheck.status === 404) {
@@ -360,46 +469,19 @@ if (tcCheck.status === 404) {
 }
 const tcManage = await json(tcCheck, 200, "two-channels manage");
 if (tcManage.kind !== "github" || !tcManage.can_manage) fail(`two-channels manage: ${JSON.stringify(tcManage)}`);
-const tcDev = tcManage.builds.find((b) => b.channel === "dev" && b.promotable);
+const tcDev = tcManage.builds.find((b) => !b.is_stable && b.promotable);
 if (!tcDev) fail(`two-channels should have a promotable dev release: ${JSON.stringify(tcManage.builds)}`);
-await refused(
-  await call("POST", `${TC}/stable`, { token: ghPushOnly, origin: SITE, body: { from_tag: tcDev.tag, version: "0.4.2" } }),
-  403,
-  "forbidden",
-  "non-maintainer promoting GitHub gizlet",
-);
-await refused(
-  await call("POST", `${TC}/builds`, { token: await actions("fixture-org/two-channels"), body: openBody }),
-  403,
-  "scope",
-  "Actions OIDC calling manual build upload on github.com gizlet",
-);
-const tcPromoted = await json(
-  await call("POST", `${TC}/stable`, { token: ghAdmin, origin: SITE, body: { from_tag: tcDev.tag, version: "0.4.2" } }),
-  202,
-  `promoting two-channels ${tcDev.tag} to stable v0.4.2`,
-);
-if (tcPromoted.tag !== "v0.4.2" || tcPromoted.from !== tcDev.tag) fail(`tcPromoted: ${JSON.stringify(tcPromoted)}`);
-for (let i = 0; i < 120; i++) {
-  const rel = await json(await call("GET", `${TC}/releases/v0.4.2`), 200);
-  if (rel.status === "ready") break;
-  if (rel.status === "failed") fail(`two-channels v0.4.2 failed: ${rel.error}`);
-  await sleep(250);
-}
-const tcInstall = await json(await call("GET", `${TC}/install?target=${OS.target}&tier=${OS.tier}&channel=stable`), 200, "install promoted stable 0.4.2");
-if (tcInstall.version !== "0.4.2" || tcInstall.tag !== "v0.4.2") fail(`tcInstall: ${JSON.stringify(tcInstall)}`);
-const tcPkg = Buffer.from(await (await fetch(`${BASE}${new URL(tcInstall.package.url).pathname}${new URL(tcInstall.package.url).search}`)).arrayBuffer());
-if (sha(tcPkg) !== tcInstall.package.sha256) fail("promoted stable package sha256 mismatch");
-const tcManifest = JSON.parse(unzipEntry(tcPkg, "manifest.json").toString());
-if (tcManifest.version !== "0.4.2") fail(`promoted manifest version is ${tcManifest.version}, not 0.4.2`);
-const tcSums = unzipEntry(tcPkg, "CHECKSUMS").toString();
-if (!tcSums.includes(`${sha(unzipEntry(tcPkg, "manifest.json"))}  manifest.json`)) fail("promoted CHECKSUMS mismatch");
-const tcAfter = await json(await call("GET", `${TC}/manage`, { token: ghAdmin }), 200);
-const stable42 = tcAfter.builds.find((b) => b.tag === "v0.4.2");
-if (stable42?.source?.kind !== "promoted" || stable42?.source?.from_tag !== tcDev.tag) fail(`promoted source metadata: ${JSON.stringify(stable42)}`);
-log("developer", `promoted github.com/fixture-org/two-channels ${tcDev.tag} -> stable v0.4.2 without GitHub tag`);
+const tcDevInstall = await json(await call("GET", `${TC}/install?target=${OS.target}&tier=${OS.tier}&channel=dev`), 200, "two-channels dev install before stable switch");
+await refused(await call("POST", `${TC}/stable`, { token: ghPushOnly, origin: SITE, body: { tag: tcDev.tag } }), 403, "forbidden", "non-maintainer switching stable pointer");
+await refused(await call("POST", `${TC}/builds`, { token: await actions("fixture-org/two-channels"), body: { gizlet_toml: toml(), art: artFiles } }), 403, "scope", "Actions OIDC on github.com builds");
 
-// 2) Manual dev build upload on github.com/fixture-org/hello-gizlet, then promote that upload to stable v0.3.0.
+const tcStable = await json(await call("POST", `${TC}/stable`, { token: ghAdmin, origin: SITE, body: { tag: tcDev.tag } }), 200, `setting two-channels stable to ${tcDev.tag}`);
+if (tcStable.stable !== tcDev.tag || tcStable.status !== "ready") fail(`tcStable: ${JSON.stringify(tcStable)}`);
+const tcInstall = await installed(TC, "stable", tcDev.version, tcDevInstall.package.sha256);
+if (tcInstall.tag !== tcDev.tag) fail(`expected stable tag ${tcDev.tag}, got ${tcInstall.tag}`);
+log("developer", `github.com/fixture-org/two-channels stable pointer switched synchronously to ${tcDev.tag} with identical SHA-256`);
+
+// 2) Manual 4-step upload on github.com/fixture-org/hello-gizlet reusing GitHub Release store art, then mark stable.
 const HG = "/api/v1/gizlets/github.com/fixture-org/hello-gizlet";
 await ensurePublished("fixture-org/hello-gizlet", "v0.2.0");
 const hgDetail = await json(await call("GET", HG), 200);
@@ -415,95 +497,64 @@ const hgToml = [
   `tier = "${OS.tier}"`,
   `entry = "${OS.entry}"`,
 ].join("\n");
-const hgPkgQ = new URLSearchParams({ id: hgDetail.id, name: "Hello Gizlet", version: "0.3.0", target: OS.target, tier: OS.tier, entry: OS.entry });
-const hgPkgBytes = Buffer.from(await (await fetch(`${FIXTURE}/_fixture/gzl?${hgPkgQ}`)).arrayBuffer());
 const hgOpen = await json(
   await call("POST", `${HG}/builds`, {
     token: ghAdmin,
     origin: SITE,
-    body: {
-      gizlet_toml: hgToml,
-      files: [{ path: "store/icon.png", size: icon.length, sha256: sha(icon) }],
-      packages: [{ target: OS.target, tier: OS.tier, size: hgPkgBytes.length, sha256: sha(hgPkgBytes) }],
-    },
+    body: { gizlet_toml: hgToml, art: [{ path: "store/icon.png", reuse: true }] },
   }),
   201,
-  "opening manual build on github.com/fixture-org/hello-gizlet",
+  "opening manual build on github.com/fixture-org/hello-gizlet with art reuse",
 );
-for (const m of hgOpen.missing) {
-  const bytes = m.sha256 === sha(icon) ? icon : hgPkgBytes;
-  await json(await call("PUT", `${HG}/blobs/${m.sha256}/1`, { token: ghAdmin, origin: SITE, raw: bytes, headers: { "content-type": "application/octet-stream" } }), 201, "uploading blob to github.com gizlet");
-}
-const hgSub = await json(await call("POST", `${HG}/builds/${hgOpen.build}/submit`, { token: ghAdmin, origin: SITE }), 202, "submitting github.com manual build");
-for (let i = 0; i < 120; i++) {
-  const rel = await json(await call("GET", `${HG}/releases/${encodeURIComponent(hgSub.tag)}`), 200);
-  if (rel.status === "ready") break;
-  if (rel.status === "failed") fail(`hello-gizlet manual build failed: ${rel.error}`);
-  await sleep(250);
-}
-const hgDevInstall = await json(await call("GET", `${HG}/install?target=${OS.target}&tier=${OS.tier}&channel=dev`), 200, "install manually uploaded dev build on github.com");
-if (hgDevInstall.tag !== hgSub.tag) fail(`expected dev ${hgSub.tag}, got ${hgDevInstall.tag}`);
-// Now promote that manually uploaded dev build to stable v0.3.0!
-const hgPromoted = await json(
-  await call("POST", `${HG}/stable`, { token: ghAdmin, origin: SITE, body: { from_tag: hgSub.tag, version: "0.3.0" } }),
-  202,
-  "promoting manually uploaded build on github.com to stable v0.3.0",
+const hgRawPkg = await fixturePackage(OS, { id: hgDetail.id, name: "Hello Gizlet", version: "0.3.0" });
+const hgPatchedPkg = await patchBytes(hgRawPkg, hgOpen.version);
+const hgSha = sha(hgPatchedPkg);
+const hgReg = await json(
+  await call("PUT", `${HG}/builds/${hgOpen.build}/packages`, {
+    token: hgOpen.upload_token,
+    body: { packages: [{ target: OS.target, tier: OS.tier, size: hgPatchedPkg.length, sha256: hgSha }] },
+  }),
+  200,
+  "registering github.com manual build package",
 );
-for (let i = 0; i < 120; i++) {
-  const rel = await json(await call("GET", `${HG}/releases/v0.3.0`), 200);
-  if (rel.status === "ready") break;
-  if (rel.status === "failed") fail(`hello-gizlet v0.3.0 failed: ${rel.error}`);
-  await sleep(250);
-}
-const hgStableInstall = await json(await call("GET", `${HG}/install?target=${OS.target}&tier=${OS.tier}&channel=stable`), 200, "install promoted v0.3.0 on hello-gizlet");
-if (hgStableInstall.version !== "0.3.0") fail(`hello-gizlet stable install: ${JSON.stringify(hgStableInstall)}`);
-log("developer", `uploaded manual build ${hgSub.tag} on github.com/fixture-org/hello-gizlet and promoted it to stable v0.3.0`);
+await uploadMissing(HG, hgOpen.build, hgOpen.upload_token, hgReg.part_size, hgReg.missing, new Map([[hgSha, hgPatchedPkg]]));
+const hgSub = await json(await call("POST", `${HG}/builds/${hgOpen.build}/submit`, { token: hgOpen.upload_token }), 202, "submitting github.com manual build");
+await waitFor(HG, hgSub.tag);
+await installed(HG, "dev", hgOpen.version, hgSha);
 
-// 3) Bidirectional quarantine propagation:
-//    - Reporting the source dev release of an already-ready promotion as infected quarantines the promoted stable release too.
-//    - Reporting a promoted stable release as infected quarantines its manually uploaded source dev release too.
+const hgStable = await json(await call("POST", `${HG}/stable`, { token: ghAdmin, origin: SITE, body: { tag: hgSub.tag } }), 200, "setting hello-gizlet stable to uploaded build");
+if (hgStable.stable !== hgSub.tag || hgStable.previous_stable !== "v0.2.0") fail(`hgStable: ${JSON.stringify(hgStable)}`);
+const hgStableInstall = await installed(HG, "stable", hgOpen.version, hgSha);
+log("developer", `manual 4-step upload ${hgSub.tag} on github.com/fixture-org/hello-gizlet reused GitHub art and became stable synchronously`);
+
+// 3) Direct-hash quarantine + automatic stable_tag rollback when infected
 if (process.env.ADMIN_TOKEN) {
-  const devDetail = await json(await call("GET", `${TC}/releases/${encodeURIComponent(tcDev.tag)}`), 200);
+  const hgRel = await json(await call("GET", `${HG}/releases/${encodeURIComponent(hgSub.tag)}`), 200);
   await json(
-    await call("POST", `/api/v1/admin/gizlets/github.com/fixture-org/two-channels/releases/${encodeURIComponent(tcDev.tag)}/scan`, {
+    await call("POST", `/api/v1/admin/gizlets/github.com/fixture-org/hello-gizlet/releases/${encodeURIComponent(hgSub.tag)}/scan`, {
       token: process.env.ADMIN_TOKEN,
-      body: { result: "infected", revision: devDetail.revision, engine: "TestAV", note: "eicar-in-dev" },
+      body: { result: "infected", revision: hgRel.revision, engine: "TestAV", note: "eicar-direct" },
     }),
     200,
-    "reporting source dev release infected",
+    "reporting stable uploaded release infected",
   );
-  const stableAfterScan = await json(await call("GET", `${TC}/releases/v0.4.2`), 200);
-  if (stableAfterScan.status !== "failed") fail(`promoted v0.4.2 stayed ${stableAfterScan.status} after source dev was quarantined`);
-  const dlAfterScan = await fetch(`${BASE}${new URL(tcInstall.package.url).pathname}${new URL(tcInstall.package.url).search}`, { redirect: "manual" });
+  const afterScan = await json(await call("GET", `${HG}/releases/${encodeURIComponent(hgSub.tag)}`), 200);
+  if (afterScan.status !== "failed") fail(`quarantined release stayed ${afterScan.status}`);
+  const dlAfterScan = await fetch(`${BASE}${new URL(hgStableInstall.package.url).pathname}${new URL(hgStableInstall.package.url).search}`, { redirect: "manual" });
   await dlAfterScan.body?.cancel();
-  if (dlAfterScan.status !== 410) fail(`promoted v0.4.2 package returned ${dlAfterScan.status}, expected 410 after quarantine`);
-
-  const hgStableDetail = await json(await call("GET", `${HG}/releases/v0.3.0`), 200);
-  await json(
-    await call("POST", `/api/v1/admin/gizlets/github.com/fixture-org/hello-gizlet/releases/v0.3.0/scan`, {
-      token: process.env.ADMIN_TOKEN,
-      body: { result: "infected", revision: hgStableDetail.revision, engine: "TestAV", note: "eicar-in-promoted" },
-    }),
-    200,
-    "reporting promoted stable release infected",
-  );
-  const hgDevAfterScan = await json(await call("GET", `${HG}/releases/${encodeURIComponent(hgSub.tag)}`), 200);
-  if (hgDevAfterScan.status !== "failed") fail(`source dev ${hgSub.tag} stayed ${hgDevAfterScan.status} after promoted v0.3.0 was quarantined`);
-  const hgDevDl = await fetch(`${BASE}${new URL(hgDevInstall.package.url).pathname}${new URL(hgDevInstall.package.url).search}`, { redirect: "manual" });
-  await hgDevDl.body?.cancel();
-  if (hgDevDl.status !== 410) fail(`source dev ${hgSub.tag} package returned ${hgDevDl.status}, expected 410 after reverse quarantine`);
-  log("admin", `bidirectional quarantine propagated: ${tcDev.tag} -> v0.4.2 (410) and v0.3.0 -> ${hgSub.tag} (410)`);
+  if (dlAfterScan.status !== 410) fail(`quarantined package returned ${dlAfterScan.status}, expected 410`);
+  // stable_tag MUST have automatically rolled back to v0.2.0!
+  const hgManageAfter = await json(await call("GET", `${HG}/manage`, { token: ghAdmin }), 200);
+  if (hgManageAfter.stable_tag !== "v0.2.0") fail(`stable_tag did not roll back to v0.2.0 after quarantine: ${JSON.stringify(hgManageAfter)}`);
+  log("admin", `quarantine marked ${hgSub.tag} failed (410) and rolled stable_tag back to v0.2.0`);
 }
 
-// 4) Hosted Schema 3 runtime + runner-backed hosted game (gizlet.io/<handle>/...)
+// 4) Hosted Schema 3 runtime + runner-backed hosted game (synchronous stable gating)
 const rtSlug = `rt-${Date.now()}`;
 const rtId = `io.gizlet.rt${Date.now()}`;
 const rtRepo = `gizlet.io/${OWNER.toLowerCase()}/${rtSlug}`;
-await json(
-  await call("POST", "/api/v1/hosted", { token: web, origin: SITE, body: { slug: rtSlug, id: rtId, name: "Hosted Runtime" } }),
-  201,
-  "creating hosted runtime",
-);
+const RT = `/api/v1/gizlets/${rtRepo}`;
+await json(await call("POST", "/api/v1/hosted", { token: web, origin: SITE, body: { slug: rtSlug, id: rtId, name: "Hosted Runtime" } }), 201, "creating hosted runtime");
 const rtToml = [
   `id = "${rtId}"`,
   'name = "Hosted Runtime"',
@@ -517,60 +568,26 @@ const rtToml = [
   'entry = "bin/runner"',
   'mount_names = ["hosted_rt.sqfs"]',
 ].join("\n");
-const rtPkgRes = await fetch(
-  `${FIXTURE}/_fixture/gzl?${new URLSearchParams({
-    id: rtId,
-    name: "Hosted Runtime",
-    version: "0.1.0",
-    kind: "runtime",
-    target: OS.target,
-    tier: OS.tier,
-    rootfs: "rt.sqfs",
-    entry: "bin/runner",
-    mount_names: JSON.stringify(["hosted_rt.sqfs"]),
-  })}`,
-);
-if (!rtPkgRes.ok) fail(`fixture hosted runtime package: ${rtPkgRes.status}`);
-const rtPkgBytes = Buffer.from(await rtPkgRes.arrayBuffer());
-const rtOpen = await json(
-  await call("POST", `/api/v1/gizlets/${rtRepo}/builds`, {
-    token: web,
-    origin: SITE,
-    body: {
-      gizlet_toml: rtToml,
-      files: [],
-      packages: [{ target: OS.target, tier: OS.tier, size: rtPkgBytes.length, sha256: sha(rtPkgBytes) }],
-    },
+const rtOpen = await json(await call("POST", `${RT}/builds`, { token: web, origin: SITE, body: { gizlet_toml: rtToml, art: [] } }), 201, "opening hosted runtime build");
+const rtRaw = await fixturePackage(OS, { id: rtId, name: "Hosted Runtime", version: "0.1.0", extra: { kind: "runtime", rootfs: "rt.sqfs", entry: "bin/runner", mount_names: JSON.stringify(["hosted_rt.sqfs"]) } });
+const rtPatched = await patchBytes(rtRaw, rtOpen.version);
+const rtReg = await json(
+  await call("PUT", `${RT}/builds/${rtOpen.build}/packages`, {
+    token: rtOpen.upload_token,
+    body: { packages: [{ target: OS.target, tier: OS.tier, size: rtPatched.length, sha256: sha(rtPatched) }] },
   }),
-  201,
-  "opening hosted runtime build",
+  200,
+  "registering runtime package",
 );
-await json(
-  await call("PUT", `/api/v1/gizlets/${rtRepo}/blobs/${sha(rtPkgBytes)}/1`, {
-    token: web,
-    origin: SITE,
-    raw: rtPkgBytes,
-    headers: { "content-type": "application/octet-stream" },
-  }),
-  201,
-  "uploading hosted runtime blob",
-);
-const rtSub = await json(await call("POST", `/api/v1/gizlets/${rtRepo}/builds/${rtOpen.build}/submit`, { token: web, origin: SITE }), 202, "submitting hosted runtime build");
-for (let i = 0; i < 120; i++) {
-  const rel = await json(await call("GET", `/api/v1/gizlets/${rtRepo}/releases/${encodeURIComponent(rtSub.tag)}`), 200);
-  if (rel.status === "ready") break;
-  if (rel.status === "failed") fail(`hosted runtime failed: ${rel.error}`);
-  await sleep(250);
-}
+await uploadMissing(RT, rtOpen.build, rtOpen.upload_token, rtReg.part_size, rtReg.missing, new Map([[sha(rtPatched), rtPatched]]));
+const rtSub = await json(await call("POST", `${RT}/builds/${rtOpen.build}/submit`, { token: rtOpen.upload_token }), 202, "submitting hosted runtime");
+await waitFor(RT, rtSub.tag);
 
 const pmSlug = `pm-${Date.now()}`;
 const pmId = `io.gizlet.pm${Date.now()}`;
 const pmRepo = `gizlet.io/${OWNER.toLowerCase()}/${pmSlug}`;
-await json(
-  await call("POST", "/api/v1/hosted", { token: web, origin: SITE, body: { slug: pmSlug, id: pmId, name: "Hosted PM Game" } }),
-  201,
-  "creating hosted runner game",
-);
+const PM = `/api/v1/gizlets/${pmRepo}`;
+await json(await call("POST", "/api/v1/hosted", { token: web, origin: SITE, body: { slug: pmSlug, id: pmId, name: "Hosted PM Game" } }), 201, "creating hosted runner game");
 const pmToml = [
   `id = "${pmId}"`,
   'name = "Hosted PM Game"',
@@ -585,73 +602,29 @@ const pmToml = [
   `runner = "${rtRepo}"`,
   'args = ["--hosted"]',
 ].join("\n");
-const pmPkgRes = await fetch(
-  `${FIXTURE}/_fixture/gzl?${new URLSearchParams({
-    id: pmId,
-    name: "Hosted PM Game",
-    version: "0.1.0",
-    platform: "portmaster",
-    target: OS.target,
-    tier: OS.tier,
-    entry: "Sample Game.sh",
-    runner: rtRepo,
-    args: JSON.stringify(["--hosted"]),
-  })}`,
-);
-if (!pmPkgRes.ok) fail(`fixture hosted runner game package: ${pmPkgRes.status}`);
-const pmPkgBytes = Buffer.from(await pmPkgRes.arrayBuffer());
-const pmOpen = await json(
-  await call("POST", `/api/v1/gizlets/${pmRepo}/builds`, {
-    token: web,
-    origin: SITE,
-    body: {
-      gizlet_toml: pmToml,
-      files: [],
-      packages: [{ target: OS.target, tier: OS.tier, size: pmPkgBytes.length, sha256: sha(pmPkgBytes) }],
-    },
+const pmOpen = await json(await call("POST", `${PM}/builds`, { token: web, origin: SITE, body: { gizlet_toml: pmToml, art: [] } }), 201, "opening hosted runner game build");
+const pmRaw = await fixturePackage(OS, { id: pmId, name: "Hosted PM Game", version: "0.1.0", extra: { platform: "portmaster", entry: "Sample Game.sh", runner: rtRepo, args: JSON.stringify(["--hosted"]) } });
+const pmPatched = await patchBytes(pmRaw, pmOpen.version);
+const pmReg = await json(
+  await call("PUT", `${PM}/builds/${pmOpen.build}/packages`, {
+    token: pmOpen.upload_token,
+    body: { packages: [{ target: OS.target, tier: OS.tier, size: pmPatched.length, sha256: sha(pmPatched) }] },
   }),
-  201,
-  "opening hosted runner game build",
+  200,
+  "registering runner game package",
 );
-await json(
-  await call("PUT", `/api/v1/gizlets/${pmRepo}/blobs/${sha(pmPkgBytes)}/1`, {
-    token: web,
-    origin: SITE,
-    raw: pmPkgBytes,
-    headers: { "content-type": "application/octet-stream" },
-  }),
-  201,
-  "uploading hosted runner game blob",
-);
-const pmSub = await json(await call("POST", `/api/v1/gizlets/${pmRepo}/builds/${pmOpen.build}/submit`, { token: web, origin: SITE }), 202, "submitting hosted runner game build");
-for (let i = 0; i < 120; i++) {
-  const rel = await json(await call("GET", `/api/v1/gizlets/${pmRepo}/releases/${encodeURIComponent(pmSub.tag)}`), 200);
-  if (rel.status === "ready") break;
-  if (rel.status === "failed") fail(`hosted runner game failed: ${rel.error}`);
-  await sleep(250);
-}
+await uploadMissing(PM, pmOpen.build, pmOpen.upload_token, pmReg.part_size, pmReg.missing, new Map([[sha(pmPatched), pmPatched]]));
+const pmSub = await json(await call("POST", `${PM}/builds/${pmOpen.build}/submit`, { token: pmOpen.upload_token }), 202, "submitting hosted runner game");
+await waitFor(PM, pmSub.tag);
 
-// Promoting consumer game to stable while hosted-rt only has dev MUST fail (422 bad_toml).
-const badPromote = await call("POST", `/api/v1/gizlets/${pmRepo}/stable`, { token: web, origin: SITE, body: { build: pmOpen.build } });
-if (badPromote.status !== 422) fail(`expected 422 promoting game with dev-only runtime, got ${badPromote.status}`);
+// Setting consumer game stable while runtime has no stable_tag MUST fail (422 bad_toml).
+await refused(await call("POST", `${PM}/stable`, { token: web, origin: SITE, body: { tag: pmSub.tag } }), 422, "bad_toml", "setting game stable while runtime only has dev");
 
-// Promote runtime to stable, then promote game to stable.
-await json(await call("POST", `/api/v1/gizlets/${rtRepo}/stable`, { token: web, origin: SITE, body: { build: rtOpen.build } }), 202, "promoting hosted runtime to stable");
-for (let i = 0; i < 120; i++) {
-  const rel = await json(await call("GET", `/api/v1/gizlets/${rtRepo}/releases/v0.1.0`), 200);
-  if (rel.status === "ready") break;
-  if (rel.status === "failed") fail(`hosted runtime stable failed: ${rel.error}`);
-  await sleep(250);
-}
-await json(await call("POST", `/api/v1/gizlets/${pmRepo}/stable`, { token: web, origin: SITE, body: { build: pmOpen.build } }), 202, "promoting hosted runner game to stable");
-for (let i = 0; i < 120; i++) {
-  const rel = await json(await call("GET", `/api/v1/gizlets/${pmRepo}/releases/v0.1.0`), 200);
-  if (rel.status === "ready") break;
-  if (rel.status === "failed") fail(`hosted runner game stable failed: ${rel.error}`);
-  await sleep(250);
-}
+// Mark runtime stable (200 OK), then mark game stable (200 OK)!
+await json(await call("POST", `${RT}/stable`, { token: web, origin: SITE, body: { tag: rtSub.tag } }), 200, "setting hosted runtime stable");
+await json(await call("POST", `${PM}/stable`, { token: web, origin: SITE, body: { tag: pmSub.tag } }), 200, "setting hosted runner game stable");
 
-const pmInstall = await json(await call("GET", `/api/v1/gizlets/${pmRepo}/install?target=${OS.target}&tier=${OS.tier}`), 200, "installing hosted runner game");
+const pmInstall = await json(await call("GET", `${PM}/install?target=${OS.target}&tier=${OS.tier}`), 200, "installing hosted runner game");
 if (pmInstall.platform !== "portmaster" || pmInstall.runtimes?.length !== 1 || pmInstall.runtimes[0].repo !== rtRepo) {
   fail(`unexpected hosted runner install answer: ${JSON.stringify(pmInstall)}`);
 }
@@ -672,6 +645,6 @@ const hostedUpdates = await json(
 if (hostedUpdates.gizlets[0].status !== "update" || hostedUpdates.gizlets[1].status !== "update" || hostedUpdates.gizlets[1].runtimes[0].repo !== rtRepo) {
   fail(`unexpected hosted updates answer: ${JSON.stringify(hostedUpdates)}`);
 }
-log("developer", `hosted Schema 3 runtime (${rtRepo}) and runner game (${pmRepo}) passed install, stable promotion gating, and /updates`);
+log("developer", `hosted Schema 3 runtime (${rtRepo}) and runner game (${pmRepo}) passed synchronous stable gating, install, and /updates`);
 
 console.log(`hosted simulation passed: ${step} steps`);

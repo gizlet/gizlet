@@ -17,7 +17,6 @@
 import { SignJWT } from "jose";
 import type { Env } from "./env";
 import { importRsaKey } from "./pem";
-import { HostedReader } from "./hosted-reader";
 import { isHostedKey, type RepoRef } from "./repo";
 import { IndexError, MAX_TOML_BYTES, parseGizletToml, type GizletToml } from "./schema";
 
@@ -60,8 +59,8 @@ export type Download = { url: string } | { response: Response };
 
 /** One repository's releases, read through the app or the public web. */
 export interface Reader {
-  /** GitHub through the app or the public web, uploaded builds (src/hosted-reader.ts), or promoted R2 releases (src/promoted-reader.ts). */
-  readonly via: "app" | "web" | "hosted" | "promoted";
+  /** GitHub through the app or the public web. */
+  readonly via: "app" | "web";
   /** Tag of the latest release, or null when it has none / does not exist / cannot be read. */
   latestTag(): Promise<string | null>;
   /** A release asset; 404 when the release or asset is missing. */
@@ -80,7 +79,7 @@ export interface Reader {
 
 /** The reader for a repository: through the app where it is installed, else the public web. */
 export async function reader(env: Env, ref: RepoRef): Promise<Reader> {
-  if (isHostedKey(ref.key)) return new HostedReader(env, ref);
+  if (isHostedKey(ref.key)) throw new Error(`hosted gizlet ${ref.key} has no GitHub reader`);
   const web = new WebReader(env, ref);
   if (!env.GITHUB_APP_CLIENT_ID || !env.GITHUB_APP_PRIVATE_KEY) return web;
   const installation = await installationFor(env, ref).catch((e: unknown) => {

@@ -1,19 +1,24 @@
 // gizlet.io/account/gizlets/<host>/<owner>/<repo> (views/gizlet-manage.js): unified management
 // behavior for both hosted (gizlet.io/<owner>/<slug>) and GitHub-linked (github.com/<owner>/<repo>)
-// gizlets: manual dev build uploads, one-click dev-to-stable promotion, GitHub binding/details,
-// and Gizlet ID settings.
+// gizlets: direct file selection (no webkitdirectory), store art auto-reuse, client-side zero-copy
+// ZIP version patching, 16 MiB × 3 concurrent upload with per-build upload_token, and instant
+// stable_tag pointer switching / rollback.
 import { api as accountApi, call, fmt, t } from "../auth.js";
 import { router } from "../nav.js";
 import { caller, el, say } from "../staff.js";
 import { moment } from "../text.js";
+import { patchZipVersion, readManifest } from "../zip-patch.js";
 
 const HOSTED = "/api/v1/hosted";
 const POLL_MS = 3000;
+const UPLOAD_CONCURRENCY = 3;
+const PART_TIMEOUT_MS = 120_000;
+const MAX_PART_ATTEMPTS = 4;
 const PLATFORMS = ["gizlet-os", "windows", "macos", "web"];
 const LINK_ID = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
 const PLAIN_VERSION = /^(?=.{1,48}$)[0-9][0-9A-Za-z]*(?:\.[0-9A-Za-z]+)*$/;
 
-// --- SHA-256, streamed: WebCrypto hashes whole buffers only, and packages can be large --------------
+// --- SHA-256, streamed with periodic event-loop yields so >128 MiB packages never freeze the UI ---
 const K = new Uint32Array([
   0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
   0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
@@ -72,71 +77,26 @@ class Sha256 {
   }
 }
 
-async function sha256(file, onBytes = () => {}) {
-  if (file.size <= 128 * 1024 * 1024 && crypto.subtle) {
-    const hex = [...new Uint8Array(await crypto.subtle.digest("SHA-256", await file.arrayBuffer()))].map((b) => b.toString(16).padStart(2, "0")).join("");
-    onBytes(file.size);
+async function sha256(blob, onBytes = () => {}) {
+  if (blob.size <= 128 * 1024 * 1024 && crypto.subtle) {
+    const hex = [...new Uint8Array(await crypto.subtle.digest("SHA-256", await blob.arrayBuffer()))].map((b) => b.toString(16).padStart(2, "0")).join("");
+    onBytes(blob.size);
     return hex;
   }
   const h = new Sha256();
-  const reader = file.stream().getReader();
+  const reader = blob.stream().getReader();
+  let sinceYield = 0;
   for (;;) {
     const { done, value } = await reader.read();
     if (done) return h.hex();
     h.update(value);
     onBytes(value.length);
-  }
-}
-
-async function manifestOf(file) {
-  const tailLength = Math.min(file.size, 22 + 0xffff);
-  const tail = new Uint8Array(await file.slice(file.size - tailLength).arrayBuffer());
-  const tv = new DataView(tail.buffer);
-  let at = -1;
-  for (let p = tail.length - 22; p >= 0; p--) if (tv.getUint32(p, true) === 0x06054b50) { at = p; break; }
-  if (at < 0) throw new Error("not a zip");
-  const count = tv.getUint16(at + 10, true);
-  const dirSize = tv.getUint32(at + 12, true);
-  const dirOffset = tv.getUint32(at + 16, true);
-  const dir = new Uint8Array(await file.slice(dirOffset, dirOffset + dirSize).arrayBuffer());
-  const v = new DataView(dir.buffer);
-  for (let p = 0, i = 0; i < count && p + 46 <= dir.length; i++) {
-    const nameLength = v.getUint16(p + 28, true);
-    const name = new TextDecoder().decode(dir.subarray(p + 46, p + 46 + nameLength));
-    if (name === "manifest.json") {
-      const method = v.getUint16(p + 10, true);
-      const compressed = v.getUint32(p + 20, true);
-      const offset = v.getUint32(p + 42, true);
-      const head = new DataView(await file.slice(offset, offset + 30).arrayBuffer());
-      const start = offset + 30 + head.getUint16(26, true) + head.getUint16(28, true);
-      const data = file.slice(start, start + compressed);
-      const text = method === 8 ? await new Response(data.stream().pipeThrough(new DecompressionStream("deflate-raw"))).text() : await data.text();
-      return JSON.parse(text);
+    sinceYield += value.length;
+    if (sinceYield >= 2 * 1024 * 1024) {
+      sinceYield = 0;
+      await new Promise((r) => setTimeout(r, 0));
     }
-    p += 46 + nameLength + v.getUint16(p + 30, true) + v.getUint16(p + 32, true);
   }
-  throw new Error("no manifest.json");
-}
-
-async function droppedFiles(items) {
-  const out = [];
-  const walk = async (entry, prefix) => {
-    if (entry.isFile) {
-      out.push({ path: prefix + entry.name, file: await new Promise((ok, no) => entry.file(ok, no)) });
-    } else if (entry.isDirectory) {
-      const reader = entry.createReader();
-      for (;;) {
-        const batch = await new Promise((ok, no) => reader.readEntries(ok, no));
-        if (!batch.length) break;
-        for (const child of batch) await walk(child, `${prefix}${entry.name}/`);
-      }
-    }
-  };
-  for (const item of items) {
-    const entry = item.webkitGetAsEntry?.();
-    if (entry) await walk(entry, "");
-  }
-  return out;
 }
 
 const fileSize = (lang, bytes) =>
@@ -151,15 +111,17 @@ export function mount(root, signal) {
   const HOST = page.dataset.host;
   const MIN = Number(page.dataset.min) || 6;
   const dialog = root.querySelector("#pub-dialog");
-  const folderInput = root.querySelector("#pub-folder");
+  const filesInput = root.querySelector("#pub-files");
+  const slotInput = root.querySelector("#pub-slot-file");
   const panel = (name) => root.querySelector(`[data-panel="${name}"]`);
 
   let state = JSON.parse(root.querySelector("#gm-state").textContent);
   const H = `/api/v1/gizlets/${state.repo}`;
   const isHosted = () => state.kind === "hosted";
   let tab = ["builds", "github", "settings"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "builds";
-  let project = null;
+  let draft = null; // { toml, version, problems, packages: [{target, tier, platform, file}], art: [{path, file, reuse, prevUrl}] }
   let uploading = null;
+  let slotCallback = null;
   let poll = 0;
   let repos = null;
 
@@ -241,30 +203,36 @@ export function mount(root, signal) {
 
   // --- Builds tab ----------------------------------------------------------------------------------
   function renderBuilds() {
-    const nodes = [];
-    if (isHosted()) {
-      const busy = state.builds.some((b) => b.channel === "stable" && b.role === "pending");
-      nodes.push(
-        el("div", { class: "pub-version" },
-          el("span", {}, s.nextVersion, " ", el("strong", {}, state.version)),
-          el("span", { class: "pub-sep" }, "·"),
-          el("span", {}, s.nextBuild, " ", el("strong", {}, `#${state.next_build}`)),
-          el("button", { type: "button", class: "secondary small", disabled: busy, onclick: () => newVersion() }, s.newVersion)),
-      );
-    } else {
-      nodes.push(
-        el("div", { class: "pub-version" },
-          el("span", {}, s.latestStable, " ", el("strong", {}, state.stable ?? "—")),
-          el("span", { class: "pub-sep" }, "·"),
-          el("span", {}, s.latestDev, " ", el("strong", {}, state.dev ?? "—")),
-          state.can_manage ? el("span", { class: "pub-sep" }, "·") : null,
-          state.can_manage ? el("span", {}, s.nextBuild, " ", el("strong", {}, `#${state.next_build}`)) : null),
-      );
-    }
+    const nodes = [
+      el("div", { class: "pub-version" },
+        el("span", {}, s.latestStable, " ", el("strong", {}, state.stable_tag ?? state.stable ?? "—")),
+        el("span", { class: "pub-sep" }, "·"),
+        el("span", {}, s.latestDev, " ", el("strong", {}, state.dev ?? "—")),
+        state.can_manage ? el("span", { class: "pub-sep" }, "·") : null,
+        state.can_manage ? el("span", {}, s.nextBuild, " ", el("strong", {}, `#${state.next_build}`)) : null),
+    ];
     if (state.can_manage) nodes.push(uploadCard());
     else nodes.push(el("p", { class: "acct-note" }, s.readOnlyNote));
-    nodes.push(buildGroups());
+    nodes.push(buildList());
     panel("builds").replaceChildren(...nodes);
+  }
+
+  function wireDropZone(zone) {
+    zone.addEventListener("dragover", (e) => { e.preventDefault(); zone.classList.add("on"); });
+    zone.addEventListener("dragleave", () => zone.classList.remove("on"));
+    zone.addEventListener("drop", async (e) => {
+      e.preventDefault();
+      zone.classList.remove("on");
+      const files = [...(e.dataTransfer?.files ?? [])];
+      if (files.length) await ingestFiles(files);
+    });
+  }
+
+  function pickForSlot(accept, cb) {
+    slotCallback = cb;
+    slotInput.accept = accept || "";
+    slotInput.value = "";
+    slotInput.click();
   }
 
   function uploadCard() {
@@ -274,76 +242,107 @@ export function mount(root, signal) {
         ...uploading.rows.map((r) => el("div", { class: "pub-prog" }, el("b", {}, r.name), el("progress", { class: "pub-bar", max: "100", value: String(Math.round(r.done * 100)) }), el("small", {}, `${Math.round(r.done * 100)}%`))),
         el("p", { class: "note" }, s.keepOpen));
     }
-    if (!project) {
+    if (!draft) {
       const zone = el("div", { class: "pub-drop" },
         el("p", {}, el("b", {}, s.dropTitle)),
         el("p", { class: "note" }, isHosted() ? s.dropText : s.dropTextGithub),
-        el("button", { type: "button", class: "secondary small", onclick: () => chooseFolder() }, s.chooseFolder));
-      zone.addEventListener("dragover", (e) => { e.preventDefault(); zone.classList.add("on"); });
-      zone.addEventListener("dragleave", () => zone.classList.remove("on"));
-      zone.addEventListener("drop", async (e) => {
-        e.preventDefault();
-        zone.classList.remove("on");
-        await readProject(await droppedFiles([...e.dataTransfer.items]));
-      });
+        el("button", { type: "button", class: "secondary small", onclick: () => chooseFiles() }, s.chooseFiles));
+      wireDropZone(zone);
       return el("div", { class: "pub-upload" }, zone, el("p", { class: "pub-narrow note" }, s.desktopOnly));
     }
-    const rows = PLATFORMS.flatMap((platform) => project.packages.filter((p) => p.platform === platform).map((p) =>
+
+    const pkgRows = PLATFORMS.flatMap((platform) => draft.packages.filter((p) => p.platform === platform).map((p) =>
       el("div", { class: `pub-pkg${p.file ? "" : " missing"}` },
         el("span", { class: p.file ? "pub-ok" : "pub-miss", "aria-hidden": "true" }),
         el("b", {}, s.platforms[platform]),
         el("code", {}, `${p.target} · ${p.tier}`),
-        el("small", {}, p.file ? fileSize(lang, p.file.size) : s.notFound))));
-    const missing = project.packages.filter((p) => !p.file);
-    const problems = [...project.problems, ...(missing.length ? [fmt(s.missingPackage, { list: missing.map((p) => `${p.target} (${p.tier})`).join(", ") })] : [])];
-    const total = [...project.art.map((a) => a.file.size), ...project.packages.filter((p) => p.file).map((p) => p.file.size)].reduce((a, b) => a + b, 0);
-    const previewTag = isHosted() ? `v${state.version}-dev.${state.next_build}` : `v${project.version}-dev.${state.next_build}`;
-    return el("div", { class: "pub-upload" },
-      el("p", { class: "pub-src" }, el("span", {}, fmt(s.folder, { name: project.name })), el("span", {}, `gizlet.toml ✓ · ${fmt(s.artCount, { n: project.art.length })}`),
-        el("button", { type: "button", class: "link", onclick: () => { project = null; renderBuilds(); } }, s.clear)),
-      ...rows,
+        el("span", { class: "pub-slot-end" },
+          p.file ? el("small", {}, fileSize(lang, p.file.size)) : null,
+          el("button", {
+            type: "button",
+            class: "link",
+            onclick: () => pickForSlot(".gzl,application/zip,application/vnd.gizlet.package+zip", async (file) => {
+              await assignPackageFile(file, p);
+            }),
+          }, p.file ? s.replaceFile : s.choosePackage)))));
+
+    const artRows = draft.art.map((a) => {
+      const ok = Boolean(a.file);
+      const reused = !ok && a.reuse;
+      return el("div", { class: `pub-pkg pub-art${ok || reused ? "" : " missing"}` },
+        el("span", { class: ok ? "pub-ok" : reused ? "pub-reuse" : "pub-miss", "aria-hidden": "true" }),
+        el("b", {}, s.storeFile),
+        el("code", {}, a.path),
+        el("span", { class: "pub-slot-end" },
+          ok
+            ? el("small", {}, fileSize(lang, a.file.size))
+            : reused
+              ? el("small", {}, s.reusedPrev)
+              : el("small", {}, s.notFound),
+          ok && a.prevUrl
+            ? el("button", { type: "button", class: "link", onclick: () => { a.file = null; a.reuse = true; renderBuilds(); } }, s.usePrev)
+            : null,
+          el("button", {
+            type: "button",
+            class: "link",
+            onclick: () => pickForSlot("", (file) => { a.file = file; a.reuse = false; renderBuilds(); }),
+          }, ok || reused ? s.replaceFile : s.chooseArt)));
+    });
+
+    const missingPkgs = draft.packages.filter((p) => !p.file);
+    const missingArt = draft.art.filter((a) => !a.file && !a.reuse);
+    const problems = [
+      ...draft.problems,
+      ...(missingPkgs.length ? [fmt(s.missingPackage, { list: missingPkgs.map((p) => `${p.target} (${p.tier})`).join(", ") })] : []),
+      ...missingArt.map((a) => fmt(s.missingArt, { path: a.path })),
+    ];
+    const total = [
+      ...draft.art.filter((a) => a.file).map((a) => a.file.size),
+      ...draft.packages.filter((p) => p.file).map((p) => p.file.size),
+    ].reduce((a, b) => a + b, 0);
+    const previewTag = `v${draft.version}-dev.${state.next_build}`;
+    const box = el("div", { class: "pub-upload" },
+      el("p", { class: "pub-src" },
+        el("span", {}, `gizlet.toml ✓ · v${draft.version}`),
+        el("span", {}, fmt(s.artCount, { n: draft.art.length })),
+        el("button", { type: "button", class: "link", onclick: () => chooseFiles() }, s.addFiles),
+        el("button", { type: "button", class: "link", onclick: () => { draft = null; renderBuilds(); } }, s.clear)),
+      ...pkgRows,
+      ...artRows,
       ...problems.map((p) => el("p", { class: "pub-problem" }, p)),
       el("div", { class: "pub-go" },
         el("span", { class: "note" }, fmt(s.upTo, { size: fileSize(lang, total) })),
         el("button", { type: "button", disabled: problems.length > 0, onclick: () => uploadBuild() }, fmt(s.upload, { n: state.next_build, tag: previewTag }))));
+    wireDropZone(box);
+    return box;
   }
 
-  function buildGroups() {
-    const dev = state.builds.filter((b) => b.channel === "dev");
-    const stable = state.builds.filter((b) => b.channel === "stable");
-    const group = (title, hint, items, none) => el("section", { class: "pub-group" },
-      el("div", { class: "pub-group-head" }, el("h3", {}, title), el("small", {}, hint)),
-      items.length ? items.map(buildRow) : el("p", { class: "note" }, none));
-    return el("div", {},
-      group(s.devBuilds, isHosted() ? s.devHint : s.devHintGithub, dev, s.noDev),
-      group(s.stableBuilds, isHosted() ? s.stableHint : s.stableHintGithub, stable, s.noStable));
+  function buildList() {
+    const items = state.builds;
+    return el("section", { class: "pub-group" },
+      el("div", { class: "pub-group-head" },
+        el("h3", {}, s.buildsTitle),
+        el("small", {}, isHosted() ? s.buildsHint : s.buildsHintGithub)),
+      items.length ? items.map(buildRow) : el("p", { class: "note" }, s.noDev));
   }
 
   function buildRow(b) {
-    const role = { pending: s.roles.pending, latest: s.roles.latest, spare: s.roles.spare, stable: s.roles.stable, previous_stable: s.roles.previous_stable, failed: s.roles.failed }[b.role];
+    const role = { pending: s.roles.pending, latest: s.roles.latest, spare: s.roles.spare, stable: s.roles.stable, previous_stable: s.roles.previous_stable, failed: s.roles.failed }[b.role] ?? b.role;
     const actions = [];
     if (b.promotable) {
-      const targetVersion = isHosted() ? state.version : b.default_stable_version;
       actions.push(el("button", {
         type: "button",
-        class: "small pub-stable",
-        onclick: () => (isHosted() ? promoteHosted(b) : promoteGithub(b)),
-      }, fmt(s.promote, { version: targetVersion })));
+        class: b.is_previous_stable ? "secondary small" : "small pub-stable",
+        onclick: () => confirmSetStable(b),
+      }, b.is_previous_stable ? s.rollbackStable : s.setStable));
     }
     if (b.role === "latest" || b.role === "stable") {
       actions.push(el("button", { type: "button", class: "secondary small", onclick: () => copy(state.short_url ?? state.share_url) }, s.copyLink));
     }
-    let meta;
-    if (b.source?.kind === "promoted") {
-      meta = `${fmt(s.promotedFrom, { tag: b.source.from_tag ?? "" })} · ${moment(lang, b.created_at)}`;
-    } else if (b.channel === "stable" && isHosted() && b.build != null) {
-      meta = `${fmt(s.fromBuild, { n: b.build })} · ${moment(lang, b.created_at)}`;
-    } else {
-      const src = s.sources[b.source?.kind] ?? b.source?.kind ?? "";
-      meta = `${src}${b.source?.commit ? ` · ${b.source.commit.slice(0, 7)}` : ""} · ${moment(lang, b.created_at)}`;
-    }
+    const src = s.sources[b.source?.kind] ?? b.source?.kind ?? "";
+    const meta = `${src}${b.source?.commit ? ` · ${b.source.commit.slice(0, 7)}` : ""} · ${moment(lang, b.created_at)}`;
     return el("div", { class: `pub-build${b.role === "failed" ? " bad" : ""}` },
-      el("span", { class: "pub-n" }, b.channel === "dev" && b.build != null ? `#${b.build}` : ""),
+      el("span", { class: "pub-n" }, b.build != null ? `#${b.build}` : ""),
       el("div", {},
         el("code", { class: "pub-tag" }, b.tag),
         el("span", { class: "pub-chips" }, ...b.platforms.map((p) => el("i", {}, s.short[p]))),
@@ -357,134 +356,282 @@ export function mount(root, signal) {
     say(s.copied);
   }
 
-  // --- Reading a project folder --------------------------------------------------------------------
-  function chooseFolder() {
-    folderInput.value = "";
-    folderInput.click();
+  // --- Selecting & matching files (no webkitdirectory, no directory walk) --------------------------
+  function chooseFiles() {
+    filesInput.value = "";
+    filesInput.click();
   }
-  folderInput.addEventListener("change", () => {
-    const files = [...folderInput.files].map((file) => ({ path: file.webkitRelativePath || file.name, file }));
-    readProject(files);
+  filesInput.addEventListener("change", () => {
+    const files = [...(filesInput.files ?? [])];
+    if (files.length) ingestFiles(files);
+  }, { signal });
+  slotInput.addEventListener("change", async () => {
+    const cb = slotCallback;
+    slotCallback = null;
+    const file = slotInput.files?.[0];
+    if (cb && file) await cb(file);
   }, { signal });
 
-  async function readProject(files) {
-    const tomls = files.filter((f) => f.path.split("/").at(-1) === "gizlet.toml").sort((a, b) => a.path.split("/").length - b.path.split("/").length);
-    if (!tomls.length) return say(s.noToml);
-    const base = tomls[0].path.slice(0, -"gizlet.toml".length);
-    const rel = new Map(files.filter((f) => f.path.startsWith(base)).map((f) => [f.path.slice(base.length), f.file]));
-    let inspected;
+  async function assignPackageFile(file, slot) {
     try {
-      inspected = await api("POST", `${HOSTED}/inspect`, { gizlet_toml: await tomls[0].file.text() });
-    } catch (err) {
-      return say(err.message);
+      const m = await readManifest(file);
+      if (m.id && m.id !== state.id) return say(fmt(s.idMismatch, { id: m.id, name: state.name, mine: state.id }));
+      if (m.target !== slot.target || m.tier !== slot.tier) {
+        return say(fmt(s.wrongPackageSlot, { got: `${m.target} · ${m.tier}`, want: `${slot.target} · ${slot.tier}` }));
+      }
+      slot.file = file;
+      renderBuilds();
+    } catch {
+      say(fmt(s.badPackage, { path: file.name }));
     }
-    const name = base.split("/").filter(Boolean).at(-1) ?? "gizlet";
-    const problems = [];
-    if (inspected.id !== state.id) problems.push(fmt(s.idMismatch, { id: inspected.id, name: state.name, mine: state.id }));
-    if (isHosted()) {
-      if (inspected.hosted && inspected.hosted !== state.repo) problems.push(fmt(s.hostedMismatch, { hosted: inspected.hosted, repo: state.repo }));
-    } else {
-      if (inspected.hosted) problems.push(fmt(s.hostedMismatch, { hosted: inspected.hosted, repo: state.repo }));
-      if (!PLAIN_VERSION.test(inspected.version)) problems.push(s.errors.bad_version);
-    }
-    const art = [];
-    for (const path of inspected.files) {
-      const file = rel.get(path);
-      if (file) art.push({ path, file });
-      else problems.push(fmt(s.missingArt, { path }));
-    }
-    const inDist = [...rel].filter(([p]) => /^dist\/[^/]+\.gzl$/i.test(p));
-    const candidates = inDist.length ? inDist : [...rel].filter(([p]) => /^[^/]+\.gzl$/i.test(p));
-    const found = new Map();
-    for (const [path, file] of candidates) {
+  }
+
+  async function ingestFiles(files) {
+    const tomlFile = files.find((f) => f.name.toLowerCase() === "gizlet.toml");
+    const others = files.filter((f) => f !== tomlFile);
+    if (!draft && !tomlFile) return say(s.noToml);
+
+    if (tomlFile) {
+      const tomlText = await tomlFile.text();
+      let inspected;
       try {
-        const m = await manifestOf(file);
-        if (m.id && m.id !== state.id) continue;
-        const key = `${m.target} ${m.tier}`;
-        if (!found.has(key) || found.get(key).file.lastModified < file.lastModified) found.set(key, { path, file });
-      } catch {
-        problems.push(fmt(s.badPackage, { path }));
+        inspected = await api("POST", `${HOSTED}/inspect`, { gizlet_toml: tomlText });
+      } catch (err) {
+        return say(err.message);
+      }
+      const problems = [];
+      if (inspected.id !== state.id) problems.push(fmt(s.idMismatch, { id: inspected.id, name: state.name, mine: state.id }));
+      if (isHosted()) {
+        if (inspected.hosted && inspected.hosted !== state.repo) problems.push(fmt(s.hostedMismatch, { hosted: inspected.hosted, repo: state.repo }));
+      } else if (inspected.hosted) {
+        problems.push(fmt(s.hostedMismatch, { hosted: inspected.hosted, repo: state.repo }));
+      }
+      if (!PLAIN_VERSION.test(inspected.version)) problems.push(s.errors.bad_version);
+
+      const latestArtByPath = new Map((state.latest_art ?? []).map((a) => [a.path, a.url]));
+      const prevPkgs = new Map((draft?.packages ?? []).filter((p) => p.file).map((p) => [`${p.target} ${p.tier}`, p.file]));
+      const prevArt = new Map((draft?.art ?? []).filter((a) => a.file).map((a) => [a.path, a.file]));
+
+      const packages = inspected.packages.map((p) => ({
+        ...p,
+        file: prevPkgs.get(`${p.target} ${p.tier}`) ?? null,
+      }));
+      const art = inspected.files.map((path) => {
+        const existingFile = prevArt.get(path) ?? null;
+        const prevUrl = latestArtByPath.get(path) ?? null;
+        return { path, file: existingFile, reuse: !existingFile && Boolean(prevUrl), prevUrl };
+      });
+      draft = { toml: tomlText, version: inspected.version, problems, packages, art };
+    }
+
+    // Match dropped/selected .gzl packages by manifest.json (target + tier) and store files by basename.
+    const artBaseCount = new Map();
+    for (const a of draft.art) {
+      const base = a.path.split("/").at(-1).toLowerCase();
+      artBaseCount.set(base, (artBaseCount.get(base) ?? 0) + 1);
+    }
+
+    for (const file of others) {
+      if (/\.gzl$/i.test(file.name)) {
+        try {
+          const m = await readManifest(file);
+          if (m.id && m.id !== state.id) continue;
+          const slot = draft.packages.find((p) => p.target === m.target && p.tier === m.tier);
+          if (slot) slot.file = file;
+        } catch {
+          say(fmt(s.badPackage, { path: file.name }));
+        }
+        continue;
+      }
+      const lower = file.name.toLowerCase();
+      if (artBaseCount.get(lower) === 1) {
+        const artSlot = draft.art.find((a) => a.path.split("/").at(-1).toLowerCase() === lower);
+        if (artSlot) {
+          artSlot.file = file;
+          artSlot.reuse = false;
+        }
       }
     }
-    const packages = inspected.packages.map((p) => ({ ...p, file: found.get(`${p.target} ${p.tier}`)?.file ?? null }));
-    project = { name, version: inspected.version, toml: await tomls[0].file.text(), art, packages, problems };
+
     tab = "builds";
     renderHead();
     renderBuilds();
   }
 
-  // --- Uploading a build ---------------------------------------------------------------------------
-  function put(url, blob, onProgress) {
+  // --- Uploading a build (4 steps, 16 MiB × 3 concurrency, zero non-JSON deadlock) -----------------
+  function putPart(url, blob, uploadToken, onProgress) {
     return new Promise((ok, no) => {
       const xhr = new XMLHttpRequest();
       xhr.open("PUT", url);
-      xhr.withCredentials = true;
+      xhr.withCredentials = false;
+      xhr.timeout = PART_TIMEOUT_MS;
+      xhr.setRequestHeader("authorization", `Bearer ${uploadToken}`);
       xhr.setRequestHeader("content-type", "application/octet-stream");
-      xhr.upload.onprogress = (e) => onProgress(e.loaded);
-      xhr.onload = () => (xhr.status === 201 || xhr.status === 204 ? ok(xhr.status) : no(Object.assign(new Error(s.errors[JSON.parse(xhr.responseText || "{}")?.error?.code] ?? fmt(t.requestFailed, { status: xhr.status })), { status: xhr.status })));
-      xhr.onerror = () => no(new Error(s.offline));
+      xhr.upload.onprogress = (e) => {
+        if (e.lengthComputable || e.loaded > 0) onProgress(e.loaded);
+      };
+      xhr.onload = () => {
+        if (xhr.status === 201 || xhr.status === 204) return ok(xhr.status);
+        let body = null;
+        try {
+          body = JSON.parse(xhr.responseText || "");
+        } catch {
+          body = null;
+        }
+        const code = body?.error?.code;
+        const message = s.errors[code] ?? body?.error?.message ?? fmt(t.requestFailed, { status: xhr.status });
+        no(Object.assign(new Error(message), { status: xhr.status, code }));
+      };
+      xhr.onerror = () => no(Object.assign(new Error(s.offline), { retryable: true }));
+      xhr.ontimeout = () => no(Object.assign(new Error(s.timeout ?? s.offline), { retryable: true }));
+      xhr.onabort = () => no(Object.assign(new Error(s.aborted ?? s.offline), { retryable: false }));
       xhr.send(blob);
     });
   }
 
+  function renderUpload() {
+    if (tab === "builds" && uploading) panel("builds").querySelector(".pub-upload")?.replaceWith(uploadCard());
+  }
+
   async function uploadBuild() {
-    const p = project;
-    const files = [...p.art.map((a) => ({ name: a.path, file: a.file, art: a })), ...p.packages.map((k) => ({ name: s.platforms[k.platform], file: k.file, pkg: k }))];
-    const total = files.reduce((n, f) => n + f.file.size, 0);
-    uploading = { label: s.reading, rows: files.filter((f) => f.pkg).map((f) => ({ name: f.name, done: 0 })) };
+    const p = draft;
+    const newArt = p.art.filter((a) => !a.reuse && a.file);
+    const totalRaw = [...newArt.map((a) => a.file.size), ...p.packages.map((k) => k.file.size)].reduce((n, b) => n + b, 0);
+    uploading = {
+      label: s.opening,
+      rows: p.packages.map((k) => ({ key: `${k.target} ${k.tier}`, name: s.platforms[k.platform], done: 0 })),
+    };
     renderBuilds();
+
     try {
-      let read = 0;
-      for (const f of files) {
-        f.sha256 = await sha256(f.file, (n) => { read += n; uploading.label = fmt(s.readingPct, { pct: Math.round((read / total) * 100) }); });
+      // Stage 1: Hash new store art files and reserve build #N + upload_token (single auth call).
+      let hashedBytes = 0;
+      const artTotal = newArt.reduce((n, a) => n + a.file.size, 0);
+      const artHashes = new Map();
+      const blobsBySha = new Map();
+      if (artTotal > 0) {
+        uploading.label = s.reading;
+        renderUpload();
+        for (const a of newArt) {
+          const sum = await sha256(a.file, (n) => {
+            hashedBytes += n;
+            uploading.label = fmt(s.readingPct, { pct: Math.min(100, Math.round((hashedBytes / Math.max(1, totalRaw)) * 100)) });
+            renderUpload();
+          });
+          artHashes.set(a.path, sum);
+          blobsBySha.set(sum, { blob: a.file, row: null });
+        }
       }
+
       uploading.label = s.opening;
-      renderBuilds();
-      const open = await api("POST", `${H}/builds`, {
-        gizlet_toml: p.toml,
-        files: files.filter((f) => f.art).map((f) => ({ path: f.art.path, size: f.file.size, sha256: f.sha256 })),
-        packages: files.filter((f) => f.pkg).map((f) => ({ target: f.pkg.target, tier: f.pkg.tier, size: f.file.size, sha256: f.sha256 })),
-      });
-      const send = async (missing) => {
-        const bytes = missing.reduce((n, m) => n + m.size, 0);
-        let sent = 0;
-        uploading.label = fmt(s.uploading, { n: open.build, size: fileSize(lang, bytes) });
+      renderUpload();
+      const artPayload = p.art.map((a) => (a.reuse ? { path: a.path, reuse: true } : { path: a.path, size: a.file.size, sha256: artHashes.get(a.path) }));
+      const open = await api("POST", `${H}/builds`, { gizlet_toml: p.toml, art: artPayload });
+      const tokenHeader = { authorization: `Bearer ${open.upload_token}` };
+
+      // Stage 2: Client-side zero-copy ZIP version patch + SHA-256 of final patched packages.
+      uploading.label = fmt(s.patching, { version: open.version });
+      renderUpload();
+      const patchedPkgs = [];
+      for (const k of p.packages) {
+        const { blob } = await patchZipVersion(k.file, open.version);
+        const row = uploading.rows.find((r) => r.key === `${k.target} ${k.tier}`);
+        const sum = await sha256(blob, (n) => {
+          hashedBytes += n;
+          uploading.label = fmt(s.readingPct, { pct: Math.min(100, Math.round((hashedBytes / Math.max(1, totalRaw)) * 100)) });
+          renderUpload();
+        });
+        patchedPkgs.push({ target: k.target, tier: k.tier, size: blob.size, sha256: sum, blob, row });
+        blobsBySha.set(sum, { blob, row });
+      }
+
+      const registered = await api(
+        "PUT",
+        `${H}/builds/${open.build}/packages`,
+        { packages: patchedPkgs.map((k) => ({ target: k.target, tier: k.tier, size: k.size, sha256: k.sha256 })) },
+        tokenHeader,
+      );
+
+      // Stage 3: 16 MiB × 3 concurrent part uploads using build upload_token only.
+      const sendMissing = async (missing) => {
+        if (!missing.length) return;
+        const partSize = registered.part_size ?? open.part_size;
+        const totalBytes = missing.reduce((n, m) => n + m.size, 0);
+        uploading.label = fmt(s.uploading, { n: open.build, size: fileSize(lang, totalBytes) });
+        renderUpload();
+
+        const partLoaded = new Map();
+        const tasks = [];
         for (const m of missing) {
-          const f = files.find((x) => x.sha256 === m.sha256);
-          const row = uploading.rows.find((r) => r.name === f.name);
+          const entry = blobsBySha.get(m.sha256);
+          if (!entry) throw new Error(`missing local blob ${m.sha256}`);
           for (let part = 1; part <= m.parts; part++) {
-            const slice = f.file.slice((part - 1) * open.part_size, part * open.part_size);
+            const start = (part - 1) * partSize;
+            const end = Math.min(m.size, part * partSize);
+            tasks.push({ m, part, slice: entry.blob.slice(start, end), row: entry.row });
+          }
+        }
+
+        const updateRowProgress = (sha, size, row) => {
+          if (!row) return;
+          let sum = 0;
+          for (const [k, v] of partLoaded) if (k.startsWith(`${sha}:`)) sum += v;
+          row.done = Math.min(1, sum / Math.max(1, size));
+          renderUpload();
+        };
+
+        let next = 0;
+        let failed = null;
+        const worker = async () => {
+          while (!failed) {
+            const task = tasks[next++];
+            if (!task) return;
+            const { m, part, slice, row } = task;
+            const pKey = `${m.sha256}:${part}`;
             for (let attempt = 1; ; attempt++) {
               try {
-                await put(`${H}/blobs/${m.sha256}/${part}`, slice, (n) => {
-                  if (row) row.done = Math.min(1, ((part - 1) * open.part_size + n) / m.size);
-                  renderUpload();
+                await putPart(`${H}/builds/${open.build}/blobs/${m.sha256}/${part}`, slice, open.upload_token, (loaded) => {
+                  partLoaded.set(pKey, Math.min(slice.size, loaded));
+                  updateRowProgress(m.sha256, m.size, row);
                 });
+                partLoaded.set(pKey, slice.size);
+                updateRowProgress(m.sha256, m.size, row);
                 break;
               } catch (err) {
-                if (attempt >= 4 || (err.status && err.status < 500)) throw err;
-                await new Promise((r) => setTimeout(r, 1000 * attempt));
+                const retryable = err.retryable === true || !err.status || err.status >= 500 || err.status === 408 || err.status === 429;
+                if (attempt >= MAX_PART_ATTEMPTS || !retryable) {
+                  failed = err;
+                  return;
+                }
+                partLoaded.set(pKey, 0);
+                updateRowProgress(m.sha256, m.size, row);
+                await new Promise((r) => setTimeout(r, 1000 * 2 ** (attempt - 1)));
               }
             }
-            sent += slice.size;
           }
-          if (row) row.done = 1;
-          renderUpload();
-        }
-        return sent;
+        };
+        const pool = Array.from({ length: Math.min(UPLOAD_CONCURRENCY, tasks.length) }, () => worker());
+        await Promise.all(pool);
+        if (failed) throw failed;
       };
-      for (const r of uploading.rows) if (!open.missing.some((m) => files.find((f) => f.sha256 === m.sha256)?.name === r.name)) r.done = 1;
-      await send(open.missing);
+
+      for (const k of patchedPkgs) {
+        if (!registered.missing.some((m) => m.sha256 === k.sha256) && k.row) k.row.done = 1;
+      }
+      renderUpload();
+      await sendMissing(registered.missing);
+
+      // Stage 4: Submit build (on 409 incomplete, re-upload only err.missing).
       uploading.label = s.submitting;
       renderUpload();
       try {
-        await api("POST", `${H}/builds/${open.build}/submit`);
+        await api("POST", `${H}/builds/${open.build}/submit`, undefined, tokenHeader);
       } catch (err) {
-        if (err.code !== "incomplete") throw err;
-        await send(open.missing);
-        await api("POST", `${H}/builds/${open.build}/submit`);
+        if (err.code !== "incomplete" || !Array.isArray(err.missing) || !err.missing.length) throw err;
+        await sendMissing(err.missing);
+        await api("POST", `${H}/builds/${open.build}/submit`, undefined, tokenHeader);
       }
-      project = null;
+      draft = null;
       say(fmt(s.submitted, { n: open.build }));
     } catch (err) {
       say(err.message);
@@ -492,10 +639,6 @@ export function mount(root, signal) {
       uploading = null;
       await loadState();
     }
-  }
-
-  function renderUpload() {
-    if (tab === "builds" && uploading) panel("builds").querySelector(".pub-upload")?.replaceWith(uploadCard());
   }
 
   // --- Dialogs -------------------------------------------------------------------------------------
@@ -508,90 +651,28 @@ export function mount(root, signal) {
     dialog.showModal();
   }
 
-  function promoteHosted(b) {
-    const [x, y, z] = state.version.split(".").map(Number);
-    const go = el("button", { type: "button", class: "pub-stable" }, fmt(s.promote, { version: state.version }));
+  function confirmSetStable(b) {
+    const isRollback = Boolean(b.is_previous_stable);
+    const go = el("button", { type: "button", class: "pub-stable" }, isRollback ? s.rollbackStable : s.setStable);
     go.addEventListener("click", async () => {
       go.disabled = true;
       try {
-        await api("POST", `${H}/stable`, { build: b.build });
+        const res = await api("POST", `${H}/stable`, { tag: b.tag });
         dialog.close();
-        say(fmt(s.promoting, { version: state.version }));
+        say(fmt(s.stableUpdated, { tag: res.stable }));
         await loadState();
       } catch (err) {
         say(err.message);
         go.disabled = false;
       }
     });
-    openModal(fmt(s.promoteTitle, { version: state.version }), [
-      el("p", {}, fmt(s.promoteText, { n: b.build, tag: b.tag, version: state.version })),
-      el("ul", {}, el("li", {}, s.promoteDevices), el("li", {}, fmt(s.promoteBytes, { n: b.build })), el("li", {}, fmt(s.promoteNext, { next: `${x}.${y}.${z + 1}` }))),
-      b.role === "spare" ? el("p", { class: "note" }, s.promoteSpare) : null,
-    ], [go]);
-  }
-
-  function promoteGithub(b) {
-    const initial = b.default_stable_version ?? b.version.split("-")[0];
-    const verInput = el("input", { value: initial, autocomplete: "off", spellcheck: "false", "aria-label": s.stableVersionLabel });
-    const hint = el("small", { class: "note" }, s.promoteGithubHint);
-    const go = el("button", { type: "button", class: "pub-stable" }, fmt(s.promote, { version: initial }));
-    const validate = () => {
-      const v = verInput.value.trim();
-      const ok = PLAIN_VERSION.test(v);
-      go.disabled = !ok;
-      go.textContent = ok ? fmt(s.promote, { version: v }) : fmt(s.promote, { version: initial });
-      hint.textContent = ok ? s.promoteGithubHint : s.errors.bad_version;
-      hint.classList.toggle("bad", !ok);
-    };
-    verInput.addEventListener("input", validate);
-    go.addEventListener("click", async () => {
-      const version = verInput.value.trim();
-      if (!PLAIN_VERSION.test(version)) return;
-      go.disabled = true;
-      try {
-        await api("POST", `${H}/stable`, { from_tag: b.tag, version });
-        dialog.close();
-        say(fmt(s.promoting, { version }));
-        await loadState();
-      } catch (err) {
-        say(err.message);
-        go.disabled = false;
-      }
-    });
-    openModal(fmt(s.promoteTitle, { version: initial }), [
-      el("p", {}, fmt(s.promoteGithubText, { tag: b.tag })),
-      el("label", { class: "pub-field" }, s.stableVersionLabel, el("span", { class: "pub-input" }, el("span", {}, "v"), verInput)),
-      hint,
+    openModal(fmt(isRollback ? s.rollbackTitle : s.setStableTitle, { tag: b.tag }), [
+      el("p", {}, fmt(isRollback ? s.rollbackText : s.setStableText, { tag: b.tag })),
       el("ul", {},
         el("li", {}, s.promoteDevices),
-        el("li", {}, s.promoteGithubBytes),
-        el("li", {}, s.promoteGithubNoTag)),
+        el("li", {}, s.setStableInstant),
+        state.stable_tag ? el("li", {}, fmt(s.setStablePrevious, { prev: state.stable_tag })) : null),
     ], [go]);
-  }
-
-  function newVersion() {
-    const [x, y] = state.version.split(".").map(Number);
-    const choices = [[`${x}.${y + 1}.0`, s.minor], [`${x + 1}.0.0`, s.major]];
-    const custom = el("input", { placeholder: `${x}.${y + 2}.0`, "aria-label": s.custom, size: 10 });
-    const radios = choices.map(([v, label], i) => el("label", { class: "pub-radio" }, el("input", { type: "radio", name: "pub-v", value: v, checked: i === 0 }), el("b", {}, v), " ", label));
-    const own = el("label", { class: "pub-radio" }, el("input", { type: "radio", name: "pub-v", value: "custom" }), s.custom, " ", custom);
-    const go = el("button", { type: "button" }, s.change);
-    custom.addEventListener("input", () => { own.querySelector("input").checked = true; });
-    go.addEventListener("click", async () => {
-      const picked = dialog.querySelector('input[name="pub-v"]:checked').value;
-      const version = picked === "custom" ? custom.value.trim() : picked;
-      go.disabled = true;
-      try {
-        await api("PUT", `${H}/version`, { version });
-        dialog.close();
-        say(fmt(s.versionChanged, { version }));
-        await loadState();
-      } catch (err) {
-        say(err.message);
-        go.disabled = false;
-      }
-    });
-    openModal(s.newVersion, [el("p", {}, fmt(s.versionText, { version: state.version })), ...radios, own], [go]);
   }
 
   // --- GitHub tab ----------------------------------------------------------------------------------
@@ -628,7 +709,15 @@ export function mount(root, signal) {
     }
     const lead = el("p", { class: "lede pub-lead" }, s.githubLead);
     if (state.github) {
-      const yaml = "  upload:\n    needs: packages\n    if: github.event_name == 'push'\n    permissions:\n      contents: read\n      id-token: write\n    uses: gizlet/.github/.github/workflows/hosted-build.yml@latest";
+      const yaml = [
+        "  upload:",
+        "    needs: packages",
+        "    if: github.event_name == 'push'",
+        "    permissions:",
+        "      contents: read",
+        "      id-token: write",
+        "    uses: gizlet/.github/.github/workflows/hosted-build.yml@latest",
+      ].join(String.fromCharCode(10));
       box.replaceChildren(lead, el("div", { class: "pub-card" },
         el("p", {}, el("b", {}, state.github.repo), el("br"), el("small", { class: "note" }, fmt(s.boundBy, { who: state.github.bound_by, date: moment(lang, state.github.bound_at) }))),
         el("p", {}, s.workflowText),

@@ -31,7 +31,12 @@ async function* files(dir: string): AsyncGenerator<string> {
 
 const KEEP = /<(pre|textarea)\b[\s\S]*?<\/\1>/g;
 const collapse = (code: string) =>
-  code.replace(/[ \t]*\n\s*/g, (space, at: number) => (code[at + space.length] === "`" && !/[>`]/.test(code[at - 1] ?? "") ? space : " "));
+  code.replace(/[ \t]*\n\s*/g, (space, at: number) =>
+    (space === "\n" && code[at - 1] === "`" && code[at + 1] === "`") ||
+    (code[at + space.length] === "`" && !/[>`]/.test(code[at - 1] ?? ""))
+      ? space
+      : " ",
+  );
 
 /** The template literals' line breaks and indentation, as one space; <pre> and <textarea> as they are. */
 function squeeze(code: string): string {

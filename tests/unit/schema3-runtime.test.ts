@@ -406,11 +406,12 @@ function seedGizlet(
     ],
   };
   const now = 1700000000000;
+  const stableTag = version.includes("-") ? null : tag;
   db.prepare(
-    `INSERT INTO gizlets (repo, owner, name_repo, repository_id, app_id, name, kind, category, platform, targets, tiers, latest_tag, version, visibility, publish, created_at, updated_at, checked_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '["aarch64-unknown-linux-gnu"]', '["lite"]', ?, ?, ?, ?, ?, ?, ?)
-     ON CONFLICT (repo) DO UPDATE SET kind = excluded.kind, latest_tag = excluded.latest_tag, version = excluded.version, visibility = excluded.visibility, publish = excluded.publish, platform = excluded.platform`,
-  ).run(repo, owner, name, 1001, id, name, kind, kind === "app" ? category : "app", platform, tag, version, visibility, publish, now, now, now);
+    `INSERT INTO gizlets (repo, owner, name_repo, repository_id, app_id, name, kind, category, platform, targets, tiers, latest_tag, version, stable_tag, visibility, publish, created_at, updated_at, checked_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '["aarch64-unknown-linux-gnu"]', '["lite"]', ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT (repo) DO UPDATE SET kind = excluded.kind, latest_tag = excluded.latest_tag, version = excluded.version, stable_tag = COALESCE(excluded.stable_tag, gizlets.stable_tag), visibility = excluded.visibility, publish = excluded.publish, platform = excluded.platform`,
+  ).run(repo, owner, name, 1001, id, name, kind, kind === "app" ? category : "app", platform, tag, version, stableTag, visibility, publish, now, now, now);
   db.prepare(
     `INSERT INTO releases (repo, tag, version, status, warnings, spec_json, mirrored, published_at, updated_at, repository_id)
      VALUES (?, ?, ?, 'ready', '[]', ?, 1, ?, ?, 1001)`,
@@ -500,7 +501,8 @@ test("dependency validation, topological closure, channel fallback, and discover
     `);
     await assert.rejects(() => validateSpecDependencies(env, "github.com/org/bad1", noEntryRunner), /must declare an entry/);
 
-    // Stable release depending on dev-only runtime fails; dev release succeeds with fallback
+    // Stable release depending on dev-only runtime fails; dev release succeeds with fallback.
+    // Once dev-rt's explicit stable_tag pointer is set to v1.0.0-dev.1, marking an app stable passes.
     const stableWithDevRt = parseGizletToml(`
       id = "dev.org.devdep"
       name = "DevDep"
@@ -514,6 +516,10 @@ test("dependency validation, topological closure, channel fallback, and discover
     await assert.rejects(() => validateSpecDependencies(env, "github.com/org/devdep", stableWithDevRt), /no ready stable runtime/);
     const devWithDevRt = { ...stableWithDevRt, version: "1.0.0-dev.1" };
     await validateSpecDependencies(env, "github.com/org/devdep", devWithDevRt);
+    await assert.rejects(() => validateSpecDependencies(env, "github.com/org/devdep", devWithDevRt, "stable"), /no ready stable runtime/);
+    db.prepare("UPDATE gizlets SET stable_tag = 'v1.0.0-dev.1' WHERE repo = 'github.com/org/dev-rt'").run();
+    await validateSpecDependencies(env, "github.com/org/devdep", devWithDevRt, "stable");
+    db.prepare("UPDATE gizlets SET stable_tag = NULL WHERE repo = 'github.com/org/dev-rt'").run();
     // dev channel also falls back to stable godot/mesa when no newer dev release exists
     const devFallback = await resolvePackageRuntimes(env, "github.com/org/mygame", specValid.packages[0]!, TARGET, "lite", "dev");
     assert.ok("runtimes" in devFallback);

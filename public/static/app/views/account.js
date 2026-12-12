@@ -178,7 +178,7 @@ ${store.profiles.length < store.max_profiles
   const gizlets = setGroup(
     t.gizlets,
     { lede: mine.github_login ? t.gizletsText(mine.github_login) : t.publishText, action: createAction, panel: false },
-    html`${gizletsBody}<dialog class="modal pub-dialog" id="gizlet-create-dialog"></dialog><input type="file" id="gizlet-create-folder" webkitdirectory multiple hidden>`,
+    html`${gizletsBody}<dialog class="modal pub-dialog" id="gizlet-create-dialog"></dialog><input type="file" id="gizlet-create-file" accept=".toml,text/plain" hidden>`,
   );
 
   const methodRow = ({ glyph, title: label, connected, handle, enabled, unlinkId, unlinkText, linkCls, linkText, note = "" }) => {

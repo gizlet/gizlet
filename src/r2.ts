@@ -35,7 +35,7 @@ export async function deletePrefix(env: Env, prefix: string): Promise<void> {
  * still running when this runs finds itself superseded and deletes what it wrote after
  * (`mirrorRelease`).
  */
-export async function pruneRevisions(env: Env, repo: string, tag: string, revision: number, keepRevisions: ReadonlySet<number> = new Set()): Promise<void> {
+export async function pruneRevisions(env: Env, repo: string, tag: string, revision: number): Promise<void> {
   for (const root of [packagesRoot(repo, tag), `${repo}/${tag}/device/`, `${repo}/${tag}/web/`]) {
     // List them all first: deleting while paging through a listing would skip some.
     const old: string[] = [];
@@ -44,7 +44,7 @@ export async function pruneRevisions(env: Env, repo: string, tag: string, revisi
       const list = await env.BUCKET.list({ prefix: root, delimiter: "/", cursor });
       for (const prefix of list.delimitedPrefixes) {
         const n = Number(/^r(\d+)\/$/.exec(prefix.slice(root.length))?.[1]);
-        if (Number.isSafeInteger(n) && n < revision && !keepRevisions.has(n)) old.push(prefix);
+        if (Number.isSafeInteger(n) && n < revision) old.push(prefix);
       }
       cursor = list.truncated ? list.cursor : undefined;
     } while (cursor);
@@ -52,13 +52,11 @@ export async function pruneRevisions(env: Env, repo: string, tag: string, revisi
   }
 }
 
-/** How long an abandoned stable-promotion reservation (whose worker died before indexing) lasts. */
-export const PROMOTION_RESERVE_TTL_MS = 2 * 60 * 1000;
-
 /**
- * Recursive package-hash closure across packages and package_lineage for a reported release
- * revision (?1 = repo, ?2 = tag, ?3 = revision), propagating quarantine across any number of
- * rewrite/re-upload generations in both directions.
+ * Legacy read-only package-hash closure across `packages` and pre-migration `package_lineage`
+ * for a reported release revision (?1 = repo, ?2 = tag, ?3 = revision). New uploads never write
+ * to `package_lineage` because `.gzl` bytes are never rewritten on the server, but keeping the
+ * closure ensures pre-migration rewritten releases still quarantine when their source is reported.
  */
 export const TAINTED_LINEAGE_CTE = `WITH RECURSIVE
   edges(a, b) AS (
@@ -79,40 +77,3 @@ export const TAINTED_LINEAGE_CTE = `WITH RECURSIVE
     UNION
     SELECT e.b FROM tainted t JOIN edges e ON e.a = t.sha256
   )`;
-
-/**
- * Source dev tags and revisions currently pinned by an active or freshly reserved in-page
- * promotion, including the window after `promoteRepoStable` reserves the snapshot and before
- * `indexRelease` creates or updates the destination release row.
- */
-export async function pinnedPromotionSources(
-  env: Env,
-  repo: string,
-  now = Date.now(),
-): Promise<{ source_tag: string; source_revision: number }[]> {
-  const { results } = await env.DB.prepare(
-    `SELECT p.source_tag, p.source_revision FROM promoted_releases p
-       LEFT JOIN releases r ON r.repo = p.repo AND r.tag = p.tag
-      WHERE p.repo = ?1
-        AND (
-          r.status IN ('pending', 'mirroring', 'checking')
-          OR (coalesce(r.status, '') != 'ready' AND EXISTS (
-            SELECT 1 FROM repo_upload_state u
-             WHERE u.repo = p.repo AND u.promoting_tag = p.tag AND coalesce(u.promoting_at, 0) >= ?2
-          ))
-        )`,
-  )
-    .bind(repo, now - PROMOTION_RESERVE_TTL_MS)
-    .all<{ source_tag: string; source_revision: number }>();
-  return results;
-}
-
-/**
- * Prune R2 revision folders older than `revision` for `(repo, tag)`, preserving any source
- * revision still referenced by an active or reserved in-page stable promotion.
- */
-export async function pruneTagRevisions(env: Env, repo: string, tag: string, revision: number, now = Date.now()): Promise<void> {
-  const pinned = await pinnedPromotionSources(env, repo, now);
-  const keep = new Set(pinned.filter((p) => p.source_tag === tag).map((p) => p.source_revision));
-  await pruneRevisions(env, repo, tag, revision, keep);
-}

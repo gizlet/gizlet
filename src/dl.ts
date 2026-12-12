@@ -10,8 +10,7 @@ import { deviceIdOf, linkDevice, recordEvent } from "./fame";
 import { authorCheck, authorOf } from "./fame-authors";
 import { BLOG_IMAGE_NAME, blogImageKey } from "./blog-images";
 import { assetUrl, rawUrl, readCapped, reader } from "./github";
-import { HostedReader } from "./hosted-reader";
-import { PromotedReader } from "./promoted-reader";
+import { readUploadedArt } from "./hosted";
 import { artKey, contentType, indexedFiles, MAX_ART_BYTES } from "./mirror";
 import { OS_DEV_TAG, OS_FILE, OS_TAG } from "./os-release";
 import { latestMacosRelease, MACOS_FILE, MACOS_LATEST, macosKey } from "./macos-release";
@@ -288,11 +287,15 @@ async function resizedArt(c: Context<App>, web: boolean) {
   if (labelled === String(rel.revision)) source = mirrored!.body;
   else await mirrored?.body.cancel();
   if (!source) {
-    const ref = { owner: g.owner, name: g.name_repo, key: r.key };
-    const src = rel.source === "uploaded" ? new HostedReader(c.env, ref) : rel.source === "promoted" ? new PromotedReader(c.env, ref) : await reader(c.env, ref);
-    const got = await src.file(tag, art.source);
-    if (got.ok) source = await readCapped(got, MAX_ART_BYTES).catch(() => null);
-    else await got.body?.cancel();
+    if (rel.source === "uploaded") {
+      source = await readUploadedArt(c.env, r.key, tag, art.source);
+    } else {
+      const ref = { owner: g.owner, name: g.name_repo, key: r.key };
+      const src = await reader(c.env, ref);
+      const got = await src.file(tag, art.source);
+      if (got.ok) source = await readCapped(got, MAX_ART_BYTES).catch(() => null);
+      else await got.body?.cancel();
+    }
   }
   if (!source && mirrored && labelled === undefined) source = (await c.env.BUCKET.get(artKey(r.key, tag, art.source)))?.body ?? null;
   if (source && (await storeDeviceArt(c.env, key, art, source))) {
@@ -373,8 +376,8 @@ dl.on(["GET", "HEAD"], `/${KEY}/:tag/:file{.+}`, async (c) => {
   };
   const res = await fromR2(c, key, file, cacheControl, isPackage ? rel.sha256 : null, countDownload, edgeCache);
   if (res) return res;
-  // Hosted, manually uploaded and in-page promoted releases are only ever in R2.
-  if (r.key.startsWith(`${HOSTED_HOST}/`) || rel.source === "uploaded" || rel.source === "promoted") return c.text("Not found", 404);
+  // Hosted and manually uploaded releases are only ever in R2.
+  if (r.key.startsWith(`${HOSTED_HOST}/`) || rel.source === "uploaded") return c.text("Not found", 404);
   // Not mirrored (an older ready release, pruned from R2): hand off to GitHub. The client
   // checks the package against the sha256 the API gave it. A private repository's assets have
   // no public URL, so the GitHub App asks for a short-lived one, which is never cached; when

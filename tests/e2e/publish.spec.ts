@@ -65,7 +65,7 @@ function storeZip(entries: { name: string; data: Uint8Array; mode?: number }[]):
   return Buffer.concat([...locals, dir, eocd]);
 }
 
-function aarch64Elf(): Buffer {
+function aarch64Elf(salt = 0): Buffer {
   const b = Buffer.alloc(64);
   b[0] = 0x7f; b[1] = 0x45; b[2] = 0x4c; b[3] = 0x46; // \x7fELF
   b[4] = 2; // 64-bit
@@ -73,6 +73,7 @@ function aarch64Elf(): Buffer {
   b[6] = 1; // version
   b.writeUInt16LE(2, 16); // ET_EXEC
   b.writeUInt16LE(183, 18); // EM_AARCH64
+  b[63] = salt & 0xff;
   return b;
 }
 
@@ -95,14 +96,14 @@ function validPng256(): Buffer {
   return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", ihdr), chunk("IDAT", idat), chunk("IEND", Buffer.alloc(0))]);
 }
 
-function makeProject(dir: string, id: string, slug: string, handle: string) {
-  const root = join(dir, slug);
+function writeProjectFiles(dir: string, id: string, slug: string, handle: string, version: string, salt = 0) {
+  const root = join(dir, `${slug}-${version}`);
   mkdirSync(join(root, "store"), { recursive: true });
   mkdirSync(join(root, "dist"), { recursive: true });
   const toml = [
     `id = "${id}"`,
     `name = "Browser Snail"`,
-    `version = "0.1.0"`,
+    `version = "${version}"`,
     `description = "Uploaded from the web publish console."`,
     `icon = "store/icon.png"`,
     `hosted = "gizlet.io/${handle.toLowerCase()}/${slug}"`,
@@ -112,19 +113,22 @@ function makeProject(dir: string, id: string, slug: string, handle: string) {
     `tier = "lite"`,
     `entry = "bin/game"`,
   ].join("\n");
-  writeFileSync(join(root, "gizlet.toml"), toml);
-  writeFileSync(join(root, "store", "icon.png"), validPng256());
+  const tomlPath = join(root, "gizlet.toml");
+  const iconPath = join(root, "store", "icon.png");
+  const gzlPath = join(root, "dist", `${slug}-os.gzl`);
+  writeFileSync(tomlPath, toml);
+  writeFileSync(iconPath, validPng256());
 
   const manifest = Buffer.from(JSON.stringify({
     schema: 1,
     id,
     name: "Browser Snail",
-    version: "0.1.0",
+    version,
     target: "aarch64-unknown-linux-gnu",
     tier: "lite",
     entry: "bin/game",
   }, null, 2));
-  const bin = aarch64Elf();
+  const bin = aarch64Elf(salt);
   const sha = (b: Buffer) => createHash("sha256").update(b).digest("hex");
   const checksums = Buffer.from(`${sha(manifest)}  manifest.json\n${sha(bin)}  bin/game\n`);
   const gzl = storeZip([
@@ -132,11 +136,11 @@ function makeProject(dir: string, id: string, slug: string, handle: string) {
     { name: "bin/game", data: bin, mode: 0o100755 },
     { name: "CHECKSUMS", data: checksums },
   ]);
-  writeFileSync(join(root, "dist", `${slug}-os.gzl`), gzl);
-  return root;
+  writeFileSync(gzlPath, gzl);
+  return { root, tomlPath, iconPath, gzlPath };
 }
 
-test("unified gizlets tab creates a gizlet with Gizlet ID, uploads a folder, promotes stable, edits Gizlet ID, and adapts to phone width", async ({ page, baseURL, problems }) => {
+test("unified gizlets tab creates a gizlet, uploads files without webkitdirectory, reuses store art, survives HTML 413/502/504/network drops, switches & rolls back stable pointer, and adapts to phone width", async ({ page, baseURL, problems }) => {
   const suffix = Math.random().toString(36).slice(2, 8);
   const email = `pub-${suffix}@example.test`;
   const handle = `pub${suffix}`;
@@ -160,7 +164,8 @@ test("unified gizlets tab creates a gizlet with Gizlet ID, uploads a folder, pro
 
   const tmp = mkdtempSync(join(tmpdir(), "gizlet-pub-e2e-"));
   try {
-    const projectDir = makeProject(tmp, id, slug, handle);
+    const v1 = writeProjectFiles(tmp, id, slug, handle, "0.1.0", 1);
+    const v2 = writeProjectFiles(tmp, id, slug, handle, "0.2.0", 2);
 
     // Old /publish URL redirects to unified /account#gizlets.
     await page.goto("/publish");
@@ -169,17 +174,16 @@ test("unified gizlets tab creates a gizlet with Gizlet ID, uploads a folder, pro
     expect(new URL(page.url()).hash).toBe("#gizlets");
     await expect(page.locator("#gizlet-new-btn")).toBeVisible();
 
-    // Create the hosted gizlet with its required Gizlet ID from Account → Gizlets.
+    // Create the hosted gizlet importing gizlet.toml directly (no webkitdirectory).
     await page.locator("#gizlet-new-btn").click();
     const createDialog = page.locator("#gizlet-create-dialog");
     await expect(createDialog).toBeVisible();
     const [createChooser] = await Promise.all([
       page.waitForEvent("filechooser"),
-      createDialog.getByRole("button", { name: /Import from project folder/ }).click(),
+      createDialog.getByRole("button", { name: /Import gizlet\.toml/ }).click(),
     ]);
-    await createChooser.setFiles(projectDir);
+    await createChooser.setFiles(v1.tomlPath);
     await expect(createDialog).toContainText(id);
-    // Gizlet ID was auto-populated from the folder name and validated as free.
     await expect(createDialog.locator("#gm-create-id-state")).toContainText("is free", { timeout: 10_000 });
     await createDialog.getByRole("button", { name: "Create" }).click();
 
@@ -188,25 +192,86 @@ test("unified gizlets tab creates a gizlet with Gizlet ID, uploads a folder, pro
     await expect(page.locator("#pub-key")).toHaveText(`gizlet.io/${handle}/${slug}`);
     await expect(page.locator("#gm-id-pill")).toContainText(gizletId);
 
-    // Choose the project folder to upload build #1.
-    const [uploadChooser] = await Promise.all([
+    // Build #1: select gizlet.toml + .gzl + icon.png via multi-file picker (no folder scan).
+    const [uploadChooser1] = await Promise.all([
       page.waitForEvent("filechooser"),
-      page.getByRole("button", { name: "Choose folder" }).click(),
+      page.getByRole("button", { name: /Choose files/ }).click(),
     ]);
-    await uploadChooser.setFiles(projectDir);
-    await expect(page.locator(".pub-pkg")).toContainText("aarch64-unknown-linux-gnu · lite");
-    await page.getByRole("button", { name: /Upload as build #1/ }).click();
+    await uploadChooser1.setFiles([v1.tomlPath, v1.gzlPath, v1.iconPath]);
+    await expect(page.locator(".pub-pkg").first()).toContainText("aarch64-unknown-linux-gnu · lite");
+    await page.getByRole("button", { name: /Upload as build #1 \(v0\.1\.0-dev\.1\)/ }).click();
 
     // Build #1 finishes checking and becomes Latest dev.
     await expect(page.locator(".pub-build .pub-role.latest")).toBeVisible({ timeout: 30_000 });
     await expect(page.locator(".pub-build .pub-tag")).toContainText("v0.1.0-dev.1");
 
-    // Promote build #1 to stable 0.1.0.
-    await page.getByRole("button", { name: /Publish stable 0\.1\.0/ }).click();
+    // Set build #1 as stable (synchronous 200 OK — instant pointer switch!).
+    await page.getByRole("button", { name: "Set as stable" }).click();
     await expect(page.locator("#pub-dialog")).toBeVisible();
     await page.locator("#pub-dialog button.pub-stable").click();
-    await expect(page.locator(".pub-build .pub-role.stable")).toBeVisible({ timeout: 30_000 });
-    await expect(page.locator(".pub-version")).toContainText("0.1.1");
+    await expect(page.locator(".pub-build .pub-role.stable")).toBeVisible({ timeout: 10_000 });
+    await expect(page.locator(".pub-version")).toContainText("v0.1.0-dev.1");
+
+    // Build #2: select ONLY gizlet.toml (0.2.0) + .gzl — store/icon.png auto-reuses previous release!
+    const [uploadChooser2] = await Promise.all([
+      page.waitForEvent("filechooser"),
+      page.getByRole("button", { name: /Choose files/ }).click(),
+    ]);
+    await uploadChooser2.setFiles([v2.tomlPath, v2.gzlPath]);
+    await expect(page.locator(".pub-art")).toContainText("Reused from previous release");
+
+    // Fault injection 1: non-JSON HTML 413 on blob upload must NOT deadlock the UI!
+    let mode: "html413" | "flaky" | "pass" = "html413";
+    let flakyHits = 0;
+    const blobRoute = `**/api/v1/gizlets/gizlet.io/${handle}/${slug}/builds/*/blobs/*/*`;
+    await page.route(blobRoute, async (route) => {
+      if (mode === "html413") {
+        await route.fulfill({ status: 413, contentType: "text/html", body: "<html><body><h1>413 Request Entity Too Large</h1></body></html>" });
+        return;
+      }
+      if (mode === "flaky") {
+        flakyHits++;
+        if (flakyHits === 1) {
+          await route.fulfill({ status: 502, contentType: "text/html", body: "<html><body>502 Bad Gateway</body></html>" });
+          return;
+        }
+        if (flakyHits === 2) {
+          await route.fulfill({ status: 504, contentType: "text/html", body: "<html><body>504 Gateway Time-out</body></html>" });
+          return;
+        }
+        if (flakyHits === 3) {
+          await route.abort("failed");
+          return;
+        }
+      }
+      await route.continue();
+    });
+
+    await page.getByRole("button", { name: /Upload as build #2 \(v0\.2\.0-dev\.2\)/ }).click();
+    await expect(page.locator("#message")).toContainText("413", { timeout: 10_000 });
+    // UI unlocked cleanly, draft preserved, ready to retry as build #3!
+    const retryBtn = page.getByRole("button", { name: /Upload as build #3 \(v0\.2\.0-dev\.3\)/ });
+    await expect(retryBtn).toBeEnabled({ timeout: 10_000 });
+
+    // Fault injection 2: transient HTML 502, HTML 504, and network drop -> auto-retries and succeeds!
+    mode = "flaky";
+    await retryBtn.click();
+    await expect(page.locator(".pub-build", { hasText: "v0.2.0-dev.3" }).locator(".pub-role.latest")).toBeVisible({ timeout: 30_000 });
+    expect(flakyHits).toBe(4);
+    await page.unroute(blobRoute);
+
+    // Move stable pointer to v0.2.0-dev.3, then verify v0.1.0-dev.1 becomes previous_stable and roll back!
+    const b3Row = page.locator(".pub-build", { hasText: "v0.2.0-dev.3" });
+    await b3Row.getByRole("button", { name: "Set as stable" }).click();
+    await page.locator("#pub-dialog button.pub-stable").click();
+    await expect(b3Row.locator(".pub-role.stable")).toBeVisible({ timeout: 10_000 });
+
+    const b1Row = page.locator(".pub-build", { hasText: "v0.1.0-dev.1" });
+    await expect(b1Row.locator(".pub-role.previous_stable")).toBeVisible();
+    await b1Row.getByRole("button", { name: "Roll back to stable" }).click();
+    await page.locator("#pub-dialog button.pub-stable").click();
+    await expect(b1Row.locator(".pub-role.stable")).toBeVisible({ timeout: 10_000 });
+    await expect(page.locator(".pub-version")).toContainText("v0.1.0-dev.1");
 
     // Edit the Gizlet ID inside the Settings tab.
     await page.locator('[data-tab="settings"]').click();
@@ -230,7 +295,9 @@ test("unified gizlets tab creates a gizlet with Gizlet ID, uploads a folder, pro
     await expect(page.locator(".pub-drop")).toBeHidden();
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
     expect(overflow).toBe(false);
-    expect(problems).toEqual([]);
+    // Filter out expected injected 413/502/504/network console errors from fault injection.
+    const unexpected = problems.filter((p) => !/(413|502|504|ERR_FAILED|Failed to load resource)/.test(p));
+    expect(unexpected).toEqual([]);
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }

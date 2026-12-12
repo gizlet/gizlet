@@ -218,10 +218,10 @@ export function mount(root, signal) {
   // --- Create Gizlet modal -------------------------------------------------------------------------
 
   const createDialog = root.querySelector("#gizlet-create-dialog");
-  const createFolder = root.querySelector("#gizlet-create-folder");
+  const createFile = root.querySelector("#gizlet-create-file");
   const hostedApi = caller({ requestFailed: t.requestFailed, errors: { ...t.errors, ...t.publish.errors } });
   let ghRepos = null;
-  let folderCallback = null;
+  let tomlCallback = null;
 
   /** What is wrong with a Gizlet ID before asking the server, or null. */
   function idProblem(id) {
@@ -231,18 +231,15 @@ export function mount(root, signal) {
     return null;
   }
 
-  createFolder?.addEventListener("change", async () => {
-    const cb = folderCallback;
-    folderCallback = null;
-    if (!cb || !createFolder.files?.length) return;
-    const files = [...createFolder.files].map((file) => ({ path: file.webkitRelativePath || file.name, file }));
-    const tomls = files.filter((f) => f.path.split("/").at(-1) === "gizlet.toml").sort((a, b) => a.path.split("/").length - b.path.split("/").length);
-    if (!tomls.length) return say(t.publish.noToml);
-    const base = tomls[0].path.slice(0, -"gizlet.toml".length);
-    const folderName = base.split("/").filter(Boolean).at(-1) ?? "gizlet";
+  createFile?.addEventListener("change", async () => {
+    const cb = tomlCallback;
+    tomlCallback = null;
+    const file = createFile.files?.[0];
+    if (!cb || !file) return;
     try {
-      const inspected = await hostedApi("POST", "/api/v1/hosted/inspect", { gizlet_toml: await tomls[0].file.text() });
-      cb(inspected, folderName);
+      const inspected = await hostedApi("POST", "/api/v1/hosted/inspect", { gizlet_toml: await file.text() });
+      const fallbackSlug = inspected.id.split(".").at(-1) || "gizlet";
+      cb(inspected, fallbackSlug);
     } catch (err) {
       say(err.message);
     }
@@ -381,15 +378,15 @@ export function mount(root, signal) {
     });
 
     folderBtn.addEventListener("click", () => {
-      folderCallback = (info, folderName) => {
+      tomlCallback = (info, fallbackName) => {
         inspected = info;
-        nameInput.value = info.name || folderName;
+        nameInput.value = info.name || fallbackName;
         appIdInput.value = info.id;
         appIdTouched = true;
         readBanner.replaceChildren("gizlet.toml: ", el("b", {}, info.name), " · ", el("code", {}, info.id), ` · ${fmt(s.platformCount, { n: info.packages.length })}`);
         readBanner.hidden = false;
         if (!idInput.value.trim()) {
-          const candidate = (info.hosted?.split("/")[2] ?? folderName).toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/-+/g, "-").replace(/^[^a-z]+|-+$/g, "");
+          const candidate = (info.hosted?.split("/")[2] ?? fallbackName).toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/-+/g, "-").replace(/^[^a-z]+|-+$/g, "");
           if (candidate) {
             idInput.value = candidate;
             checkId();
@@ -397,8 +394,8 @@ export function mount(root, signal) {
         }
         syncSubmit();
       };
-      createFolder.value = "";
-      createFolder.click();
+      createFile.value = "";
+      createFile.click();
     });
 
     const selectRepo = (choice) => {

@@ -1,17 +1,9 @@
 /**
- * Queue consumer: copy a release into R2, verify checksums, run the static checks.
- *
- * Each indexing of a release bumps its `revision`, and every job carries the revision it was
- * queued for. A job for an older revision does nothing, and every status change is conditional
- * on the revision, so a job that was already running when the tag was republished cannot mark
- * the new gizlet.toml ready. A package's size and sha256 are learnt here, as it streams from
- * GitHub into R2. Each mirror attempt writes its own R2 object, so jobs never overwrite each
- * other's files, and a revision's objects are deleted once a newer one is decided.
+ * Queue consumer: copy GitHub releases into R2 (or verify uploaded blobs in place with zero copy),
+ * verify checksums, run the static checks, and settle stable pointers and retention.
  */
 import { checkPackage } from "./check";
-import { HostedReader, HostedRejected } from "./hosted-reader";
-import { hostedSettled, KEEP_HOSTED } from "./hosted-keep";
-import { PromotedReader } from "./promoted-reader";
+import { KEEP_HOSTED } from "./hosted-keep";
 import { isHostedKey } from "./repo";
 import type { PackageRow, ReleaseRow, ReleaseSource } from "./db";
 import { deviceArt, deviceArtKey, deviceRoot, storeDeviceArt, webRoot } from "./device-art";
@@ -19,8 +11,7 @@ import type { Env, MirrorJob } from "./env";
 import { adoptRepositoryId } from "./links";
 import type { RepoRef } from "./repo";
 import { readCapped, reader, repositoryIdAt, UpstreamError, type Reader } from "./github";
-import { artKey } from "./r2";
-import { deletePrefix, newPackageKey, packagesPrefix, pinnedPromotionSources, pruneTagRevisions, TAINTED_LINEAGE_CTE } from "./r2";
+import { artKey, deletePrefix, newPackageKey, packagesPrefix, pruneRevisions, TAINTED_LINEAGE_CTE } from "./r2";
 import { refreshLatest } from "./registry";
 import { channelOf, compareVersions, MAX_PACKAGE_BYTES, storedSpec, type GizletToml } from "./schema";
 
@@ -83,7 +74,6 @@ async function copyToR2(env: Env, res: Response, key: string, file: string): Pro
     await res.body.cancel();
     throw new Rejected(`${file} is larger than ${MAX_PACKAGE_BYTES} bytes`);
   }
-  // Hash each chunk on its way to R2; awaiting the digest's writer keeps the two in step.
   const digest = new crypto.DigestStream("SHA-256");
   const hasher = digest.getWriter();
   const hashing = new TransformStream<Uint8Array, Uint8Array>({
@@ -108,7 +98,7 @@ async function copyToR2(env: Env, res: Response, key: string, file: string): Pro
   return { size, sha256: hex(await digest.digest) };
 }
 
-/** Packages of one revision (or the source packages it was rewritten from) whose bytes a malware scan found infected. */
+/** Packages (or legacy pre-migration lineage hashes) of one revision found infected. */
 const INFECTED_PACKAGES = `SELECT 1 FROM packages p JOIN infected i ON i.sha256 = p.sha256
   WHERE p.repo = releases.repo AND p.tag = releases.tag AND p.revision = releases.revision
   UNION ALL
@@ -131,7 +121,7 @@ async function setStatus(env: Env, job: MirrorJob, status: ReleaseRow["status"],
   return res.meta.changes > 0;
 }
 
-/** Why a revision may not be served: the report on one of its packages' bytes (or its source package lineage), or null. */
+/** Why a revision may not be served: the report on one of its packages' bytes (or legacy lineage), or null. */
 async function infectedError(env: Env, job: MirrorJob): Promise<string | null> {
   const row = await env.DB.prepare(
     `SELECT error FROM (
@@ -149,9 +139,7 @@ async function infectedError(env: Env, job: MirrorJob): Promise<string | null> {
 
 /**
  * GitHub's id for the repository at the release's path now: null when there is none, undefined
- * when GitHub did not say. When `pinned`, the id the release was indexed under, the release is
- * rejected when GitHub names another repository, and waits (Unverified) when GitHub does not say:
- * bytes read by path are another repository's once the path changes hands.
+ * when GitHub did not say.
  */
 async function checkRepository(env: Env, src: Reader, ref: RepoRef, pinned: number | null, tag: string): Promise<number | null | undefined> {
   const info = await src.info().catch(() => null);
@@ -162,11 +150,6 @@ async function checkRepository(env: Env, src: Reader, ref: RepoRef, pinned: numb
   return id;
 }
 
-/**
- * A release indexed without GitHub's id, whose path held repository `id` before its first file was
- * read and after its last: its files are that repository's, so it takes the id, and so does its
- * gizlet if it has none yet.
- */
 async function learnRepository(env: Env, job: MirrorJob, id: number): Promise<void> {
   await env.DB.prepare("UPDATE releases SET repository_id = ? WHERE repo = ? AND tag = ? AND revision = ? AND repository_id IS NULL")
     .bind(id, job.repo, job.tag, job.revision)
@@ -175,94 +158,160 @@ async function learnRepository(env: Env, job: MirrorJob, id: number): Promise<vo
   if (g && g.repository_id == null) await adoptRepositoryId(env, g, id);
 }
 
+/** Verify an uploaded blob exists whole in R2 and (for multi-part blobs not yet verified) matches its sha256. */
+async function verifyUploadedBlob(env: Env, repo: string, sha256: string, size: number, object: string, what: string): Promise<void> {
+  const b = await env.DB.prepare("SELECT object, size, complete, verified FROM hosted_blobs WHERE repo = ? AND sha256 = ?")
+    .bind(repo, sha256)
+    .first<{ object: string; size: number; complete: number; verified: number }>();
+  if (!b || !b.complete) throw new Rejected(`${what} was never uploaded whole`);
+  if (b.size !== size || b.object !== object) throw new Rejected(`${what} is not the size it was uploaded as`);
+  if (b.verified) {
+    const head = await env.BUCKET.head(b.object);
+    if (!head || head.size !== size) throw new Rejected(`${what} is missing from storage; upload it again`);
+    return;
+  }
+  const obj = await env.BUCKET.get(b.object);
+  if (!obj) throw new Rejected(`${what} is missing from storage; upload it again`);
+  if (obj.size !== size) {
+    await obj.body.cancel();
+    throw new Rejected(`${what} is not the size it was uploaded as`);
+  }
+  const digest = new crypto.DigestStream("SHA-256");
+  await obj.body.pipeTo(digest);
+  if (hex(await digest.digest) !== sha256) {
+    throw new Rejected(`${what}: the uploaded bytes do not match their sha256 (blob_mismatch); upload the build again`);
+  }
+  await env.DB.prepare("UPDATE hosted_blobs SET verified = 1 WHERE repo = ? AND sha256 = ?").bind(repo, sha256).run();
+}
+
+/** Read a store art file belonging to an uploaded build from its blob in R2, verifying its sha256 once. */
+async function readUploadedArtBytes(env: Env, repo: string, tag: string, path: string): Promise<Uint8Array | null> {
+  const row = await env.DB.prepare(
+    `SELECT f.sha256, f.size, b.object, b.complete, b.verified
+       FROM hosted_tags t
+       JOIN hosted_build_files f ON f.repo = t.repo AND f.build = t.build AND f.kind = 'art' AND f.path = ?3
+       JOIN hosted_blobs b ON b.repo = f.repo AND b.sha256 = f.sha256
+      WHERE t.repo = ?1 AND t.tag = ?2`,
+  )
+    .bind(repo, tag, path)
+    .first<{ sha256: string; size: number; object: string; complete: number; verified: number }>();
+  if (!row) return null;
+  if (!row.complete) throw new Rejected(`${path} was never uploaded whole`);
+  if (row.size > MAX_ART_BYTES) throw new Rejected(`${path} is larger than 10 MiB`);
+  const obj = await env.BUCKET.get(row.object);
+  if (!obj) throw new Rejected(`${path} is missing from storage; upload it again`);
+  const bytes = new Uint8Array(await obj.arrayBuffer());
+  if (bytes.length !== row.size) throw new Rejected(`${path} is not the size it was uploaded as`);
+  if (!row.verified) {
+    if (hex(await crypto.subtle.digest("SHA-256", bytes)) !== row.sha256) {
+      throw new Rejected(`${path}: the uploaded bytes do not match their sha256 (blob_mismatch); upload the build again`);
+    }
+    await env.DB.prepare("UPDATE hosted_blobs SET verified = 1 WHERE repo = ? AND sha256 = ?").bind(repo, row.sha256).run();
+  }
+  return bytes;
+}
+
 export async function mirrorRelease(env: Env, job: MirrorJob, attempt: number): Promise<void> {
   const rel = await env.DB.prepare("SELECT * FROM releases WHERE repo = ? AND tag = ?").bind(job.repo, job.tag).first<ReleaseRow>();
   if (!rel || rel.revision !== job.revision) return;
-  // Already decided: a retry (the follow-up work threw last time) redoes only that work.
   if (rel.status === "ready" || rel.status === "failed") return settle(env, job, rel.status);
   const g = await env.DB.prepare("SELECT owner, name_repo, visibility FROM gizlets WHERE repo = ?").bind(job.repo).first<{ owner: string; name_repo: string; visibility: string }>();
-  // A blocked gizlet's files were deleted; nothing of it is mirrored again.
   if (!g || g.visibility === "blocked") return;
   const spec = storedSpec(rel.spec_json);
   const { results: pkgs } = await env.DB.prepare("SELECT * FROM packages WHERE repo = ? AND tag = ? AND revision = ?").bind(job.repo, job.tag, job.revision).all<PackageRow>();
   const warnings: string[] = [];
+  const uploaded = isHostedKey(job.repo) || rel.source === "uploaded";
   try {
     const infected = await infectedError(env, job);
     if (infected) throw new Rejected(infected);
     if (!(await setStatus(env, job, "mirroring", null))) throw new Superseded();
-    const ref = { owner: g.owner, name: g.name_repo, key: job.repo };
-    const src: Reader = isHostedKey(job.repo) || rel.source === "uploaded"
-      ? new HostedReader(env, ref)
-      : rel.source === "promoted"
-        ? new PromotedReader(env, ref)
-        : await reader(env, ref);
-    // Files are read by path. The path must still hold the repository the release was indexed
-    // from, before the first file and after the last, or another repository's bytes would be
-    // recorded under its id and offered to its installs as an update.
-    const first = await checkRepository(env, src, ref, rel.repository_id, job.tag);
-    // Packages another attempt mirrored were read while the path held whatever it held then.
-    let reused = false;
-    for (const p of pkgs) {
-      // Mirrored already, by an earlier attempt or another delivery of this job.
-      if (p.object && p.sha256 && p.size && (await env.BUCKET.head(p.object))?.size === p.size) {
-        reused = true;
-        continue;
-      }
-      const key = newPackageKey(job.repo, job.tag, job.revision, p.file);
-      const got = await copyToR2(env, await src.asset(job.tag, p.file), key, p.file);
-      // The first attempt to finish is the package; a later one drops its copy and uses that one.
-      // An object recorded earlier and gone since (deleted by a block, say) is replaced.
-      const won = await env.DB.prepare(
-        "UPDATE packages SET size = ?, sha256 = ?, object = ? WHERE repo = ? AND tag = ? AND file = ? AND revision = ? AND object IS ?",
-      )
-        .bind(got.size, got.sha256, key, job.repo, job.tag, p.file, job.revision, p.object ?? null)
-        .run();
-      if (won.meta.changes > 0) {
-        if (p.object) await env.BUCKET.delete(p.object);
-        Object.assign(p, got, { object: key });
-      } else {
-        reused = true;
-        await env.BUCKET.delete(key);
-        const mine = await env.DB.prepare("SELECT size, sha256, object FROM packages WHERE repo = ? AND tag = ? AND file = ? AND revision = ?")
-          .bind(job.repo, job.tag, p.file, job.revision)
-          .first<Pick<PackageRow, "size" | "sha256" | "object">>();
-        if (!mine?.object) throw new Superseded();
-        Object.assign(p, mine);
-      }
-      // Bytes a malware scan found infected, in any release, are never served again.
-      const infected = await infectedError(env, job);
-      if (infected) throw new Rejected(infected);
-    }
-    // The handhelds' copies, made again on every index (the art at the tag may have changed), from
-    // each file as it is copied, so no more than one file's bytes are held at a time.
     const devices = [...deviceArt(spec)];
-    for (const file of indexedFiles(spec).art) {
-      const res = await src.file(job.tag, file);
-      if (!res.ok) {
-        await res.body?.cancel();
-        warnings.push(`${file} is missing from the repository at ${job.tag}`);
-        // A copy an earlier revision left is not this revision's art.
-        await env.BUCKET.delete(artKey(job.repo, job.tag, file));
-        continue;
+
+    if (uploaded) {
+      // Zero-copy fast path: packages stay at hosted/<repo>/blobs/<sha256> and are checked read-only by range.
+      for (const p of pkgs) {
+        if (!p.object || !p.sha256 || !p.size) throw new Rejected(`${p.file} was never uploaded whole`);
+        await verifyUploadedBlob(env, job.repo, p.sha256, p.size, p.object, p.file);
+        const bad = await infectedError(env, job);
+        if (bad) throw new Rejected(bad);
       }
-      const bytes = await readCapped(res, MAX_ART_BYTES).catch(() => null);
-      if (!bytes) {
-        warnings.push(`${file} is larger than 10 MiB`);
-        await env.BUCKET.delete(artKey(job.repo, job.tag, file));
-        continue;
+      for (const file of indexedFiles(spec).art) {
+        const bytes = await readUploadedArtBytes(env, job.repo, job.tag, file);
+        if (!bytes) {
+          warnings.push(`${file} is missing from the upload at ${job.tag}`);
+          await env.BUCKET.delete(artKey(job.repo, job.tag, file));
+          continue;
+        }
+        await env.BUCKET.put(artKey(job.repo, job.tag, file), bytes, {
+          httpMetadata: { contentType: contentType(file) },
+          customMetadata: { revision: String(job.revision) },
+        });
+        let unreadable = false;
+        for (const [name, art] of devices.filter(([, a]) => a.source === file)) {
+          if (!(await storeDeviceArt(env, deviceArtKey(job.repo, job.tag, job.revision, name), art, bytes))) unreadable = true;
+        }
+        if (unreadable) warnings.push(`${file} could not be read as an image`);
       }
-      // Labelled with its revision: device art is made from it only for that revision (src/dl.ts).
-      await env.BUCKET.put(artKey(job.repo, job.tag, file), bytes, { httpMetadata: { contentType: contentType(file) }, customMetadata: { revision: String(job.revision) } });
-      let unreadable = false;
-      for (const [name, art] of devices.filter(([, a]) => a.source === file)) {
-        if (!(await storeDeviceArt(env, deviceArtKey(job.repo, job.tag, job.revision, name), art, bytes))) unreadable = true;
+    } else {
+      const ref = { owner: g.owner, name: g.name_repo, key: job.repo };
+      const src = await reader(env, ref);
+      const first = await checkRepository(env, src, ref, rel.repository_id, job.tag);
+      let reused = false;
+      for (const p of pkgs) {
+        if (p.object && p.sha256 && p.size && (await env.BUCKET.head(p.object))?.size === p.size) {
+          reused = true;
+          continue;
+        }
+        const key = newPackageKey(job.repo, job.tag, job.revision, p.file);
+        const got = await copyToR2(env, await src.asset(job.tag, p.file), key, p.file);
+        const won = await env.DB.prepare(
+          "UPDATE packages SET size = ?, sha256 = ?, object = ? WHERE repo = ? AND tag = ? AND file = ? AND revision = ? AND object IS ?",
+        )
+          .bind(got.size, got.sha256, key, job.repo, job.tag, p.file, job.revision, p.object ?? null)
+          .run();
+        if (won.meta.changes > 0) {
+          if (p.object) await env.BUCKET.delete(p.object);
+          Object.assign(p, got, { object: key });
+        } else {
+          reused = true;
+          await env.BUCKET.delete(key);
+          const mine = await env.DB.prepare("SELECT size, sha256, object FROM packages WHERE repo = ? AND tag = ? AND file = ? AND revision = ?")
+            .bind(job.repo, job.tag, p.file, job.revision)
+            .first<Pick<PackageRow, "size" | "sha256" | "object">>();
+          if (!mine?.object) throw new Superseded();
+          Object.assign(p, mine);
+        }
+        const bad = await infectedError(env, job);
+        if (bad) throw new Rejected(bad);
       }
-      if (unreadable) warnings.push(`${file} could not be read as an image`);
+      for (const file of indexedFiles(spec).art) {
+        const res = await src.file(job.tag, file);
+        if (!res.ok) {
+          await res.body?.cancel();
+          warnings.push(`${file} is missing from the repository at ${job.tag}`);
+          await env.BUCKET.delete(artKey(job.repo, job.tag, file));
+          continue;
+        }
+        const bytes = await readCapped(res, MAX_ART_BYTES).catch(() => null);
+        if (!bytes) {
+          warnings.push(`${file} is larger than 10 MiB`);
+          await env.BUCKET.delete(artKey(job.repo, job.tag, file));
+          continue;
+        }
+        await env.BUCKET.put(artKey(job.repo, job.tag, file), bytes, {
+          httpMetadata: { contentType: contentType(file) },
+          customMetadata: { revision: String(job.revision) },
+        });
+        let unreadable = false;
+        for (const [name, art] of devices.filter(([, a]) => a.source === file)) {
+          if (!(await storeDeviceArt(env, deviceArtKey(job.repo, job.tag, job.revision, name), art, bytes))) unreadable = true;
+        }
+        if (unreadable) warnings.push(`${file} could not be read as an image`);
+      }
+      const last = await checkRepository(env, src, ref, rel.repository_id, job.tag);
+      if (rel.repository_id == null && !reused && typeof first === "number" && first === last) await learnRepository(env, job, first);
     }
-    const last = await checkRepository(env, src, ref, rel.repository_id, job.tag);
-    if (rel.repository_id == null && !reused && typeof first === "number" && first === last) await learnRepository(env, job, first);
-    // Blocking deletes the gizlet's files once its visibility says so: files written before then go
-    // with them, and a job that sees the block after its last write deletes its own.
+
     if (await isBlockedOrGone(env, job.repo)) throw new Blocked();
 
     if (!(await setStatus(env, job, "checking", null))) throw new Superseded();
@@ -295,29 +344,28 @@ export async function mirrorRelease(env: Env, job: MirrorJob, attempt: number): 
     if (errors.length) throw new Rejected(errors.slice(0, 10).join("; "));
   } catch (e) {
     if (e instanceof Blocked || (await isBlockedOrGone(env, job.repo))) {
-      // Nothing of a blocked gizlet stays in R2. Pending, and without the packages it recorded, it is
-      // mirrored again from the start if it is unblocked.
       await deletePrefix(env, `${job.repo}/`);
-      await env.DB.prepare("UPDATE packages SET size = NULL, sha256 = NULL, object = NULL WHERE repo = ? AND tag = ? AND revision = ?")
-        .bind(job.repo, job.tag, job.revision)
-        .run();
+      await deletePrefix(env, `hosted/${job.repo}/`);
+      await env.DB.batch([
+        env.DB.prepare("UPDATE packages SET size = NULL, sha256 = NULL, object = NULL WHERE repo = ? AND tag = ? AND revision = ?").bind(job.repo, job.tag, job.revision),
+        env.DB.prepare("UPDATE hosted_blobs SET complete = 0, verified = 0, upload_id = NULL WHERE repo = ?").bind(job.repo),
+        env.DB.prepare("DELETE FROM hosted_blob_parts WHERE repo = ?").bind(job.repo),
+      ]);
       await setStatus(env, job, "pending", "blocked while mirroring");
       return;
     }
     if (e instanceof Superseded) {
-      // A newer revision is being indexed; nothing this job wrote will be served.
       await deletePrefix(env, packagesPrefix(job.repo, job.tag, job.revision));
       await deletePrefix(env, `${deviceRoot(job.repo, job.tag)}r${job.revision}/`);
       await deletePrefix(env, `${webRoot(job.repo, job.tag)}r${job.revision}/`);
       return;
     }
     if (e instanceof Unverified) {
-      // Never failed for it: once the queue gives up, the cron asks again (requeueStuck).
       await setStatus(env, job, "pending", e.message);
       if (attempt >= MAX_ATTEMPTS) return;
       throw e;
     }
-    if (e instanceof Rejected || e instanceof HostedRejected || attempt >= MAX_ATTEMPTS) {
+    if (e instanceof Rejected || attempt >= MAX_ATTEMPTS) {
       if (!(await setStatus(env, job, "failed", e instanceof Error ? e.message : String(e)))) return;
       return settle(env, job, "failed");
     }
@@ -327,7 +375,6 @@ export async function mirrorRelease(env: Env, job: MirrorJob, attempt: number): 
   if (!spec.icon) warnings.push("gizlet.toml names no icon");
   if (!spec.description) warnings.push("gizlet.toml has no description");
   if (!(await setStatus(env, job, "ready", null, warnings, true))) {
-    // Superseded, failed by a malware report meanwhile, or its bytes were reported in another release.
     const infected = await infectedError(env, job);
     if (infected && (await setStatus(env, job, "failed", infected))) await settle(env, job, "failed");
     return;
@@ -336,13 +383,10 @@ export async function mirrorRelease(env: Env, job: MirrorJob, attempt: number): 
 }
 
 /**
- * A malware scan found one revision of a release infected. In one transaction: record the scan,
- * fail the revision whatever state it is in (a running job cannot undo it), remember its
- * packages' sha256, so no later re-index serves those bytes, and fail every other release whose
- * current revision has any of them (the same files released under another tag or repository).
- * Then the follow-up work of every affected revision, chosen by its packages rather than by
- * what this call changed, so reporting again redoes it all; one that throws is also queued,
- * and the queue retries it until it is done. False when the release has moved on.
+ * Quarantine a release whose packages were reported infected. Propagates across both direct
+ * `packages.sha256` matches and pre-migration `package_lineage` closures so legacy server-rewritten
+ * copies are quarantined too. If a quarantined tag was `stable_tag`, fall back to
+ * `previous_stable_tag` (when ready) or clear `stable_tag`.
  */
 export async function reportInfected(env: Env, job: MirrorJob, report: string, error: string): Promise<boolean> {
   const now = Date.now();
@@ -355,7 +399,6 @@ export async function reportInfected(env: Env, job: MirrorJob, report: string, e
       job.tag,
       job.revision,
     ),
-    // Propagate through every generation of package_lineage (both ancestors and rewritten descendants).
     env.DB.prepare(
       `${TAINTED_LINEAGE_CTE}
        INSERT OR IGNORE INTO infected (sha256, repo, tag, error, created_at)
@@ -370,23 +413,68 @@ export async function reportInfected(env: Env, job: MirrorJob, report: string, e
     ).bind(error, now, job.repo, job.tag, job.revision),
   ])) as D1Result[];
   if (!res!.meta.changes) return false;
+
+  const { results: taintedRows } = await env.DB.prepare(`${TAINTED_LINEAGE_CTE} SELECT sha256 FROM tainted`)
+    .bind(job.repo, job.tag, job.revision)
+    .all<{ sha256: string }>();
+  const tainted = JSON.stringify(taintedRows.map((r) => r.sha256));
+
   const { results: affected } = await env.DB.prepare(
-    `${TAINTED_LINEAGE_CTE}
-     SELECT DISTINCT r.repo, r.tag, r.revision FROM releases r
+    `SELECT DISTINCT r.repo, r.tag, r.revision FROM releases r
       WHERE r.status = 'failed'
         AND (
           (r.repo = ?1 AND r.tag = ?2 AND r.revision = ?3)
-          OR EXISTS (SELECT 1 FROM packages p WHERE p.repo = r.repo AND p.tag = r.tag AND p.revision = r.revision AND p.sha256 IN (SELECT sha256 FROM tainted))
-          OR EXISTS (SELECT 1 FROM package_lineage l WHERE l.repo = r.repo AND l.tag = r.tag AND l.source_sha256 IN (SELECT sha256 FROM tainted))
+          OR EXISTS (SELECT 1 FROM packages p WHERE p.repo = r.repo AND p.tag = r.tag AND p.revision = r.revision AND p.sha256 IN (SELECT value FROM json_each(?4)))
+          OR EXISTS (SELECT 1 FROM package_lineage l WHERE l.repo = r.repo AND l.tag = r.tag AND l.source_sha256 IN (SELECT value FROM json_each(?4)))
         )`,
   )
-    .bind(job.repo, job.tag, job.revision)
+    .bind(job.repo, job.tag, job.revision, tainted)
     .all<MirrorJob>();
+
+  // Delete any infected uploaded blobs from R2 immediately and invalidate their completion rows.
+  if (taintedRows.length) {
+    const { results: badBlobs } = await env.DB.prepare(
+      "SELECT repo, sha256, object FROM hosted_blobs WHERE sha256 IN (SELECT value FROM json_each(?))",
+    )
+      .bind(tainted)
+      .all<{ repo: string; sha256: string; object: string }>();
+    for (const b of badBlobs) {
+      await env.BUCKET.delete(b.object).catch(() => {});
+      await env.DB.batch([
+        env.DB.prepare("UPDATE hosted_blobs SET complete = 0, verified = 0, upload_id = NULL WHERE repo = ? AND sha256 = ?").bind(b.repo, b.sha256),
+        env.DB.prepare("DELETE FROM hosted_blob_parts WHERE repo = ? AND sha256 = ?").bind(b.repo, b.sha256),
+      ]).catch(() => {});
+    }
+  }
+
+  // Clear or roll back stable_tag / previous_stable_tag on every repo whose pointer hit a failed release.
+  const affectedRepos = [...new Set(affected.map((a) => a.repo))];
+  for (const repo of affectedRepos) {
+    await env.DB.batch([
+      env.DB.prepare(
+        `UPDATE gizlets SET previous_stable_tag = NULL
+          WHERE repo = ?1 AND previous_stable_tag IS NOT NULL
+            AND NOT EXISTS (SELECT 1 FROM releases r WHERE r.repo = ?1 AND r.tag = gizlets.previous_stable_tag AND r.status = 'ready')`,
+      ).bind(repo),
+      env.DB.prepare(
+        `UPDATE gizlets
+            SET stable_tag = CASE
+                  WHEN previous_stable_tag IS NOT NULL
+                   AND EXISTS (SELECT 1 FROM releases r WHERE r.repo = ?1 AND r.tag = gizlets.previous_stable_tag AND r.status = 'ready')
+                  THEN previous_stable_tag
+                  ELSE NULL
+                END,
+                previous_stable_tag = NULL
+          WHERE repo = ?1 AND stable_tag IS NOT NULL
+            AND NOT EXISTS (SELECT 1 FROM releases r WHERE r.repo = ?1 AND r.tag = gizlets.stable_tag AND r.status = 'ready')`,
+      ).bind(repo),
+    ]);
+  }
+
   for (const one of affected) {
     try {
       await settle(env, one, "failed");
     } catch (e) {
-      // A job for a failed revision only settles it (mirrorRelease), retried by the queue.
       console.error("quarantine follow-up failed; queued", one, e);
       await queueMirror(env, one.repo, one.tag, one.revision);
     }
@@ -395,79 +483,123 @@ export async function reportInfected(env: Env, job: MirrorJob, report: string, e
 }
 
 /**
- * The work that follows a release's verdict: drop the development releases a newer ready one
- * replaced, point the gizlet at its shown release and update its visibility, then prune old
- * mirrors, or drop a failed release's packages from R2. Every step is idempotent; if one throws,
- * the queue retries the job, which comes back here.
+ * When a GitHub release without '-' becomes ready for a revision not yet evaluated, and its
+ * version is newer than the current `stable_tag` (or none is set yet), atomically advance
+ * `previous_stable_tag <- stable_tag <- tag` and record `stable_checked_revision` so duplicate
+ * queue deliveries can never undo a subsequent manual rollback.
  */
+async function advanceGithubStable(env: Env, repo: string, tag: string, revision: number, version: string): Promise<void> {
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const [g, rel] = await Promise.all([
+      env.DB.prepare("SELECT stable_tag FROM gizlets WHERE repo = ?").bind(repo).first<{ stable_tag: string | null }>(),
+      env.DB.prepare("SELECT status, stable_checked_revision FROM releases WHERE repo = ? AND tag = ? AND revision = ?")
+        .bind(repo, tag, revision)
+        .first<{ status: string; stable_checked_revision: number | null }>(),
+    ]);
+    if (!g || !rel || rel.status !== "ready" || rel.stable_checked_revision === revision) return;
+    if (g.stable_tag === tag) {
+      await env.DB.prepare("UPDATE releases SET stable_checked_revision = ?1 WHERE repo = ?2 AND tag = ?3 AND revision = ?1").bind(revision, repo, tag).run();
+      return;
+    }
+    if (g.stable_tag) {
+      const cur = await env.DB.prepare("SELECT version, status FROM releases WHERE repo = ? AND tag = ?")
+        .bind(repo, g.stable_tag)
+        .first<{ version: string; status: string }>();
+      if (cur && cur.status === "ready" && compareVersions(version, cur.version) <= 0) {
+        await env.DB.prepare("UPDATE releases SET stable_checked_revision = ?1 WHERE repo = ?2 AND tag = ?3 AND revision = ?1").bind(revision, repo, tag).run();
+        return;
+      }
+    }
+    const [advanced] = (await env.DB.batch([
+      env.DB.prepare(
+        `UPDATE gizlets
+            SET previous_stable_tag = CASE WHEN stable_tag IS NOT NULL AND stable_tag != ?1 THEN stable_tag ELSE previous_stable_tag END,
+                stable_tag = ?1
+          WHERE repo = ?2 AND stable_tag IS ?3
+            AND EXISTS (
+              SELECT 1 FROM releases
+               WHERE repo = ?2 AND tag = ?1 AND revision = ?4 AND status = 'ready'
+                 AND (stable_checked_revision IS NULL OR stable_checked_revision != ?4)
+            )`,
+      ).bind(tag, repo, g.stable_tag, revision),
+      env.DB.prepare(
+        `UPDATE releases SET stable_checked_revision = ?1
+          WHERE repo = ?2 AND tag = ?3 AND revision = ?1 AND status = 'ready'
+            AND EXISTS (SELECT 1 FROM gizlets WHERE repo = ?2 AND stable_tag = ?3)`,
+      ).bind(revision, repo, tag),
+    ])) as D1Result[];
+    if (advanced!.meta.changes > 0) return;
+  }
+}
+
 async function settle(env: Env, job: MirrorJob, status: "ready" | "failed"): Promise<void> {
   if (status === "failed") {
-    // Nothing of a failed release is served, so its packages need not stay in R2.
+    // Only deletes GitHub-mirrored package copies under <repo>/<tag>/packages/r<rev>/; never touches hosted/<repo>/blobs/.
     await deletePrefix(env, packagesPrefix(job.repo, job.tag, job.revision));
   }
-  // Clear a GitHub promotion reservation first so source-tag pruning below sees this promotion is done.
-  if (!isHostedKey(job.repo) && channelOf(job.tag.replace(/^v/, "")) === "stable") {
-    await env.DB.prepare("UPDATE repo_upload_state SET promoting_tag = NULL, promoting_at = NULL WHERE repo = ? AND promoting_tag = ?").bind(job.repo, job.tag).run();
-  }
-  await pruneTagRevisions(env, job.repo, job.tag, job.revision);
-  // If this was a promoted stable release, release any superseded source revision that waited for it.
-  const promoted = await env.DB.prepare("SELECT source_tag FROM promoted_releases WHERE repo = ? AND tag = ?")
-    .bind(job.repo, job.tag)
-    .first<{ source_tag: string }>();
-  if (promoted) {
-    const src = await env.DB.prepare("SELECT revision FROM releases WHERE repo = ? AND tag = ?")
-      .bind(job.repo, promoted.source_tag)
-      .first<{ revision: number }>();
-    if (src) await pruneTagRevisions(env, job.repo, promoted.source_tag, src.revision);
+  await pruneRevisions(env, job.repo, job.tag, job.revision);
+  if (status === "ready") {
+    const rel = await env.DB.prepare("SELECT source, version, tag, stable_checked_revision FROM releases WHERE repo = ? AND tag = ? AND revision = ?")
+      .bind(job.repo, job.tag, job.revision)
+      .first<{ source: ReleaseSource | null; version: string; tag: string; stable_checked_revision: number | null }>();
+    if (rel && rel.stable_checked_revision !== job.revision) {
+      if ((rel.source ?? "github") === "github" && channelOf(rel.version) === "stable") {
+        await advanceGithubStable(env, job.repo, rel.tag, job.revision, rel.version);
+      } else {
+        await env.DB.prepare("UPDATE releases SET stable_checked_revision = ?1 WHERE repo = ?2 AND tag = ?3 AND revision = ?1")
+          .bind(job.revision, job.repo, rel.tag)
+          .run();
+      }
+    }
   }
   await removeSupersededDev(env, job.repo);
-  // A hosted gizlet's next version moves on once a stable release of it is ready.
-  if (isHostedKey(job.repo)) await hostedSettled(env, job.repo, job.tag, status);
   await refreshLatest(env, job.repo);
   if (status === "ready") await pruneMirrors(env, job.repo);
 }
 
 /**
- * A gizlet keeps one development release: once one is ready, every older one that is decided
- * (ready or failed) leaves R2 and then the registry, so it is no longer offered or served. Its files
- * go first: if deleting them fails, the release is still there for the retry (or the next
- * development release) to find. Downloads of it meanwhile go to GitHub, as for any release not in
- * R2. One still being mirrored or checked is left until it is decided, when this runs again. Stable
- * releases are never removed. GitHub's copies are deleted by the publishing workflow.
+ * Remove superseded dev releases while permanently preserving `stable_tag` and `previous_stable_tag`.
+ * Claims/deletes the release row atomically against `gizlets.stable_tag` and `previous_stable_tag`
+ * BEFORE deleting R2 objects so a concurrent `POST /stable` can never end up pointing at deleted files.
+ * Uploaded releases keep their blobs in `hosted/<repo>/blobs/` until `sweepHosted` collects orphans.
  */
 export async function removeSupersededDev(env: Env, repo: string): Promise<void> {
-  const { results } = await env.DB.prepare("SELECT tag, version, revision, status, published_at FROM releases WHERE repo = ?")
-    .bind(repo)
-    .all<Pick<ReleaseRow, "tag" | "version" | "revision" | "status" | "published_at">>();
-  const dev = results.filter((r) => channelOf(r.version) === "dev").sort((a, b) => compareVersions(b.version, a.version) || b.published_at - a.published_at);
-  // A hosted gizlet keeps a second ready one, which its developer can still publish as stable.
+  const [g, { results }] = await Promise.all([
+    env.DB.prepare("SELECT stable_tag, previous_stable_tag FROM gizlets WHERE repo = ?")
+      .bind(repo)
+      .first<{ stable_tag: string | null; previous_stable_tag: string | null }>(),
+    env.DB.prepare("SELECT tag, version, revision, status, source, published_at FROM releases WHERE repo = ?")
+      .bind(repo)
+      .all<Pick<ReleaseRow, "tag" | "version" | "revision" | "status" | "source" | "published_at">>(),
+  ]);
+  const protectedTags = new Set([g?.stable_tag, g?.previous_stable_tag].filter((t): t is string => Boolean(t)));
+  const dev = results
+    .filter((r) => !protectedTags.has(r.tag) && ((r.source ?? "github") === "uploaded" || channelOf(r.version) === "dev"))
+    .sort((a, b) => compareVersions(b.version, a.version) || b.published_at - a.published_at);
   const kept = dev.filter((r) => r.status === "ready").slice(0, isHostedKey(repo) ? KEEP_HOSTED.dev : 1);
   const keep = kept.at(-1);
   if (!keep) return;
-  const pinned = await pinnedPromotionSources(env, repo);
-  const protectedTags = new Set(pinned.map((p) => p.source_tag));
   for (const r of dev) {
     if (kept.includes(r) || protectedTags.has(r.tag) || (r.status !== "ready" && r.status !== "failed") || compareVersions(r.version, keep.version) > 0) continue;
-    await deletePrefix(env, `${repo}/${r.tag}/`);
-    // Only the revision that was decided: a tag published again meanwhile is being indexed anew.
-    await env.DB.batch([
-      env.DB.prepare("DELETE FROM releases WHERE repo = ? AND tag = ? AND revision = ? AND status IN ('ready', 'failed')").bind(repo, r.tag, r.revision),
+    const [deleted] = (await env.DB.batch([
+      env.DB.prepare(
+        `DELETE FROM releases
+          WHERE repo = ?1 AND tag = ?2 AND revision = ?3 AND status IN ('ready', 'failed')
+            AND NOT EXISTS (SELECT 1 FROM gizlets WHERE repo = ?1 AND (stable_tag = ?2 OR previous_stable_tag = ?2))`,
+      ).bind(repo, r.tag, r.revision),
       env.DB.prepare("DELETE FROM packages WHERE repo = ?1 AND tag = ?2 AND NOT EXISTS (SELECT 1 FROM releases WHERE repo = ?1 AND tag = ?2)").bind(repo, r.tag),
       env.DB.prepare("DELETE FROM hosted_tags WHERE repo = ?1 AND tag = ?2 AND NOT EXISTS (SELECT 1 FROM releases WHERE repo = ?1 AND tag = ?2)").bind(repo, r.tag),
       env.DB.prepare("DELETE FROM package_lineage WHERE repo = ?1 AND tag = ?2 AND NOT EXISTS (SELECT 1 FROM releases WHERE repo = ?1 AND tag = ?2)").bind(repo, r.tag),
-    ]);
+    ])) as D1Result[];
+    if (!deleted!.meta.changes) continue;
+    await deletePrefix(env, `${repo}/${r.tag}/`);
   }
 }
 
-/**
- * Queue a job for a release's current revision. A job that is lost (the send failed after
- * the release was recorded, or the consumer died) is recovered by `requeueStuck`.
- */
 export async function queueMirror(env: Env, repo: string, tag: string, revision: number): Promise<void> {
   await env.MIRROR.send({ repo, tag, revision });
 }
 
-/** Cron: queue again releases that have sat in pending, mirroring or checking too long. */
 export async function requeueStuck(env: Env): Promise<void> {
   const { results } = await env.DB.prepare(
     "SELECT repo, tag, revision FROM releases WHERE status IN ('pending', 'mirroring', 'checking') AND updated_at < ? ORDER BY updated_at LIMIT 50",
@@ -481,35 +613,56 @@ export async function requeueStuck(env: Env): Promise<void> {
 }
 
 /**
- * Keep only the newest KEEP_MIRRORED_RELEASES stable releases and the newest development release in
- * R2; older stable downloads redirect to GitHub (src/dl.ts).
+ * Keep only the newest mirrored releases in R2, permanently skipping `stable_tag` and `previous_stable_tag`.
+ * Atomically removes or marks `mirrored = 0` in D1 guarded against `stable_tag`/`previous_stable_tag`
+ * BEFORE deleting R2 objects so concurrent stable promotions can never race with cleanup.
  */
 export async function pruneMirrors(env: Env, repo: string): Promise<void> {
   const hosted = isHostedKey(repo);
   const keep = hosted ? KEEP_HOSTED.stable : Math.max(1, Number.parseInt(env.KEEP_MIRRORED_RELEASES, 10) || 2);
-  const { results } = await env.DB.prepare("SELECT * FROM releases WHERE repo = ? AND status = 'ready' AND mirrored = 1").bind(repo).all<ReleaseRow>();
-  const newestFirst = results.sort((a, b) => compareVersions(b.version, a.version));
-  const pinned = await pinnedPromotionSources(env, repo);
-  const protectedTags = new Set(pinned.map((p) => p.source_tag));
+  const [g, { results }] = await Promise.all([
+    env.DB.prepare("SELECT stable_tag, previous_stable_tag FROM gizlets WHERE repo = ?")
+      .bind(repo)
+      .first<{ stable_tag: string | null; previous_stable_tag: string | null }>(),
+    env.DB.prepare("SELECT * FROM releases WHERE repo = ? AND status = 'ready' AND mirrored = 1").bind(repo).all<ReleaseRow>(),
+  ]);
+  const protectedTags = new Set([g?.stable_tag, g?.previous_stable_tag].filter((t): t is string => Boolean(t)));
+  const newestFirst = results.sort((a, b) => compareVersions(b.version, a.version) || b.published_at - a.published_at);
   const old = [
-    ...newestFirst.filter((r) => channelOf(r.version) === "stable").slice(keep),
-    ...newestFirst.filter((r) => channelOf(r.version) === "dev").slice(hosted ? KEEP_HOSTED.dev : 1).filter((r) => !protectedTags.has(r.tag)),
+    ...newestFirst
+      .filter((r) => (r.source ?? "github") === "github" && channelOf(r.version) === "stable")
+      .slice(keep)
+      .filter((r) => !protectedTags.has(r.tag)),
+    ...newestFirst
+      .filter((r) => !protectedTags.has(r.tag) && ((r.source ?? "github") === "uploaded" || channelOf(r.version) === "dev"))
+      .slice(hosted ? KEEP_HOSTED.dev : 1),
   ];
   for (const r of old) {
-    await deletePrefix(env, `${repo}/${r.tag}/`);
-    const r2Only = hosted || (r.source as ReleaseSource | undefined) === "uploaded" || (r.source as ReleaseSource | undefined) === "promoted";
+    if (protectedTags.has(r.tag)) continue;
+    const r2Only = hosted || (r.source as ReleaseSource | undefined) === "uploaded";
     if (r2Only) {
-      // Nowhere else to download it from: an older R2-only release leaves the registry too.
-      await env.DB.batch([
-        env.DB.prepare("DELETE FROM releases WHERE repo = ? AND tag = ? AND revision = ?").bind(repo, r.tag, r.revision),
+      const [deleted] = (await env.DB.batch([
+        env.DB.prepare(
+          `DELETE FROM releases
+            WHERE repo = ?1 AND tag = ?2 AND revision = ?3 AND status = 'ready'
+              AND NOT EXISTS (SELECT 1 FROM gizlets WHERE repo = ?1 AND (stable_tag = ?2 OR previous_stable_tag = ?2))`,
+        ).bind(repo, r.tag, r.revision),
         env.DB.prepare("DELETE FROM packages WHERE repo = ?1 AND tag = ?2 AND NOT EXISTS (SELECT 1 FROM releases WHERE repo = ?1 AND tag = ?2)").bind(repo, r.tag),
         env.DB.prepare("DELETE FROM hosted_tags WHERE repo = ?1 AND tag = ?2 AND NOT EXISTS (SELECT 1 FROM releases WHERE repo = ?1 AND tag = ?2)").bind(repo, r.tag),
-        env.DB.prepare("DELETE FROM promoted_releases WHERE repo = ?1 AND tag = ?2 AND NOT EXISTS (SELECT 1 FROM releases WHERE repo = ?1 AND tag = ?2)").bind(repo, r.tag),
         env.DB.prepare("DELETE FROM package_lineage WHERE repo = ?1 AND tag = ?2 AND NOT EXISTS (SELECT 1 FROM releases WHERE repo = ?1 AND tag = ?2)").bind(repo, r.tag),
-      ]);
+      ])) as D1Result[];
+      if (!deleted!.meta.changes) continue;
     } else {
-      await env.DB.prepare("UPDATE releases SET mirrored = 0 WHERE repo = ? AND tag = ? AND revision = ?").bind(repo, r.tag, r.revision).run();
+      const unmarked = await env.DB.prepare(
+        `UPDATE releases SET mirrored = 0
+          WHERE repo = ?1 AND tag = ?2 AND revision = ?3 AND mirrored = 1
+            AND NOT EXISTS (SELECT 1 FROM gizlets WHERE repo = ?1 AND (stable_tag = ?2 OR previous_stable_tag = ?2))`,
+      )
+        .bind(repo, r.tag, r.revision)
+        .run();
+      if (!unmarked.meta.changes) continue;
     }
+    await deletePrefix(env, `${repo}/${r.tag}/`);
   }
 }
 
