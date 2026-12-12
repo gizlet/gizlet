@@ -7,6 +7,9 @@ import { after, before, test } from "node:test";
 import { PGlite } from "@electric-sql/pglite";
 import pg from "pg";
 import { servePGlite } from "../../scripts/pg-server.ts";
+import { d1, migrated } from "./d1-sqlite.ts";
+import { scheduleMaintenance } from "../../src/maintenance.ts";
+import { cleanupHints, hintCleanup } from "../../src/cleanup-hints.ts";
 import type { Env } from "../../src/env.ts";
 import { commitRevision, createProfile, DELETE_BATCH, deleteProfile, emptyTrash, KEEP_REVISIONS, MAX_FILE_BYTES, MAX_FILES, MAX_MANIFEST_BYTES, MAX_PROFILES, manifestBytes, parseFiles, purgeProfile, putBlob, sweepCloud, usedBytes } from "../../src/cloud.ts";
 
@@ -62,7 +65,7 @@ before(async () => {
   server = await servePGlite(db, 0);
   pool = new pg.Pool({ connectionString: server.url, max: 1 });
   r2 = bucket();
-  env = { CLOUD: r2, CLOUD_QUOTA_BYTES: "1000" } as unknown as Env;
+  env = { DB: d1(migrated()), HYPERDRIVE: { connectionString: server.url }, CLOUD: r2, CLOUD_QUOTA_BYTES: "1000" } as unknown as Env;
 });
 
 after(async () => {
@@ -188,12 +191,19 @@ test("a manifest whose commit failed stays in the trash until the sweep deletes 
   assert.equal((await pool.query(`SELECT revision FROM cloud_profile WHERE id = $1`, [profileId])).rows[0].revision, 0);
 });
 
+async function tick(bindings = env, refresh = false) {
+  const work: Promise<unknown>[] = [];
+  scheduleMaintenance(bindings, { waitUntil: p => work.push(p) }, refresh, () => async () => false);
+  await Promise.all(work);
+}
+
 test("retrying an abandoned upload does not keep its reservation from being swept", async () => {
   const { userId, profileId } = await account();
   // A Worker stopped after reserving room for "lost" and before storing it, two hours ago.
   await pool.query(`INSERT INTO cloud_blob ("profileId", sha256, size, key, "createdAt") VALUES ($1, $2, 4, $3, now() - interval '2 hours')`, [profileId, sha("lost"), `users/${userId}/profiles/${profileId}/blobs/lost/x`]);
   assert.deepEqual(await upload(userId, profileId, "lost"), { problem: "busy" });
-  await sweepCloud(env, pool);
+  await hintCleanup(env, "cloud", 0);
+  await tick();
   assert.deepEqual(await upload(userId, profileId, "lost"), { status: "created" });
   assert.equal(await usedBytes(pool, userId), 4);
 });
@@ -384,7 +394,22 @@ test("trashed files count against the quota until R2 has deleted them", async ()
   assert.ok("problem" in refused && refused.problem === "quota", JSON.stringify(refused));
   await pool.query(`UPDATE cloud_profile SET "deletedAt" = now() - interval '10 minutes' WHERE id = $1`, [profileId]);
   await pool.query(`UPDATE cloud_trash SET "createdAt" = now() - interval '10 minutes' WHERE "userId" = $1`, [userId]);
-  await sweepCloud(env, pool);
+  await hintCleanup(env, "cloud", 0);
+  await tick();
   assert.equal(await usedBytes(pool, userId), 0);
   assert.deepEqual(await upload(userId, next.id, "u".repeat(400)), { status: "created" });
+});
+
+test("refresh discovers unhinted trash and the next heartbeat drains the remainder", async () => {
+  await pool.query(`INSERT INTO cloud_trash (key, "createdAt") SELECT 'stale/' || n, now()-interval '2 hours' FROM generate_series(1,1001) n`);
+  await env.DB.prepare("UPDATE cleanup_hints SET due_at=NULL").run();
+  const left = async () => (await trash()).filter(k => k.startsWith("stale/")).length;
+  await tick();
+  assert.equal(await left(), 1001);
+  await tick(env, true);
+  assert.equal(await left(), 1);
+  const due = (await cleanupHints(env)).find(h => h.kind === "cloud")!.due_at;
+  assert.ok(due !== null && due < Date.now());
+  await tick();
+  assert.equal(await left(), 0);
 });

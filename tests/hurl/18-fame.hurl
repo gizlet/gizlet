@@ -121,6 +121,16 @@ HTTP 200
 [Captures]
 sha: jsonpath "$.package.sha256"
 
+# Neither a probe nor a resume counts toward the two downloads asserted below.
+HEAD {{base}}/assets/github.com/fame-dev/fame-game/v1.0.0/dev.fixture.famegame-1.0.0-aarch64-unknown-linux-gnu-lite.gzl?sha256={{sha}}
+Authorization: Bearer {{fan}}
+HTTP 200
+
+GET {{base}}/assets/github.com/fame-dev/fame-game/v1.0.0/dev.fixture.famegame-1.0.0-aarch64-unknown-linux-gnu-lite.gzl?sha256={{sha}}
+Authorization: Bearer {{fan}}
+Range: bytes=0-15
+HTTP 206
+
 GET {{base}}/assets/github.com/fame-dev/fame-game/v1.0.0/dev.fixture.famegame-1.0.0-aarch64-unknown-linux-gnu-lite.gzl?sha256={{sha}}
 X-Gizlet-Device: handheld-fame-{{run}}
 HTTP 200

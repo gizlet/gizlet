@@ -7,6 +7,7 @@ import type { Pool } from "pg";
 import { githubAccount } from "./account";
 import type { GizletRow } from "./db";
 import type { Env } from "./env";
+import type { DownloadStats } from "./download-session";
 import type { AuthorCheck, Someone } from "./fame";
 import { DAY_MS } from "./fame-rules";
 import { appCanManage, canManage, githubUser } from "./github";
@@ -43,7 +44,8 @@ const AUTHOR_CHECK_MS = DAY_MS;
  * account without GitHub linked develops nothing, but that is not kept: linking may change it.
  * Without a database connection, only what is known already.
  */
-export async function authorOf(env: Env, pool: Pool | null, user: Someone, repo: string, { fresh = false } = {}): Promise<boolean> {
+export async function authorOf(env: Env, pool: Pool | null, user: Someone, repo: string, { fresh = false, stats }: { fresh?: boolean; stats?: DownloadStats } = {}): Promise<boolean> {
+  if (stats) stats.author = "local";
   if (isHostedKey(repo)) {
     const h = await env.DB.prepare("SELECT owner_user_id FROM hosted_gizlets WHERE repo = ?").bind(repo).first<{ owner_user_id: string }>();
     return h?.owner_user_id === user.id;
@@ -53,7 +55,11 @@ export async function authorOf(env: Env, pool: Pool | null, user: Someone, repo:
   if (!fresh && user.githubLogin && user.githubLogin.toLowerCase() === g.owner.toLowerCase()) return true;
   const now = Date.now();
   const known = await env.DB.prepare("SELECT developer, checked_at FROM fame_authors WHERE repo = ? AND user_id = ?").bind(repo, user.id).first<{ developer: number; checked_at: number }>();
-  if (known && ((!fresh && now - known.checked_at < AUTHOR_CHECK_MS) || !pool)) return known.developer === 1;
+  if (known && ((!fresh && now - known.checked_at < AUTHOR_CHECK_MS) || !pool)) {
+    if (stats) stats.author = "hit";
+    return known.developer === 1;
+  }
+  if (stats) stats.author = "miss";
   if (!pool) return false;
   const answer = await developsGizlet(env, pool, user.id, g);
   if (answer === null) return !fresh && known?.developer === 1;
