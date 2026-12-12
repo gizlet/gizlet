@@ -43,7 +43,7 @@ async function logDownload(c: Context<App>, repo: string, tag: string, file: str
     await withAuth(c, async ({ auth, pool }) => {
       const acquired = () => { sessionAcquires++; };
       pool.on("acquire", acquired);
-      const u = await downloadUser(c.env, headers, auth, pool, stats).finally(() => pool.off("acquire", acquired));
+      const u = await downloadUser(headers, auth, stats).finally(() => pool.off("acquire", acquired));
       if (!u) {
         await anonymous();
         return;

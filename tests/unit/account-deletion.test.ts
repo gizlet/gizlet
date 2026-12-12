@@ -5,8 +5,7 @@ import { PGlite } from "@electric-sql/pglite";
 import pg from "pg";
 import { servePGlite } from "../../scripts/pg-server.ts";
 import { cleanDeletedAccount, deleteVerifiedAccount } from "../../src/account-deletion.ts";
-import { hintCleanup } from "../../src/cleanup-hints.ts";
-import { scheduleMaintenance } from "../../src/maintenance.ts";
+import { cleanup } from "../../src/maintenance.ts";
 import { d1, migrated } from "./d1-sqlite.ts";
 import type { Env } from "../../src/env.ts";
 
@@ -37,7 +36,6 @@ test("expired confirmation preserves the account; failed and late cloud writes a
     const files = new Set(["users/old/profiles/save", "users/other/profiles/save"]);
     let unavailable = true;
     const sqlite = migrated();
-    sqlite.exec("UPDATE seasons SET backfilled_at=1; UPDATE cleanup_hints SET due_at=NULL");
     const env = {
       DB: d1(sqlite), HYPERDRIVE: { connectionString: server.url },
       // Fame's card pictures (src/fame.ts forgetFameAccount): none for this account.
@@ -52,24 +50,16 @@ test("expired confirmation preserves the account; failed and late cloud writes a
     } as unknown as Env;
     await assert.rejects(cleanDeletedAccount(env, pool, "old"), /temporary R2 outage/);
     assert.equal(await pending(), 1);
-    const tick = async () => {
-      const work: Promise<unknown>[] = [];
-      scheduleMaintenance(env, { waitUntil: p => work.push(p) }, false, () => async () => false);
-      await Promise.all(work);
-    };
-    const deadline = () => sqlite.prepare("SELECT due_at FROM cleanup_hints WHERE kind='account'").get()!.due_at;
     unavailable = false;
-    await hintCleanup(env, "account", 0);
-    await tick();
+    await cleanup(env);
     assert.deepEqual([...files], ["users/other/profiles/save"]);
-    assert.ok(Number(deadline()) > Date.now() + 55 * 60_000);
+    const delayed = await pool.query(`SELECT retry_at = created_at + interval '1 hour' AS scheduled FROM account_deletion_cleanup WHERE user_id='old'`);
+    assert.equal(delayed.rows[0].scheduled, true);
     files.add("users/old/profiles/late-upload");
-    await tick();
+    await cleanup(env);
     assert.ok(files.has("users/old/profiles/late-upload"));
     await pool.query("UPDATE account_deletion_cleanup SET created_at=now()-interval '2 hours', retry_at=now()");
-    await hintCleanup(env, "account", 0);
-    await tick();
-    assert.equal(deadline(), null);
+    await cleanup(env);
     sqlite.close();
     assert.deepEqual([...files], ["users/other/profiles/save"]);
     assert.equal(await pending(), 0);
