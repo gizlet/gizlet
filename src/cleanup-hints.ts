@@ -28,6 +28,10 @@ export async function cleanupHints(env: Env): Promise<Hint[]> {
 }
 
 export async function finishCleanup(env: Env, hint: Hint, next: number | null): Promise<void> {
-  await env.DB.prepare("UPDATE cleanup_hints SET due_at=?, version=? WHERE kind=? AND version=?")
-    .bind(next, crypto.randomUUID(), hint.kind, hint.version).run();
+  // A concurrent writer wins over a clear or postponement, but never hide
+  // earlier work discovered during a forced scan of a previously quiet queue.
+  await env.DB.prepare(`UPDATE cleanup_hints SET due_at=CASE WHEN version=?1 THEN ?2
+      ELSE min(coalesce(due_at, ?2), ?2) END, version=?3
+    WHERE kind=?4 AND (version=?1 OR (?2 IS NOT NULL AND (due_at IS NULL OR ?2 < due_at)))`)
+    .bind(hint.version, next, crypto.randomUUID(), hint.kind).run();
 }

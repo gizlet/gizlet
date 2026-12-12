@@ -73,8 +73,11 @@ test("a later writer invalidates the scan even when its deadline does not win, a
   await finishCleanup(env, snapshot, null);
   assert.equal((await cloud()).due_at, snapshot.due_at);
   assert.notEqual((await cloud()).version, snapshot.version);
-  await hintCleanup(env, "cloud", 0);
-  assert.ok((await cloud()).due_at! <= Date.now());
+  // A reconciliation found overdue work while the writer posted a later hint.
+  await finishCleanup(env, snapshot, 123);
+  assert.equal((await cloud()).due_at, 123);
+  await finishCleanup(env, snapshot, Date.now() + 60_000);
+  assert.equal((await cloud()).due_at, 123);
   db.exec("DELETE FROM cleanup_hints WHERE kind='cloud'");
   assert.equal((await cloud()).due_at, 0);
   assert.equal((await cleanupHints(env)).find(h => h.kind === "account")!.due_at, null);
