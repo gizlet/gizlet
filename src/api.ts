@@ -403,7 +403,7 @@ api.get("/api/v1/gizlets", async (c) => {
   const category = c.req.query("category") || undefined;
   const platform = c.req.query("platform")?.trim().toLowerCase() || undefined;
   const mark = c.req.query("mark") || undefined;
-  const sort = (c.req.query("sort") || "updated") as ListSort;
+  const sort = (c.req.query("sort") || undefined) as ListSort | undefined;
   const scope = c.req.query("scope") || "device";
   const tag = c.req.query("tag")?.trim().toLowerCase() || undefined;
   const filter = deviceFilter(c);
@@ -412,7 +412,7 @@ api.get("/api/v1/gizlets", async (c) => {
   const channel = channelQuery(c);
   if (channel instanceof Response) return channel;
   if (mark && !MARKS.includes(mark as Mark)) return apiError(c, 400, "bad_request", `mark must be ${MARKS.join(" or ")}`);
-  if (!LIST_SORTS.includes(sort)) return apiError(c, 400, "bad_request", `sort must be ${LIST_SORTS.join(", ")}`);
+  if (sort && !LIST_SORTS.includes(sort)) return apiError(c, 400, "bad_request", `sort must be ${LIST_SORTS.join(", ")}`);
   if (scope !== "device" && scope !== "web") return apiError(c, 400, "bad_request", "scope must be device or web");
   if (category && !CATEGORIES.includes(canonicalCategory(category) as Category)) return apiError(c, 400, "bad_request", `category must be one of ${CATEGORIES.join(", ")}`);
   if (category && kind === "service") return apiError(c, 400, "bad_request", "category is for apps; services have none");

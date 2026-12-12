@@ -422,6 +422,34 @@ function seedGizlet(
   ).run(repo, tag, `${id}-${version}-${TARGET}-lite.gzl`, TARGET, entry ?? "");
 }
 
+test("catalog filters before ranking by cumulative Fame, update time and repo across pages", async () => {
+  const db = migrated();
+  try {
+    const env = { DB: d1(db) } as never;
+    const add = (name: string, flame: number, updated: number, platform = "native") => {
+      const repo = `github.com/org/${name}`;
+      seedGizlet(db, { repo, category: "game", platform, visibility: "listed" });
+      db.prepare("UPDATE gizlets SET flame = ?, updated_at = ? WHERE repo = ?").run(flame, updated, repo);
+    };
+    add("other", 200, 7, "nes");
+    add("zero", 0, 6);
+    add("best", 100, 1);
+    add("beta", 20, 3);
+    add("alpha", 20, 3);
+    add("older", 20, 2);
+    const page = async (offset: number, sort?: "fame" | "updated") =>
+      (await listGizlets(env, { platform: "native", channel: "stable", sort, offset, limit: 2 })).map((row) => row.name_repo);
+    for (const sort of [undefined, "fame"] as const) {
+      assert.deepEqual(await page(0, sort), ["best", "alpha"]);
+      assert.deepEqual(await page(2, sort), ["beta", "older"]);
+      assert.deepEqual(await page(4, sort), ["zero"]);
+    }
+    assert.deepEqual(await page(0, "updated"), ["zero", "alpha"]);
+  } finally {
+    db.close();
+  }
+});
+
 test("dependency validation, topological closure, channel fallback, and discovery hiding", async () => {
   const db = migrated();
   try {

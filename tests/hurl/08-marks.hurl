@@ -347,6 +347,18 @@ HTTP 200
 [Asserts]
 jsonpath "$.gizlets[0].repo" == "github.com/fixture-org/hello-gizlet"
 
+# Omitting sort selects the same first page as explicitly ranking by cumulative Fame.
+GET {{base}}/api/v1/gizlets?limit=1
+HTTP 200
+[Captures]
+first_by_default: jsonpath "$.gizlets[0].repo"
+
+GET {{base}}/api/v1/gizlets?sort=fame&limit=1
+HTTP 200
+[Asserts]
+jsonpath "$.gizlets[0].repo" == "{{first_by_default}}"
+jsonpath "$.gizlets[0].fame" >= 0
+
 GET {{base}}/api/v1/gizlets?sort=stars
 HTTP 400
 
