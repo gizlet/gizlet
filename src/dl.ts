@@ -1,8 +1,7 @@
 /** Package, art and OS downloads from R2, with GitHub fallback for store files. */
 import { Hono, type Context } from "hono";
-import type { AccountUser } from "./account";
 import { withAuth } from "./api";
-import { PUBLISH_CLIENT } from "./auth";
+import { downloadStats, downloadUser } from "./download-session";
 import { dlUrl, isRemoved, packageUrl, type ReleaseRow } from "./db";
 import { deviceArt, deviceArtKey, storeDeviceArt, WEB_DIR, webArt, webArtKey } from "./device-art";
 import type { Env } from "./env";
@@ -25,9 +24,6 @@ const TAG = /^[A-Za-z0-9._+-]{1,100}$/;
 const EDGE_CACHE_MAX_BYTES = 512_000_000;
 const IMMUTABLE = "public, max-age=31536000, immutable";
 
-/** Whether a request carries a session: a bearer token, or the site's session cookie. */
-const hasSession = (c: Context<App>) => /^Bearer\s/i.test(c.req.header("authorization") ?? "") || /session_token=/.test(c.req.header("cookie") ?? "");
-
 /**
  * Log a package download for Fame (src/fame.ts): by the signed-in account, from the handheld that
  * names itself in X-Gizlet-Device. A handheld's download before it signs in waits for it to.
@@ -35,28 +31,33 @@ const hasSession = (c: Context<App>) => /^Bearer\s/i.test(c.req.header("authoriz
 async function logDownload(c: Context<App>, repo: string, tag: string, file: string): Promise<void> {
   const deviceId = deviceIdOf(c.req.header("x-gizlet-device"));
   const detail = { tag, file };
-  if (!hasSession(c)) {
-    await recordEvent(c.env, { action: "download", repo, actor: null, deviceId, detail });
-    return;
-  }
-  await withAuth(c, async ({ auth, pool }) => {
-    const session = await auth.api.getSession({ headers: c.req.raw.headers }).catch(() => null);
-    const u = (session?.session as { clientId?: string | null } | undefined)?.clientId === PUBLISH_CLIENT ? undefined : (session?.user as AccountUser | undefined);
-    if (!u) {
-      await recordEvent(c.env, { action: "download", repo, actor: null, deviceId, detail });
+  const headers = c.req.raw.headers;
+  const stats = downloadStats(headers);
+  const anonymous = () => recordEvent(c.env, { action: "download", repo, actor: null, deviceId, detail });
+  let sessionAcquires = 0;
+  try {
+    if (stats.credential === "anonymous") {
+      await anonymous();
       return;
     }
-    if (deviceId) await linkDevice(c.env, deviceId, u, authorCheck(c.env, pool));
-    const author = await authorOf(c.env, pool, u, repo);
-    await recordEvent(c.env, {
-      action: "download",
-      repo,
-      actor: { id: u.id, name: u.name || u.githubLogin || null, image: u.image ?? null, github: u.githubLogin ?? null, handle: u.handle ?? null },
-      deviceId,
-      detail,
-      author,
+    await withAuth(c, async ({ auth, pool }) => {
+      const acquired = () => { sessionAcquires++; };
+      pool.on("acquire", acquired);
+      const u = await downloadUser(c.env, headers, auth, pool, stats).finally(() => pool.off("acquire", acquired));
+      if (!u) {
+        await anonymous();
+        return;
+      }
+      if (deviceId) await linkDevice(c.env, deviceId, u, authorCheck(c.env, pool));
+      const author = await authorOf(c.env, pool, u, repo, { stats });
+      await recordEvent(c.env, {
+        action: "download", repo, deviceId, detail, author,
+        actor: { id: u.id, name: u.name || u.githubLogin || null, image: u.image ?? null, github: u.githubLogin ?? null, handle: u.handle ?? null },
+      });
     });
-  });
+  } finally {
+    console.log({ event: "download attribution", ...stats, sessionAcquires });
+  }
 }
 
 /** Serve an R2 object with Range, conditional and immutable caching headers; null when it is not in R2. */

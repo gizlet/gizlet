@@ -1,11 +1,9 @@
 import { api } from "./api";
 import { blogFrame, isBlogFrame } from "./blog-frame";
-import { retryAccountCleanup } from "./account-deletion";
-import { sweepCloud, withCloudPool } from "./cloud";
+import { scheduleMaintenance } from "./maintenance";
 import { dl } from "./dl";
 import type { Env, MirrorJob } from "./env";
 import { sweepHosted } from "./hosted";
-import { maintainFame } from "./fame";
 import { authorCheck } from "./fame-authors";
 import { mirrorRelease, requeueStuck } from "./mirror";
 import { isPlayFile, playFile } from "./play";
@@ -88,15 +86,12 @@ export default {
   },
 
   async scheduled(event, env, ctx) {
-    // Every 10 minutes: recover releases whose mirror job was lost, finish deleting cloud
-    // profiles and unused uploads (src/cloud.ts), and keep Fame's seasons and log (src/fame.ts).
-    // Every 6 hours: new releases.
+    // Every 10 minutes: recover mirror jobs, handle due cleanup and maintain Fame.
+    // Every 6 hours: also reconcile both cleanup queues and check for new releases.
     ctx.waitUntil(requeueStuck(env));
     ctx.waitUntil(sweepHosted(env).catch((e: unknown) => console.error("hosted sweep failed", e)));
     ctx.waitUntil(retryDeletedFiles(env));
-    ctx.waitUntil(withCloudPool(env, (pool) => sweepCloud(env, pool)));
-    ctx.waitUntil(withCloudPool(env, (pool) => retryAccountCleanup(env, pool)));
-    ctx.waitUntil(withCloudPool(env, async (pool) => void (await maintainFame(env, pool, authorCheck(env, pool)))).catch((e: unknown) => console.error("fame maintenance failed", e)));
+    scheduleMaintenance(env, ctx, event.cron === REFRESH_CRON, authorCheck);
     if (event.cron === REFRESH_CRON) ctx.waitUntil(refreshStale(env));
   },
 } satisfies ExportedHandler<Env & { ASSETS: Fetcher }, MirrorJob>;

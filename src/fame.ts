@@ -777,6 +777,18 @@ export async function backfillSeasonZero(env: Env, pool: Pool | null, authorFor:
   return true;
 }
 
+const readyToSettle = (s: SeasonRow, now: number, backfilled = false) =>
+  s.settled_at === null && s.ends_at !== null && s.ends_at <= now - SETTLE_AFTER_MS && (s.number !== 0 || s.backfilled_at !== null || backfilled);
+
+/** Only these jobs need access to accounts. Pending 'author' rows belong to backfill. */
+export async function fameWork(env: Env): Promise<"backfill" | "settle" | "judge" | null> {
+  const seasons = await listSeasons(env);
+  if (seasons.some((s) => s.number === 0 && s.backfilled_at === null)) return "backfill";
+  const now = Date.now();
+  if (seasons.some((s) => readyToSettle(s, now))) return "settle";
+  return await env.DB.prepare("SELECT 1 FROM fame_pending WHERE kind IN ('gizlet', 'device') LIMIT 1").first() ? "judge" : null;
+}
+
 /**
  * The cron's part (every 10 minutes): start season 0, carry on judging again what requests left
  * (with `authorFor`, which asks who develops a gizlet), settle seasons that ended, delete the records
@@ -785,19 +797,19 @@ export async function backfillSeasonZero(env: Env, pool: Pool | null, authorFor:
  */
 export async function maintainFame(env: Env, pool: Pool | null, authorFor: AuthorCheck | null = null): Promise<{ backfilled: boolean; judged: number; settled: number[]; purged: number[]; forgot: number }> {
   const now = Date.now();
-  const backfilled = await backfillSeasonZero(env, pool, authorFor);
+  const backfilled = pool ? await backfillSeasonZero(env, pool, authorFor) : false;
   const judged = authorFor ? await judgePending(env, authorFor) : 0;
   const seasons = await listSeasons(env);
   const settled: number[] = [];
   // Accounts are in Postgres: settling needs it to credit gizlets' points to their developers.
   for (const s of pool ? seasons : []) {
-    if (s.settled_at === null && s.ends_at !== null && s.ends_at <= now - SETTLE_AFTER_MS && (s.number !== 0 || s.backfilled_at !== null || backfilled)) {
+    if (readyToSettle(s, now, backfilled)) {
       await settleSeason(env, pool!, s);
       settled.push(s.number);
     }
   }
   const purged: number[] = [];
-  for (const s of await listSeasons(env)) {
+  for (const s of settled.length ? await listSeasons(env) : seasons) {
     if (s.settled_at !== null && s.purged_at === null && s.settled_at <= now - GRACE_DAYS * DAY_MS) {
       await env.DB.batch([
         env.DB.prepare("DELETE FROM fame_records WHERE season = ? AND kind NOT IN ('list', 'awesome')").bind(s.number),

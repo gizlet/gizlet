@@ -82,6 +82,7 @@ import {
   type CloudProfile,
   type CommitResult,
 } from "./cloud";
+import { hintCleanup } from "./cleanup-hints";
 import { addComment, deleteComment, listComments, myComments, myLikes, setLike, type CommentProblem } from "./community";
 import { cardData, cardJson as cardWithUrls, cardUrl } from "./card";
 import {
@@ -1279,6 +1280,7 @@ api.post("/api/v1/me/deletion/confirm", (c) => withAuth(c, async ({ auth, pool }
   if (body?.confirm !== true || typeof body.proof !== "string" || !await deleteVerifiedAccount(pool, identity, body.proof)) {
     return apiError(c, 403, "delete_verify_failed", "Verify this account again before deleting it.");
   }
+  await hintCleanup(c.env, "account", 0);
   c.executionCtx.waitUntil(withCloudPool(c.env, (own) => cleanDeletedAccount(c.env, own, identity.user.id)));
   return auth.api.signOut({ headers: c.req.raw.headers, asResponse: true });
 }));
@@ -1558,6 +1560,7 @@ api.delete(CLOUD_PROFILE, (c) =>
   signedIn(c, async (u, pool) => {
     const id = c.req.param("id");
     if (!(await deleteProfile(pool, u.id, id))) return apiError(c, 404, "not_found", "no such cloud profile");
+    await hintCleanup(c.env, "cloud", 5 * 60_000);
     c.executionCtx.waitUntil(withCloudPool(c.env, (own) => purgeProfile(c.env, own, u.id, id)));
     return c.body(null, 204);
   }),

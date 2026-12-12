@@ -20,6 +20,7 @@
  * deleted put their R2 keys in cloud_trash, which keeps them until R2 has deleted them.
  */
 import { Pool, type PoolClient } from "pg";
+import { hintCleanup } from "./cleanup-hints.ts";
 import type { Env } from "./env";
 
 export const PROFILE_ID = /^[0-9a-f]{24}$/;
@@ -406,6 +407,8 @@ export async function putBlob(env: Env, pool: Pool, userId: string, profileId: s
     return { key };
   });
   if (!("key" in reserved)) return reserved;
+  // If the upload finishes, the sweep will move this to its one-day deadline.
+  await hintCleanup(env, "cloud", 60 * 60_000);
   const { key } = reserved;
   // A failed upload: its bytes from R2 first, then its reservation. A reservation left behind is swept within the hour.
   const release = async () => {
@@ -485,6 +488,7 @@ export async function commitRevision(env: Env, pool: Pool, userId: string, profi
   const hashes = [...new Set(input.files.map((f) => f.sha256))];
   const planned = newBlobKey(userId, profileId, manifestSha);
   await pool.query(`INSERT INTO cloud_trash (key) VALUES ($1)`, [planned]);
+  await hintCleanup(env, "cloud", 5 * 60_000);
   // Whether this commit wrote the manifest, which its transaction then took out of the trash.
   let written = false;
   const out = await transaction(pool, async (c): Promise<CommitResult> => {
