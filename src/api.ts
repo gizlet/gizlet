@@ -636,7 +636,7 @@ api.get(`${GIZLET}/install`, async (c) => {
       name: r.gizlet.name,
       kind: pkg.kind,
       category,
-      ...(category === "game" ? { platform: spec?.platform ?? r.gizlet.platform ?? null } : {}),
+      ...(category === "game" ? { platform: spec?.platform ?? r.gizlet.platform ?? "native" } : {}),
       version: pkg.version,
       tag: pkg.tag,
       package: packageJson(c.env, pkg, pkgSpec),

@@ -10,7 +10,7 @@
  */
 import type { Pool } from "pg";
 import { githubAccount, type AccountUser } from "./account";
-import { dlUrl, getGizlet, isRemoved, parse, shownReason, type GizletRow, type PackageRow, type ReleaseSource } from "./db";
+import { dlUrl, getGizlet, isRemoved, parse, rowClassification, shownReason, type GizletRow, type PackageRow, type ReleaseSource } from "./db";
 import { assertIndexingAllowed, ownerKeyForUser, RemovedReleaseError, RepeatInfringerError, strikeStatus } from "./dmca";
 import { claimLink, currentLink, currentLinks, getLink, gizletKey, LINK_MAX, linkProblem, minLengthOf, normalizeLinkId, shortUrl, type LinkProblem } from "./links";
 import type { Env } from "./env";
@@ -20,7 +20,7 @@ import { deleteGizlet, indexRelease, refreshLatest } from "./registry";
 import { artKey, deletePrefix } from "./r2";
 import { hostedRef, isHostedKey, pagePath, repoRef, slugOk, type RepoRef } from "./repo";
 import { validateSpecDependencies } from "./runtimes";
-import { compareVersions, IndexError, MAX_PACKAGE_BYTES, MAX_TOML_BYTES, parseGizletToml, platformOf, storedSpec, type GizletToml, type Platform, type Tier } from "./schema";
+import { compareVersions, IndexError, MAX_PACKAGE_BYTES, MAX_TOML_BYTES, parseGizletToml, platformOf, storedSpec, type Category, type GamePlatform, type GizletToml, type Kind, type Platform, type Tier } from "./schema";
 import { MAX_WEB_PACKAGE, WEB_TARGET } from "./check";
 
 /** Every part of a blob except its last is 16 MiB (over R2's 5 MiB minimum, <20s on slow links). */
@@ -231,7 +231,8 @@ export function inspect(text: unknown) {
     name: spec.name,
     version: spec.version,
     kind: spec.kind,
-    platform: spec.platform ?? null,
+    category: spec.kind === "app" ? spec.category : null,
+    platform: spec.kind === "app" && spec.category === "game" ? (spec.platform ?? "native") : null,
     hosted: spec.hosted ?? null,
     files: artPaths(spec),
     packages: spec.packages.map((p) => ({
@@ -239,6 +240,7 @@ export function inspect(text: unknown) {
       tier: p.tier,
       entry: p.entry ?? null,
       platform: platformOf(p.target),
+      ...(p.rootfs ? { rootfs: p.rootfs } : {}),
       ...(p.runner ? { runner: p.runner } : {}),
       ...(p.runtimes?.length ? { runtimes: p.runtimes } : {}),
       ...(p.args?.length ? { args: p.args } : {}),
@@ -476,6 +478,9 @@ async function latestReusableArt(
 
 interface ManageTarget {
   kind: "hosted" | "github";
+  gizletKind: Kind;
+  category: Category | null;
+  platform: GamePlatform | null;
   repo: string;
   owner: string;
   slug: string;
@@ -605,8 +610,40 @@ async function buildManageState(env: Env, target: ManageTarget) {
   }
 
   const stableRel = stableTag ? readyRels.find((r) => r.tag === stableTag) : undefined;
+  const activeRel = stableRel ?? latestReady ?? sortedRels[0];
+  let activeSpec: GizletToml | null = null;
+  if (activeRel?.spec_json) {
+    try {
+      activeSpec = storedSpec(activeRel.spec_json, target.repo);
+    } catch {
+      activeSpec = null;
+    }
+  }
+  const gizletKind: Kind = activeSpec?.kind ?? target.gizletKind;
+  const category: Category | null = gizletKind === "app" ? (activeSpec?.category ?? target.category ?? "app") : null;
+  const platform: GamePlatform | null =
+    gizletKind === "app" && category === "game" ? (activeSpec?.platform ?? target.platform ?? "native") : null;
+  const specPkgs = activeSpec
+    ? [...activeSpec.packages].sort((a, b) => Number(platformOf(b.target) === "gizlet-os") - Number(platformOf(a.target) === "gizlet-os"))
+    : [];
+  const runner = specPkgs.find((p) => p.runner)?.runner ?? null;
+  const runtimes = [...new Set(specPkgs.flatMap((p) => p.runtimes ?? []))];
+  const args = specPkgs.find((p) => p.args?.length)?.args ?? [];
+  const payload = specPkgs.find((p) => p.payload)?.payload ?? null;
+  const rootfs = specPkgs.find((p) => p.rootfs)?.rootfs ?? null;
+  const mountNames = gizletKind === "runtime" ? [...new Set(specPkgs.flatMap((p) => p.mount_names ?? []))] : [];
+
   return {
     kind: target.kind,
+    gizlet_kind: gizletKind,
+    category,
+    platform,
+    runner,
+    runtimes,
+    args,
+    payload,
+    rootfs,
+    mount_names: mountNames,
     repo: target.repo,
     owner: target.owner,
     slug: target.slug,
@@ -638,10 +675,17 @@ async function buildManageState(env: Env, target: ManageTarget) {
 
 export async function hostedState(env: Env, row: HostedRow) {
   const [g, link] = await Promise.all([
-    env.DB.prepare("SELECT name, icon, visibility, visibility_reason, latest_tag, stable_tag, previous_stable_tag FROM gizlets WHERE repo = ?")
+    env.DB.prepare("SELECT repo, app_id, version, name, kind, category, tags, platform, icon, visibility, visibility_reason, latest_tag, stable_tag, previous_stable_tag FROM gizlets WHERE repo = ?")
       .bind(row.repo)
       .first<{
+        repo: string;
+        app_id: string;
+        version: string | null;
         name: string;
+        kind: Kind;
+        category: string;
+        tags: string;
+        platform: string | null;
         icon: string | null;
         visibility: string;
         visibility_reason: string | null;
@@ -654,8 +698,16 @@ export async function hostedState(env: Env, row: HostedRow) {
       .first<{ id: string }>(),
   ]);
   const takenDown = g ? isRemoved(g.visibility) : false;
+  const cls = g ? rowClassification(g) : null;
+  const gizletKind: Kind = cls?.kind ?? "app";
+  const category: Category | null = gizletKind === "app" ? ((cls?.category as Category | undefined) ?? "app") : null;
+  const platform: GamePlatform | null =
+    gizletKind === "app" && category === "game" ? ((g?.platform as GamePlatform | null) ?? "native") : null;
   return buildManageState(env, {
     kind: "hosted",
+    gizletKind,
+    category,
+    platform,
     repo: row.repo,
     owner: row.owner,
     slug: row.slug,
@@ -684,8 +736,15 @@ export async function repoManageState(env: Env, g: GizletRow, canManageRepo: boo
     currentLink(env, g),
   ]);
   const takenDown = isRemoved(g.visibility);
+  const cls = rowClassification(g);
+  const category: Category | null = g.kind === "app" ? (cls.category as Category) : null;
+  const platform: GamePlatform | null =
+    g.kind === "app" && category === "game" ? ((g.platform as GamePlatform | null) ?? "native") : null;
   return buildManageState(env, {
     kind: "github",
+    gizletKind: g.kind,
+    category,
+    platform,
     repo: g.repo,
     owner: g.owner,
     slug: g.name_repo,

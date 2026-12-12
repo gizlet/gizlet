@@ -7,6 +7,7 @@ import { api as accountApi, call, fmt, t } from "../auth.js";
 import { router } from "../nav.js";
 import { caller, el, say } from "../staff.js";
 import { moment } from "../text.js";
+import { pageOf } from "../ui.js";
 import { patchZipVersion, readManifest } from "../zip-patch.js";
 
 const HOSTED = "/api/v1/hosted";
@@ -189,6 +190,8 @@ export function mount(root, signal) {
         ? (state.github ? s.sourceHostedGithub : s.sourceHosted)
         : s.sourceGithub;
     }
+    const typeEl = root.querySelector("#gm-type");
+    if (typeEl) typeEl.textContent = typeLabelOf(state);
     const boundDot = root.querySelector("#pub-bound");
     if (boundDot) boundDot.hidden = !state.github;
     for (const b of root.querySelectorAll("[data-tab]")) b.setAttribute("aria-selected", String(b.dataset.tab === tab));
@@ -201,6 +204,69 @@ export function mount(root, signal) {
     else renderSettingsExtra();
   }
 
+  function typeLabelOf(info) {
+    const k = info.gizlet_kind ?? info.kind;
+    if (k === "runtime") return s.kindLabels.runtime;
+    if (k === "service") return s.kindLabels.service;
+    if (info.category === "game") {
+      const plat = info.platform ?? "native";
+      return `${s.kindLabels.game} · ${s.platformNames[plat] ?? plat}`;
+    }
+    return s.kindLabels.app;
+  }
+
+  function typeSummaryCard() {
+    const kind = state.gizlet_kind ?? "app";
+    const rows = [];
+    const addRow = (label, valueNode) => rows.push(el("div", {}, el("dt", {}, label), el("dd", {}, valueNode)));
+
+    if (kind === "runtime") {
+      if (state.rootfs) addRow(s.rootfsLabel, el("code", {}, state.rootfs));
+      if (state.mount_names?.length) {
+        addRow(s.mountNamesLabel, el("span", { class: "gm-chips" }, ...state.mount_names.map((m) => el("code", {}, m))));
+      }
+      if (state.runtimes?.length) {
+        addRow(
+          s.runtimesLabel,
+          el("span", { class: "gm-chips" }, ...state.runtimes.map((rt) => el("a", { class: "gm-rt-link", href: pageOf(rt) }, rt))),
+        );
+      }
+    } else if (kind === "app") {
+      if (state.category === "game") {
+        const plat = state.platform ?? "native";
+        addRow(s.platformLabel, el("span", { class: "gm-chip-text" }, s.platformNames[plat] ?? plat));
+      }
+      if (state.runner) {
+        addRow(s.runnerLabel, el("a", { class: "gm-rt-link", href: pageOf(state.runner) }, state.runner));
+      }
+      if (state.runtimes?.length) {
+        addRow(
+          s.runtimesLabel,
+          el("span", { class: "gm-chips" }, ...state.runtimes.map((rt) => el("a", { class: "gm-rt-link", href: pageOf(rt) }, rt))),
+        );
+      }
+      if (state.args?.length) addRow(s.argsLabel, el("code", {}, state.args.join(" ")));
+      if (state.payload) addRow(s.payloadLabel, el("code", {}, state.payload));
+      if (state.rootfs) addRow(s.rootfsLabel, el("code", {}, state.rootfs));
+    }
+
+    const note = kind === "runtime"
+      ? s.runtimeNote
+      : kind === "service"
+        ? s.serviceNote
+        : !state.runner && !state.runtimes?.length
+          ? s.nativeNote
+          : "";
+
+    return el(
+      "section",
+      { class: "pub-card gm-type-card", "data-gizlet-kind": kind },
+      el("div", { class: "gm-type-head" }, el("h3", {}, s.typeHeading), el("span", { class: "gm-pill" }, typeLabelOf(state))),
+      rows.length ? el("dl", { class: "gm-type-dl" }, ...rows) : null,
+      note ? el("p", { class: "note" }, note) : null,
+    );
+  }
+
   // --- Builds tab ----------------------------------------------------------------------------------
   function renderBuilds() {
     const nodes = [
@@ -210,6 +276,7 @@ export function mount(root, signal) {
         el("span", {}, s.latestDev, " ", el("strong", {}, state.dev ?? "—")),
         state.can_manage ? el("span", { class: "pub-sep" }, "·") : null,
         state.can_manage ? el("span", {}, s.nextBuild, " ", el("strong", {}, `#${state.next_build}`)) : null),
+      typeSummaryCard(),
     ];
     if (state.can_manage) nodes.push(uploadCard());
     else nodes.push(el("p", { class: "acct-note" }, s.readOnlyNote));
@@ -301,12 +368,22 @@ export function mount(root, signal) {
       ...draft.packages.filter((p) => p.file).map((p) => p.file.size),
     ].reduce((a, b) => a + b, 0);
     const previewTag = `v${draft.version}-dev.${state.next_build}`;
+    const draftMeta = [];
+    if (draft.kind) draftMeta.push(typeLabelOf(draft));
+    const draftRunner = draft.packages.find((p) => p.runner)?.runner;
+    const draftRuntimes = [...new Set(draft.packages.flatMap((p) => p.runtimes ?? []))];
+    const draftMounts = [...new Set(draft.packages.flatMap((p) => p.mount_names ?? []))];
+    if (draftRunner) draftMeta.push(`${s.runnerLabel}: ${draftRunner}`);
+    if (draftRuntimes.length) draftMeta.push(`${s.runtimesLabel}: ${draftRuntimes.join(", ")}`);
+    if (draftMounts.length) draftMeta.push(`${s.mountNamesLabel}: ${draftMounts.join(", ")}`);
+
     const box = el("div", { class: "pub-upload" },
       el("p", { class: "pub-src" },
         el("span", {}, `gizlet.toml ✓ · v${draft.version}`),
         el("span", {}, fmt(s.artCount, { n: draft.art.length })),
         el("button", { type: "button", class: "link", onclick: () => chooseFiles() }, s.addFiles),
         el("button", { type: "button", class: "link", onclick: () => { draft = null; renderBuilds(); } }, s.clear)),
+      draftMeta.length ? el("p", { class: "gm-draft-s3 note" }, draftMeta.join(" · ")) : null,
       ...pkgRows,
       ...artRows,
       ...problems.map((p) => el("p", { class: "pub-problem" }, p)),
@@ -421,7 +498,16 @@ export function mount(root, signal) {
         const prevUrl = latestArtByPath.get(path) ?? null;
         return { path, file: existingFile, reuse: !existingFile && Boolean(prevUrl), prevUrl };
       });
-      draft = { toml: tomlText, version: inspected.version, problems, packages, art };
+      draft = {
+        toml: tomlText,
+        version: inspected.version,
+        kind: inspected.kind ?? "app",
+        category: inspected.category ?? null,
+        platform: inspected.platform ?? null,
+        problems,
+        packages,
+        art,
+      };
     }
 
     // Match dropped/selected .gzl packages by manifest.json (target + tier) and store files by basename.

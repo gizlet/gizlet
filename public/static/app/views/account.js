@@ -154,13 +154,20 @@ ${store.profiles.length < store.max_profiles
 
   const cartOf = (g) => {
     const src = g.hosted ? (g.bound_github ? t.sourceHostedGithub : t.sourceHosted) : t.sourceGithub;
+    const typeLabel = g.kind === "runtime"
+      ? all.home.category.runtime
+      : g.kind === "service"
+        ? all.home.category.service
+        : g.category === "game"
+          ? (all.community.explore.platformNames[g.platform ?? "native"] ?? all.home.category.game)
+          : all.home.category.app;
     return html`<a class="cart acct-cart ${shell(g)}${patternClasses(g)}" href="/account/gizlets/${g.repo}" data-repo="${g.repo}">
   <span class="grip" aria-hidden="true"></span>
   <span class="label">${art(g)}</span>
   <span class="name">${nameOf(g)}</span>
   <span class="repo">${g.repo.replace(/^github\.com\//, "")}</span>
   <span class="cart-id${g.link?.id ? "" : " unset"}">${g.link?.id ? `${host}/${g.link.id}` : t.noGizletId}</span>
-  <span class="meta">${g.version ? html`<span>v${g.version}</span>` : ""}<span>${t.visibility[g.taken_down || g.publish ? g.visibility : "opted_out"] ?? g.visibility}</span><span>${src}</span></span>
+  <span class="meta"><span>${typeLabel}</span>${g.version ? html`<span>v${g.version}</span>` : ""}<span>${t.visibility[g.taken_down || g.publish ? g.visibility : "opted_out"] ?? g.visibility}</span><span>${src}</span></span>
   <span class="check check-${g.checks}"${g.release?.error ? html` title="${g.release.error}"` : ""}>${icon("circle")}${t.status[g.checks]}</span>
 </a>`;
   };

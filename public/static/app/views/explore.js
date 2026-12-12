@@ -24,6 +24,7 @@ function href(f, cursor = 0) {
   if (f.q) s.set("q", f.q);
   if (f.kind) s.set("kind", f.kind);
   if (f.category) s.set("category", f.category);
+  if (f.platform) s.set("platform", f.platform);
   if (f.genre) s.set("genre", f.genre);
   if (f.sort !== SORTS[0]) s.set("sort", f.sort);
   if (f.picks) s.set("picks", "1");
@@ -38,7 +39,7 @@ export function render(d, { t, lang }) {
   const { f, counts, gizlets } = d;
   const numbers = new Intl.NumberFormat(lang);
   const categoryLink = (kind, category, label, total) => navLink(
-    href({ ...f, kind, category, genre: undefined }),
+    href({ ...f, kind, category, platform: undefined, genre: undefined }),
     html`<span>${label}</span>${count(total, numbers.format(total))}`,
     f.kind === kind && f.category === category,
   );
@@ -50,6 +51,22 @@ export function render(d, { t, lang }) {
       <li>${categoryLink("service", undefined, x.services, counts.services)}</li>
     </ul>
   </nav>`;
+  const platformBar = f.category === "game" && Array.isArray(d.platforms) && d.platforms.length
+    ? html`<nav class="explore-platforms navlist" aria-label="${x.platforms}">
+      <ul>
+        <li>${navLink(
+          href({ ...f, kind: "app", category: "game", platform: undefined, genre: undefined }),
+          html`<span>${x.allPlatforms}</span>${count(counts.games, numbers.format(counts.games))}`,
+          !f.platform,
+        )}</li>
+        ${d.platforms.map((p) => html`<li${p.n === 0 && f.platform !== p.id ? html` class="empty-plat"` : ""}>${navLink(
+          href({ ...f, kind: "app", category: "game", platform: p.id, genre: undefined }),
+          html`<span>${x.platformNames[p.id] ?? p.id}</span>${count(p.n > 0 ? p.n : null, numbers.format(p.n))}`,
+          f.platform === p.id,
+        )}</li>`)}
+      </ul>
+    </nav>`
+    : "";
   const genres = Object.values(d.genres).flat().filter((genre) =>
     genre.id === f.genre || ((!f.kind || genre.kind === f.kind) && (!f.category || genre.category === f.category)));
   const tagLink = (genre, label) =>
@@ -69,7 +86,7 @@ export function render(d, { t, lang }) {
     </details>
   </nav>`;
   const hidden = (name, value) => (value ? html`<input type="hidden" name="${name}" value="${value}">` : "");
-  const filtered = Boolean(f.kind || f.genre || f.picks);
+  const filtered = Boolean(f.kind || f.platform || f.genre || f.picks);
   return html`<section class="band">
   <div class="wrap">
     <h1 class="display">${e.title}</h1>
@@ -79,7 +96,7 @@ export function render(d, { t, lang }) {
       <div class="addr">
         ${icon("magnifying-glass")}
         <input id="q" name="q" type="search" value="${f.q ?? ""}" placeholder="${e.placeholder}" autocomplete="off">
-        ${hidden("kind", f.kind)}${hidden("category", f.category)}${hidden("genre", f.genre)}${f.sort !== SORTS[0] ? hidden("sort", f.sort) : ""}${f.picks ? hidden("picks", "1") : ""}
+        ${hidden("kind", f.kind)}${hidden("category", f.category)}${hidden("platform", f.platform)}${hidden("genre", f.genre)}${f.sort !== SORTS[0] ? hidden("sort", f.sort) : ""}${f.picks ? hidden("picks", "1") : ""}
         <button type="submit">${e.search}</button>
       </div>
     </form>
@@ -99,6 +116,7 @@ export function render(d, { t, lang }) {
         ${optionMenu("sort", x.sort, SORTS.map((sort) => [sort, x.sorts[sort]]))}
       </div>
     </div>
+    ${platformBar}
     ${gizlets.length
       ? html`<div class="carts">${gizlets.map((g) => cart(g, t, lang))}</div>`
       : empty(ghostCart, f.q || filtered ? e.none : x.none)}

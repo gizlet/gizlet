@@ -624,6 +624,15 @@ await refused(await call("POST", `${PM}/stable`, { token: web, origin: SITE, bod
 await json(await call("POST", `${RT}/stable`, { token: web, origin: SITE, body: { tag: rtSub.tag } }), 200, "setting hosted runtime stable");
 await json(await call("POST", `${PM}/stable`, { token: web, origin: SITE, body: { tag: pmSub.tag } }), 200, "setting hosted runner game stable");
 
+const rtManage = await json(await call("GET", `${RT}/manage`, { token: web }), 200, "reading hosted runtime manage state");
+if (rtManage.kind !== "hosted" || rtManage.gizlet_kind !== "runtime" || rtManage.category !== null || rtManage.platform !== null || !rtManage.mount_names?.includes("hosted_rt.sqfs")) {
+  fail(`unexpected hosted runtime manage state: ${JSON.stringify(rtManage)}`);
+}
+const pmManage = await json(await call("GET", `${PM}/manage`, { token: web }), 200, "reading hosted runner game manage state");
+if (pmManage.kind !== "hosted" || pmManage.gizlet_kind !== "app" || pmManage.category !== "game" || pmManage.platform !== "portmaster" || pmManage.runner !== rtRepo || pmManage.args?.[0] !== "--hosted") {
+  fail(`unexpected hosted runner game manage state: ${JSON.stringify(pmManage)}`);
+}
+
 const pmInstall = await json(await call("GET", `${PM}/install?target=${OS.target}&tier=${OS.tier}`), 200, "installing hosted runner game");
 if (pmInstall.platform !== "portmaster" || pmInstall.runtimes?.length !== 1 || pmInstall.runtimes[0].repo !== rtRepo) {
   fail(`unexpected hosted runner install answer: ${JSON.stringify(pmInstall)}`);
