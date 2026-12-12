@@ -116,6 +116,8 @@ export interface ReleaseRow {
   source?: ReleaseSource;
   /** Bumped each time the release is indexed again; mirror jobs carry the one they were queued for. */
   revision: number;
+  /** Revision already evaluated for automatic GitHub stable advancement (prevents duplicate deliveries undoing rollbacks). */
+  stable_checked_revision?: number | null;
   error: string | null;
   warnings: string;
   /** The release's gizlet.toml, parsed (GizletToml). */

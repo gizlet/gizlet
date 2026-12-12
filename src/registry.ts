@@ -320,6 +320,10 @@ export async function setVisibility(
   if (visibility === "blocked") {
     await deletePrefix(env, `${repo}/`);
     await deletePrefix(env, `hosted/${repo}/`);
+    await env.DB.batch([
+      env.DB.prepare("UPDATE hosted_blobs SET complete = 0, verified = 0, upload_id = NULL WHERE repo = ?").bind(repo),
+      env.DB.prepare("DELETE FROM hosted_blob_parts WHERE repo = ?").bind(repo),
+    ]);
   }
   if ((visibility === "published" || visibility === "listed") && target) await clearTakedown(env, target, reason);
   await noteListing(env, repo, before, actor, authorCheck(env, pool)).catch((e: unknown) => console.error("listing event failed", repo, e));

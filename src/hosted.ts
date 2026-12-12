@@ -1105,8 +1105,17 @@ export async function putBuildPart(env: Env, build: BuildRow, sha256: string, pa
     .first<BlobRow>();
   if (!blob) throw new HostedProblem(404, "unknown_blob", "this build does not need this blob");
   if (blob.complete) {
-    await req.body?.cancel();
-    return { complete: true, size: blob.size };
+    if ((await env.BUCKET.head(blob.object))?.size === blob.size) {
+      await req.body?.cancel();
+      return { complete: true, size: blob.size };
+    }
+    // Storage object vanished (e.g. after a takedown purge): reset state so this upload restores it.
+    await env.DB.batch([
+      env.DB.prepare("UPDATE hosted_blobs SET complete = 0, verified = 0, upload_id = NULL WHERE repo = ? AND sha256 = ?").bind(build.repo, sha256),
+      env.DB.prepare("DELETE FROM hosted_blob_parts WHERE repo = ? AND sha256 = ?").bind(build.repo, sha256),
+    ]);
+    blob.complete = 0;
+    blob.upload_id = null;
   }
   const part = /^[1-9]\d{0,5}$/.test(partText) ? Number(partText) : 0;
   if (part < 1 || part > blob.parts) throw new HostedProblem(400, "bad_part", `part must be from 1 to ${blob.parts}`);
@@ -1385,8 +1394,15 @@ export async function setStableTag(
     throw new HostedProblem(409, "source_not_mirrored", `${tag} does not have all packages in storage`);
   }
   const shas = [...new Set(pkgs.map((p) => p.sha256!))];
-  const infected = await env.DB.prepare("SELECT error FROM infected WHERE sha256 IN (SELECT value FROM json_each(?)) LIMIT 1")
-    .bind(JSON.stringify(shas))
+  const infected = await env.DB.prepare(
+    `SELECT error FROM (
+       SELECT error FROM infected WHERE sha256 IN (SELECT value FROM json_each(?1))
+       UNION ALL
+       SELECT i.error FROM package_lineage l JOIN infected i ON i.sha256 = l.source_sha256
+        WHERE l.repo = ?2 AND l.tag = ?3
+     ) LIMIT 1`,
+  )
+    .bind(JSON.stringify(shas), target.repo, tag)
     .first<{ error: string }>();
   if (infected) throw new HostedProblem(409, "not_promotable", `${tag} cannot be marked stable: ${infected.error}`);
 
@@ -1417,13 +1433,21 @@ export async function setStableTag(
               stable_tag = ?1
         WHERE repo = ?2
           AND visibility NOT IN ('unpublished', 'blocked')
-          AND EXISTS (SELECT 1 FROM releases r WHERE r.repo = ?2 AND r.tag = ?1 AND r.revision = ?3 AND r.status = 'ready')
+          AND EXISTS (SELECT 1 FROM releases r WHERE r.repo = ?2 AND r.tag = ?1 AND r.revision = ?3 AND r.status = 'ready' AND r.mirrored = 1)
           AND NOT EXISTS (
             SELECT 1 FROM packages p JOIN infected i ON i.sha256 = p.sha256
              WHERE p.repo = ?2 AND p.tag = ?1 AND p.revision = ?3
+          )
+          AND NOT EXISTS (
+            SELECT 1 FROM package_lineage l JOIN infected i ON i.sha256 = l.source_sha256
+             WHERE l.repo = ?2 AND l.tag = ?1
           )`,
     ).bind(tag, target.repo, rel.revision),
-    env.DB.prepare("UPDATE releases SET promoted_at = ?1, promoted_by = ?2 WHERE repo = ?3 AND tag = ?4 AND revision = ?5").bind(now, actor, target.repo, tag, rel.revision),
+    env.DB.prepare(
+      `UPDATE releases SET promoted_at = ?1, promoted_by = ?2
+        WHERE repo = ?3 AND tag = ?4 AND revision = ?5
+          AND EXISTS (SELECT 1 FROM gizlets WHERE repo = ?3 AND stable_tag = ?4)`,
+    ).bind(now, actor, target.repo, tag, rel.revision),
   ])) as D1Result[];
   if (!updated!.meta.changes) {
     throw new HostedProblem(409, "not_promotable", `${tag} changed or is no longer ready; reload and try again`);
@@ -1630,6 +1654,7 @@ export async function sweepHosted(env: Env): Promise<void> {
   await env.DB.batch([
     env.DB.prepare("UPDATE hosted_builds SET status = 'expired' WHERE status IN ('reserved', 'uploading') AND expires_at <= ?").bind(now),
     env.DB.prepare("DELETE FROM hosted_tags WHERE created_at < ?1 AND NOT EXISTS (SELECT 1 FROM releases r WHERE r.repo = hosted_tags.repo AND r.tag = hosted_tags.tag)").bind(now - 3_600_000),
+    env.DB.prepare("DELETE FROM package_lineage WHERE NOT EXISTS (SELECT 1 FROM releases r WHERE r.repo = package_lineage.repo AND r.tag = package_lineage.tag)"),
     env.DB.prepare(
       `DELETE FROM hosted_build_files WHERE EXISTS (SELECT 1 FROM hosted_builds b WHERE b.repo = hosted_build_files.repo AND b.build = hosted_build_files.build
          AND b.status NOT IN ('reserved', 'uploading') AND b.created_at < ?1

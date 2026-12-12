@@ -870,7 +870,7 @@ test("0048_gizlet_management backfills release sources and cleans up management 
   }
 });
 
-test("0051_explicit_stable_and_direct_blobs backfills stable_tag/previous_stable_tag, drops legacy promotion tables, and keeps deletion trigger working", () => {
+test("0051_explicit_stable_and_direct_blobs backfills stable pointers by version precedence, drops promoted_releases, preserves package_lineage, and keeps deletion trigger working", () => {
   const migration = "0051_explicit_stable_and_direct_blobs.sql";
   const db = before(migration);
   try {
@@ -878,6 +878,8 @@ test("0051_explicit_stable_and_direct_blobs backfills stable_tag/previous_stable
       INSERT INTO gizlets (repo, owner, name_repo, app_id, name, repository_id, created_at, updated_at, checked_at)
       VALUES
         ('github.com/o/multi', 'o', 'multi', 'io.gizlet.multi', 'Multi', 201, 1, 1, 1),
+        ('github.com/o/maint', 'o', 'maint', 'io.gizlet.maint', 'Maint', 204, 1, 1, 1),
+        ('github.com/o/port', 'o', 'port', 'io.gizlet.port', 'Port', 205, 1, 1, 1),
         ('gizlet.io/alice/devonly', 'alice', 'devonly', 'io.gizlet.devonly', 'DevOnly', 1000000000202, 1, 1, 1),
         ('github.com/o/promoted', 'o', 'promoted', 'io.gizlet.promoted', 'Promoted', 203, 1, 1, 1);
       INSERT INTO releases (repo, tag, version, status, source, spec_json, published_at, updated_at)
@@ -886,8 +888,17 @@ test("0051_explicit_stable_and_direct_blobs backfills stable_tag/previous_stable
         ('github.com/o/multi', 'v0.2.0', '0.2.0', 'ready', 'github', '{}', 200, 200),
         ('github.com/o/multi', 'v0.3.0-dev.1', '0.3.0-dev.1', 'ready', 'github', '{}', 300, 300),
         ('github.com/o/multi', 'v0.4.0', '0.4.0', 'failed', 'github', '{}', 400, 400),
+        -- v2.0.0 indexed BEFORE maintenance release v1.9.1 and numeric v10.0.0 vs v2.0.0: version order must win over published_at
+        ('github.com/o/maint', 'v2.0.0', '2.0.0', 'ready', 'github', '{}', 100, 100),
+        ('github.com/o/maint', 'v1.9.1', '1.9.1', 'ready', 'github', '{}', 900, 900),
+        ('github.com/o/maint', 'v10.0.0', '10.0.0', 'ready', 'github', '{}', 50, 50),
+        -- 4-component port version ordering (1.20.4.12 > 1.20.4.5 even when 1.20.4.5 is indexed later)
+        ('github.com/o/port', 'v1.20.4.12', '1.20.4.12', 'ready', 'github', '{}', 100, 100),
+        ('github.com/o/port', 'v1.20.4.5', '1.20.4.5', 'ready', 'github', '{}', 500, 500),
         ('gizlet.io/alice/devonly', 'v0.1.0-dev.1', '0.1.0-dev.1', 'ready', 'uploaded', '{}', 100, 100),
         ('github.com/o/promoted', 'v1.0.0', '1.0.0', 'ready', 'promoted', '{}', 100, 100);
+      INSERT INTO package_lineage (repo, tag, source_sha256)
+      VALUES ('github.com/o/promoted', 'v1.0.0', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa');
     `);
 
     apply(db, migration);
@@ -895,22 +906,35 @@ test("0051_explicit_stable_and_direct_blobs backfills stable_tag/previous_stable
     const multi = db.prepare("SELECT stable_tag, previous_stable_tag FROM gizlets WHERE repo = 'github.com/o/multi'").get();
     assert.deepEqual({ ...multi }, { stable_tag: "v0.2.0", previous_stable_tag: "v0.1.0" });
 
+    const maint = db.prepare("SELECT stable_tag, previous_stable_tag FROM gizlets WHERE repo = 'github.com/o/maint'").get();
+    assert.deepEqual({ ...maint }, { stable_tag: "v10.0.0", previous_stable_tag: "v2.0.0" });
+
+    const port = db.prepare("SELECT stable_tag, previous_stable_tag FROM gizlets WHERE repo = 'github.com/o/port'").get();
+    assert.deepEqual({ ...port }, { stable_tag: "v1.20.4.12", previous_stable_tag: "v1.20.4.5" });
+
     const devonly = db.prepare("SELECT stable_tag, previous_stable_tag FROM gizlets WHERE repo = 'gizlet.io/alice/devonly'").get();
     assert.deepEqual({ ...devonly }, { stable_tag: null, previous_stable_tag: null });
 
     const prom = db.prepare("SELECT stable_tag, previous_stable_tag FROM gizlets WHERE repo = 'github.com/o/promoted'").get();
     assert.deepEqual({ ...prom }, { stable_tag: "v1.0.0", previous_stable_tag: null });
-    assert.equal(db.prepare("SELECT source FROM releases WHERE repo = 'github.com/o/promoted'").get()?.source, "uploaded");
+    assert.equal(db.prepare("SELECT source, stable_checked_revision FROM releases WHERE repo = 'github.com/o/promoted'").get()?.source, "uploaded");
+    assert.equal(db.prepare("SELECT stable_checked_revision FROM releases WHERE repo = 'github.com/o/promoted'").get()?.stable_checked_revision, 1);
+    assert.equal(db.prepare("SELECT stable_checked_revision FROM releases WHERE repo = 'github.com/o/multi' AND tag = 'v0.4.0'").get()?.stable_checked_revision, null);
 
-    assert.equal(db.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type = 'table' AND name IN ('promoted_releases', 'package_lineage')").get()?.n, 0);
+    // promoted_releases is dropped; package_lineage survives with legacy rows intact for quarantine propagation.
+    assert.equal(db.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type = 'table' AND name = 'promoted_releases'").get()?.n, 0);
+    assert.equal(db.prepare("SELECT count(*) AS n FROM package_lineage WHERE repo = 'github.com/o/promoted'").get()?.n, 1);
 
-    // Deletion trigger works cleanly without referencing dropped tables.
+    // Deletion trigger works cleanly and cleans up package_lineage along with upload state.
     db.exec(`
+      INSERT INTO package_lineage (repo, tag, source_sha256)
+      VALUES ('github.com/o/multi', 'v0.2.0', 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb');
       INSERT INTO repo_upload_state (repo, next_build) VALUES ('github.com/o/multi', 4);
       INSERT INTO hosted_builds (repo, build, version, tag, status, toml, source, upload_token_hash, created_at, expires_at)
       VALUES ('github.com/o/multi', 3, '0.3.0-dev.3', 'v0.3.0-dev.3', 'uploading', '', 'web', 'deadbeef', 1, 2);
       INSERT INTO deleted_gizlets (repo, purged_at) VALUES ('github.com/o/multi', 1);
     `);
+    assert.equal(db.prepare("SELECT count(*) AS n FROM package_lineage WHERE repo = 'github.com/o/multi'").get()?.n, 0);
     assert.equal(db.prepare("SELECT count(*) AS n FROM repo_upload_state WHERE repo = 'github.com/o/multi'").get()?.n, 0);
     assert.equal(db.prepare("SELECT count(*) AS n FROM hosted_builds WHERE repo = 'github.com/o/multi'").get()?.n, 0);
   } finally {
