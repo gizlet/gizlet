@@ -1,6 +1,6 @@
 import { api } from "./api";
 import { blogFrame, isBlogFrame } from "./blog-frame";
-import { scheduleMaintenance } from "./maintenance";
+import { cleanup, scheduledFame } from "./maintenance";
 import { dl } from "./dl";
 import type { Env, MirrorJob } from "./env";
 import { sweepHosted } from "./hosted";
@@ -86,12 +86,14 @@ export default {
   },
 
   async scheduled(event, env, ctx) {
-    // Every 10 minutes: recover mirror jobs, handle due cleanup and maintain Fame.
-    // Every 6 hours: also reconcile both cleanup queues and check for new releases.
     ctx.waitUntil(requeueStuck(env));
     ctx.waitUntil(sweepHosted(env).catch((e: unknown) => console.error("hosted sweep failed", e)));
     ctx.waitUntil(retryDeletedFiles(env));
-    scheduleMaintenance(env, ctx, event.cron === REFRESH_CRON, authorCheck);
-    if (event.cron === REFRESH_CRON) ctx.waitUntil(refreshStale(env));
+    if (event.cron === REFRESH_CRON) {
+      ctx.waitUntil(refreshStale(env));
+    } else {
+      ctx.waitUntil(cleanup(env));
+      ctx.waitUntil(scheduledFame(env, authorCheck).catch((e: unknown) => console.error("fame maintenance failed", e)));
+    }
   },
 } satisfies ExportedHandler<Env & { ASSETS: Fetcher }, MirrorJob>;

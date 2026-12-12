@@ -21,6 +21,17 @@ function before(name: string): DatabaseSync {
 
 const apply = (db: DatabaseSync, name: string) => db.exec(readFileSync(new URL(name, DIR), "utf8"));
 
+test("0054 retires derived cleanup hints and leaves pending Fame work intact", () => {
+  const migration = "0054_retire_cleanup_hints.sql";
+  const db = before(migration);
+  db.exec(`UPDATE cleanup_hints SET due_at=123;
+    INSERT INTO fame_pending(kind,target,created_at) VALUES ('gizlet','test',1)`);
+  apply(db, migration);
+  assert.equal(db.prepare("SELECT 1 FROM sqlite_master WHERE name='cleanup_hints'").get(), undefined);
+  assert.ok(db.prepare("SELECT 1 FROM fame_pending WHERE kind='gizlet' AND target='test'").get());
+  db.close();
+});
+
 /**
  * `db` as src/blog.ts reads it: with the columns its queries name that later migrations add, so a
  * migration's posts can be read as the site reads them.

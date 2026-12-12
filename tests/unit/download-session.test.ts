@@ -7,7 +7,7 @@ import { servePGlite } from "../../scripts/pg-server.ts";
 import { createAuth, PUBLISH_CLIENT } from "../../src/auth.ts";
 import { downloadStats, downloadUser } from "../../src/download-session.ts";
 
-test("browser downloads reuse only the signed cookie check, never revoked sessions, grants or stale user data", async (t) => {
+test("downloads use live Better Auth sessions and exclude revoked and publishing sessions", async (t) => {
   const db = await PGlite.create();
   const server = await servePGlite(db, 0);
   const env = { SITE_ORIGIN: "https://example.test", GITHUB_API: "https://api.github.com", MAIL_FROM: "test@example.test",
@@ -26,20 +26,15 @@ test("browser downloads reuse only the signed cookie check, never revoked sessio
   const download = async (init: Record<string, string>) => {
     const headers = new Headers(init);
     const stats = downloadStats(headers);
-    const user = await downloadUser(env, headers, auth, pool, stats);
+    const user = await downloadUser(headers, auth, stats);
     return [stats.credential, stats.session, user?.name ?? null];
   };
   const browser = await session("browser");
   assert.deepEqual(await download({}), ["anonymous", "none", null]);
   assert.deepEqual(await download(browser), ["cookie", "live", "Player"]);
-  assert.deepEqual(await download(browser), ["cookie", "revalidated", "Player"]);
   assert.deepEqual(await download({ cookie: browser.cookie.replace("browser.", "other.") }), ["cookie", "live", null]);
   await pool.query(`UPDATE "user" SET name='Renamed' WHERE id='u'`);
-  assert.deepEqual(await download(browser), ["cookie", "revalidated", "Renamed"]);
-  const now = Date.now();
-  const advance = t.mock.method(Date, "now", () => now + 301_000);
   assert.deepEqual(await download(browser), ["cookie", "live", "Renamed"]);
-  advance.mock.restore();
   await pool.query(`UPDATE session SET token='rotated' WHERE token='browser'`);
   assert.deepEqual(await download(browser), ["cookie", "live", null]);
   const signedOut = await session("signout");
