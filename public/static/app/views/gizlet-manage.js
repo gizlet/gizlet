@@ -28,6 +28,13 @@ export function render(d, { t: all }) {
   const sourceLabel = hosted
     ? (s.github ? t.sourceHostedGithub : t.sourceHosted)
     : t.sourceGithub;
+  const typeLabel = s.gizlet_kind === "runtime"
+    ? p.kindLabels.runtime
+    : s.gizlet_kind === "service"
+      ? p.kindLabels.service
+      : s.category === "game"
+        ? `${p.kindLabels.game} · ${p.platformNames[s.platform ?? "native"] ?? (s.platform ?? "native")}`
+        : p.kindLabels.app;
 
   const linkPanel = s.can_manage
     ? html`<div class="pub-card gm-id-card" data-repo="${s.repo}" data-name="${s.name}">
@@ -62,6 +69,7 @@ export function render(d, { t: all }) {
       <h1 class="display" id="gm-name">${s.name}</h1>
       <p class="acct-sub gm-sub">
         <code id="pub-key">${s.repo}</code>
+        <span class="gm-pill" id="gm-type">${typeLabel}</span>
         <span class="gm-pill" id="gm-source">${sourceLabel}</span>
         <a class="gm-id-pill" id="gm-id-pill" href="/${currentId}"${currentId ? "" : raw(" hidden")}>${d.host}/${currentId}</a>
         <span class="pill ${s.taken_down ? "bad" : s.visibility ? "ok" : "wait"}" id="pub-visibility">${visLabel}</span>

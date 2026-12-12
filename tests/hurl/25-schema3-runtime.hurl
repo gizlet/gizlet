@@ -253,6 +253,38 @@ HTTP 200
 jsonpath "$.gizlets[?(@.repo == 'github.com/fixture-org/nes-payload-game')].platform" contains "nes"
 jsonpath "$.gizlets[?(@.repo == 'github.com/fixture-org/portmaster-game')]" not exists
 
+# Platform = native matches games with NULL platform too, excluding portmaster/nes and non-game apps.
+GET {{base}}/api/v1/gizlets?scope=web&category=game&platform=native
+HTTP 200
+[Asserts]
+jsonpath "$.gizlets[?(@.repo == 'github.com/fixture-org/rocket-snail')].platform" contains "native"
+jsonpath "$.gizlets[?(@.repo == 'github.com/fixture-org/portmaster-game')]" not exists
+jsonpath "$.gizlets[?(@.repo == 'github.com/fixture-org/nes-payload-game')]" not exists
+jsonpath "$.gizlets[?(@.category != 'game')]" not exists
+
+# Explore HTML renders Games platform bar and filters by platform.
+GET {{base}}/explore?kind=app&category=game&platform=portmaster&lang=en
+HTTP 200
+[Asserts]
+body contains "explore-platforms"
+body contains "href=\"/github.com/fixture-org/portmaster-game\""
+body not contains "href=\"/github.com/fixture-org/nes-payload-game\""
+
+# Detail page HTML renders platform badge + clickable runtime-* badges; runtime page renders mount_names.
+GET {{base}}/github.com/fixture-org/portmaster-game?lang=en
+HTTP 200
+[Asserts]
+body contains "platform=portmaster"
+body contains "href=\"/github.com/fixture-org/godot-runner\""
+body contains "href=\"/github.com/fixture-org/mesa-rt\""
+body contains "--fullscreen"
+
+GET {{base}}/github.com/fixture-org/godot-runner?lang=en
+HTTP 200
+[Asserts]
+body contains "frt_3.5.2.squashfs"
+body contains "href=\"/github.com/fixture-org/mesa-rt\""
+
 GET {{base}}/api/v1/developers/github.com/fixture-org
 HTTP 200
 [Asserts]

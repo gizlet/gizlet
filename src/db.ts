@@ -194,8 +194,8 @@ export function summary(env: Env, g: GizletRow) {
     kind: g.kind,
     /** How an app is presented in the store; null for services and runtimes. */
     category: g.kind === "app" ? category : null,
-    /** Top-level game platform (`native`, `portmaster`, `nes`, ...) when `kind === "app"` and `category === "game"`, else null. */
-    platform: g.kind === "app" && category === "game" ? (g.platform ?? null) : null,
+    /** Top-level game platform (`native`, `portmaster`, `nes`, ...) when `kind === "app"` and `category === "game"`, defaulting to `"native"`; null for non-games. */
+    platform: g.kind === "app" && category === "game" ? ((g.platform as GamePlatform | null) ?? "native") : null,
     /** Whether editors explicitly approved this gizlet for Store picks (`visibility === "listed"`), strictly separated from user self-published (`published`). */
     curated: g.visibility === "listed",
     tags,
@@ -612,7 +612,11 @@ export async function listGizlets(env: Env, query: ListQuery): Promise<GizletRow
   where.push(...deviceConditions("gizlets", query, bind, query.channel));
   if (query.category === "learning") where.push(genreCondition(LEARNING, bind));
   else if (query.category) where.push(appCategoryCondition(query.category, bind));
-  if (query.platform) where.push(`gizlets.kind = 'app' AND gizlets.platform = ${bind(query.platform)}`);
+  if (query.platform) {
+    if (query.category !== "game") where.push(appCategoryCondition("game", bind));
+    if (query.platform === "native") where.push(`(gizlets.platform = 'native' OR gizlets.platform IS NULL)`);
+    else where.push(`gizlets.platform = ${bind(query.platform)}`);
+  }
   if (query.owner) where.push(`owner = ${bind(query.owner)} COLLATE NOCASE`);
   if (query.host) where.push(`repo LIKE ${bind(`${query.host}/%`)}`);
   if (query.ownerUserId) where.push(`repo IN (SELECT repo FROM hosted_gizlets WHERE owner_user_id = ${bind(query.ownerUserId)} AND deleted_at IS NULL)`);
@@ -629,12 +633,18 @@ export async function listGizlets(env: Env, query: ListQuery): Promise<GizletRow
  * What Explore's sidebar counts: the kind, category and tags of every gizlet Explore shows for
  * these search words (only listed ones with `picks`), whatever kind or genre is chosen.
  */
-export async function exploreFacets(env: Env, query: { q?: string; picks?: boolean }): Promise<{ kind: Kind; category: string; tags: string[] }[]> {
+export async function exploreFacets(env: Env, query: { q?: string; picks?: boolean }): Promise<{ kind: Kind; category: string; platform: GamePlatform | null; tags: string[] }[]> {
   const binds: unknown[] = [];
   const where = [query.picks ? publicListed("gizlets") : webListed("gizlets")];
   if (query.q) where.push(searchCondition(query.q, binder(binds)));
-  const { results } = await env.DB.prepare(`SELECT repo, app_id, version, kind, category, tags FROM gizlets WHERE ${where.join(" AND ")}`).bind(...binds).all<ListingRow>();
-  return results.map(rowClassification);
+  const { results } = await env.DB.prepare(`SELECT repo, app_id, version, kind, category, platform, tags FROM gizlets WHERE ${where.join(" AND ")}`).bind(...binds).all<ListingRow & { platform: string | null }>();
+  return results.map((row) => {
+    const c = rowClassification(row);
+    return {
+      ...c,
+      platform: c.kind === "app" && c.category === "game" ? ((row.platform as GamePlatform | null) ?? "native") : null,
+    };
+  });
 }
 
 /**

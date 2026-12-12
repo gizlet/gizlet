@@ -70,14 +70,44 @@ function packageRows(d, t) {
   return [...stable, ...only];
 }
 
+const platformLabel = (d, t) =>
+  d.category === "game" && d.platform ? (t.community.explore.platformNames[d.platform] ?? d.platform) : null;
+
 /** Listed in the handheld Store, published on the web only and why not listed yet, or kept out of the lists by its developer. */
 function status(d, t) {
   const c = t.community.gizlet;
+  if (d.kind === "runtime") {
+    return html`<p class="gz-status">${pill("wait", t.home.category.runtime, "code")}${t.share.runtimePageNote}</p>`;
+  }
   const awesome = d.marks?.includes("awesome") ? html`<p class="gz-status gz-awesome">${pill("ok", c.awesome, "seal-check")}${c.awesomeText}</p>` : "";
   if (!d.publish) return html`${awesome}<p class="gz-status">${pill("wait", c.optedOut, "circle")}${c.optedOutText}</p>`;
   if (d.visibility === "listed") return html`${awesome}<p class="gz-status">${pill("ok", c.pick, "storefront")}${c.pickText}</p>`;
   const why = d.why ? html` <code>${d.why}</code>` : "";
   return html`${awesome}<p class="gz-status">${pill("wait", c.published, "circle")}${c.publishedText}${why}</p>`;
+}
+
+/** Clickable runtime dependency badges showing name, slug, version and package size. */
+function runtimeDepsCard(d, t, lang) {
+  if (!d.runtime_deps?.length) return "";
+  const s = t.share;
+  return html`<section class="gz-card gz-rt-card">
+      <h3>${s.runtimes}</h3>
+      <ul class="gz-rt-list">${d.runtime_deps.map((rt) => {
+        const title = localized(rt.names, rt.name, lang);
+        const slug = rt.repo.split("/").at(-1) ?? rt.repo;
+        const meta = rt.unavailable
+          ? s.runtimeUnavailable
+          : [rt.version ? s.version(rt.version) : null, rt.size ? size(rt.size) : null].filter(Boolean).join(" · ");
+        const cls = `gz-rt-badge${rt.role === "runner" ? " is-runner" : ""}${rt.unavailable ? " is-unavailable" : ""}`;
+        const inner = html`
+          <span class="gz-rt-top"><b>${title}</b><span class="gz-rt-role">${rt.role === "runner" ? s.runner : s.runtimeDep}</span></span>
+          <span class="gz-rt-sub"><code>${slug}</code>${meta ? html`<small>${meta}</small>` : ""}</span>`;
+        return rt.unavailable
+          ? html`<li><span class="${cls}" data-runtime="${rt.repo}">${inner}</span></li>`
+          : html`<li><a class="${cls}" href="${pageOf(rt.repo)}" data-runtime="${rt.repo}">${inner}</a></li>`;
+      })}</ul>
+      <p class="note">${s.runtimeHint}</p>
+    </section>`;
 }
 
 const commentsLink = (t, lang, d, href) => html`<a class="gz-comments" href="${href}">${icon("chat-circle")}${plural(lang, t.community.gizlet.comments, d.comments)}</a>`;
@@ -91,6 +121,7 @@ export function render(d, { t, lang }) {
   const installable = d.packages.some((p) => p.url);
   const updated = day(lang, d.updated_at);
   const category = t.home.category[d.category ?? d.kind] ?? t.home.category.app;
+  const platform = platformLabel(d, t);
   const theme = themeClass(d.color) ? ` ${themeClass(d.color)}` : "";
   const screen = d.screenshots[0] ? html`<img class="shot" src="${d.screenshots[0].src}" alt="">` : html`<span class="now">${art(d, true)}</span>`;
   const dev = d.developer;
@@ -109,7 +140,7 @@ export function render(d, { t, lang }) {
       ${devRow(d, t)}
       <div class="gz-social">${likeButton(t, lang, d.repo, name, d.likes, true)}${commentsLink(t, lang, d, "#comments")}</div>
       ${ratingStars(t, lang, d.repo, name, d.rating)}
-      <p class="gz-facts">${d.background?.includes("audio") ? html`<span class="gz-background">${s.backgroundAudio}</span>` : ""}${shortShown ? html`<a class="gz-short" href="/${d.short}">${shortShown}</a>` : ""}${d.version ? html`<span>${s.version(d.version)}</span>` : ""}${d.license ? html`<span>${d.license}</span>` : ""}<span>${updated}</span></p>
+      <p class="gz-facts">${platform ? html`<a class="gz-platform" href="/explore?kind=app&category=game&platform=${d.platform}">${platform}</a>` : ""}${d.kind === "runtime" ? html`<span class="gz-platform">${t.home.category.runtime}</span>` : ""}${d.background?.includes("audio") ? html`<span class="gz-background">${s.backgroundAudio}</span>` : ""}${shortShown ? html`<a class="gz-short" href="/${d.short}">${shortShown}</a>` : ""}${d.version ? html`<span>${s.version(d.version)}</span>` : ""}${d.license ? html`<span>${d.license}</span>` : ""}<span>${updated}</span></p>
     </div>
     <div class="rig gz-rig">
       <span class="cart rig-cart ${shell(d)}${patternClasses(d)}" aria-hidden="true"><span class="grip"></span><span class="label">${art(d)}</span></span>
@@ -143,12 +174,19 @@ ${d.screenshots.length
       <ul class="gz-controls">${d.controls.map((ctl) => html`<li>${glyph(ctl.button, t)}<span>${localized(ctl.actions, ctl.action, lang)}</span></li>`)}</ul>
     </section>`
       : ""}
+    ${runtimeDepsCard(d, t, lang)}
     <section class="gz-card">
       <h3>${s.details}</h3>
       <dl class="gz-details">
+        ${d.kind === "runtime" ? html`<div><dt>${s.type}</dt><dd>${t.home.category.runtime}</dd></div>` : ""}
+        ${platform ? html`<div><dt>${s.platform}</dt><dd><a href="/explore?kind=app&category=game&platform=${d.platform}">${platform}</a></dd></div>` : ""}
         ${d.version ? html`<div><dt>${s.versionTitle}</dt><dd>${d.version}</dd></div>` : ""}
         <div><dt>${s.updated}</dt><dd>${updated}</dd></div>
         ${d.license ? html`<div><dt>${s.license}</dt><dd>${d.license}</dd></div>` : ""}
+        ${d.kind === "runtime" && d.rootfs ? html`<div><dt>${s.rootfs}</dt><dd><code>${d.rootfs}</code></dd></div>` : ""}
+        ${d.mount_names?.length ? html`<div><dt>${s.mountNames}</dt><dd class="gz-tags gz-mounts">${d.mount_names.map((m) => html`<code>${m}</code>`)}</dd></div>` : ""}
+        ${d.payload ? html`<div><dt>${s.payload}</dt><dd><code>${d.payload}</code></dd></div>` : ""}
+        ${d.args?.length ? html`<div><dt>${s.args}</dt><dd><code>${d.args.join(" ")}</code></dd></div>` : ""}
         <div><dt>${s.downloads}</dt><dd>${d.downloads}</dd></div>
         <div><dt>${c.gizlet.fame}</dt><dd class="gz-flame">${icon("fire")}${new Intl.NumberFormat(lang).format(d.flame ?? 0)}</dd></div>
         ${d.tags.length ? html`<div><dt>${s.tags}</dt><dd class="gz-tags">${d.tags.map((tag) => html`<span>${tag}</span>`)}</dd></div>` : ""}
@@ -184,6 +222,7 @@ export function sheet(d, { t, lang }) {
   const name = localized(d.names, d.name, lang);
   const description = localized(d.descriptions, d.description, lang);
   const category = t.home.category[d.category ?? d.kind] ?? t.home.category.app;
+  const platform = platformLabel(d, t);
   const theme = themeClass(d.color) ? ` ${themeClass(d.color)}` : "";
   const dev = d.developer;
   const page = pageOf(d.repo);
@@ -193,7 +232,7 @@ export function sheet(d, { t, lang }) {
     <div class="sheet-id">
       <span class="cart sheet-cart ${shell(d)}${patternClasses(d)}" aria-hidden="true"><span class="label">${art(d)}</span></span>
       <div>
-        <p class="kicker">${category}${d.visibility === "listed" ? html` · ${c.gizlet.pick}` : ""}</p>
+        <p class="kicker">${category}${platform ? html` · ${platform}` : ""}${d.visibility === "listed" ? html` · ${c.gizlet.pick}` : ""}</p>
         <h2 id="sheet-title" class="display">${name}</h2>
         <p class="gz-by">${developerChip(dev)}</p>
       </div>

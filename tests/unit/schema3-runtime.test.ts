@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { checkPackage, manifestMismatches } from "../../src/check.ts";
-import { exploreFacets, featured, listGizlets } from "../../src/db.ts";
+import { exploreFacets, featured, getGizlet, listGizlets, summary } from "../../src/db.ts";
 import {
   assertIndexingAllowed,
   clearTakedown,
@@ -12,8 +12,13 @@ import {
   strikeStatus,
 } from "../../src/dmca.ts";
 import { isListed } from "../../src/fame.ts";
+import { LOCALES, MESSAGES } from "../../src/i18n.ts";
 import { resolvePackageRuntimes, validateSpecDependencies } from "../../src/runtimes.ts";
 import { GAME_PLATFORMS, parseGizletToml, sameSpec } from "../../src/schema.ts";
+import { render as renderAccount } from "../../public/static/app/views/account.js";
+import { render as renderExplore } from "../../public/static/app/views/explore.js";
+import { render as renderGizlet } from "../../public/static/app/views/gizlet.js";
+import { render as renderManage } from "../../public/static/app/views/gizlet-manage.js";
 import { d1, migrated } from "./d1-sqlite.ts";
 import { bucketEnv, zip } from "./zip-fixture.ts";
 
@@ -724,6 +729,204 @@ test("atomic concurrent DMCA takedowns and shared assertIndexingAllowed enforcem
       () => assertIndexingAllowed(env, { repo: "github.com/concurrent/rom1", owner: "concurrent" }),
       RemovedReleaseError,
     );
+  } finally {
+    db.close();
+  }
+});
+
+test("platform NULL defaults to native on games, exploreFacets tracks platforms, and Web views render Schema 3 UI across all 4 locales", async () => {
+  const db = migrated();
+  try {
+    const env = {
+      DB: d1(db),
+      SITE_ORIGIN: "https://gizlet.io",
+      DL_ORIGIN: "https://gizlet.io/assets",
+    } as never;
+
+    seedGizlet(db, { repo: "github.com/org/mesa", kind: "runtime", visibility: "listed", mount_names: ["mesa_1.0.sqfs"], entry: null });
+    seedGizlet(db, {
+      repo: "github.com/org/godot",
+      kind: "runtime",
+      visibility: "listed",
+      entry: "usr/bin/godot",
+      runtimes: ["github.com/org/mesa"],
+      mount_names: ["frt_3.5.sqfs"],
+    });
+    // Legacy game with platform = NULL should default to "native".
+    seedGizlet(db, { repo: "github.com/org/legacy-game", category: "game", platform: null, visibility: "listed" });
+    seedGizlet(db, { repo: "github.com/org/native-game", category: "game", platform: "native", visibility: "listed" });
+    seedGizlet(db, { repo: "github.com/org/plain-app", category: "app", platform: null, visibility: "listed" });
+    seedGizlet(db, {
+      repo: "github.com/org/pm-game",
+      category: "game",
+      platform: "portmaster",
+      visibility: "listed",
+      entry: "run.sh",
+      runner: "github.com/org/godot",
+      runtimes: ["github.com/org/mesa"],
+    });
+    seedGizlet(db, {
+      repo: "github.com/org/nes-game",
+      category: "game",
+      platform: "nes",
+      visibility: "listed",
+      entry: "game.nes",
+      runner: "github.com/org/godot",
+    });
+
+    // 1. summary() defaults platform to "native" for games, keeps null for apps/runtimes.
+    const legacyRow = (await getGizlet(env, "github.com/org/legacy-game"))!;
+    const plainAppRow = (await getGizlet(env, "github.com/org/plain-app"))!;
+    const godotRow = (await getGizlet(env, "github.com/org/godot"))!;
+    assert.equal(summary(env, legacyRow).platform, "native");
+    assert.equal(summary(env, plainAppRow).platform, null);
+    assert.equal(summary(env, godotRow).platform, null);
+
+    // 2. listGizlets(platform: "native") matches NULL + explicit "native" games ONLY (excludes apps & other game platforms).
+    const nativeList = await listGizlets(env, { scope: "web", platform: "native", limit: 20, offset: 0 });
+    assert.deepEqual(
+      nativeList.map((r) => r.repo).sort(),
+      ["github.com/org/legacy-game", "github.com/org/native-game"],
+    );
+    const nesList = await listGizlets(env, { scope: "web", platform: "nes", limit: 20, offset: 0 });
+    assert.deepEqual(
+      nesList.map((r) => r.repo),
+      ["github.com/org/nes-game"],
+    );
+
+    // 3. exploreFacets() normalizes NULL game platform to "native" and omits runtimes.
+    const facets = await exploreFacets(env, {});
+    assert.equal(facets.filter((f) => f.kind === "runtime").length, 0);
+    assert.equal(facets.filter((f) => f.category === "game" && f.platform === "native").length, 2);
+    assert.equal(facets.filter((f) => f.category === "game" && f.platform === "portmaster").length, 1);
+    assert.equal(facets.filter((f) => f.category === "game" && f.platform === "nes").length, 1);
+    assert.equal(facets.filter((f) => f.category === "app" && f.platform === null).length, 1);
+
+    // 4. Views render platform filter bar, runtime dependency badges, mount_names, and manage type pills across all 4 locales.
+    const pmCard = summary(env, (await getGizlet(env, "github.com/org/pm-game"))!);
+    for (const lang of LOCALES) {
+      const t = MESSAGES[lang];
+      const exploreHtml = String(
+        renderExplore(
+          {
+            f: { q: undefined, kind: "app", category: "game", platform: undefined, genre: undefined, sort: "likes", picks: false },
+            offset: 0,
+            pageSize: 24,
+            more: false,
+            counts: { shown: 4, all: 5, games: 4, apps: 1, services: 0 },
+            platforms: GAME_PLATFORMS.map((id) => ({ id, n: id === "native" ? 2 : id === "portmaster" || id === "nes" ? 1 : 0 })),
+            genres: { game: [], app: [], service: [] },
+            gizlets: [pmCard],
+          },
+          { t, lang },
+        ),
+      );
+      assert.match(exploreHtml, /explore-platforms/, lang);
+      assert.match(exploreHtml, /platform=native/, lang);
+      assert.match(exploreHtml, /platform=portmaster/, lang);
+      assert.match(exploreHtml, /platform=psp/, lang);
+
+      const gameHtml = String(
+        renderGizlet(
+          {
+            ...pmCard,
+            developer: { login: "org", kind: "org", name: "Org", bio: null, location: null, followers: null, github_url: "https://github.com/org", page_url: "https://gizlet.io/github.com/org", avatar_url: null, links: [] },
+            links: [],
+            github_url: "https://github.com/org/pm-game",
+            why: null,
+            controls: [],
+            packages: [{ target: TARGET, tier: "lite", url: null, size: 1234, runner: "github.com/org/godot", runtimes: ["github.com/org/mesa"] }],
+            runtime_deps: [
+              { repo: "github.com/org/godot", name: "Godot FRT", names: {}, version: "1.0.0", tag: "v1.0.0", size: 2048, mount_names: ["frt_3.5.sqfs"], role: "runner", transitive: false },
+              { repo: "github.com/org/mesa", name: "Mesa", names: {}, version: "1.0.0", tag: "v1.0.0", size: 4096, mount_names: ["mesa_1.0.sqfs"], role: "runtime", transitive: false },
+              { repo: "github.com/org/removed-rt", name: "removed-rt", names: {}, version: null, tag: null, size: null, mount_names: [], role: "runtime", transitive: false, unavailable: true },
+            ],
+            mount_names: [],
+            runner: "github.com/org/godot",
+            args: ["--fullscreen"],
+            payload: "game.squashfs",
+            rootfs: null,
+            dev: null,
+            dev_only: false,
+            screenshots: [],
+            about: null,
+            thread: { comments: [], more: false },
+            more: [],
+            short: null,
+            host: "gizlet.io",
+            history: [],
+            flame: 0,
+          },
+          { t, lang },
+        ),
+      );
+      assert.match(gameHtml, /platform=portmaster/, lang);
+      assert.match(gameHtml, /href="\/github\.com\/org\/godot"/, lang);
+      assert.match(gameHtml, /href="\/github\.com\/org\/mesa"/, lang);
+      assert.match(gameHtml, /is-unavailable" data-runtime="github\.com\/org\/removed-rt"/, lang);
+      assert.ok(!gameHtml.includes('href="/github.com/org/removed-rt"'), lang);
+      assert.match(gameHtml, /--fullscreen/, lang);
+      assert.match(gameHtml, /game\.squashfs/, lang);
+
+      const manageHtml = String(
+        renderManage(
+          {
+            state: {
+              kind: "github",
+              gizlet_kind: "runtime",
+              category: null,
+              platform: null,
+              repo: "github.com/org/godot",
+              name: "Godot FRT",
+              icon_url: null,
+              gizlet_id: null,
+              short_url: null,
+              visibility: "published",
+              visibility_reason: null,
+              taken_down: false,
+              can_manage: true,
+              github: { repo: "github.com/org/godot" },
+            },
+            host: "gizlet.io",
+            link_min_length: 6,
+            github_login: "org",
+            github_state: "ok",
+            githubEnabled: true,
+          },
+          { t, lang },
+        ),
+      );
+      assert.match(manageHtml, /id="gm-type"/, lang);
+      assert.ok(manageHtml.includes(t.js.publish.kindLabels.runtime), lang);
+
+      const acctHtml = String(
+        renderAccount(
+          {
+            user: { name: "Org", email: "org@example.test", emailVerified: true, image: null, x_login: null, discord_username: null, createdAt: "2026-01-01T00:00:00.000Z" },
+            contribution: { gizlets: 1, fame: 0 },
+            openrouter: null,
+            fame: { handle: "org", card: { fame: 0, season: 1, tier: { key: "graphite" }, next: { key: "bronze", minimum: 100 } }, next_change_at: null, history: { events: [] } },
+            methods: [],
+            wants: [],
+            devices: [],
+            cloud: { used_bytes: 0, quota_bytes: 1024, keep_revisions: 5, max_profiles: 4, profiles: [] },
+            mine: {
+              github_login: "org",
+              github: "ok",
+              link_min_length: 6,
+              gizlets: [{ ...pmCard, checks: "ready", release: null, link: null, taken_down: false, hosted: false, bound_github: null }],
+            },
+            host: "gizlet.io",
+            githubEnabled: true,
+            xEnabled: false,
+            discordEnabled: false,
+            staff: { roles: [], me: "u1" },
+          },
+          { t, lang },
+        ),
+      );
+      assert.match(acctHtml, /PortMaster/, lang);
+    }
   } finally {
     db.close();
   }

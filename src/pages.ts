@@ -6,7 +6,7 @@
 import { canonicalCategory, findGenre, genrePlace, GENRES, LEARNING, type Genre } from "./categories";
 import type { CardData } from "./card";
 import { listComments } from "./community";
-import { exploreFacets, featured, getPackages, gizletDetail, listGizlets, packageJson, parse, summary, type GizletRow, type ListSort } from "./db";
+import { exploreFacets, featured, getGizlet, getPackages, gizletDetail, isRemoved, listGizlets, packageJson, parse, pickInstall, summary, type GizletRow, type ListSort } from "./db";
 import { webArtUrl } from "./device-art";
 import { developerFor, developerJson, gizletLinks, mergeLinks, type Developer } from "./developers";
 import { DMCA_EMAIL } from "./dmca";
@@ -17,7 +17,7 @@ import { artKey } from "./mirror";
 import { renderMarkdown } from "./markdown";
 import { AWAITING_APPROVAL } from "./registry";
 import { isHostedKey } from "./repo";
-import { BUTTONS, CATEGORIES, DISCOVERY_KINDS, type Category, type Control, type Kind } from "./schema";
+import { BUTTONS, CATEGORIES, DISCOVERY_KINDS, GAME_PLATFORMS, packageDependencies, platformOf, storedSpec, type Category, type Channel, type Control, type GamePlatform, type Kind, type Tier } from "./schema";
 import { localized } from "../public/static/app/text.js";
 import { SORTS } from "../public/static/app/views/explore.js";
 
@@ -33,6 +33,7 @@ export function card(env: Env, g: Summary) {
     names: g.names,
     kind: g.kind,
     category: g.category,
+    platform: g.platform,
     color: g.color,
     version: g.version,
     tag: g.tag,
@@ -69,12 +70,18 @@ function exploreFilters(query: Record<string, string | undefined>) {
   const asKind = DISCOVERY_KINDS.includes(query.kind as Kind) ? (query.kind as Kind) : undefined;
   const requestedCategory = query.category && canonicalCategory(query.category);
   // A category is an app's; asking for one (as links from before kinds did) asks for apps.
-  const category = asKind !== "service" && CATEGORIES.includes(requestedCategory as Category) ? (requestedCategory as Category) : undefined;
+  const explicitCategory = asKind !== "service" && CATEGORIES.includes(requestedCategory as Category) ? (requestedCategory as Category) : undefined;
+  const requestedPlatform = query.platform?.trim().toLowerCase();
+  const platform =
+    asKind !== "service" && (!explicitCategory || explicitCategory === "game") && GAME_PLATFORMS.includes(requestedPlatform as GamePlatform)
+      ? (requestedPlatform as GamePlatform)
+      : undefined;
+  const category = explicitCategory ?? (platform ? "game" : undefined);
   const kind = asKind ?? (category ? "app" : undefined);
   const genre = findGenre(query.genre) ?? (query.category === "learning" && kind === "app" ? LEARNING : undefined);
   const sorts = SORTS as readonly Sort[];
   const sort: Sort = sorts.includes(query.sort as Sort) ? (query.sort as Sort) : sorts[0]!;
-  return { q, kind, category, genre, sort, picks: query.picks === "1" };
+  return { q, kind, category, platform, genre, sort, picks: query.picks === "1" };
 }
 
 /** Explore (public/static/app/views/explore.js): a page of gizlets and the counts for its filters. */
@@ -83,18 +90,24 @@ export async function exploreData(env: Env, lang: Locale, query: Record<string, 
   const f = exploreFilters(query);
   const offset = Math.max(Number.parseInt(query.cursor ?? "0", 10) || 0, 0);
   const [rows, facets] = await Promise.all([
-    listGizlets(env, { q: f.q, kind: f.kind, category: f.category, genres: f.genre ? [f.genre] : undefined, sort: f.sort, scope: f.picks ? "device" : "web", limit: pageSize + 1, offset }),
+    listGizlets(env, { q: f.q, kind: f.kind, category: f.category, platform: f.platform, genres: f.genre ? [f.genre] : undefined, sort: f.sort, scope: f.picks ? "device" : "web", limit: pageSize + 1, offset }),
     exploreFacets(env, { q: f.q, picks: f.picks }),
   ]);
-  const count = (where: { kind?: Kind; category?: Category; genre?: Genre }) =>
-    facets.filter((g) => (!where.kind || g.kind === where.kind) && (!where.category || (g.kind === "app" && g.category === where.category)) && (!where.genre || g.tags.includes(where.genre.id))).length;
+  const count = (where: { kind?: Kind; category?: Category; platform?: GamePlatform; genre?: Genre }) =>
+    facets.filter(
+      (g) =>
+        (!where.kind || g.kind === where.kind) &&
+        (!where.category || (g.kind === "app" && g.category === where.category)) &&
+        (!where.platform || (g.kind === "app" && g.category === "game" && g.platform === where.platform)) &&
+        (!where.genre || g.tags.includes(where.genre.id)),
+    ).length;
   const genres = (under: Genre["under"]) =>
     GENRES.filter((g) => g.under === under)
-      .map((g) => ({ g, n: count({ genre: g, ...genrePlace(g) }) }))
+      .map((g) => ({ g, n: count({ genre: g, ...genrePlace(g), platform: under === "game" ? f.platform : undefined }) }))
       .filter(({ g, n }) => n > 0 || g === f.genre)
       .map(({ g, n }) => ({ id: g.id, name: g.names[lang], n, ...genrePlace(g) }));
   return {
-    f: { q: f.q, kind: f.kind, category: f.category, genre: f.genre?.id, sort: f.sort, picks: f.picks },
+    f: { q: f.q, kind: f.kind, category: f.category, platform: f.platform, genre: f.genre?.id, sort: f.sort, picks: f.picks },
     offset,
     pageSize,
     more: rows.length > pageSize,
@@ -105,6 +118,7 @@ export async function exploreData(env: Env, lang: Locale, query: Record<string, 
       apps: count({ kind: "app", category: "app" }),
       services: count({ kind: "service" }),
     },
+    platforms: GAME_PLATFORMS.map((id) => ({ id, n: count({ kind: "app", category: "game", platform: id }) })),
     genres: { game: genres("game"), app: genres("app"), service: genres("service") },
     gizlets: rows.slice(0, pageSize).map((g) => card(env, summary(env, g))),
   };
@@ -177,19 +191,163 @@ export async function sheetData(env: Env, g: GizletRow, ctx: Waiter) {
   return { ...gizletBasics(env, g, d), ...(await around(env, g, d, ctx)) };
 }
 
+export interface RuntimeDepSummary {
+  repo: string;
+  name: string;
+  names: Record<string, string>;
+  version: string | null;
+  tag: string | null;
+  size: number | null;
+  mount_names: string[];
+  role: "runner" | "runtime";
+  transitive: boolean;
+  unavailable?: boolean;
+}
+
+/**
+ * Resolve direct and transitive runtime dependency metadata (version, size, mount_names) for a
+ * gizlet's detail page using the same visibility, channel, target, and tier rules as `/install`.
+ */
+async function runtimeDepSummaries(env: Env, selfRepo: string, pkgs: Detail["packages"], channel: Channel): Promise<RuntimeDepSummary[]> {
+  const runnerRepos = new Set<string>();
+  const directQueue: Array<{ repo: string; target: string; tier: Tier }> = [];
+  const seenDirect = new Set<string>();
+  const pushDirect = (repo: string, target: string, tier: Tier) => {
+    if (repo === selfRepo || seenDirect.has(repo)) return;
+    seenDirect.add(repo);
+    directQueue.push({ repo, target, tier });
+  };
+  for (const p of pkgs) {
+    const tier: Tier = p.tier === "full" ? "full" : "lite";
+    if (p.runner) {
+      runnerRepos.add(p.runner);
+      pushDirect(p.runner, p.target, tier);
+    }
+    for (const rt of p.runtimes ?? []) pushDirect(rt, p.target, tier);
+  }
+  if (!directQueue.length) return [];
+
+  const directSet = new Set(directQueue.map((d) => d.repo));
+  const visited = new Set<string>([selfRepo]);
+  const out: RuntimeDepSummary[] = [];
+  const queue = [...directQueue];
+
+  while (queue.length && out.length < 32) {
+    const item = queue.shift()!;
+    if (visited.has(item.repo)) continue;
+    visited.add(item.repo);
+
+    const fallbackName = item.repo.split("/").at(-1) ?? item.repo;
+    const role: "runner" | "runtime" = runnerRepos.has(item.repo) ? "runner" : "runtime";
+    const transitive = !directSet.has(item.repo);
+
+    const g = await getGizlet(env, item.repo);
+    if (!g || isRemoved(g.visibility)) {
+      out.push({
+        repo: item.repo,
+        name: fallbackName,
+        names: {},
+        version: null,
+        tag: null,
+        size: null,
+        mount_names: [],
+        role,
+        transitive,
+        unavailable: true,
+      });
+      continue;
+    }
+
+    const picked = await pickInstall(env, item.repo, item.target, item.tier, { channel });
+    if (!picked) {
+      out.push({
+        repo: item.repo,
+        name: g.name,
+        names: parse<Record<string, string>>(g.names, {}),
+        version: null,
+        tag: null,
+        size: null,
+        mount_names: [],
+        role,
+        transitive,
+        unavailable: true,
+      });
+      continue;
+    }
+
+    let mountNames: string[] = [];
+    let resolvedKind: string | null = picked.kind;
+    let children: string[] = [];
+    try {
+      const spec = storedSpec(picked.spec_json, item.repo);
+      resolvedKind = picked.kind ?? spec.kind;
+      const pkgSpec =
+        spec.packages.find((sp) => sp.file === picked.file) ??
+        spec.packages.find((sp) => sp.target === picked.target && sp.tier === picked.tier);
+      mountNames = [...new Set(pkgSpec?.mount_names ?? [])];
+      children = pkgSpec ? packageDependencies(pkgSpec) : [];
+    } catch {
+      resolvedKind = null;
+    }
+
+    if (resolvedKind !== "runtime") {
+      out.push({
+        repo: item.repo,
+        name: fallbackName,
+        names: {},
+        version: null,
+        tag: null,
+        size: null,
+        mount_names: [],
+        role,
+        transitive,
+        unavailable: true,
+      });
+      continue;
+    }
+
+    for (const child of children) {
+      if (!visited.has(child) && !queue.some((q) => q.repo === child)) {
+        queue.push({ repo: child, target: picked.target, tier: picked.tier });
+      }
+    }
+
+    out.push({
+      repo: item.repo,
+      name: g.name,
+      names: parse<Record<string, string>>(g.names, {}),
+      version: picked.version,
+      tag: picked.tag,
+      size: picked.size,
+      mount_names: mountNames,
+      role,
+      transitive,
+    });
+  }
+  return out;
+}
+
 /** A gizlet's page. `short` is its short link id (src/links.ts), if it has one. */
 export async function gizletData(env: Env, g: GizletRow, lang: Locale, short: string | null, ctx: Waiter) {
   const d = await gizletDetail(env, g);
   // The page shows the stable release; a development release newer than it gets a row of its own.
   const dev = d.channels.stable && d.channels.dev ? d.channels.dev : null;
-  const [who, thread, mine, about, history, devPackages] = await Promise.all([
+  const primaryPkgs = [...d.packages].sort((a, b) => Number(platformOf(b.target) === "gizlet-os") - Number(platformOf(a.target) === "gizlet-os"));
+  const channel: Channel = d.channels.stable ? "stable" : "dev";
+  const [who, thread, mine, about, history, devPackages, runtimeDeps] = await Promise.all([
     around(env, g, d, ctx),
     listComments(env, g.repo, null),
     listGizlets(env, { owner: g.owner, host: isHostedKey(g.repo) ? "gizlet.io" : "github.com", scope: "web", sort: "likes", limit: 5, offset: 0 }),
     aboutHtml(env, g, lang),
     gizletHistory(env, g.repo),
     dev ? getPackages(env, g.repo, dev.tag) : Promise.resolve([]),
+    runtimeDepSummaries(env, g.repo, primaryPkgs, channel),
   ]);
+  const mountNames = d.kind === "runtime" ? [...new Set(primaryPkgs.flatMap((p) => p.mount_names ?? []))] : [];
+  const runner = primaryPkgs.find((p) => p.runner)?.runner ?? null;
+  const args = primaryPkgs.find((p) => p.args?.length)?.args ?? [];
+  const payload = primaryPkgs.find((p) => p.payload)?.payload ?? null;
+  const rootfs = primaryPkgs.find((p) => p.rootfs)?.rootfs ?? null;
   return {
     ...gizletBasics(env, g, d),
     ...who,
@@ -202,7 +360,23 @@ export async function gizletData(env: Env, g: GizletRow, lang: Locale, short: st
     background: d.background,
     why: g.visibility_reason && g.visibility_reason !== AWAITING_APPROVAL ? g.visibility_reason : null,
     controls: d.controls.slice().sort((a: Control, b: Control) => BUTTONS.indexOf(a.button) - BUTTONS.indexOf(b.button)),
-    packages: d.packages.map((p) => ({ target: p.target, tier: p.tier, url: p.url, size: p.size })),
+    packages: d.packages.map((p) => ({
+      target: p.target,
+      tier: p.tier,
+      url: p.url,
+      size: p.size,
+      ...(p.runner ? { runner: p.runner } : {}),
+      ...(p.runtimes?.length ? { runtimes: p.runtimes } : {}),
+      ...(p.args?.length ? { args: p.args } : {}),
+      ...(p.payload ? { payload: p.payload } : {}),
+      ...(p.mount_names?.length ? { mount_names: p.mount_names } : {}),
+    })),
+    runtime_deps: runtimeDeps,
+    mount_names: mountNames,
+    runner,
+    args,
+    payload,
+    rootfs,
     dev: dev
       ? { version: dev.version, tag: dev.tag, packages: devPackages.map((p) => ({ target: p.target, tier: p.tier, url: packageJson(env, p).url, size: p.size })) }
       : null,
