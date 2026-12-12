@@ -12,10 +12,12 @@ HTTP 401
 GET https://gizlet.io/api/v1/users/no-such-handle-for-the-smoke-test/card
 HTTP 404
 
-GET https://gizlet.io/api/v1/gizlets?sort=score&limit=1
+GET https://gizlet.io/api/v1/gizlets?sort=fame&limit=1
 HTTP 200
 [Captures]
 repo: jsonpath "$.gizlets[0].repo"
+[Asserts]
+jsonpath "$.gizlets[0].fame" >= 0
 
 # A gizlet's public history: downloads by day, no accounts' ids or devices.
 GET https://gizlet.io/api/v1/gizlets/{{repo}}/history

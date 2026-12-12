@@ -500,9 +500,10 @@ export interface ListQuery {
  */
 export const listChannel = (channel: Channel | null): Channel => channel ?? "stable";
 
-export type ListSort = "updated" | "score" | "rating" | "downloads" | "likes" | "comments";
-export const LIST_SORTS: readonly ListSort[] = ["updated", "score", "rating", "downloads", "likes", "comments"];
+export type ListSort = "fame" | "updated" | "score" | "rating" | "downloads" | "likes" | "comments";
+export const LIST_SORTS: readonly ListSort[] = ["fame", "updated", "score", "rating", "downloads", "likes", "comments"];
 const ORDER: Record<ListSort, string> = {
+  fame: "flame DESC, updated_at DESC, repo ASC",
   updated: "updated_at DESC, repo",
   score: "score DESC, updated_at DESC, repo",
   // Rated before unrated, then by mean, then by how many rated.
@@ -619,7 +620,7 @@ export async function listGizlets(env: Env, query: ListQuery): Promise<GizletRow
   if (query.genres) {
     where.push(query.genres.length ? `(${query.genres.map((genre) => genreCondition(genre, bind)).join(" OR ")})` : "0");
   }
-  const sql = `SELECT * FROM gizlets WHERE ${where.join(" AND ")} ORDER BY ${ORDER[query.sort ?? "updated"]} LIMIT ${bind(query.limit)} OFFSET ${bind(query.offset)}`;
+  const sql = `SELECT * FROM gizlets WHERE ${where.join(" AND ")} ORDER BY ${ORDER[query.sort ?? "fame"]} LIMIT ${bind(query.limit)} OFFSET ${bind(query.offset)}`;
   const { results } = await env.DB.prepare(sql).bind(...binds).all<GizletRow>();
   return results;
 }
