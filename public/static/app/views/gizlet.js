@@ -95,11 +95,16 @@ function runtimeDepsCard(d, t, lang) {
       <ul class="gz-rt-list">${d.runtime_deps.map((rt) => {
         const title = localized(rt.names, rt.name, lang);
         const slug = rt.repo.split("/").at(-1) ?? rt.repo;
-        const meta = [rt.version ? s.version(rt.version) : null, rt.size ? size(rt.size) : null].filter(Boolean).join(" · ");
-        return html`<li><a class="gz-rt-badge${rt.role === "runner" ? " is-runner" : ""}" href="${pageOf(rt.repo)}" data-runtime="${rt.repo}">
+        const meta = rt.unavailable
+          ? s.runtimeUnavailable
+          : [rt.version ? s.version(rt.version) : null, rt.size ? size(rt.size) : null].filter(Boolean).join(" · ");
+        const cls = `gz-rt-badge${rt.role === "runner" ? " is-runner" : ""}${rt.unavailable ? " is-unavailable" : ""}`;
+        const inner = html`
           <span class="gz-rt-top"><b>${title}</b><span class="gz-rt-role">${rt.role === "runner" ? s.runner : s.runtimeDep}</span></span>
-          <span class="gz-rt-sub"><code>${slug}</code>${meta ? html`<small>${meta}</small>` : ""}</span>
-        </a></li>`;
+          <span class="gz-rt-sub"><code>${slug}</code>${meta ? html`<small>${meta}</small>` : ""}</span>`;
+        return rt.unavailable
+          ? html`<li><span class="${cls}" data-runtime="${rt.repo}">${inner}</span></li>`
+          : html`<li><a class="${cls}" href="${pageOf(rt.repo)}" data-runtime="${rt.repo}">${inner}</a></li>`;
       })}</ul>
       <p class="note">${s.runtimeHint}</p>
     </section>`;

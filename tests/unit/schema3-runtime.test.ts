@@ -839,6 +839,7 @@ test("platform NULL defaults to native on games, exploreFacets tracks platforms,
             runtime_deps: [
               { repo: "github.com/org/godot", name: "Godot FRT", names: {}, version: "1.0.0", tag: "v1.0.0", size: 2048, mount_names: ["frt_3.5.sqfs"], role: "runner", transitive: false },
               { repo: "github.com/org/mesa", name: "Mesa", names: {}, version: "1.0.0", tag: "v1.0.0", size: 4096, mount_names: ["mesa_1.0.sqfs"], role: "runtime", transitive: false },
+              { repo: "github.com/org/removed-rt", name: "removed-rt", names: {}, version: null, tag: null, size: null, mount_names: [], role: "runtime", transitive: false, unavailable: true },
             ],
             mount_names: [],
             runner: "github.com/org/godot",
@@ -862,6 +863,8 @@ test("platform NULL defaults to native on games, exploreFacets tracks platforms,
       assert.match(gameHtml, /platform=portmaster/, lang);
       assert.match(gameHtml, /href="\/github\.com\/org\/godot"/, lang);
       assert.match(gameHtml, /href="\/github\.com\/org\/mesa"/, lang);
+      assert.match(gameHtml, /is-unavailable" data-runtime="github\.com\/org\/removed-rt"/, lang);
+      assert.ok(!gameHtml.includes('href="/github.com/org/removed-rt"'), lang);
       assert.match(gameHtml, /--fullscreen/, lang);
       assert.match(gameHtml, /game\.squashfs/, lang);
 

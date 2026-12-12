@@ -326,6 +326,7 @@ export default {
     payload: "Payload",
     rootfs: "RootFS",
     runtimeHint: "Installed automatically on Gizlet OS when you install this gizlet.",
+    runtimeUnavailable: "Unavailable",
     runtimePageNote: "Shared runtime package. Hidden from Store browsing and installed automatically by gizlets that depend on it.",
     tier: { lite: "Lite", full: "Full" },
     buttons: { dpad: "D-pad", start: "Start", select: "Select" },

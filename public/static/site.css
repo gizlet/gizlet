@@ -1409,7 +1409,8 @@ button:disabled { opacity: .6; cursor: progress; }
 .gz-facts a.gz-platform:hover { background: #fff; text-decoration: underline; }
 .gz-rt-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
 .gz-rt-badge { display: grid; gap: 4px; padding: 10px 12px; text-decoration: none; background: var(--bg); border: 1px solid var(--line); border-radius: 12px; transition: border-color .12s, background .12s; }
-.gz-rt-badge:hover { background: #fff; border-color: var(--ink); }
+a.gz-rt-badge:hover { background: #fff; border-color: var(--ink); }
+.gz-rt-badge.is-unavailable { opacity: .68; border-style: dashed; }
 .gz-rt-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .gz-rt-top b { font-weight: 750; font-size: 14.5px; color: var(--ink); }
 .gz-rt-role { padding: 1px 8px; font: 700 11.5px var(--mono); color: var(--dim); background: #1011140d; border-radius: 999px; }

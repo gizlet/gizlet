@@ -6,7 +6,7 @@
 import { canonicalCategory, findGenre, genrePlace, GENRES, LEARNING, type Genre } from "./categories";
 import type { CardData } from "./card";
 import { listComments } from "./community";
-import { exploreFacets, featured, getPackages, gizletDetail, listGizlets, packageJson, parse, summary, type GizletRow, type ListSort } from "./db";
+import { exploreFacets, featured, getGizlet, getPackages, gizletDetail, isRemoved, listGizlets, packageJson, parse, pickInstall, summary, type GizletRow, type ListSort } from "./db";
 import { webArtUrl } from "./device-art";
 import { developerFor, developerJson, gizletLinks, mergeLinks, type Developer } from "./developers";
 import { DMCA_EMAIL } from "./dmca";
@@ -17,7 +17,7 @@ import { artKey } from "./mirror";
 import { renderMarkdown } from "./markdown";
 import { AWAITING_APPROVAL } from "./registry";
 import { isHostedKey } from "./repo";
-import { BUTTONS, CATEGORIES, DISCOVERY_KINDS, GAME_PLATFORMS, packageDependencies, platformOf, storedSpec, type Category, type Control, type GamePlatform, type Kind } from "./schema";
+import { BUTTONS, CATEGORIES, DISCOVERY_KINDS, GAME_PLATFORMS, packageDependencies, platformOf, storedSpec, type Category, type Channel, type Control, type GamePlatform, type Kind, type Tier } from "./schema";
 import { localized } from "../public/static/app/text.js";
 import { SORTS } from "../public/static/app/views/explore.js";
 
@@ -201,93 +201,128 @@ export interface RuntimeDepSummary {
   mount_names: string[];
   role: "runner" | "runtime";
   transitive: boolean;
+  unavailable?: boolean;
 }
 
-/** Resolve direct and transitive runtime dependency metadata (version, size, mount_names) for a gizlet's detail page. */
-async function runtimeDepSummaries(env: Env, selfRepo: string, pkgs: Detail["packages"]): Promise<RuntimeDepSummary[]> {
+/**
+ * Resolve direct and transitive runtime dependency metadata (version, size, mount_names) for a
+ * gizlet's detail page using the same visibility, channel, target, and tier rules as `/install`.
+ */
+async function runtimeDepSummaries(env: Env, selfRepo: string, pkgs: Detail["packages"], channel: Channel): Promise<RuntimeDepSummary[]> {
   const runnerRepos = new Set<string>();
-  const directOrder: string[] = [];
-  const pushDirect = (repo: string) => {
-    if (repo !== selfRepo && !directOrder.includes(repo)) directOrder.push(repo);
+  const directQueue: Array<{ repo: string; target: string; tier: Tier }> = [];
+  const seenDirect = new Set<string>();
+  const pushDirect = (repo: string, target: string, tier: Tier) => {
+    if (repo === selfRepo || seenDirect.has(repo)) return;
+    seenDirect.add(repo);
+    directQueue.push({ repo, target, tier });
   };
   for (const p of pkgs) {
+    const tier: Tier = p.tier === "full" ? "full" : "lite";
     if (p.runner) {
       runnerRepos.add(p.runner);
-      pushDirect(p.runner);
+      pushDirect(p.runner, p.target, tier);
     }
-    for (const rt of p.runtimes ?? []) pushDirect(rt);
+    for (const rt of p.runtimes ?? []) pushDirect(rt, p.target, tier);
   }
-  if (!directOrder.length) return [];
+  if (!directQueue.length) return [];
 
-  const directSet = new Set(directOrder);
+  const directSet = new Set(directQueue.map((d) => d.repo));
   const visited = new Set<string>([selfRepo]);
   const out: RuntimeDepSummary[] = [];
-  let frontier = directOrder.filter((r) => !visited.has(r));
+  const queue = [...directQueue];
 
-  while (frontier.length && out.length < 32) {
-    const batch = frontier.slice(0, 32 - out.length);
-    frontier = [];
-    for (const r of batch) visited.add(r);
-    const json = JSON.stringify(batch);
-    const [{ results: gRows }, { results: pRows }] = await Promise.all([
-      env.DB.prepare(
-        `SELECT g.repo, g.name, g.names, g.version, g.latest_tag, r.spec_json
-           FROM gizlets g
-           LEFT JOIN releases r ON r.repo = g.repo AND r.tag = g.latest_tag
-          WHERE g.repo IN (SELECT value FROM json_each(?))`,
-      )
-        .bind(json)
-        .all<{ repo: string; name: string; names: string; version: string | null; latest_tag: string | null; spec_json: string | null }>(),
-      env.DB.prepare(
-        `SELECT p.repo, p.target, p.tier, p.size
-           FROM packages p
-           JOIN gizlets g ON g.repo = p.repo AND g.latest_tag = p.tag
-          WHERE p.repo IN (SELECT value FROM json_each(?)) AND p.size IS NOT NULL`,
-      )
-        .bind(json)
-        .all<{ repo: string; target: string; tier: string; size: number }>(),
-    ]);
-    const byRepo = new Map(gRows.map((r) => [r.repo, r]));
-    const sizeByRepo = new Map<string, number>();
-    for (const p of pRows) {
-      const cur = sizeByRepo.get(p.repo);
-      // Prefer aarch64-unknown-linux-gnu lite size (the primary handheld runtime package), else first known size.
-      if (cur === undefined || (p.target === "aarch64-unknown-linux-gnu" && p.tier === "lite")) {
-        sizeByRepo.set(p.repo, p.size);
-      }
-    }
+  while (queue.length && out.length < 32) {
+    const item = queue.shift()!;
+    if (visited.has(item.repo)) continue;
+    visited.add(item.repo);
 
-    for (const repo of batch) {
-      const row = byRepo.get(repo);
-      const mountNames: string[] = [];
-      if (row?.spec_json) {
-        try {
-          const spec = storedSpec(row.spec_json, repo);
-          for (const sp of spec.packages) {
-            for (const mn of sp.mount_names ?? []) {
-              if (!mountNames.includes(mn)) mountNames.push(mn);
-            }
-            for (const child of packageDependencies(sp)) {
-              if (!visited.has(child) && !frontier.includes(child)) frontier.push(child);
-            }
-          }
-        } catch {
-          // Ignore malformed legacy spec_json
-        }
-      }
-      const fallbackName = repo.split("/").at(-1) ?? repo;
+    const fallbackName = item.repo.split("/").at(-1) ?? item.repo;
+    const role: "runner" | "runtime" = runnerRepos.has(item.repo) ? "runner" : "runtime";
+    const transitive = !directSet.has(item.repo);
+
+    const g = await getGizlet(env, item.repo);
+    if (!g || isRemoved(g.visibility)) {
       out.push({
-        repo,
-        name: row?.name ?? fallbackName,
-        names: row ? parse<Record<string, string>>(row.names, {}) : {},
-        version: row?.version ?? null,
-        tag: row?.latest_tag ?? null,
-        size: sizeByRepo.get(repo) ?? null,
-        mount_names: mountNames,
-        role: runnerRepos.has(repo) ? "runner" : "runtime",
-        transitive: !directSet.has(repo),
+        repo: item.repo,
+        name: fallbackName,
+        names: {},
+        version: null,
+        tag: null,
+        size: null,
+        mount_names: [],
+        role,
+        transitive,
+        unavailable: true,
       });
+      continue;
     }
+
+    const picked = await pickInstall(env, item.repo, item.target, item.tier, { channel });
+    if (!picked) {
+      out.push({
+        repo: item.repo,
+        name: g.name,
+        names: parse<Record<string, string>>(g.names, {}),
+        version: null,
+        tag: null,
+        size: null,
+        mount_names: [],
+        role,
+        transitive,
+        unavailable: true,
+      });
+      continue;
+    }
+
+    let mountNames: string[] = [];
+    let resolvedKind: string | null = picked.kind;
+    let children: string[] = [];
+    try {
+      const spec = storedSpec(picked.spec_json, item.repo);
+      resolvedKind = picked.kind ?? spec.kind;
+      const pkgSpec =
+        spec.packages.find((sp) => sp.file === picked.file) ??
+        spec.packages.find((sp) => sp.target === picked.target && sp.tier === picked.tier);
+      mountNames = [...new Set(pkgSpec?.mount_names ?? [])];
+      children = pkgSpec ? packageDependencies(pkgSpec) : [];
+    } catch {
+      resolvedKind = null;
+    }
+
+    if (resolvedKind !== "runtime") {
+      out.push({
+        repo: item.repo,
+        name: fallbackName,
+        names: {},
+        version: null,
+        tag: null,
+        size: null,
+        mount_names: [],
+        role,
+        transitive,
+        unavailable: true,
+      });
+      continue;
+    }
+
+    for (const child of children) {
+      if (!visited.has(child) && !queue.some((q) => q.repo === child)) {
+        queue.push({ repo: child, target: picked.target, tier: picked.tier });
+      }
+    }
+
+    out.push({
+      repo: item.repo,
+      name: g.name,
+      names: parse<Record<string, string>>(g.names, {}),
+      version: picked.version,
+      tag: picked.tag,
+      size: picked.size,
+      mount_names: mountNames,
+      role,
+      transitive,
+    });
   }
   return out;
 }
@@ -297,6 +332,8 @@ export async function gizletData(env: Env, g: GizletRow, lang: Locale, short: st
   const d = await gizletDetail(env, g);
   // The page shows the stable release; a development release newer than it gets a row of its own.
   const dev = d.channels.stable && d.channels.dev ? d.channels.dev : null;
+  const primaryPkgs = [...d.packages].sort((a, b) => Number(platformOf(b.target) === "gizlet-os") - Number(platformOf(a.target) === "gizlet-os"));
+  const channel: Channel = d.channels.stable ? "stable" : "dev";
   const [who, thread, mine, about, history, devPackages, runtimeDeps] = await Promise.all([
     around(env, g, d, ctx),
     listComments(env, g.repo, null),
@@ -304,9 +341,8 @@ export async function gizletData(env: Env, g: GizletRow, lang: Locale, short: st
     aboutHtml(env, g, lang),
     gizletHistory(env, g.repo),
     dev ? getPackages(env, g.repo, dev.tag) : Promise.resolve([]),
-    runtimeDepSummaries(env, g.repo, d.packages),
+    runtimeDepSummaries(env, g.repo, primaryPkgs, channel),
   ]);
-  const primaryPkgs = [...d.packages].sort((a, b) => Number(platformOf(b.target) === "gizlet-os") - Number(platformOf(a.target) === "gizlet-os"));
   const mountNames = d.kind === "runtime" ? [...new Set(primaryPkgs.flatMap((p) => p.mount_names ?? []))] : [];
   const runner = primaryPkgs.find((p) => p.runner)?.runner ?? null;
   const args = primaryPkgs.find((p) => p.args?.length)?.args ?? [];

@@ -326,6 +326,7 @@ export default {
     payload: "載荷包",
     rootfs: "RootFS",
     runtimeHint: "安裝此作品時，質子 OS 會自動拉取並共用這些 Runtime。",
+    runtimeUnavailable: "暫無法使用",
     runtimePageNote: "共用 Runtime 套件。不會出現在商店列表，由相依作品於安裝時自動取得。",
     tier: { lite: "Lite", full: "Full" },
     buttons: { dpad: "方向鍵", start: "Start", select: "Select" },

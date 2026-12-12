@@ -326,6 +326,7 @@ export default {
     payload: "载荷包",
     rootfs: "RootFS",
     runtimeHint: "安装此作品时，质子 OS 会自动拉取并复用这些 Runtime。",
+    runtimeUnavailable: "暂不可用",
     runtimePageNote: "共享 Runtime 包。不在商店列表展示，由依赖它的作品在安装时自动拉取。",
     tier: { lite: "Lite", full: "Full" },
     buttons: { dpad: "方向键", start: "Start", select: "Select" },

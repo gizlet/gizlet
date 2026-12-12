@@ -326,6 +326,7 @@ export default {
     payload: "ペイロード",
     rootfs: "RootFS",
     runtimeHint: "この作品をインストールすると、Gizlet OS が必要なランタイムを自動取得・共有します。",
+    runtimeUnavailable: "利用不可",
     runtimePageNote: "共有ランタイムパッケージ。ストア一覧には表示されず、依存する作品のインストール時に自動取得されます。",
     tier: { lite: "Lite", full: "Full" },
     buttons: { dpad: "十字キー", start: "Start", select: "Select" },
