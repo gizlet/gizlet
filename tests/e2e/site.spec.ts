@@ -904,7 +904,8 @@ test("the Flash tab opens a handheld's guide, one step at a time", async ({ page
   const current = page.locator(".flow-steps a[aria-current=step]");
   await expect(shown).toHaveCount(1);
   await expect(shown).toHaveAttribute("id", "step-1");
-  await expect(shown.locator(".unfit")).toContainText("ST7703");
+  await expect(shown.locator(".fits")).toContainText(["NV3051D", "Panel 0（ST7703）", "V12、V20"]);
+  await expect(shown.locator(".unfit")).toHaveCount(0);
   for (const n of [2, 3, 4]) {
     await shown.locator(".flow-nav a.btn").click();
     await expect(page).toHaveURL(new RegExp(`/install/r36s#step-${n}$`));
