@@ -49,9 +49,8 @@ interface Supported extends Handheld {
 }
 
 /**
- * The handhelds a released Gizlet OS image boots. Since 0.4.50 the R36S V30 and the R36MAX2 share the
- * R36 family's image, which picks each one's device tree at boot; it no longer drives the R36S's
- * original ST7703 screen.
+ * The RK3326 image selects the board's device tree at boot. On boards with multiple
+ * supported displays the kernel probes the panel ID. See gizlet/os, soc/rockchip/rk3326.
  */
 export const SUPPORTED: Supported[] = [
   {
@@ -70,7 +69,7 @@ export const SUPPORTED: Supported[] = [
       screen: '3.5", 640×480 IPS',
       storage: "microSD (TF1)",
     },
-    panels: ["v30p4"],
+    panels: ["v30p4", "panel0", "variants"],
     boards: ["rockchip.rk3326", "gameconsole.r36", "gameconsole.r36s"],
     image: "R36",
     slot: "TF1",

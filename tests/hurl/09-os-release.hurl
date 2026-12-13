@@ -15,9 +15,11 @@ xpath "string(//ol[@class='flash-flow']/li[4]/@id)" == "step-4"
 xpath "count(//ol[@class='flow-steps']//a[@class='flow-link'])" == 4
 xpath "string(//ol[@class='flow-steps']//a[@aria-current='step']/@href)" == "#step-1"
 xpath "string(//ol[@class='flow-steps']//a[@aria-current='step']//b)" == "R36S"
-# Step 1: the screens it drives and, its own, the one it does not.
-xpath "string(//li[@id='step-1']//li[@class='fits'])" contains "R36S V30 主板，NV3051D"
-xpath "string(//li[@id='step-1']//li[@class='unfit'])" contains "ST7703"
+# Step 1: the original Panel 0 is supported alongside V30 and the other verified boards.
+xpath "string(//li[@id='step-1']//ul[@class='fit-list'])" contains "R36S V30 主板，NV3051D"
+xpath "string(//li[@id='step-1']//ul[@class='fit-list'])" contains "Panel 0（ST7703）"
+xpath "string(//li[@id='step-1']//ul[@class='fit-list'])" contains "G80C / G80CA"
+xpath "count(//li[@id='step-1']//li[@class='unfit'])" == 0
 xpath "string(//li[@id='step-1']//a[contains(@href, 'handhelds.wiki')]/@href)" == "https://handhelds.wiki/R36S"
 xpath "string(//li[@id='step-1']//a[@class='flow-back']/@href)" == "/install"
 # Step 2: the desktop downloads.
@@ -32,7 +34,8 @@ xpath "string(//li[@id='step-3']//details[@class='manual']//a[contains(@href, '.
 xpath "string(//li[@id='step-3']//details[@class='manual']//a[contains(@href, 'SHA256SUMS')]/@href)" == "https://gizlet.io/assets/releases/v0.2.10/soc/rockchip/rk3326/SHA256SUMS"
 # Step 4: its card slot and its own note, then on to the gizlets.
 xpath "string(//li[@id='step-4']//div[@class='boot-txt']/p)" contains "TF1"
-xpath "string(//li[@id='step-4']//dl[@class='boot-notes'])" contains "ST7703"
+xpath "string(//li[@id='step-4']//dl[@class='boot-notes'])" contains "原厂卡"
+xpath "string(//li[@id='step-4']//dl[@class='boot-notes'])" contains "RK3326"
 xpath "count(//li[@id='step-4']//a[@href='/explore'])" == 1
 body not contains "Gizlet OS"
 body not contains "/releases/v0.3.0/"
