@@ -234,17 +234,20 @@ export function sheet(d, { t, lang }) {
       <div>
         <p class="kicker">${category}${platform ? html` · ${platform}` : ""}${d.visibility === "listed" ? html` · ${c.gizlet.pick}` : ""}</p>
         <h2 id="sheet-title" class="display">${name}</h2>
-        <p class="gz-by">${developerChip(dev)}</p>
+        <p class="gz-by">${developerChip(dev)}${d.version ? html`<span class="sheet-version">${t.share.version(d.version)}</span>` : ""}</p>
       </div>
     </div>
   </header>
   <div class="sheet-main">
-    <div class="sheet-social">${playButton(d, t)}${likeButton(t, lang, d.repo, name, d.likes, true)}${commentsLink(t, lang, d, `${page}?view=page#comments`)}<a class="btn small sheet-open" href="${page}">${c.gizlet.openPage}${icon("arrow-right")}</a></div>
-    ${description ? html`<p class="sheet-text">${description}</p>` : ""}
-    ${d.screenshots.length ? html`<div class="sheet-shots">${d.screenshots.slice(0, 3).map((u) => html`<img src="${u.src}" alt="" width="640" height="480" loading="lazy" decoding="async">`)}</div>` : ""}
-    ${installBox(d, t)}
-    ${devRow(d, t)}
-    ${developerCard(t, lang, dev, d.links, d.private ? null : d.github_url)}
+    <div class="sheet-scroll">
+      ${description ? html`<p class="sheet-text">${description}</p>` : ""}
+      ${d.screenshots.length ? html`<div class="sheet-shots">${d.screenshots.slice(0, 3).map((u) => html`<img src="${u.src}" alt="" width="640" height="480" loading="lazy" decoding="async">`)}</div>` : ""}
+      <div class="sheet-social">${likeButton(t, lang, d.repo, name, d.likes, true)}${commentsLink(t, lang, d, `${page}?view=page#comments`)}</div>
+      ${installBox(d, t)}
+      ${devRow(d, t)}
+      ${developerCard(t, lang, dev, d.links, d.private ? null : d.github_url)}
+    </div>
+    <div class="sheet-actions"><a class="btn small sheet-open" href="${page}">${c.gizlet.openPage}${icon("arrow-right")}</a>${playButton(d, t)}</div>
   </div>
 </article>`;
 }

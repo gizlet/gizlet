@@ -9,6 +9,11 @@ export function opener(node) {
     if (!dialog?.showModal) return;
     e.preventDefault();
     node.closest("dialog[open]")?.close();
+    const menu = node.closest("[popover]");
+    if (menu?.hidePopover && menu.matches(":popover-open")) {
+      menu.hidePopover();
+      document.querySelector(`[popovertarget="${menu.id}"]`)?.focus({ preventScroll: true });
+    }
     if (!dialog.open) {
       dialog.showModal();
       dialog.dispatchEvent(new Event("dialogopen"));

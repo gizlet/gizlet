@@ -21,13 +21,14 @@ for (const width of [1280, 375]) {
     await page.goto("/?lang=zh-CN");
     await ready(page, "home");
     await markDocument(page);
+    if (width <= 720) await page.locator(".site-toggle").click();
     const shop = page.getByRole("link", { name: "Shop · 地区购买链接" });
     await expect(shop).toBeInViewport();
     await shop.focus();
     await page.keyboard.press("Enter");
     await ready(page, "shop");
     expect(await sameDocument(page)).toBe(true);
-    await expect(shop).toHaveAttribute("aria-current", "page");
+    await expect(page.locator("header .shop-link")).toHaveAttribute("aria-current", "page");
     await expect(page.getByRole("heading", { name: "按地区找购买链接" })).toBeVisible();
     const invite = page.getByRole("link", { name: "加入 Discord 联系群主" });
     await expect(invite).toHaveAttribute("href", await page.locator("header .discord-link").getAttribute("href") as string);
