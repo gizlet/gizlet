@@ -96,6 +96,8 @@ rid: jsonpath "$.repository_id"
 jsonpath "$.version" == "0.4.1"
 jsonpath "$.tag" == "v0.4.1"
 jsonpath "$.channel" not exists
+jsonpath "$.tags" count == 1
+jsonpath "$.tags[0]" == "arcade"
 
 GET {{base}}/api/v1/gizlets/github.com/fixture-org/two-channels/install?target=aarch64-unknown-linux-gnu&tier=lite&channel=stable
 HTTP 200
@@ -107,6 +109,8 @@ HTTP 200
 [Asserts]
 jsonpath "$.version" == "0.4.2-dev.17"
 jsonpath "$.tag" == "v0.4.2-dev.17"
+jsonpath "$.tags" count == 1
+jsonpath "$.tags[0]" == "puzzle"
 jsonpath "$.package.file" == "dev.fixture.twochannels-0.4.2-dev.17-aarch64-unknown-linux-gnu-lite.gzl"
 
 GET {{base}}/assets/github.com/fixture-org/two-channels/v0.4.2-dev.17/dev.fixture.twochannels-0.4.2-dev.17-aarch64-unknown-linux-gnu-lite.gzl
@@ -247,6 +251,8 @@ HTTP 200
 [Asserts]
 jsonpath "$.gizlets[0].status" == "update"
 jsonpath "$.gizlets[0].version" == "0.4.1"
+jsonpath "$.gizlets[0].tags" count == 1
+jsonpath "$.gizlets[0].tags[0]" == "arcade"
 jsonpath "$.gizlets[0].channel" not exists
 jsonpath "$.gizlets[0].downgrade" not exists
 jsonpath "$.gizlets[1].status" == "current"
@@ -262,8 +268,12 @@ jsonpath "$.gizlets[3].downgrade" not exists
 jsonpath "$.gizlets[4].status" == "update"
 jsonpath "$.gizlets[4].version" == "0.4.2-dev.17"
 jsonpath "$.gizlets[4].channel" == "dev"
+jsonpath "$.gizlets[4].tags" count == 1
+jsonpath "$.gizlets[4].tags[0]" == "puzzle"
 jsonpath "$.gizlets[5].status" == "current"
 jsonpath "$.gizlets[5].version" == "0.4.2-dev.17"
+jsonpath "$.gizlets[5].tags" count == 1
+jsonpath "$.gizlets[5].tags[0]" == "puzzle"
 jsonpath "$.gizlets[6].status" == "no_package"
 jsonpath "$.gizlets[7].status" == "current"
 jsonpath "$.gizlets[7].version" == "0.1.0-dev.3"

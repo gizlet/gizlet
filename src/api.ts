@@ -731,7 +731,9 @@ api.post("/api/v1/updates", async (c) => {
     const channel = one.channel ?? "stable";
     const pkg = await pickInstall(c.env, g.repo, target, tier, { repositoryId: one.repository_id, channel });
     const s = summary(c.env, g);
-    const about = { name: s.name, names: s.names, category: s.category, tags: s.tags, ...(s.platform ? { platform: s.platform } : {}), color: s.color, visibility: s.visibility, device_icon_url: s.device_icon_url };
+    const pkgFullSpec = pkg?.spec_json ? storedSpec(pkg.spec_json, g.repo) : null;
+    const tags = pkg ? installTags(g, pkg.kind, pkgFullSpec) : s.tags;
+    const about = { name: s.name, names: s.names, category: s.category, tags, ...(s.platform ? { platform: s.platform } : {}), color: s.color, visibility: s.visibility, device_icon_url: s.device_icon_url };
     const pkgSpec = pkg ? packageSpecOf(pkg.spec_json, g.repo, pkg.file, pkg.target, pkg.tier) : undefined;
     const closure = pkg ? await resolvePackageRuntimes(c.env, g.repo, pkgSpec, target, tier, channel) : null;
     const update = (p: NonNullable<typeof pkg>, runtimes: NonNullable<Exclude<typeof closure, null | { problem: unknown }>>["runtimes"], extra: { downgrade?: true } = {}) =>

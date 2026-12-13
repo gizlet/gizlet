@@ -181,7 +181,7 @@ export function rowClassification(row: ListingRow) {
   return storedClassification({ id: row.app_id, version: row.version, kind: row.kind, category: row.category, tags: parse<string[]>(row.tags, []) }, row.repo);
 }
 
-/** Canonical tags returned by `/install` for a picked package release. */
+/** Canonical tags for a picked package release (used by `/install` and `/updates`). */
 export function installTags(row: ListingRow, pkgKind: Kind, spec: Pick<GizletToml, "tags"> | null): string[] {
   if (pkgKind === "runtime") return [];
   return spec ? spec.tags : rowClassification(row).tags;
