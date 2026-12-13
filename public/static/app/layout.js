@@ -211,7 +211,7 @@ ${LOCALES.map((l) => html`<link rel="alternate" hreflang="${l}" href="${here}?la
 ${styles.map((s) => html`<link rel="stylesheet" href="${s}" data-page>\n`)}${scriptMessages(t)}
 <script type="module" src="${root}/app/main.js"></script>
 </head>
-<body${view.wide ? raw(' class="home"') : ""}>
+<body>
 ${header(ctx)}
 <main data-view="${name}" data-rendered="${rendered}">${mainContent(view, view.render(data, ctx))}</main>
 ${footer(ctx)}

@@ -773,6 +773,124 @@ test("signing in while the account page's data is on its way asks for it again, 
   await expect(page.locator("main")).toHaveAttribute("data-view", "account");
 });
 
+const siteLanguages = ["zh-CN", "zh-TW", "en", "ja"];
+
+async function resizeLayout(page: Page, width: number) {
+  await page.setViewportSize({ width, height: 900 });
+  await page.evaluate(() => document.fonts.ready);
+}
+
+test("layout: the Flash search and filters fit the list and the guide title fits its column", async ({ page, problems }) => {
+  for (const lang of siteLanguages) {
+    await page.goto(`/install?lang=${lang}`);
+    await ready(page, "install");
+    for (const width of [320, 375, 768, 1440]) {
+      await resizeLayout(page, width);
+      const row = await page.locator(".table-tools").evaluate((tools) => {
+        const search = tools.querySelector(".search")!.getBoundingClientRect();
+        const filters = tools.querySelector(".chips")!.getBoundingClientRect();
+        const list = document.querySelector(".hh-list-card")!.getBoundingClientRect();
+        return {
+          fits: search.left >= list.left - 1 && search.right <= list.right + 1,
+          gap: filters.top >= search.bottom ? filters.top - search.bottom : null,
+          bottom: list.top - Math.max(filters.bottom, search.bottom),
+        };
+      });
+      expect(row.fits, `${lang} search at ${width}px`).toBe(true);
+      if (row.gap !== null) expect(row.gap).toBe(14);
+      expect(row.bottom).toBe(18);
+    }
+    await page.locator('a.choose-card[href="/install/r36max2"]').click();
+    await ready(page, "handheld");
+    for (const width of [320, 375, 768, 1000, 1001, 1440, 1600]) {
+      await resizeLayout(page, width);
+      const title = await page.locator(".device-hero h1").evaluate((el) => {
+        const text = document.createRange();
+        text.selectNodeContents(el);
+        return { lines: text.getClientRects().length, fits: text.getBoundingClientRect().right <= el.getBoundingClientRect().right + 1 };
+      });
+      expect(title, `R36MAX2 in ${lang} at ${width}px`).toEqual({ lines: 1, fits: true });
+    }
+  }
+});
+
+test("layout: the DMCA contact card separates its actions and reserves room for the copied label", async ({ page, problems }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "clipboard", { value: { writeText: async (text: string) => {
+      if (text !== "dmca@gizlet.io") throw new Error("Wrong contact address");
+    } } });
+  });
+  for (const lang of siteLanguages) {
+    await page.goto(`/dmca?lang=${lang}`);
+    await ready(page, "dmca");
+    const mail = page.locator('a[href="mailto:dmca@gizlet.io"]'), copy = page.locator("main .copy-btn");
+    await expect(mail).toHaveText("dmca@gizlet.io");
+    expect(await mail.locator(".ph-icon").evaluate((icon) => getComputedStyle(icon, "::before").content)).not.toBe("none");
+    for (const width of [320, 375, 768, 1440]) {
+      await resizeLayout(page, width);
+      const distances = await page.locator(".acct-card").evaluate((el) => {
+        const card = el.getBoundingClientRect(), title = el.querySelector("h2")!.getBoundingClientRect();
+        const text = el.querySelector("p")!.getBoundingClientRect(), row = el.querySelector(".btns")!.getBoundingClientRect();
+        const next = document.querySelectorAll("main h2")[1]!.getBoundingClientRect();
+        const end = document.querySelector(".prose > p:last-child")!.getBoundingClientRect();
+        return [card.top - document.querySelector(".band")!.getBoundingClientRect().bottom, title.top - card.top - 1,
+          text.top - title.bottom, row.top - text.bottom, card.bottom - row.bottom - 1, next.top - card.bottom,
+          document.querySelector("footer")!.getBoundingClientRect().top - end.bottom];
+      });
+      const pad = width <= 720 ? 22 : 26;
+      expect(distances, `${lang} at ${width}px`).toEqual([40, pad, 16, 16, pad, 30, 72]);
+    }
+    await resizeLayout(page, lang === "ja" ? 375 : 340);
+    await mail.focus();
+    await page.keyboard.press("Tab");
+    await expect(copy).toBeFocused();
+    const positions = () => copy.evaluate((el) => [el.offsetLeft, el.offsetTop, el.offsetHeight, document.querySelectorAll("main h2")[1]!.offsetTop]);
+    const before = await positions(), label = await copy.innerText();
+    expect(before[2]).toBeGreaterThanOrEqual(44);
+    await page.keyboard.press("Enter");
+    await expect(copy).toHaveText((await copy.getAttribute("data-done"))!);
+    expect(await positions()).toEqual(before);
+    await expect(copy).toHaveText(label);
+    expect(await positions()).toEqual(before);
+  }
+});
+
+test("layout: narrow pages use one footer gap and the controller checkbox stays beside its label", async ({ page, problems }) => {
+  for (const [path, end] of [["/login", ".narrow .btns"], ["/login?deleted=1", "#message"], ["/controllers?lang=en", ".ctl-actions"], ["/controllers?lang=ja", ".ctl-actions"]]) {
+    await page.goto(path);
+    await ready(page, path.startsWith("/login") ? "login" : "controllers");
+    await resizeLayout(page, 320);
+    const gap = await page.locator(end).evaluate((el) => document.querySelector("footer")!.getBoundingClientRect().top - el.getBoundingClientRect().bottom);
+    expect(gap, path).toBe(72);
+    if (path.startsWith("/controllers")) {
+      const label = page.locator("label:has(#ctl-swap)");
+      const offset = await label.evaluate((el) => {
+        const range = document.createRange();
+        range.selectNodeContents(el.lastChild!);
+        return range.getBoundingClientRect().top - el.querySelector("input")!.getBoundingClientRect().top;
+      });
+      expect(Math.abs(offset)).toBeLessThan(10);
+      await label.click();
+      await expect(page.locator("#ctl-swap")).toBeChecked();
+      await label.click();
+    }
+  }
+});
+
+test("layout: the detail banner keeps its own insets on one and two columns", async ({ page, problems }) => {
+  await page.goto(SNAIL);
+  await ready(page, "gizlet");
+  for (const width of [375, 1440]) {
+    await resizeLayout(page, width);
+    const hero = page.locator(".gz-hero");
+    await expect(hero).toHaveCSS("padding-top", "36px");
+    await expect(hero).toHaveCSS("padding-bottom", "72px");
+  }
+  await page.locator('footer a[href="/dmca"]').click();
+  await ready(page, "dmca");
+  await expect(page.locator(".acct-card .ph-envelope-simple")).toBeVisible();
+});
+
 test("the Flash tab opens a handheld's guide, one step at a time", async ({ page, problems }) => {
   await page.goto("/install?lang=zh-CN");
   await ready(page, "install");
