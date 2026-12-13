@@ -245,6 +245,9 @@ export default {
       panel0: "原版 R36S，Panel 0（ST7703）",
       variants: "R36S V12、V20 和 G80C / G80CA，Panel 8（ST7703）或 Panel 9（NV3051D）",
       max2: "R36MAX2，1024×768",
+      h700plus: "Anbernic RG35XX Plus（标准与 rev6 屏幕），同一 H700 镜像也涵盖 RG35XX 2024 / H / SP / Pro / RG28XX / RG34XX / RG CubeXX",
+      h700rg40: "Anbernic RG40XX H（标准与 v2 屏幕）与 RG40XX V，使用共享 H700 镜像",
+      brickpro: "TRIMUI Brick Pro（TG4040），3.95 英寸 1024×768 IPS",
     },
     updateTitle: "已经装了质子 OS？",
     updateText: "在「TF 卡」页选中已有的系统卡，选择「更新系统」。兼容的卡会保留应用、存档和设置。",
@@ -286,6 +289,27 @@ export default {
       r36max2: {
         unsupported: [],
         notes: [{ title: "启动器的排版", text: "启动器按 R36MAX2 的 4.5 英寸 1024×768 屏幕排版。" }],
+      },
+      rg35xxplus: {
+        unsupported: [],
+        notes: [
+          { title: "切换 H700 机型或屏幕版本", text: "H700 镜像默认启动 RG35XX Plus 设备树。如为其他 Anbernic H700 机型或 rev6 屏幕，可在 GIZLETBOOT 分区放置空文件 force-<dtb名> 指定。" },
+          { title: "仅从 TF 卡启动", text: "质子 OS 完全运行在 TF1 microSD 卡上，不会修改原厂卡内容。" },
+        ],
+      },
+      rg40xxh: {
+        unsupported: [],
+        notes: [
+          { title: "选择 RG40XX H 设备树", text: "由于 H700 镜像在多款 Anbernic H700 掌机间共享，写卡后请在 GIZLETBOOT 分区放置空文件 force-sun50i-h700-anbernic-rg40xx-h（或 -v2-panel）。" },
+          { title: "仅从 TF 卡启动", text: "质子 OS 完全运行在 TF1 microSD 卡上，不会修改原厂卡内容。" },
+        ],
+      },
+      "trimui-brick-pro": {
+        unsupported: [],
+        notes: [
+          { title: "不改动机身内置 eMMC", text: "TRIMUI Brick Pro 优先从外置 TF 卡启动。质子 OS 仅以只读方式将内置 eMMC 挂载到 /media/emmc/，不会修改原厂系统。" },
+          { title: "开源 PowerVR 图形栈", text: "采用主线 Linux PowerVR 驱动与 Runtime 1 中的 Mesa Vulkan + Zink，早期真机适配仍在持续完善中。" },
+        ],
       },
     },
   },

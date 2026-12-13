@@ -12,13 +12,19 @@ jsonpath "$.handhelds[?(@.id == 'r35s')].wants" == 0
 GET {{base}}/api/v1/handhelds?status=supported
 HTTP 200
 [Asserts]
-jsonpath "$.handhelds" count == 2
+jsonpath "$.handhelds" count == 5
 jsonpath "$.handhelds[*].id" contains "r36s"
 jsonpath "$.handhelds[*].id" contains "r36max2"
+jsonpath "$.handhelds[*].id" contains "rg35xxplus"
+jsonpath "$.handhelds[*].id" contains "rg40xxh"
+jsonpath "$.handhelds[*].id" contains "trimui-brick-pro"
 jsonpath "$.handhelds[0].can_vote" == false
 jsonpath "$.handhelds[1].can_vote" == false
 jsonpath "$.handhelds[?(@.id == 'r36s')].download_url" endsWith "/soc/rockchip/rk3326/gizlet-os-rk3326.img.gz"
 jsonpath "$.handhelds[?(@.id == 'r36max2')].download_url" endsWith "/soc/rockchip/rk3326/gizlet-os-rk3326.img.gz"
+jsonpath "$.handhelds[?(@.id == 'rg35xxplus')].download_url" endsWith "/soc/allwinner/h700/gizlet-os-h700.img.gz"
+jsonpath "$.handhelds[?(@.id == 'rg40xxh')].download_url" endsWith "/soc/allwinner/h700/gizlet-os-h700.img.gz"
+jsonpath "$.handhelds[?(@.id == 'trimui-brick-pro')].download_url" endsWith "/soc/allwinner/a133/gizlet-os-a133.img.gz"
 
 GET {{base}}/api/v1/handhelds?status=released&q=max+2
 HTTP 200
@@ -189,7 +195,7 @@ HTTP 200
 [Asserts]
 jsonpath "$.handhelds[0].id" == "k36"
 jsonpath "$.handhelds[0].wants" == 1
-jsonpath "$.total" == 16
+jsonpath "$.total" == 13
 
 GET {{base}}/api/v1/handhelds?status=catalog
 HTTP 200

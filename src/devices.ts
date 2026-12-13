@@ -6,7 +6,7 @@
  */
 import type { Env } from "./env";
 import catalogData from "./handheld-catalog.json";
-import type { R36Release } from "./os-release";
+import { boardReleaseFor, type OsBoardsRelease } from "./os-release";
 
 export type Status = "supported" | "wanted";
 type PortProgress = "developing" | "voting" | "unpicked";
@@ -95,6 +95,69 @@ export const SUPPORTED: Supported[] = [
     image: "R36",
     slot: "TF1",
   },
+  {
+    id: "rg35xxplus",
+    name: "RG35XX Plus",
+    maker: "Anbernic",
+    soc: "Allwinner H700",
+    screen: '3.5", 640×480',
+    status: "supported",
+    body: "body-mint",
+    specs: {
+      soc: "Allwinner H700",
+      cpu: "4× Cortex-A53, 1.5 GHz",
+      gpu: "Mali-G31 MP2",
+      ram: "1 GB LPDDR4",
+      screen: '3.5", 640×480 IPS',
+      storage: "microSD (TF1)",
+    },
+    panels: ["h700plus"],
+    boards: ["allwinner.h700"],
+    image: "H700",
+    slot: "TF1",
+  },
+  {
+    id: "rg40xxh",
+    name: "RG40XX H",
+    maker: "Anbernic",
+    soc: "Allwinner H700",
+    screen: '4", 640×480',
+    status: "supported",
+    body: "body-sun",
+    specs: {
+      soc: "Allwinner H700",
+      cpu: "4× Cortex-A53, 1.5 GHz",
+      gpu: "Mali-G31 MP2",
+      ram: "1 GB LPDDR4",
+      screen: '4", 640×480 IPS',
+      storage: "microSD (TF1)",
+    },
+    panels: ["h700rg40"],
+    boards: ["allwinner.h700"],
+    image: "H700",
+    slot: "TF1",
+  },
+  {
+    id: "trimui-brick-pro",
+    name: "TRIMUI Brick Pro",
+    maker: "TRIMUI",
+    soc: "Allwinner A133P",
+    screen: '3.95", 1024×768',
+    status: "supported",
+    body: "body-coral",
+    specs: {
+      soc: "Allwinner A133P",
+      cpu: "4× Cortex-A53, 1.8 GHz",
+      gpu: "PowerVR GE8300",
+      ram: "1 GB LPDDR3",
+      screen: '3.95", 1024×768 IPS',
+      storage: "microSD (TF)",
+    },
+    panels: ["brickpro"],
+    boards: ["allwinner.a133"],
+    image: "A133",
+    slot: "TF",
+  },
 ];
 
 /** Handhelds people can ask for. Specs only where they are the same across units. */
@@ -111,9 +174,6 @@ const WANTED: Handheld[] = [
   { id: "rgb20s", name: "RGB20S", maker: "Powkiddy", soc: "Rockchip RK3326", screen: '3.5", 640×480', status: "wanted" },
   { id: "rg353v", name: "RG353V", maker: "Anbernic", soc: "Rockchip RK3566", screen: '3.5", 640×480', status: "wanted" },
   { id: "rgb30", name: "RGB30", maker: "Powkiddy", soc: "Rockchip RK3566", screen: '4", 720×720', status: "wanted" },
-  { id: "rg35xxplus", name: "RG35XX Plus", maker: "Anbernic", soc: "Allwinner H700", screen: '3.5", 640×480', status: "wanted" },
-  { id: "rg40xxh", name: "RG40XX H", maker: "Anbernic", soc: "Allwinner H700", screen: '4", 640×480', status: "wanted" },
-  { id: "trimui-brick-pro", name: "TRIMUI Brick Pro", maker: "TRIMUI", soc: "Allwinner A133P", screen: '3.95", 1024×768', status: "wanted" },
   { id: "trimui-brick-hammer-pro-u", name: "TRIMUI Brick Hammer Pro U", maker: "TRIMUI", soc: "Qualcomm Snapdragon G2 Gen 1", screen: '3.95", 1024×768', status: "wanted" },
 ];
 
@@ -151,13 +211,14 @@ export function handheldJson(entry: CatalogEntry, wants: number, ports: Readonly
   return { id, name, maker, soc, screen, status: handheldStatus(id, ports), wants };
 }
 
-/** Whether any of these needs the latest R36 release (src/os-release.ts) for its download. */
-export const needsR36Release = (entries: readonly CatalogEntry[]) => entries.some((entry) => SUPPORTED.some((s) => s.id === entry.id));
+/** Whether any of these needs the latest Gizlet OS release (src/os-release.ts) for its download. */
+export const needsOsRelease = (entries: readonly CatalogEntry[]) => entries.some((entry) => SUPPORTED.some((s) => s.id === entry.id));
+export const needsR36Release = needsOsRelease;
 
-/** The card image a handheld downloads: the release's, if that boots it. */
-export function handheldImage(entry: CatalogEntry, release: R36Release | null) {
+/** The card image a handheld downloads: the release's matching board image, if present. */
+export function handheldImage(entry: CatalogEntry, release: OsBoardsRelease | null) {
   const supported = SUPPORTED.find((s) => s.id === entry.id);
-  return release && supported?.boards.includes(release.board) ? release.image : null;
+  return supported ? (boardReleaseFor(release, supported.boards)?.image ?? null) : null;
 }
 
 const haystack = (h: CatalogEntry) => [h.name, h.maker, h.soc, h.id, references.get(h.id)?.name].filter(Boolean).join(" ").toLowerCase();
@@ -238,7 +299,7 @@ export function installData(
  * One supported handheld's guide (public/static/app/views/handheld.js); null for any other. Its own
  * words (what it cannot run, its notes) are in the strings, `devices.guides.<id>`.
  */
-export function handheldData(id: string, release: R36Release | null) {
+export function handheldData(id: string, release: OsBoardsRelease | null) {
   const d = SUPPORTED.find((s) => s.id === id);
   if (!d) return null;
   const reference = references.get(d.id);
@@ -256,6 +317,6 @@ export function handheldData(id: string, release: R36Release | null) {
     sharesImage: SUPPORTED.filter((s) => s.id !== d.id && s.image === d.image).map((s) => s.name),
     wiki: reference?.wiki ?? null,
     space: reference?.space ?? null,
-    release: handheldImage(d, release) ? release : null,
+    release: boardReleaseFor(release, d.boards),
   };
 }

@@ -245,6 +245,9 @@ export default {
       panel0: "Original R36S with Panel 0 (ST7703)",
       variants: "R36S V12, V20 and G80C / G80CA with Panel 8 (ST7703) or Panel 9 (NV3051D)",
       max2: "R36MAX2, 1024×768",
+      h700plus: "Anbernic RG35XX Plus (standard and rev6 panels) and RG35XX 2024 / H / SP / Pro / RG28XX / RG34XX / RG CubeXX via the shared H700 image",
+      h700rg40: "Anbernic RG40XX H (standard and v2 panels) and RG40XX V via the shared H700 image",
+      brickpro: "TRIMUI Brick Pro (TG4040), 3.95-inch 1024×768 IPS",
     },
     updateTitle: "Already on Gizlet OS?",
     updateText: "Under TF Card, select the existing system card and choose Update System. Compatible cards keep their apps, saves and settings.",
@@ -286,6 +289,27 @@ export default {
       r36max2: {
         unsupported: [],
         notes: [{ title: "The launcher's layout", text: "The launcher is laid out for the R36MAX2's 4.5-inch 1024×768 screen." }],
+      },
+      rg35xxplus: {
+        unsupported: [],
+        notes: [
+          { title: "Selecting another H700 model or panel", text: "The H700 image defaults to the RG35XX Plus device tree. For another Anbernic H700 handheld or rev6 panel, create an empty force-<dtb-stem> file on the GIZLETBOOT partition." },
+          { title: "microSD only", text: "Gizlet OS boots entirely from the TF1 microSD card and leaves any factory card untouched." },
+        ],
+      },
+      rg40xxh: {
+        unsupported: [],
+        notes: [
+          { title: "Selecting the RG40XX H device tree", text: "Because the H700 image is shared across Anbernic H700 handhelds, create an empty force-sun50i-h700-anbernic-rg40xx-h (or -v2-panel) file on GIZLETBOOT after flashing." },
+          { title: "microSD only", text: "Gizlet OS boots entirely from the TF1 microSD card and leaves any factory card untouched." },
+        ],
+      },
+      "trimui-brick-pro": {
+        unsupported: [],
+        notes: [
+          { title: "Internal eMMC stays untouched", text: "The TRIMUI Brick Pro boots from the external TF slot before its internal eMMC. Gizlet OS mounts eMMC read-only under /media/emmc/ and never modifies the factory system." },
+          { title: "Open-source PowerVR graphics", text: "Uses the upstream Linux PowerVR driver and Mesa Vulkan + Zink in Runtime 1; hardware bringup is still evolving on early units." },
+        ],
       },
     },
   },
