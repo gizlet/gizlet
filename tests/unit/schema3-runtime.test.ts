@@ -155,16 +155,48 @@ test("schema 3: app platform, runner, runtimes, args, payload rules and backward
     assert.equal(parsed.packages[0]!.payload, "payload.squashfs");
   }
 
-  assert.throws(() => parseGizletToml(`
-    id = "dev.test.app"
-    name = "App"
+  // Both category = "app" (explicit and default) and legacy category = "learning" accept all platforms.
+  for (const p of GAME_PLATFORMS) {
+    const parsedApp = parseGizletToml(`
+      id = "dev.test.app"
+      name = "App"
+      version = "1.0.0"
+      category = "app"
+      platform = "${p}"
+      [[packages]]
+      target = "${TARGET}"
+      tier = "lite"
+      entry = "bin/app"
+    `);
+    assert.equal(parsedApp.category, "app");
+    assert.equal(parsedApp.platform, p);
+  }
+  const omittedCatApp = parseGizletToml(`
+    id = "dev.test.omitted"
+    name = "Omitted Category App"
     version = "1.0.0"
     platform = "nes"
     [[packages]]
     target = "${TARGET}"
     tier = "lite"
-    entry = "bin/app"
-  `), /platform is only for apps with category = "game"/);
+    entry = "tracker.nes"
+  `);
+  assert.equal(omittedCatApp.category, "app");
+  assert.equal(omittedCatApp.platform, "nes");
+
+  // Services and runtimes still reject platform.
+  assert.throws(() => parseGizletToml(`
+    id = "dev.test.svc"
+    name = "Svc"
+    version = "1.0.0"
+    kind = "service"
+    platform = "nes"
+    [[packages]]
+    target = "${TARGET}"
+    tier = "lite"
+    entry = "bin/svc"
+    settings = "bin/svc-settings"
+  `), /platform is only for apps \(kind = "app"\)/);
 
   assert.throws(() => parseGizletToml(`
     id = "dev.test.bad"
@@ -734,7 +766,7 @@ test("atomic concurrent DMCA takedowns and shared assertIndexingAllowed enforcem
   }
 });
 
-test("platform NULL defaults to native on games, exploreFacets tracks platforms, and Web views render Schema 3 UI across all 4 locales", async () => {
+test("platform NULL defaults to native on all kind = app, exploreFacets/exploreData track platforms, and Web views render Schema 3 UI across all 4 locales", async () => {
   const db = migrated();
   try {
     const env = {
@@ -752,10 +784,19 @@ test("platform NULL defaults to native on games, exploreFacets tracks platforms,
       runtimes: ["github.com/org/mesa"],
       mount_names: ["frt_3.5.sqfs"],
     });
-    // Legacy game with platform = NULL should default to "native".
+    // Legacy game and app with platform = NULL should both default to "native".
     seedGizlet(db, { repo: "github.com/org/legacy-game", category: "game", platform: null, visibility: "listed" });
     seedGizlet(db, { repo: "github.com/org/native-game", category: "game", platform: "native", visibility: "listed" });
     seedGizlet(db, { repo: "github.com/org/plain-app", category: "app", platform: null, visibility: "listed" });
+    seedGizlet(db, {
+      repo: "github.com/org/nes-app",
+      category: "app",
+      platform: "nes",
+      visibility: "listed",
+      entry: "tracker.nes",
+      runner: "github.com/org/godot",
+    });
+    seedGizlet(db, { repo: "github.com/org/bg-service", kind: "service", platform: null, visibility: "listed" });
     seedGizlet(db, {
       repo: "github.com/org/pm-game",
       category: "game",
@@ -774,36 +815,64 @@ test("platform NULL defaults to native on games, exploreFacets tracks platforms,
       runner: "github.com/org/godot",
     });
 
-    // 1. summary() defaults platform to "native" for games, keeps null for apps/runtimes.
+    // 1. summary() defaults platform to "native" for all kind = "app" (games and apps), keeps null for services/runtimes.
     const legacyRow = (await getGizlet(env, "github.com/org/legacy-game"))!;
     const plainAppRow = (await getGizlet(env, "github.com/org/plain-app"))!;
+    const nesAppRow = (await getGizlet(env, "github.com/org/nes-app"))!;
+    const svcRow = (await getGizlet(env, "github.com/org/bg-service"))!;
     const godotRow = (await getGizlet(env, "github.com/org/godot"))!;
     assert.equal(summary(env, legacyRow).platform, "native");
-    assert.equal(summary(env, plainAppRow).platform, null);
+    assert.equal(summary(env, plainAppRow).platform, "native");
+    assert.equal(summary(env, nesAppRow).platform, "nes");
+    assert.equal(summary(env, svcRow).platform, null);
     assert.equal(summary(env, godotRow).platform, null);
 
-    // 2. listGizlets(platform: "native") matches NULL + explicit "native" games ONLY (excludes apps & other game platforms).
-    const nativeList = await listGizlets(env, { scope: "web", platform: "native", limit: 20, offset: 0 });
+    // 2. listGizlets(platform) spans kind = "app" when category is omitted, and narrows when category is given.
+    const nativeAllApps = await listGizlets(env, { scope: "web", platform: "native", limit: 20, offset: 0 });
     assert.deepEqual(
-      nativeList.map((r) => r.repo).sort(),
+      nativeAllApps.map((r) => r.repo).sort(),
+      ["github.com/org/legacy-game", "github.com/org/native-game", "github.com/org/plain-app"],
+    );
+    const nativeGamesOnly = await listGizlets(env, { scope: "web", category: "game", platform: "native", limit: 20, offset: 0 });
+    assert.deepEqual(
+      nativeGamesOnly.map((r) => r.repo).sort(),
       ["github.com/org/legacy-game", "github.com/org/native-game"],
     );
-    const nesList = await listGizlets(env, { scope: "web", platform: "nes", limit: 20, offset: 0 });
+    const nativeAppsOnly = await listGizlets(env, { scope: "web", category: "app", platform: "native", limit: 20, offset: 0 });
     assert.deepEqual(
-      nesList.map((r) => r.repo),
+      nativeAppsOnly.map((r) => r.repo),
+      ["github.com/org/plain-app"],
+    );
+    const nesAll = await listGizlets(env, { scope: "web", platform: "nes", limit: 20, offset: 0 });
+    assert.deepEqual(
+      nesAll.map((r) => r.repo).sort(),
+      ["github.com/org/nes-app", "github.com/org/nes-game"],
+    );
+    const nesAppsOnly = await listGizlets(env, { scope: "web", category: "app", platform: "nes", limit: 20, offset: 0 });
+    assert.deepEqual(
+      nesAppsOnly.map((r) => r.repo),
+      ["github.com/org/nes-app"],
+    );
+    const nesGamesOnly = await listGizlets(env, { scope: "web", category: "game", platform: "nes", limit: 20, offset: 0 });
+    assert.deepEqual(
+      nesGamesOnly.map((r) => r.repo),
       ["github.com/org/nes-game"],
     );
 
-    // 3. exploreFacets() normalizes NULL game platform to "native" and omits runtimes.
+    // 3. exploreFacets() normalizes NULL platform to "native" on all kind = "app", keeps null on service, omits runtimes.
     const facets = await exploreFacets(env, {});
     assert.equal(facets.filter((f) => f.kind === "runtime").length, 0);
     assert.equal(facets.filter((f) => f.category === "game" && f.platform === "native").length, 2);
     assert.equal(facets.filter((f) => f.category === "game" && f.platform === "portmaster").length, 1);
     assert.equal(facets.filter((f) => f.category === "game" && f.platform === "nes").length, 1);
-    assert.equal(facets.filter((f) => f.category === "app" && f.platform === null).length, 1);
+    assert.equal(facets.filter((f) => f.category === "app" && f.platform === "native").length, 1);
+    assert.equal(facets.filter((f) => f.category === "app" && f.platform === "nes").length, 1);
+    assert.equal(facets.filter((f) => f.kind === "service" && f.platform === null).length, 1);
 
     // 4. Views render platform filter bar, runtime dependency badges, mount_names, and manage type pills across all 4 locales.
     const pmCard = summary(env, (await getGizlet(env, "github.com/org/pm-game"))!);
+    const nesAppCard = summary(env, nesAppRow);
+    const plainAppCard = summary(env, plainAppRow);
     for (const lang of LOCALES) {
       const t = MESSAGES[lang];
       const exploreHtml = String(
@@ -813,7 +882,7 @@ test("platform NULL defaults to native on games, exploreFacets tracks platforms,
             offset: 0,
             pageSize: 24,
             more: false,
-            counts: { shown: 4, all: 5, games: 4, apps: 1, services: 0 },
+            counts: { shown: 4, all: 7, games: 4, apps: 2, services: 1 },
             platforms: GAME_PLATFORMS.map((id) => ({ id, n: id === "native" ? 2 : id === "portmaster" || id === "nes" ? 1 : 0 })),
             genres: { game: [], app: [], service: [] },
             gizlets: [pmCard],
@@ -825,6 +894,26 @@ test("platform NULL defaults to native on games, exploreFacets tracks platforms,
       assert.match(exploreHtml, /platform=native/, lang);
       assert.match(exploreHtml, /platform=portmaster/, lang);
       assert.match(exploreHtml, /platform=psp/, lang);
+
+      const exploreAppsHtml = String(
+        renderExplore(
+          {
+            f: { q: undefined, kind: "app", category: "app", platform: undefined, genre: undefined, sort: "likes", picks: false },
+            offset: 0,
+            pageSize: 24,
+            more: false,
+            counts: { shown: 2, all: 7, games: 4, apps: 2, services: 1 },
+            platforms: GAME_PLATFORMS.map((id) => ({ id, n: id === "native" || id === "nes" ? 1 : 0 })),
+            genres: { game: [], app: [], service: [] },
+            gizlets: [nesAppCard, plainAppCard],
+          },
+          { t, lang },
+        ),
+      );
+      assert.match(exploreAppsHtml, /explore-platforms/, lang);
+      assert.match(exploreAppsHtml, /category=app&amp;platform=native/, lang);
+      assert.match(exploreAppsHtml, /category=app&amp;platform=nes/, lang);
+      assert.match(exploreAppsHtml, /cart-platform">NES</, lang);
 
       const gameHtml = String(
         renderGizlet(
@@ -860,13 +949,45 @@ test("platform NULL defaults to native on games, exploreFacets tracks platforms,
           { t, lang },
         ),
       );
-      assert.match(gameHtml, /platform=portmaster/, lang);
+      assert.match(gameHtml, /category=game&platform=portmaster/, lang);
       assert.match(gameHtml, /href="\/github\.com\/org\/godot"/, lang);
       assert.match(gameHtml, /href="\/github\.com\/org\/mesa"/, lang);
       assert.match(gameHtml, /is-unavailable" data-runtime="github\.com\/org\/removed-rt"/, lang);
       assert.ok(!gameHtml.includes('href="/github.com/org/removed-rt"'), lang);
       assert.match(gameHtml, /--fullscreen/, lang);
       assert.match(gameHtml, /game\.squashfs/, lang);
+
+      const nesAppHtml = String(
+        renderGizlet(
+          {
+            ...nesAppCard,
+            developer: { login: "org", kind: "org", name: "Org", bio: null, location: null, followers: null, github_url: "https://github.com/org", page_url: "https://gizlet.io/github.com/org", avatar_url: null, links: [] },
+            links: [],
+            github_url: "https://github.com/org/nes-app",
+            why: null,
+            controls: [],
+            packages: [{ target: TARGET, tier: "lite", url: null, size: 1234, runner: "github.com/org/godot" }],
+            runtime_deps: [],
+            mount_names: [],
+            runner: "github.com/org/godot",
+            args: [],
+            payload: null,
+            rootfs: null,
+            dev: null,
+            dev_only: false,
+            screenshots: [],
+            about: null,
+            thread: { comments: [], more: false },
+            more: [],
+            short: null,
+            host: "gizlet.io",
+            history: [],
+            flame: 0,
+          },
+          { t, lang },
+        ),
+      );
+      assert.match(nesAppHtml, /category=app&platform=nes/, lang);
 
       const manageHtml = String(
         renderManage(
@@ -899,11 +1020,41 @@ test("platform NULL defaults to native on games, exploreFacets tracks platforms,
       assert.match(manageHtml, /id="gm-type"/, lang);
       assert.ok(manageHtml.includes(t.js.publish.kindLabels.runtime), lang);
 
+      const manageAppHtml = String(
+        renderManage(
+          {
+            state: {
+              kind: "github",
+              gizlet_kind: "app",
+              category: "app",
+              platform: "nes",
+              repo: "github.com/org/nes-app",
+              name: "NES Tracker",
+              icon_url: null,
+              gizlet_id: null,
+              short_url: null,
+              visibility: "published",
+              visibility_reason: null,
+              taken_down: false,
+              can_manage: true,
+              github: { repo: "github.com/org/nes-app" },
+            },
+            host: "gizlet.io",
+            link_min_length: 6,
+            github_login: "org",
+            github_state: "ok",
+            githubEnabled: true,
+          },
+          { t, lang },
+        ),
+      );
+      assert.ok(manageAppHtml.includes(`${t.js.publish.kindLabels.app} · NES`), lang);
+
       const acctHtml = String(
         renderAccount(
           {
             user: { name: "Org", email: "org@example.test", emailVerified: true, image: null, x_login: null, discord_username: null, createdAt: "2026-01-01T00:00:00.000Z" },
-            contribution: { gizlets: 1, fame: 0 },
+            contribution: { gizlets: 3, fame: 0 },
             openrouter: null,
             fame: { handle: "org", card: { fame: 0, season: 1, tier: { key: "graphite" }, next: { key: "bronze", minimum: 100 } }, next_change_at: null, history: { events: [] } },
             methods: [],
@@ -914,7 +1065,11 @@ test("platform NULL defaults to native on games, exploreFacets tracks platforms,
               github_login: "org",
               github: "ok",
               link_min_length: 6,
-              gizlets: [{ ...pmCard, checks: "ready", release: null, link: null, taken_down: false, hosted: false, bound_github: null }],
+              gizlets: [
+                { ...pmCard, checks: "ready", release: null, link: null, taken_down: false, hosted: false, bound_github: null },
+                { ...nesAppCard, checks: "ready", release: null, link: null, taken_down: false, hosted: false, bound_github: null },
+                { ...plainAppCard, checks: "ready", release: null, link: null, taken_down: false, hosted: false, bound_github: null },
+              ],
             },
             host: "gizlet.io",
             githubEnabled: true,
@@ -926,6 +1081,8 @@ test("platform NULL defaults to native on games, exploreFacets tracks platforms,
         ),
       );
       assert.match(acctHtml, /PortMaster/, lang);
+      assert.match(acctHtml, /<span>NES<\/span>/, lang);
+      assert.ok(acctHtml.includes(`<span>${t.home.category.app}</span>`), lang);
     }
   } finally {
     db.close();

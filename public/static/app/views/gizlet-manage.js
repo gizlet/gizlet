@@ -32,9 +32,7 @@ export function render(d, { t: all }) {
     ? p.kindLabels.runtime
     : s.gizlet_kind === "service"
       ? p.kindLabels.service
-      : s.category === "game"
-        ? `${p.kindLabels.game} · ${p.platformNames[s.platform ?? "native"] ?? (s.platform ?? "native")}`
-        : p.kindLabels.app;
+      : `${s.category === "game" ? p.kindLabels.game : p.kindLabels.app} · ${p.platformNames[s.platform ?? "native"] ?? (s.platform ?? "native")}`;
 
   const linkPanel = s.can_manage
     ? html`<div class="pub-card gm-id-card" data-repo="${s.repo}" data-name="${s.name}">

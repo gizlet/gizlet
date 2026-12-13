@@ -218,6 +218,44 @@ HTTP 200
 jsonpath "$.status" == "ready"
 jsonpath "$.warnings" count == 0
 
+# Non-game foreground app (category = "app") with platform = "nes" + runner + payload.
+GET {{fixture}}/token?repo=fixture-org/nes-tracker-app&ref=refs/tags/v1.0.0
+HTTP 200
+[Captures]
+nes_app_token: jsonpath "$.value"
+
+POST {{base}}/api/v1/publish
+Authorization: Bearer {{nes_app_token}}
+{}
+HTTP 202
+
+GET {{base}}/api/v1/gizlets/github.com/fixture-org/nes-tracker-app/releases/v1.0.0
+[Options]
+retry: 40
+retry-interval: 250ms
+HTTP 200
+[Asserts]
+jsonpath "$.status" == "ready"
+jsonpath "$.warnings" count == 0
+
+GET {{base}}/api/v1/gizlets/github.com/fixture-org/nes-tracker-app
+HTTP 200
+[Asserts]
+jsonpath "$.kind" == "app"
+jsonpath "$.category" == "app"
+jsonpath "$.platform" == "nes"
+
+GET {{base}}/api/v1/gizlets/github.com/fixture-org/nes-tracker-app/install?target=aarch64-unknown-linux-gnu&tier=lite
+HTTP 200
+[Captures]
+nes_app_repo_id: jsonpath "$.repository_id"
+[Asserts]
+jsonpath "$.kind" == "app"
+jsonpath "$.category" == "app"
+jsonpath "$.platform" == "nes"
+jsonpath "$.package.payload" == "tracker.squashfs"
+jsonpath "$.runtimes" count == 2
+
 GET {{base}}/api/v1/gizlets/github.com/fixture-org/portmaster-game/install?target=aarch64-unknown-linux-gnu&tier=lite
 HTTP 200
 [Captures]
@@ -262,7 +300,33 @@ jsonpath "$.gizlets[?(@.repo == 'github.com/fixture-org/portmaster-game')]" not 
 jsonpath "$.gizlets[?(@.repo == 'github.com/fixture-org/nes-payload-game')]" not exists
 jsonpath "$.gizlets[?(@.category != 'game')]" not exists
 
-# Explore HTML renders Games platform bar and filters by platform.
+# Platform filtering for Apps (category = "app") and cross-category (no category param).
+GET {{base}}/api/v1/gizlets?scope=web&category=app&platform=nes
+HTTP 200
+[Asserts]
+jsonpath "$.gizlets[?(@.repo == 'github.com/fixture-org/nes-tracker-app')].platform" contains "nes"
+jsonpath "$.gizlets[?(@.repo == 'github.com/fixture-org/nes-payload-game')]" not exists
+jsonpath "$.gizlets[?(@.category != 'app')]" not exists
+
+GET {{base}}/api/v1/gizlets?scope=web&category=app&platform=native
+HTTP 200
+[Asserts]
+jsonpath "$.gizlets[?(@.repo == 'github.com/fixture-org/nes-tracker-app')]" not exists
+jsonpath "$.gizlets[?(@.category != 'app')]" not exists
+
+GET {{base}}/api/v1/gizlets?scope=web&platform=nes
+HTTP 200
+[Asserts]
+jsonpath "$.gizlets[?(@.repo == 'github.com/fixture-org/nes-payload-game')]" exists
+jsonpath "$.gizlets[?(@.repo == 'github.com/fixture-org/nes-tracker-app')]" exists
+
+# Services still reject platform filter with 400.
+GET {{base}}/api/v1/gizlets?scope=web&kind=service&platform=nes
+HTTP 400
+[Asserts]
+jsonpath "$.error.code" == "bad_request"
+
+# Explore HTML renders Games and Apps platform bars and filters by platform.
 GET {{base}}/explore?kind=app&category=game&platform=portmaster&lang=en
 HTTP 200
 [Asserts]
@@ -270,7 +334,26 @@ body contains "explore-platforms"
 body contains "href=\"/github.com/fixture-org/portmaster-game\""
 body not contains "href=\"/github.com/fixture-org/nes-payload-game\""
 
-# Detail page HTML renders platform badge + clickable runtime-* badges; runtime page renders mount_names.
+GET {{base}}/explore?kind=app&category=app&platform=nes&lang=en
+HTTP 200
+[Asserts]
+body contains "explore-platforms"
+body contains "href=\"/github.com/fixture-org/nes-tracker-app\""
+body not contains "href=\"/github.com/fixture-org/nes-payload-game\""
+
+GET {{base}}/explore?platform=nes&lang=en
+HTTP 200
+[Asserts]
+body contains "explore-platforms"
+body contains "href=\"/github.com/fixture-org/nes-tracker-app\""
+body contains "href=\"/github.com/fixture-org/nes-payload-game\""
+
+# Detail page HTML renders platform badge (with matching category) + clickable runtime-* badges; runtime page renders mount_names.
+GET {{base}}/github.com/fixture-org/nes-tracker-app?lang=en
+HTTP 200
+[Asserts]
+body contains "category=app&platform=nes"
+body contains "href=\"/github.com/fixture-org/godot-runner\""
 GET {{base}}/github.com/fixture-org/portmaster-game?lang=en
 HTTP 200
 [Asserts]
@@ -316,7 +399,8 @@ POST {{base}}/api/v1/updates
   "tier": "lite",
   "installed": [
     {"repo": "github.com/fixture-org/godot-runner", "repository_id": {{godot_repo_id}}, "id": "dev.fixture.godotrunner", "version": "1.0.0"},
-    {"repo": "github.com/fixture-org/portmaster-game", "repository_id": {{pm_repo_id}}, "id": "dev.fixture.portmastergame", "version": "0.9.0"}
+    {"repo": "github.com/fixture-org/portmaster-game", "repository_id": {{pm_repo_id}}, "id": "dev.fixture.portmastergame", "version": "0.9.0"},
+    {"repo": "github.com/fixture-org/nes-tracker-app", "repository_id": {{nes_app_repo_id}}, "id": "dev.fixture.nestrackerapp", "version": "0.9.0"}
   ]
 }
 HTTP 200
@@ -332,4 +416,9 @@ jsonpath "$.gizlets[1].runtimes" count == 2
 jsonpath "$.gizlets[1].runtimes[0].repo" == "github.com/fixture-org/mesa-rt"
 jsonpath "$.gizlets[1].runtimes[1].repo" == "github.com/fixture-org/godot-runner"
 jsonpath "$.gizlets[1].runtimes[1].version" == "1.1.0"
+jsonpath "$.gizlets[2].status" == "update"
+jsonpath "$.gizlets[2].category" == "app"
+jsonpath "$.gizlets[2].platform" == "nes"
+jsonpath "$.gizlets[2].version" == "1.0.0"
+jsonpath "$.gizlets[2].runtimes" count == 2
 

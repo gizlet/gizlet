@@ -493,6 +493,15 @@ addRelease("fixture-org/nes-payload-game", "1.0.0", {
   packageFields: { runner: "github.com/fixture-org/godot-runner", payload: "game.squashfs" },
   targets: handheld,
 });
+addRelease("fixture-org/nes-tracker-app", "1.0.0", {
+  kind: "app",
+  category: "app",
+  platform: "nes",
+  subcategories: ["media"],
+  entry: "tracker.nes",
+  packageFields: { runner: "github.com/fixture-org/godot-runner", payload: "tracker.squashfs" },
+  targets: handheld,
+});
 addRelease("fixture-org/bad-runner-no-entry", "1.0.0", {
   kind: "app",
   category: "game",

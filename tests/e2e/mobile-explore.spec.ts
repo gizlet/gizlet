@@ -75,6 +75,10 @@ test("draft filters dismiss with Back and Escape, apply once, and preserve searc
   await expect(page.locator(".filter-count")).toHaveText("2");
   await page.locator('.explore-categories [href*="category=app"]').click();
   await expect(page).toHaveURL("/explore?q=rocket&kind=app&category=app&sort=downloads&picks=1");
+  await toggle.click();
+  await expect(panel.getByRole("group", { name: "Platforms" }).getByRole("button")).toHaveCount(10);
+  await panel.locator("[data-close]").click();
+  await expect(panel).toBeHidden();
   await page.locator(".empty").getByText("Clear filters").click();
   await expect(page).toHaveURL("/explore?q=rocket&sort=downloads");
   await page.locator("#q").fill("absenttitle987");

@@ -209,7 +209,7 @@ export function art(g, big = false) {
 }
 
 export function cart(g, t, lang) {
-  const platform = g.category === "game" && g.platform && g.platform !== "native"
+  const platform = g.kind === "app" && g.platform && g.platform !== "native"
     ? (t.community.explore.platformNames[g.platform] ?? g.platform)
     : null;
   return html`<a class="cart ${shell(g)}${patternClasses(g)}" href="${pageOf(g.repo)}" data-sheet="${g.repo}"${lightShell(g.color) ? html` data-light-shell` : ""}>

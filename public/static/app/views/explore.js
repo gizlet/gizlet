@@ -49,7 +49,7 @@ function phoneFilters({ f, platforms, filters }, t) {
     <summary>${title}</summary>
     <div class="filter-choices" data-totals="${JSON.stringify(totals)}" data-current="${JSON.stringify(f)}">
       <fieldset><legend>${x.show}</legend>${choice("picks", false, x.allPublished)}${choice("picks", true, x.picksOnly)}</fieldset>
-      ${f.category === "game" ? html`<fieldset><legend>${x.platforms}</legend>${choice("platform", undefined, x.allPlatforms)}${platforms.map(({ id }) => choice("platform", id, x.platformNames[id] ?? id))}</fieldset>` : ""}
+      ${f.kind === "app" ? html`<fieldset><legend>${x.platforms}</legend>${choice("platform", undefined, x.allPlatforms)}${platforms.map(({ id }) => choice("platform", id, x.platformNames[id] ?? id))}</fieldset>` : ""}
       ${tags.length ? html`<fieldset><legend>${x.tags}</legend>${choice("genre", undefined, x.allTags)}${tags.map(({ id, name }) => choice("genre", id, name))}</fieldset>` : ""}
     </div>
   </details>
@@ -77,16 +77,17 @@ export function render(d, { t, lang }) {
       <li>${categoryLink("service", undefined, x.services, counts.services)}</li>
     </ul>
   </nav>`;
-  const platformBar = f.category === "game" && Array.isArray(d.platforms) && d.platforms.length
+  const allPlatformCount = f.category === "game" ? counts.games : f.category === "app" ? counts.apps : counts.games + counts.apps;
+  const platformBar = f.kind === "app" && Array.isArray(d.platforms) && d.platforms.length
     ? html`<nav class="explore-platforms navlist" aria-label="${x.platforms}">
       <ul>
         <li>${navLink(
-          href({ ...f, kind: "app", category: "game", platform: undefined, genre: undefined }),
-          html`<span>${x.allPlatforms}</span>${count(counts.games, numbers.format(counts.games))}`,
+          href({ ...f, kind: "app", category: f.category, platform: undefined, genre: undefined }),
+          html`<span>${x.allPlatforms}</span>${count(allPlatformCount, numbers.format(allPlatformCount))}`,
           !f.platform,
         )}</li>
         ${d.platforms.map((p) => html`<li${p.n === 0 && f.platform !== p.id ? html` class="empty-plat"` : ""}>${navLink(
-          href({ ...f, kind: "app", category: "game", platform: p.id, genre: undefined }),
+          href({ ...f, kind: "app", category: f.category, platform: p.id, genre: undefined }),
           html`<span>${x.platformNames[p.id] ?? p.id}</span>${count(p.n > 0 ? p.n : null, numbers.format(p.n))}`,
           f.platform === p.id,
         )}</li>`)}

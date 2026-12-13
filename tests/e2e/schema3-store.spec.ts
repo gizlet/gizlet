@@ -89,7 +89,7 @@ const sha = (b: Buffer) => createHash("sha256").update(b).digest("hex");
 
 test.beforeAll(async ({ baseURL }) => waitForSamples(baseURL!));
 
-test("Explore Games platform filter bar works across all 4 locales and defaults NULL platform games to Native", async ({ page, problems }) => {
+test("Explore Games and Apps platform filter bars work across all 4 locales and default NULL platform to Native", async ({ page, problems }) => {
   const locales = [
     ["en", "All platforms", "Native"],
     ["zh-CN", "全部平台", "原生"],
@@ -97,19 +97,21 @@ test("Explore Games platform filter bar works across all 4 locales and defaults 
     ["ja", "すべてのプラットフォーム", "ネイティブ"],
   ] as const;
 
-  for (const [lang, allLabel, nativeLabel] of locales) {
-    await page.goto(`/explore?kind=app&category=game&lang=${lang}`);
-    await ready(page, "explore");
-    const bar = page.locator(".explore-platforms");
-    await expect(bar).toBeVisible();
-    await expect(bar.getByRole("link", { name: new RegExp(`^${allLabel}`) })).toHaveAttribute("aria-current", "page");
-    await expect(bar.getByRole("link")).toHaveCount(10); // All + 9 platforms
-    for (const label of [nativeLabel, "PortMaster", "NES", "SNES", "GB", "GBA", "PCE", "WSwan", "PSP"]) {
-      await expect(bar).toContainText(label);
+  for (const category of ["game", "app"] as const) {
+    for (const [lang, allLabel, nativeLabel] of locales) {
+      await page.goto(`/explore?kind=app&category=${category}&lang=${lang}`);
+      await ready(page, "explore");
+      const bar = page.locator(".explore-platforms");
+      await expect(bar).toBeVisible();
+      await expect(bar.getByRole("link", { name: new RegExp(`^${allLabel}`) })).toHaveAttribute("aria-current", "page");
+      await expect(bar.getByRole("link")).toHaveCount(10); // All + 9 platforms
+      for (const label of [nativeLabel, "PortMaster", "NES", "SNES", "GB", "GBA", "PCE", "WSwan", "PSP"]) {
+        await expect(bar).toContainText(label);
+      }
     }
   }
 
-  // Filtering by Native matches legacy game (rocket-snail) whose DB platform is NULL.
+  // Filtering Games by Native matches legacy game (rocket-snail) whose DB platform is NULL.
   await page.goto("/explore?kind=app&category=game&lang=en");
   await ready(page, "explore");
   const bar = page.locator(".explore-platforms");
@@ -117,21 +119,33 @@ test("Explore Games platform filter bar works across all 4 locales and defaults 
   await expect(page).toHaveURL(/kind=app&category=game&platform=native$/);
   await expect(page.locator("main a.cart[href='/github.com/fixture-org/rocket-snail']")).toBeVisible();
 
-  // Switching to Apps hides the Games platform filter bar and drops platform from URL.
+  // Switching to Apps drops platform from URL and keeps the platform filter bar for Apps.
   await page.getByRole("navigation", { name: "Categories" }).getByRole("link", { name: /^Apps/ }).click();
   await expect(page).toHaveURL(/kind=app&category=app$/);
+  await expect(bar).toBeVisible();
+  await expect(bar.getByRole("link")).toHaveCount(10);
+  await bar.getByRole("link", { name: /^Native/ }).click();
+  await expect(page).toHaveURL(/kind=app&category=app&platform=native$/);
+
+  // Switching to Services hides the platform filter bar.
+  await page.getByRole("navigation", { name: "Categories" }).getByRole("link", { name: /^Services/ }).click();
+  await expect(page).toHaveURL(/kind=service$/);
   await expect(page.locator(".explore-platforms")).toHaveCount(0);
 
-  // Mobile width has zero horizontal overflow with the platform filter bar open.
+  // Mobile width has zero horizontal overflow with the platform filter bar open on both Games and Apps.
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto("/explore?kind=app&category=game&lang=en");
-  await ready(page, "explore");
-  await expect(page.locator(".explore-platforms")).toBeHidden();
-  await page.locator(".filter-toggle").click();
-  const panel = page.getByRole("dialog", { name: "Filters" });
-  await expect(panel.getByRole("button", { name: "PortMaster" })).toBeVisible();
-  await expect(panel.getByRole("group", { name: "Platforms" }).getByRole("button")).toHaveCount(10);
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
+  for (const category of ["game", "app"] as const) {
+    await page.goto(`/explore?kind=app&category=${category}&lang=en`);
+    await ready(page, "explore");
+    await expect(page.locator(".explore-platforms")).toBeHidden();
+    await page.locator(".filter-toggle").click();
+    const panel = page.getByRole("dialog", { name: "Filters" });
+    await expect(panel.getByRole("button", { name: "PortMaster" })).toBeVisible();
+    await expect(panel.getByRole("group", { name: "Platforms" }).getByRole("button")).toHaveCount(10);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
+    await panel.locator("[data-close]").click();
+    await expect(panel).toBeHidden();
+  }
   expect(problems).toEqual([]);
 });
 
@@ -352,6 +366,108 @@ test("Schema 3 runtime and PortMaster game render typed manage panels, detail ru
     await expect(page.locator(".gz-mounts")).toContainText("frt_1.0.squashfs");
     await expect(page.locator(".gz-mounts")).toContainText("frt_latest.squashfs");
     await expect(page.locator(".gz-status")).toContainText("Shared runtime package");
+
+    // 6. Create & upload a non-game NES app (category = "app", platform = "nes") and verify unified platform UI.
+    const appSlug = `nesapp-${suffix}`;
+    const appId = `io.gizlet.nesapp${suffix}`;
+    const appRepo = `gizlet.io/${handle}/${appSlug}`;
+    const appDir = join(tmp, "nesapp");
+    mkdirSync(join(appDir, "store"), { recursive: true });
+    const appToml = join(appDir, "gizlet.toml");
+    const appIcon = join(appDir, "store", "icon.png");
+    const appGzl = join(appDir, "app.gzl");
+    writeFileSync(
+      appToml,
+      [
+        `id = "${appId}"`,
+        `name = "Chiptune Tracker"`,
+        `version = "1.0.0"`,
+        `kind = "app"`,
+        `category = "app"`,
+        `platform = "nes"`,
+        `subcategories = ["media"]`,
+        `description = "NES tracker app."`,
+        `icon = "store/icon.png"`,
+        `hosted = "${appRepo}"`,
+        "",
+        "[[packages]]",
+        `target = "aarch64-unknown-linux-gnu"`,
+        `tier = "lite"`,
+        `entry = "tracker.nes"`,
+        `runner = "${rtRepo}"`,
+        `payload = "tracker.squashfs"`,
+      ].join("\n"),
+    );
+    writeFileSync(appIcon, validPng256());
+    const appManifest = Buffer.from(
+      JSON.stringify({
+        schema: 3,
+        kind: "app",
+        id: appId,
+        name: "Chiptune Tracker",
+        version: "1.0.0",
+        category: "app",
+        platform: "nes",
+        runtime: 1,
+        target: "aarch64-unknown-linux-gnu",
+        tier: "lite",
+        entry: "tracker.nes",
+        runner: rtRepo,
+        payload: "tracker.squashfs",
+      }),
+    );
+    const appChecksums = Buffer.from(`${sha(appManifest)}  manifest.json\n${sha(SQUASHFS)}  tracker.squashfs\n`);
+    writeFileSync(
+      appGzl,
+      storeZip([
+        { name: "manifest.json", data: appManifest },
+        { name: "tracker.squashfs", data: SQUASHFS },
+        { name: "CHECKSUMS", data: appChecksums },
+      ]),
+    );
+
+    const createApp = await page.request.post("/api/v1/hosted", {
+      headers: { origin: baseURL! },
+      data: { slug: appSlug, id: appId, name: "Chiptune Tracker" },
+    });
+    expect(createApp.ok()).toBe(true);
+
+    await page.goto(`/account/gizlets/${appRepo}`);
+    await ready(page, "gizlet-manage");
+    const [appChooser] = await Promise.all([
+      page.waitForEvent("filechooser"),
+      page.getByRole("button", { name: /Choose files/ }).click(),
+    ]);
+    await appChooser.setFiles([appToml, appGzl, appIcon]);
+    await expect(page.locator(".gm-draft-s3")).toContainText("App · NES");
+    await page.getByRole("button", { name: /Upload as build #1/ }).click();
+    await expect(page.locator(".pub-build .pub-role.latest")).toBeVisible({ timeout: 30_000 });
+    await page.getByRole("button", { name: "Set as stable" }).click();
+    await page.locator("#pub-dialog button.pub-stable").click();
+    await expect(page.locator(".pub-build .pub-role.stable")).toBeVisible({ timeout: 10_000 });
+
+    await expect(page.locator("#gm-type")).toHaveText("App · NES");
+    await expect(page.locator(".gm-type-card")).toContainText("NES");
+
+    await page.goto("/account#gizlets");
+    await ready(page, "account");
+    await expect(page.locator(`.acct-cart[data-repo="${appRepo}"] .meta`)).toContainText("NES");
+
+    await page.goto("/explore?kind=app&category=app&platform=nes&lang=en");
+    await ready(page, "explore");
+    const appCart = page.locator(`main a.cart[href="/${handle}/${appSlug}"]`);
+    await expect(appCart).toBeVisible();
+    await expect(appCart.locator(".cart-platform")).toHaveText("NES");
+    await expect(page.locator(`main a.cart[href="/${handle}/${gameSlug}"]`)).toHaveCount(0);
+
+    await page.goto("/explore?platform=nes&lang=en");
+    await ready(page, "explore");
+    await expect(page.locator(`main a.cart[href="/${handle}/${appSlug}"]`)).toBeVisible();
+
+    await page.goto(`/${handle}/${appSlug}`);
+    await ready(page, "gizlet");
+    await expect(page.locator(".gz-facts a.gz-platform")).toHaveText("NES");
+    await expect(page.locator(".gz-facts a.gz-platform")).toHaveAttribute("href", "/explore?kind=app&category=app&platform=nes");
 
     expect(problems).toEqual([]);
   } finally {

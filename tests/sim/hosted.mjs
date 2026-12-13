@@ -656,4 +656,57 @@ if (hostedUpdates.gizlets[0].status !== "update" || hostedUpdates.gizlets[1].sta
 }
 log("developer", `hosted Schema 3 runtime (${rtRepo}) and runner game (${pmRepo}) passed synchronous stable gating, install, and /updates`);
 
+// 5) Hosted category = "app" supports platform inspection (explicit platform + default native)
+const inspectNesApp = await json(
+  await call("POST", "/api/v1/hosted/inspect", {
+    token: web,
+    origin: SITE,
+    body: {
+      gizlet_toml: [
+        'id = "dev.sim.nesapp"',
+        'name = "NES Tracker"',
+        'version = "0.1.0"',
+        'kind = "app"',
+        'category = "app"',
+        'platform = "nes"',
+        "",
+        "[[packages]]",
+        `target = "${OS.target}"`,
+        `tier = "${OS.tier}"`,
+        'entry = "tracker.nes"',
+        `runner = "${rtRepo}"`,
+      ].join("\n"),
+    },
+  }),
+  200,
+  "inspecting hosted NES app",
+);
+if (inspectNesApp.kind !== "app" || inspectNesApp.category !== "app" || inspectNesApp.platform !== "nes") {
+  fail(`unexpected hosted NES app inspect answer: ${JSON.stringify(inspectNesApp)}`);
+}
+const inspectDefaultApp = await json(
+  await call("POST", "/api/v1/hosted/inspect", {
+    token: web,
+    origin: SITE,
+    body: {
+      gizlet_toml: [
+        'id = "dev.sim.plainapp"',
+        'name = "Plain App"',
+        'version = "0.1.0"',
+        'category = "app"',
+        "",
+        "[[packages]]",
+        `target = "${OS.target}"`,
+        `tier = "${OS.tier}"`,
+        'entry = "bin/app"',
+      ].join("\n"),
+    },
+  }),
+  200,
+  "inspecting hosted default native app",
+);
+if (inspectDefaultApp.kind !== "app" || inspectDefaultApp.category !== "app" || inspectDefaultApp.platform !== "native") {
+  fail(`unexpected hosted default app inspect answer: ${JSON.stringify(inspectDefaultApp)}`);
+}
+
 console.log(`hosted simulation passed: ${step} steps`);

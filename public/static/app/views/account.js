@@ -160,7 +160,9 @@ ${store.profiles.length < store.max_profiles
         ? all.home.category.service
         : g.category === "game"
           ? (all.community.explore.platformNames[g.platform ?? "native"] ?? all.home.category.game)
-          : all.home.category.app;
+          : g.platform && g.platform !== "native"
+            ? (all.community.explore.platformNames[g.platform] ?? g.platform)
+            : all.home.category.app;
     return html`<a class="cart acct-cart ${shell(g)}${patternClasses(g)}" href="/account/gizlets/${g.repo}" data-repo="${g.repo}">
   <span class="grip" aria-hidden="true"></span>
   <span class="label">${art(g)}</span>

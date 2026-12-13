@@ -232,7 +232,7 @@ export function inspect(text: unknown) {
     version: spec.version,
     kind: spec.kind,
     category: spec.kind === "app" ? spec.category : null,
-    platform: spec.kind === "app" && spec.category === "game" ? (spec.platform ?? "native") : null,
+    platform: spec.kind === "app" ? (spec.platform ?? "native") : null,
     hosted: spec.hosted ?? null,
     files: artPaths(spec),
     packages: spec.packages.map((p) => ({
@@ -622,7 +622,7 @@ async function buildManageState(env: Env, target: ManageTarget) {
   const gizletKind: Kind = activeSpec?.kind ?? target.gizletKind;
   const category: Category | null = gizletKind === "app" ? (activeSpec?.category ?? target.category ?? "app") : null;
   const platform: GamePlatform | null =
-    gizletKind === "app" && category === "game" ? (activeSpec?.platform ?? target.platform ?? "native") : null;
+    gizletKind === "app" ? (activeSpec?.platform ?? target.platform ?? "native") : null;
   const specPkgs = activeSpec
     ? [...activeSpec.packages].sort((a, b) => Number(platformOf(b.target) === "gizlet-os") - Number(platformOf(a.target) === "gizlet-os"))
     : [];
@@ -702,7 +702,7 @@ export async function hostedState(env: Env, row: HostedRow) {
   const gizletKind: Kind = cls?.kind ?? "app";
   const category: Category | null = gizletKind === "app" ? ((cls?.category as Category | undefined) ?? "app") : null;
   const platform: GamePlatform | null =
-    gizletKind === "app" && category === "game" ? ((g?.platform as GamePlatform | null) ?? "native") : null;
+    gizletKind === "app" ? ((g?.platform as GamePlatform | null) ?? "native") : null;
   return buildManageState(env, {
     kind: "hosted",
     gizletKind,
@@ -739,7 +739,7 @@ export async function repoManageState(env: Env, g: GizletRow, canManageRepo: boo
   const cls = rowClassification(g);
   const category: Category | null = g.kind === "app" ? (cls.category as Category) : null;
   const platform: GamePlatform | null =
-    g.kind === "app" && category === "game" ? ((g.platform as GamePlatform | null) ?? "native") : null;
+    g.kind === "app" ? ((g.platform as GamePlatform | null) ?? "native") : null;
   return buildManageState(env, {
     kind: "github",
     gizletKind: g.kind,

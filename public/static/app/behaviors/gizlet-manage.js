@@ -208,11 +208,9 @@ export function mount(root, signal) {
     const k = info.gizlet_kind ?? info.kind;
     if (k === "runtime") return s.kindLabels.runtime;
     if (k === "service") return s.kindLabels.service;
-    if (info.category === "game") {
-      const plat = info.platform ?? "native";
-      return `${s.kindLabels.game} · ${s.platformNames[plat] ?? plat}`;
-    }
-    return s.kindLabels.app;
+    const cat = info.category === "game" ? s.kindLabels.game : s.kindLabels.app;
+    const plat = info.platform ?? "native";
+    return `${cat} · ${s.platformNames[plat] ?? plat}`;
   }
 
   function typeSummaryCard() {
@@ -232,10 +230,8 @@ export function mount(root, signal) {
         );
       }
     } else if (kind === "app") {
-      if (state.category === "game") {
-        const plat = state.platform ?? "native";
-        addRow(s.platformLabel, el("span", { class: "gm-chip-text" }, s.platformNames[plat] ?? plat));
-      }
+      const plat = state.platform ?? "native";
+      addRow(s.platformLabel, el("span", { class: "gm-chip-text" }, s.platformNames[plat] ?? plat));
       if (state.runner) {
         addRow(s.runnerLabel, el("a", { class: "gm-rt-link", href: pageOf(state.runner) }, state.runner));
       }

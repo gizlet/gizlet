@@ -15,7 +15,7 @@ export const DISCOVERY_KINDS: readonly Kind[] = ["app", "service"];
 /** How an app is presented in the store. Services and runtimes have none. */
 export const CATEGORIES = ["game", "app"] as const;
 export type Category = (typeof CATEGORIES)[number];
-/** Top-level game platform classifications for `kind = "app"` with `category = "game"`. */
+/** Top-level runtime platform classifications for `kind = "app"` (games and apps). */
 export const GAME_PLATFORMS = ["native", "portmaster", "nes", "snes", "gb", "gba", "pce", "wswan", "psp"] as const;
 export type GamePlatform = (typeof GAME_PLATFORMS)[number];
 
@@ -181,7 +181,7 @@ export interface GizletToml {
    * from the home screen. Left out when none, so releases indexed before it keep the same spec.
    */
   background?: Background[];
-  /** Optional game platform (`native`, `portmaster`, `nes`, ...); only for `kind = "app"` and `category = "game"`. */
+  /** Optional runtime platform (`native`, `portmaster`, `nes`, ...); only for `kind = "app"`. */
   platform?: GamePlatform;
 }
 
@@ -419,7 +419,7 @@ export function parseSpec(o: Table): GizletToml {
   const tags = kind === "runtime" ? [] : parseSubcategories(o, kind === "service" ? kind : under as string);
   let platform: GamePlatform | undefined;
   if (o.platform !== undefined) {
-    if (kind !== "app" || under !== "game") throw new IndexError('platform is only for apps with category = "game"');
+    if (kind !== "app") throw new IndexError('platform is only for apps (kind = "app")');
     if (typeof o.platform !== "string" || !GAME_PLATFORMS.includes(o.platform as GamePlatform)) {
       throw new IndexError(`platform must be one of ${GAME_PLATFORMS.join(", ")}`);
     }
