@@ -604,7 +604,7 @@ addRelease("fixture-org/held-block", "1.0.0", { targets: handheld });
 // releases after it, the newest for a target the stable one does not build for as well.
 addRelease("fixture-org/two-channels", "0.4.1", { targets: handheld });
 addRelease("fixture-org/two-channels", "0.4.1", { targets: handheld, prerelease: "dev.12" });
-addRelease("fixture-org/two-channels", "0.4.2", { targets: [...handheld, ["x86_64-unknown-linux-gnu", "full"]], prerelease: "dev.17" });
+addRelease("fixture-org/two-channels", "0.4.2", { targets: [...handheld, ["x86_64-unknown-linux-gnu", "full"]], prerelease: "dev.17", tags: ["puzzle"] });
 // Only development releases so far: the stable channel has nothing to install.
 addRelease("fixture-org/dev-only", "0.1.0", { targets: handheld, prerelease: "dev.3" });
 // A development release built with the committed version in its manifest.json, and a tag whose version

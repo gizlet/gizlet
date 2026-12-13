@@ -180,6 +180,8 @@ HTTP 200
 hello_repository_id: jsonpath "$.repository_id"
 [Asserts]
 jsonpath "$.repository_id" isInteger
+jsonpath "$.tags" count == 1
+jsonpath "$.tags[0]" == "arcade"
 
 POST {{base}}/api/v1/updates
 {
@@ -206,6 +208,8 @@ jsonpath "$.gizlets[0].version" == "0.2.0"
 jsonpath "$.gizlets[0].tag" == "v0.2.0"
 jsonpath "$.gizlets[0].kind" == "app"
 jsonpath "$.gizlets[0].category" == "game"
+jsonpath "$.gizlets[0].tags" count == 1
+jsonpath "$.gizlets[0].tags[0]" == "arcade"
 jsonpath "$.gizlets[0].name" == "Hello Gizlet"
 jsonpath "$.gizlets[0].names['zh-CN']" == "你好 Gizlet"
 jsonpath "$.gizlets[0].visibility" == "listed"
@@ -214,6 +218,8 @@ jsonpath "$.gizlets[0].package.tier" == "lite"
 jsonpath "$.gizlets[0].package.url" contains "?sha256="
 jsonpath "$.gizlets[1].status" == "current"
 jsonpath "$.gizlets[1].category" == "game"
+jsonpath "$.gizlets[1].tags" count == 1
+jsonpath "$.gizlets[1].tags[0]" == "arcade"
 jsonpath "$.gizlets[1].repo" == "github.com/fixture-org/hello-gizlet"
 jsonpath "$.gizlets[1].package" not exists
 jsonpath "$.gizlets[2].status" == "id_changed"

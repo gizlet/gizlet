@@ -99,7 +99,7 @@ import {
 import { authorCheck, authorOf } from "./fame-authors";
 import { parseThresholds, TIERS } from "./fame-rules";
 import { ensureHandle, findHandle, githubVerified, setHandle, userById, type HandleProblem } from "./handles";
-import { featured, getGizlet, gizletDetail, isRemoved, LIST_SORTS, listChannel, shownReason, shownVisibility, listGizlets, listReleases, packageJson, packageSpecOf, pickInstall, releaseChannels, releaseJson, rowClassification, summary, VISIBILITIES, type Channels, type GizletRow, type ListSort, type PackageRow, type ReleaseRow, type Visibility } from "./db";
+import { featured, getGizlet, gizletDetail, installTags, isRemoved, LIST_SORTS, listChannel, shownReason, shownVisibility, listGizlets, listReleases, packageJson, packageSpecOf, pickInstall, releaseChannels, releaseJson, rowClassification, summary, VISIBILITIES, type Channels, type GizletRow, type ListSort, type PackageRow, type ReleaseRow, type Visibility } from "./db";
 import { assertIndexingAllowed, DMCA_EMAIL, listTakedowns, ownerKeyForGithub, recordTakedown, RemovedReleaseError, RepeatInfringerError, TAKEDOWN_KINDS, type TakedownKind } from "./dmca";
 import { resolvePackageRuntimes } from "./runtimes";
 import { developerFor, developerJson } from "./developers";
@@ -626,6 +626,7 @@ api.get(`${GIZLET}/install`, async (c) => {
   const closure = await resolvePackageRuntimes(c.env, r.gizlet.repo, pkgSpec, target, tier, channel);
   if ("problem" in closure) return apiError(c, closure.problem.status, closure.problem.code, closure.problem.message);
   const category = pkg.kind === "app" ? rowClassification(r.gizlet).category : null;
+  const tags = installTags(r.gizlet, pkg.kind, spec);
   // The picked release's id and name: an older release can be the newest one for this target.
   return c.json(
     {
@@ -635,6 +636,7 @@ api.get(`${GIZLET}/install`, async (c) => {
       name: r.gizlet.name,
       kind: pkg.kind,
       category,
+      tags,
       ...(pkg.kind === "app" ? { platform: spec?.platform ?? r.gizlet.platform ?? "native" } : {}),
       version: pkg.version,
       tag: pkg.tag,
@@ -729,7 +731,9 @@ api.post("/api/v1/updates", async (c) => {
     const channel = one.channel ?? "stable";
     const pkg = await pickInstall(c.env, g.repo, target, tier, { repositoryId: one.repository_id, channel });
     const s = summary(c.env, g);
-    const about = { name: s.name, names: s.names, category: s.category, ...(s.platform ? { platform: s.platform } : {}), color: s.color, visibility: s.visibility, device_icon_url: s.device_icon_url };
+    const pkgFullSpec = pkg?.spec_json ? storedSpec(pkg.spec_json, g.repo) : null;
+    const tags = pkg ? installTags(g, pkg.kind, pkgFullSpec) : s.tags;
+    const about = { name: s.name, names: s.names, category: s.category, tags, ...(s.platform ? { platform: s.platform } : {}), color: s.color, visibility: s.visibility, device_icon_url: s.device_icon_url };
     const pkgSpec = pkg ? packageSpecOf(pkg.spec_json, g.repo, pkg.file, pkg.target, pkg.tier) : undefined;
     const closure = pkg ? await resolvePackageRuntimes(c.env, g.repo, pkgSpec, target, tier, channel) : null;
     const update = (p: NonNullable<typeof pkg>, runtimes: NonNullable<Exclude<typeof closure, null | { problem: unknown }>>["runtimes"], extra: { downgrade?: true } = {}) =>

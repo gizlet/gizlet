@@ -3,7 +3,7 @@ import { LEARNING, type Genre } from "./categories.ts";
 import { appCategoryCondition, genreCondition, tagSql } from "./catalog-filters.ts";
 import { deviceArtUrl } from "./device-art.ts";
 import { parseFeaturedConfig } from "./featured-config.ts";
-import { compareVersions, stableVersionSql, storedClassification, storedSpec, tierRunsOn, type Channel, type Control, type GamePlatform, type Kind, type PackageSpec, type Tier } from "./schema.ts";
+import { compareVersions, stableVersionSql, storedClassification, storedSpec, tierRunsOn, type Channel, type Control, type GamePlatform, type GizletToml, type Kind, type PackageSpec, type Tier } from "./schema.ts";
 import { ratingAverage } from "./score.ts";
 import { WEB_TARGET } from "./check.ts";
 import { isHostedKey, pagePath } from "./repo.ts";
@@ -179,6 +179,12 @@ type ListingRow = Pick<GizletRow, "repo" | "app_id" | "version" | "kind" | "cate
 
 export function rowClassification(row: ListingRow) {
   return storedClassification({ id: row.app_id, version: row.version, kind: row.kind, category: row.category, tags: parse<string[]>(row.tags, []) }, row.repo);
+}
+
+/** Canonical tags for a picked package release (used by `/install` and `/updates`). */
+export function installTags(row: ListingRow, pkgKind: Kind, spec: Pick<GizletToml, "tags"> | null): string[] {
+  if (pkgKind === "runtime") return [];
+  return spec ? spec.tags : rowClassification(row).tags;
 }
 
 export function summary(env: Env, g: GizletRow) {
