@@ -50,19 +50,28 @@ const socialNetworks = [
 
 export function header(ctx) {
   const { t } = ctx;
+  const section = ctx.path.split("/")[1];
+  const current = new Map([
+    ["explore", t.nav.explore], ["install", t.nav.devices], ["create", t.nav.create], ["blog", t.nav.blog],
+    ["shop", t.shop.nav], ["account", t.nav.account], ["github.com", t.nav.explore], ["gizlet.io", t.nav.explore],
+  ]).get(section) ?? "Gizlet";
   return html`<header class="wrap">
   <a class="brand" href="/" aria-label="${t.nav.brand}">${mark}<span class="brand-name">Gizlet</span></a>
+  <span class="site-section">${current}</span>
+  <button type="button" class="site-toggle" popovertarget="site-menu" aria-label="${t.nav.menu}"><span aria-hidden="true"></span></button>
+  <div id="site-menu" popover>
   <div class="header-nav">
     <nav class="navlist">${nav(ctx, "/", t.nav.home)}${nav(ctx, "/explore", t.nav.explore)}${nav(ctx, "/install", t.nav.devices)}${nav(ctx, "/create", t.nav.create)}${nav(ctx, "/blog", t.nav.blog)}</nav>
     ${langMenu(ctx)}
-    <a class="shop-link" href="/shop" aria-label="${t.shop.nav}" title="${t.shop.nav}"${ctx.path === "/shop" ? raw(' aria-current="page"') : ""}>${icon("storefront")}</a>
+    <a class="shop-link" href="/shop" aria-label="${t.shop.nav}" title="${t.shop.nav}"${ctx.path === "/shop" ? raw(' aria-current="page"') : ""}>${icon("storefront")}<span class="mobile-only">${t.shop.nav}</span></a>
   </div>
   <div class="header-social">
     <a class="social-link discord-link dialog-opener" href="${DISCORD_URL}" data-dialog="discord-dialog" aria-haspopup="dialog" aria-label="${t.nav.discordTitle}" title="${t.nav.discord}">${icon("discord-logo")}</a>
     <button type="button" class="social-link qq-link dialog-opener" data-dialog="qq-dialog" aria-haspopup="dialog" aria-label="${t.social.qq.title}" title="${t.social.qq.label}">${qqIcon}</button>
     ${socialNetworks.map((network) => html`<button type="button" class="social-link ${network.id}-link dialog-opener" data-dialog="${network.id}-dialog" aria-haspopup="dialog" aria-label="${network.name}" title="${network.name}">${icon(`${network.id}-logo`)}</button>`)}
   </div>
-  <a class="login" href="/account">${t.nav.account}</a>
+  </div>
+  <a class="login" href="/account" aria-label="${t.nav.account}">${icon("user")}<span>${t.nav.account}</span></a>
 </header>`;
 }
 

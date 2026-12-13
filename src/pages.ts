@@ -89,10 +89,30 @@ export async function exploreData(env: Env, lang: Locale, query: Record<string, 
   const pageSize = Math.min(Math.max(Number.parseInt(env.EXPLORE_PAGE_SIZE ?? "", 10) || 24, 1), 100);
   const f = exploreFilters(query);
   const offset = Math.max(Number.parseInt(query.cursor ?? "0", 10) || 0, 0);
-  const [rows, facets] = await Promise.all([
+  const [rows, published] = await Promise.all([
     listGizlets(env, { q: f.q, kind: f.kind, category: f.category, platform: f.platform, genres: f.genre ? [f.genre] : undefined, sort: f.sort, scope: f.picks ? "device" : "web", limit: pageSize + 1, offset }),
-    exploreFacets(env, { q: f.q, picks: f.picks }),
+    exploreFacets(env, { q: f.q }),
   ]);
+  const facets = f.picks ? published.filter((row) => row.listed) : published;
+  // The phone panel previews combinations across all pages without fetching each one. Keys are
+  // platform then genre (empty = all), values are [published, store picks]. Send no individual rows.
+  const totals: Record<string, Record<string, [number, number]>> = {};
+  const available = GENRES.filter((genre) => {
+    const { kind, category } = genrePlace(genre);
+    return (!f.kind || f.kind === kind) && (!f.category || f.category === category);
+  });
+  for (const row of published) {
+    if ((f.kind && f.kind !== row.kind) || (f.category && f.category !== row.category)) continue;
+    const tags = available.filter((g) => row.tags.includes(g.id)).map((g) => g.id);
+    for (const key of f.category === "game" && row.platform ? ["", row.platform] : [""]) {
+      const group = totals[key] ??= {};
+      for (const tag of ["", ...tags]) {
+        const pair = group[tag] ??= [0, 0];
+        pair[0]++;
+        if (row.listed) pair[1]++;
+      }
+    }
+  }
   const count = (where: { kind?: Kind; category?: Category; platform?: GamePlatform; genre?: Genre }) =>
     facets.filter(
       (g) =>
@@ -117,6 +137,10 @@ export async function exploreData(env: Env, lang: Locale, query: Record<string, 
       games: count({ kind: "app", category: "game" }),
       apps: count({ kind: "app", category: "app" }),
       services: count({ kind: "service" }),
+    },
+    filters: {
+      totals,
+      tags: GENRES.filter((g) => totals[""]?.[g.id] || g === f.genre).map((g) => ({ id: g.id, name: g.names[lang] })),
     },
     platforms: GAME_PLATFORMS.map((id) => ({ id, n: count({ kind: "app", category: "game", platform: id }) })),
     genres: { game: genres("game"), app: genres("app"), service: genres("service") },

@@ -633,15 +633,16 @@ export async function listGizlets(env: Env, query: ListQuery): Promise<GizletRow
  * What Explore's sidebar counts: the kind, category and tags of every gizlet Explore shows for
  * these search words (only listed ones with `picks`), whatever kind or genre is chosen.
  */
-export async function exploreFacets(env: Env, query: { q?: string; picks?: boolean }): Promise<{ kind: Kind; category: string; platform: GamePlatform | null; tags: string[] }[]> {
+export async function exploreFacets(env: Env, query: { q?: string; picks?: boolean }) {
   const binds: unknown[] = [];
   const where = [query.picks ? publicListed("gizlets") : webListed("gizlets")];
   if (query.q) where.push(searchCondition(query.q, binder(binds)));
-  const { results } = await env.DB.prepare(`SELECT repo, app_id, version, kind, category, platform, tags FROM gizlets WHERE ${where.join(" AND ")}`).bind(...binds).all<ListingRow & { platform: string | null }>();
+  const { results } = await env.DB.prepare(`SELECT repo, app_id, version, kind, category, platform, tags, visibility FROM gizlets WHERE ${where.join(" AND ")}`).bind(...binds).all<ListingRow & Pick<GizletRow, "platform" | "visibility">>();
   return results.map((row) => {
     const c = rowClassification(row);
     return {
       ...c,
+      listed: row.visibility === "listed",
       platform: c.kind === "app" && c.category === "game" ? ((row.platform as GamePlatform | null) ?? "native") : null,
     };
   });

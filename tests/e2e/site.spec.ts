@@ -396,7 +396,7 @@ test("Explore tags refine the current category and preserve the other filters", 
 test("Explore keeps categories and their tag filters together while a long list scrolls", async ({ page }) => {
   // With reduced motion the tags are a flat column (the wheel has its own test).
   await page.emulateMedia({ reducedMotion: "reduce" });
-  for (const width of [1200, 390]) {
+  for (const width of [1200, 768]) {
     await page.setViewportSize({ width, height: 600 });
     await page.goto("/explore");
     await ready(page, "explore");
@@ -426,7 +426,6 @@ test("Explore keeps categories and their tag filters together while a long list 
     expect((await categories.boundingBox())!.y).toBe(categoryBox.y);
     const tagBox = (await racing.boundingBox())!;
     expect(tagBox.y).toBeGreaterThanOrEqual(categoryBox.y + categoryBox.height);
-    if (width === 390) expect((await sidebar.boundingBox())!.height).toBeLessThanOrEqual(270);
     const listTop = (await list.boundingBox())!.y;
     await page.evaluate(() => window.scrollBy(0, 300));
     expect((await categories.boundingBox())!.y).toBe(categoryBox.y);
@@ -445,7 +444,7 @@ test("Explore keeps categories and their tag filters together while a long list 
 
 test("scrolling tags keeps the reset in place until a tag is chosen", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await page.setViewportSize({ width: 320, height: 380 });
+  await page.setViewportSize({ width: 768, height: 290 });
   await page.goto("/explore?q=rocket#catalog");
   await ready(page, "explore");
   const tags = page.getByRole("navigation", { name: "Tags" });
@@ -1268,6 +1267,7 @@ test.describe("offline", () => {
         { name: "TikTok", introduction: "short videos", urls: [], pages: [] },
       ];
       for (const network of platforms) {
+        if (width <= 720) await header.locator(".site-toggle").click();
         const opener = header.getByRole("button", { name: network.name, exact: true });
         const before = page.url();
         await opener.click();
@@ -1293,15 +1293,17 @@ test.describe("offline", () => {
         if (!network.urls.length) await expect(dialog.getByText("Coming soon", { exact: true })).toBeVisible();
         await dialog.getByRole("button", { name: "Close", exact: true }).click();
         await expect(dialog).toBeHidden();
-        await expect(opener).toBeFocused();
+        await expect(width <= 720 ? header.locator(".site-toggle") : opener).toBeFocused();
       }
       await markDocument(page);
+      if (width <= 720) await header.locator(".site-toggle").click();
       await header.locator(".langs summary").click();
       await header.locator('.langs a[lang="zh-CN"]').click();
       await expect(page.locator("html")).toHaveAttribute("lang", "zh-CN");
       await ready(page, "home");
       expect(await sameDocument(page)).toBe(true);
       for (const network of platforms) {
+        if (width <= 720) await header.locator(".site-toggle").click();
         await header.getByRole("button", { name: network.name, exact: true }).click();
         const dialog = page.getByRole("dialog", { name: network.name, exact: true });
         await expect(dialog.locator(".modal-body > p").first()).toContainText("平台");
@@ -1320,6 +1322,7 @@ test.describe("offline", () => {
     await ready(page, "home");
     const header = page.locator("header");
     const qqLink = header.getByRole("button", { name: "Join the Gizlet QQ group" });
+    await header.locator(".site-toggle").click();
     await expect(qqLink).toBeVisible();
     await header.getByRole("link", { name: "Join the Gizlet Discord" }).click();
     const discord = page.getByRole("dialog", { name: "Join Gizlet on Discord" });
@@ -1330,6 +1333,7 @@ test.describe("offline", () => {
     expect(await qq.evaluate((dialog) => dialog.scrollWidth <= dialog.clientWidth + 1)).toBe(true);
     await qq.getByRole("button", { name: "Close" }).click();
     await expect(qq).toBeHidden();
+    await header.locator(".site-toggle").click();
     await qqLink.click();
     await expect(qq.getByText("1101220160", { exact: true })).toBeVisible();
   });

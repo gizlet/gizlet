@@ -24,6 +24,21 @@ function place(link, angle) {
 export function mount(root, signal) {
   const list = root.querySelector(".tag-scroll");
   if (!list) return;
+  const phone = matchMedia("(max-width: 720px)");
+  let wheel;
+  function switchLayout() {
+    wheel?.abort();
+    if (!phone.matches) {
+      wheel = new AbortController();
+      mountWheel(list, wheel.signal);
+    }
+  }
+  switchLayout();
+  phone.addEventListener("change", switchLayout, { signal });
+  signal.addEventListener("abort", () => wheel?.abort(), { once: true });
+}
+
+function mountWheel(list, signal) {
   if (!first) list.setAttribute("data-instant", "");
   first = false;
   list.setAttribute("data-ready", "");

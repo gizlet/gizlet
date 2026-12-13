@@ -42,13 +42,23 @@ export function patternHref(gizlets) {
 /** A page's stylesheets for the gizlets it shows: their colours and their patterns. */
 export const gizletStyles = (gizlets) => [themeHref(gizlets.map((g) => g?.color)), patternHref(gizlets)].filter((s) => !!s);
 
+function relativeLuminance(hex) {
+  const [r, g, b] = [0, 2, 4].map((i) => Number.parseInt(hex.slice(i, i + 2), 16) / 255);
+  const lin = (c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+  return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+}
+
+/** The compact cartridge prints small text on solid plastic. Use the higher-contrast ink. */
+export function lightShell(color) {
+  const hex = hexOf(color);
+  return !hex || relativeLuminance(hex) > Math.sqrt(1.05 * 0.05) - 0.05;
+}
+
 /** `--c` colours a cartridge shell; `--g` a gizlet's page; `--g-on` is text that reads on `--c`. */
 export function themeCss(hexes) {
   return hexes
     .map((hex) => {
-      const [r, g, b] = [0, 2, 4].map((i) => Number.parseInt(hex.slice(i, i + 2), 16) / 255);
-      const lin = (c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
-      const luminance = 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+      const luminance = relativeLuminance(hex);
       return `.theme-${hex} { --c: #${hex}; --g: #${hex}; --g-on: ${luminance > 0.3 ? "#101114" : "#ffffff"}; }\n`;
     })
     .join("");

@@ -126,7 +126,11 @@ test("Explore Games platform filter bar works across all 4 locales and defaults 
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/explore?kind=app&category=game&lang=en");
   await ready(page, "explore");
-  await expect(page.locator(".explore-platforms")).toBeVisible();
+  await expect(page.locator(".explore-platforms")).toBeHidden();
+  await page.locator(".filter-toggle").click();
+  const panel = page.getByRole("dialog", { name: "Filters" });
+  await expect(panel.getByRole("button", { name: "PortMaster" })).toBeVisible();
+  await expect(panel.getByRole("group", { name: "Platforms" }).getByRole("button")).toHaveCount(10);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
   expect(problems).toEqual([]);
 });

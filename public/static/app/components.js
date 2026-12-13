@@ -35,6 +35,11 @@ function enhance() {
 
 /** Give the parts in `root` their scripts now, and those of any added to it later. */
 export function watch(root) {
+  // The same links sit in the desktop header and in a native popover on phones.
+  matchMedia("(max-width: 720px)").addEventListener("change", () => {
+    document.getElementById("site-menu")?.hidePopover?.();
+    document.querySelector("header .langs[open]")?.removeAttribute("open");
+  });
   enhance();
   new MutationObserver(enhance).observe(root, { childList: true, subtree: true });
 }

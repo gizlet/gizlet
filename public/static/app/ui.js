@@ -2,7 +2,7 @@
 // design/README.md describes the look.
 import { html, raw } from "./html.js";
 import { localized } from "./text.js";
-import { patternClasses, themeClass } from "./theme.js";
+import { lightShell, patternClasses, themeClass } from "./theme.js";
 
 /** Where share pages live. */
 export const STORE_HOST = "store.gizlet.io";
@@ -212,12 +212,12 @@ export function cart(g, t, lang) {
   const platform = g.category === "game" && g.platform && g.platform !== "native"
     ? (t.community.explore.platformNames[g.platform] ?? g.platform)
     : null;
-  return html`<a class="cart ${shell(g)}${patternClasses(g)}" href="${pageOf(g.repo)}" data-sheet="${g.repo}">
+  return html`<a class="cart ${shell(g)}${patternClasses(g)}" href="${pageOf(g.repo)}" data-sheet="${g.repo}"${lightShell(g.color) ? html` data-light-shell` : ""}>
   <span class="grip" aria-hidden="true"></span>
   <span class="label">${art(g)}${g.play_url ? html`<span class="cart-play" role="img" aria-label="${t.community.gizlet.playWeb}" title="${t.community.gizlet.playWeb}">${icon("play")}</span>` : ""}</span>
   <span class="name">${nameOf(g, lang)}</span>
   <span class="repo">${g.repo.replace(/^github\.com\//, "")}</span>
-  <span class="meta"><span>${t.home.category[g.category ?? g.kind] ?? t.home.category.app}</span>${platform ? html`<span class="cart-platform">${platform}</span>` : ""}${g.version ? html`<span>v${g.version}</span>` : ""}${g.fame ? html`<span class="fame" title="${t.community.gizlet.fame}">${icon("fire")}${famed(lang, g.fame)}</span>` : ""}</span>
+  <span class="meta"><span class="cart-category">${t.home.category[g.category ?? g.kind] ?? t.home.category.app}</span>${platform ? html`<span class="cart-platform">${platform}</span>` : ""}${g.version ? html`<span class="cart-version">v${g.version}</span>` : ""}${g.fame ? html`<span class="fame" title="${t.community.gizlet.fame}">${icon("fire")}${famed(lang, g.fame)}</span>` : ""}</span>
 </a>`;
 }
 

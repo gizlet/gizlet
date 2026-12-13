@@ -25,6 +25,7 @@ export function mount(root, signal) {
   if (typeof HTMLDialogElement !== "function") return;
   const sheet = document.createElement("dialog");
   sheet.className = "sheet";
+  sheet.setAttribute("aria-labelledby", "sheet-title sheet-status");
   const close = document.createElement("button");
   close.type = "button";
   close.className = "sheet-close";
@@ -50,6 +51,8 @@ export function mount(root, signal) {
   const note = (text) => {
     const p = document.createElement("p");
     p.className = "sheet-loading";
+    p.id = "sheet-status";
+    p.setAttribute("role", "status");
     p.textContent = text;
     return p;
   };
@@ -104,6 +107,7 @@ export function mount(root, signal) {
     content.replaceChildren(note(t.loading ?? "…"));
     sheet.setAttribute("aria-busy", "true");
     if (!sheet.open) sheet.showModal();
+    else close.focus({ preventScroll: true }); // Retry replaces its button; keep focus in the dialog.
     sheet.scrollTop = 0;
     const lang = document.documentElement.lang;
     try {
@@ -151,6 +155,8 @@ export function mount(root, signal) {
     if (e.clientX < box.left || e.clientX > box.right || e.clientY < box.top || e.clientY > box.bottom) sheet.close();
   });
   sheet.addEventListener("close", () => {
+    // A rapid Forward can reopen this dialog before the queued close event is delivered.
+    if (sheet.open) return;
     request++;
     content.replaceChildren();
     if (leaving) return;

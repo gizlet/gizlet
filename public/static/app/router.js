@@ -22,7 +22,7 @@ const DATA_CACHE = `gizlet-data-${VERSION}`;
 /** What each view does once on screen (./behaviors). */
 const BEHAVIORS = {
   home: ["ticker", "sheet", "community"],
-  explore: ["explore-tags", "sheet", "community"],
+  explore: ["explore-filters", "explore-tags", "sheet", "community"],
   developer: ["sheet", "community"],
   card: ["card", "sheet", "community"],
   gizlet: ["devices", "community", "code-copy"],
