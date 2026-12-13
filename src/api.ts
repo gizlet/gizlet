@@ -417,8 +417,7 @@ api.get("/api/v1/gizlets", async (c) => {
   if (category && !CATEGORIES.includes(canonicalCategory(category) as Category)) return apiError(c, 400, "bad_request", `category must be one of ${CATEGORIES.join(", ")}`);
   if (category && kind === "service") return apiError(c, 400, "bad_request", "category is for apps; services have none");
   if (platform && !GAME_PLATFORMS.includes(platform as GamePlatform)) return apiError(c, 400, "bad_request", `platform must be one of ${GAME_PLATFORMS.join(", ")}`);
-  if (platform && kind === "service") return apiError(c, 400, "bad_request", "platform is for games; services have none");
-  if (platform && category && canonicalCategory(category) !== "game") return apiError(c, 400, "bad_request", 'platform is only for apps with category "game"');
+  if (platform && kind === "service") return apiError(c, 400, "bad_request", "platform is for apps; services have none");
   const limit = Math.min(Math.max(Number.parseInt(c.req.query("limit") ?? "24", 10) || 24, 1), 100);
   const offset = Math.max(Number.parseInt(c.req.query("cursor") ?? "0", 10) || 0, 0);
   const genres = tag ? GENRES.filter((genre) => genre.tags.includes(tag)) : undefined;
@@ -636,7 +635,7 @@ api.get(`${GIZLET}/install`, async (c) => {
       name: r.gizlet.name,
       kind: pkg.kind,
       category,
-      ...(category === "game" ? { platform: spec?.platform ?? r.gizlet.platform ?? "native" } : {}),
+      ...(pkg.kind === "app" ? { platform: spec?.platform ?? r.gizlet.platform ?? "native" } : {}),
       version: pkg.version,
       tag: pkg.tag,
       package: packageJson(c.env, pkg, pkgSpec),

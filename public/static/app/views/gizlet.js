@@ -71,7 +71,7 @@ function packageRows(d, t) {
 }
 
 const platformLabel = (d, t) =>
-  d.category === "game" && d.platform ? (t.community.explore.platformNames[d.platform] ?? d.platform) : null;
+  d.kind === "app" && d.platform ? (t.community.explore.platformNames[d.platform] ?? d.platform) : null;
 
 /** Listed in the handheld Store, published on the web only and why not listed yet, or kept out of the lists by its developer. */
 function status(d, t) {
@@ -140,7 +140,7 @@ export function render(d, { t, lang }) {
       ${devRow(d, t)}
       <div class="gz-social">${likeButton(t, lang, d.repo, name, d.likes, true)}${commentsLink(t, lang, d, "#comments")}</div>
       ${ratingStars(t, lang, d.repo, name, d.rating)}
-      <p class="gz-facts">${platform ? html`<a class="gz-platform" href="/explore?kind=app&category=game&platform=${d.platform}">${platform}</a>` : ""}${d.kind === "runtime" ? html`<span class="gz-platform">${t.home.category.runtime}</span>` : ""}${d.background?.includes("audio") ? html`<span class="gz-background">${s.backgroundAudio}</span>` : ""}${shortShown ? html`<a class="gz-short" href="/${d.short}">${shortShown}</a>` : ""}${d.version ? html`<span>${s.version(d.version)}</span>` : ""}${d.license ? html`<span>${d.license}</span>` : ""}<span>${updated}</span></p>
+      <p class="gz-facts">${platform ? html`<a class="gz-platform" href="/explore?kind=app&category=${d.category ?? "app"}&platform=${d.platform}">${platform}</a>` : ""}${d.kind === "runtime" ? html`<span class="gz-platform">${t.home.category.runtime}</span>` : ""}${d.background?.includes("audio") ? html`<span class="gz-background">${s.backgroundAudio}</span>` : ""}${shortShown ? html`<a class="gz-short" href="/${d.short}">${shortShown}</a>` : ""}${d.version ? html`<span>${s.version(d.version)}</span>` : ""}${d.license ? html`<span>${d.license}</span>` : ""}<span>${updated}</span></p>
     </div>
     <div class="rig gz-rig">
       <span class="cart rig-cart ${shell(d)}${patternClasses(d)}" aria-hidden="true"><span class="grip"></span><span class="label">${art(d)}</span></span>
@@ -179,7 +179,7 @@ ${d.screenshots.length
       <h3>${s.details}</h3>
       <dl class="gz-details">
         ${d.kind === "runtime" ? html`<div><dt>${s.type}</dt><dd>${t.home.category.runtime}</dd></div>` : ""}
-        ${platform ? html`<div><dt>${s.platform}</dt><dd><a href="/explore?kind=app&category=game&platform=${d.platform}">${platform}</a></dd></div>` : ""}
+        ${platform ? html`<div><dt>${s.platform}</dt><dd><a href="/explore?kind=app&category=${d.category ?? "app"}&platform=${d.platform}">${platform}</a></dd></div>` : ""}
         ${d.version ? html`<div><dt>${s.versionTitle}</dt><dd>${d.version}</dd></div>` : ""}
         <div><dt>${s.updated}</dt><dd>${updated}</dd></div>
         ${d.license ? html`<div><dt>${s.license}</dt><dd>${d.license}</dd></div>` : ""}

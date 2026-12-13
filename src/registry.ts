@@ -222,7 +222,7 @@ async function copyLatest(env: Env, repo: string): Promise<{ written: boolean; n
         JSON.stringify(idx.descriptions),
         idx.kind,
         idx.category,
-        idx.kind === "app" && idx.category === "game" ? (idx.platform ?? null) : null,
+        idx.kind === "app" ? (idx.platform ?? null) : null,
         JSON.stringify(idx.tags),
         idx.color,
         idx.license,

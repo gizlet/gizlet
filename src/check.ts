@@ -18,7 +18,7 @@ export interface Expected {
   /** The release's version: its tag without the `v` (src/schema.ts tagVersion). */
   version: string;
   kind: Kind;
-  /** Game platform classification (`app` + `category = "game"`), or none. */
+  /** Runtime platform classification (`kind = "app"`), or none. */
   platform?: GamePlatform | null;
   runtime: number;
   target: string;

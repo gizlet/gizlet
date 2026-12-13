@@ -94,7 +94,7 @@ export interface GizletRow {
   fame_base: number;
   /** Its flame: fame_base plus its Fame of every season, kept by src/fame.ts. */
   flame: number;
-  /** Top-level game platform (`native`, `portmaster`, `nes`, ...), or null. */
+  /** Top-level runtime platform (`native`, `portmaster`, `nes`, ...) for `kind = "app"`, or null. */
   platform: string | null;
   takedown_kind: string | null;
   takedown_reference: string | null;
@@ -194,8 +194,8 @@ export function summary(env: Env, g: GizletRow) {
     kind: g.kind,
     /** How an app is presented in the store; null for services and runtimes. */
     category: g.kind === "app" ? category : null,
-    /** Top-level game platform (`native`, `portmaster`, `nes`, ...) when `kind === "app"` and `category === "game"`, defaulting to `"native"`; null for non-games. */
-    platform: g.kind === "app" && category === "game" ? ((g.platform as GamePlatform | null) ?? "native") : null,
+    /** Top-level runtime platform (`native`, `portmaster`, `nes`, ...) when `kind === "app"`, defaulting to `"native"`; null for services and runtimes. */
+    platform: g.kind === "app" ? ((g.platform as GamePlatform | null) ?? "native") : null,
     /** Whether editors explicitly approved this gizlet for Store picks (`visibility === "listed"`), strictly separated from user self-published (`published`). */
     curated: g.visibility === "listed",
     tags,
@@ -464,7 +464,7 @@ export interface ListQuery {
   kind?: Kind;
   /** Store category for foreground apps. */
   category?: string;
-  /** Game platform filter (`native`, `portmaster`, `nes`, ...). */
+  /** Runtime platform filter (`native`, `portmaster`, `nes`, ...) for `kind = "app"`. */
   platform?: GamePlatform;
   target?: string;
   tier?: string;
@@ -613,7 +613,7 @@ export async function listGizlets(env: Env, query: ListQuery): Promise<GizletRow
   if (query.category === "learning") where.push(genreCondition(LEARNING, bind));
   else if (query.category) where.push(appCategoryCondition(query.category, bind));
   if (query.platform) {
-    if (query.category !== "game") where.push(appCategoryCondition("game", bind));
+    if (query.kind !== "app") where.push(`gizlets.kind = 'app'`);
     if (query.platform === "native") where.push(`(gizlets.platform = 'native' OR gizlets.platform IS NULL)`);
     else where.push(`gizlets.platform = ${bind(query.platform)}`);
   }
@@ -643,7 +643,7 @@ export async function exploreFacets(env: Env, query: { q?: string; picks?: boole
     return {
       ...c,
       listed: row.visibility === "listed",
-      platform: c.kind === "app" && c.category === "game" ? ((row.platform as GamePlatform | null) ?? "native") : null,
+      platform: c.kind === "app" ? ((row.platform as GamePlatform | null) ?? "native") : null,
     };
   });
 }

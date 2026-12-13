@@ -70,14 +70,13 @@ function exploreFilters(query: Record<string, string | undefined>) {
   const asKind = DISCOVERY_KINDS.includes(query.kind as Kind) ? (query.kind as Kind) : undefined;
   const requestedCategory = query.category && canonicalCategory(query.category);
   // A category is an app's; asking for one (as links from before kinds did) asks for apps.
-  const explicitCategory = asKind !== "service" && CATEGORIES.includes(requestedCategory as Category) ? (requestedCategory as Category) : undefined;
+  const category = asKind !== "service" && CATEGORIES.includes(requestedCategory as Category) ? (requestedCategory as Category) : undefined;
   const requestedPlatform = query.platform?.trim().toLowerCase();
   const platform =
-    asKind !== "service" && (!explicitCategory || explicitCategory === "game") && GAME_PLATFORMS.includes(requestedPlatform as GamePlatform)
+    asKind !== "service" && GAME_PLATFORMS.includes(requestedPlatform as GamePlatform)
       ? (requestedPlatform as GamePlatform)
       : undefined;
-  const category = explicitCategory ?? (platform ? "game" : undefined);
-  const kind = asKind ?? (category ? "app" : undefined);
+  const kind = asKind ?? (category || platform ? "app" : undefined);
   const genre = findGenre(query.genre) ?? (query.category === "learning" && kind === "app" ? LEARNING : undefined);
   const sorts = SORTS as readonly Sort[];
   const sort: Sort = sorts.includes(query.sort as Sort) ? (query.sort as Sort) : sorts[0]!;
@@ -104,7 +103,7 @@ export async function exploreData(env: Env, lang: Locale, query: Record<string, 
   for (const row of published) {
     if ((f.kind && f.kind !== row.kind) || (f.category && f.category !== row.category)) continue;
     const tags = available.filter((g) => row.tags.includes(g.id)).map((g) => g.id);
-    for (const key of f.category === "game" && row.platform ? ["", row.platform] : [""]) {
+    for (const key of f.kind === "app" && row.platform ? ["", row.platform] : [""]) {
       const group = totals[key] ??= {};
       for (const tag of ["", ...tags]) {
         const pair = group[tag] ??= [0, 0];
@@ -118,12 +117,19 @@ export async function exploreData(env: Env, lang: Locale, query: Record<string, 
       (g) =>
         (!where.kind || g.kind === where.kind) &&
         (!where.category || (g.kind === "app" && g.category === where.category)) &&
-        (!where.platform || (g.kind === "app" && g.category === "game" && g.platform === where.platform)) &&
+        (!where.platform || (g.kind === "app" && g.platform === where.platform)) &&
         (!where.genre || g.tags.includes(where.genre.id)),
     ).length;
   const genres = (under: Genre["under"]) =>
     GENRES.filter((g) => g.under === under)
-      .map((g) => ({ g, n: count({ genre: g, ...genrePlace(g), platform: under === "game" ? f.platform : undefined }) }))
+      .map((g) => ({
+        g,
+        n: count({
+          genre: g,
+          ...genrePlace(g),
+          platform: under !== "service" && (!f.category || f.category === under) ? f.platform : undefined,
+        }),
+      }))
       .filter(({ g, n }) => n > 0 || g === f.genre)
       .map(({ g, n }) => ({ id: g.id, name: g.names[lang], n, ...genrePlace(g) }));
   return {
@@ -142,7 +148,10 @@ export async function exploreData(env: Env, lang: Locale, query: Record<string, 
       totals,
       tags: GENRES.filter((g) => totals[""]?.[g.id] || g === f.genre).map((g) => ({ id: g.id, name: g.names[lang] })),
     },
-    platforms: GAME_PLATFORMS.map((id) => ({ id, n: count({ kind: "app", category: "game", platform: id }) })),
+    platforms: GAME_PLATFORMS.map((id) => ({
+      id,
+      n: count({ kind: "app", ...(f.category ? { category: f.category } : {}), platform: id }),
+    })),
     genres: { game: genres("game"), app: genres("app"), service: genres("service") },
     gizlets: rows.slice(0, pageSize).map((g) => card(env, summary(env, g))),
   };
