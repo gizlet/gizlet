@@ -23,7 +23,7 @@ import { dlUrl, isRemoved } from "./db";
 import type { Env } from "./env";
 import { findHandheld, handheldData, installData, portProgress, wantCounts } from "./devices";
 import { findHandle } from "./handles";
-import { availableR36Release } from "./os-release";
+import { availableOsBoardsRelease } from "./os-release";
 import { MAX_THEMES, patternRule, THEME_FILE, THEME_VERSION, themeCss } from "./theme";
 import { DEFAULT_LOCALE, LOCALES, matchLocale, MESSAGES, requestLocale, type Locale } from "./i18n";
 import { ensureGizlet } from "./registry";
@@ -247,11 +247,11 @@ site.get("/install", async (c) => {
   return respond(c, "install", data);
 });
 
-/** A supported handheld's four-step guide; its third step names the latest R36 release. */
+/** A supported handheld's four-step guide; its third step names the latest Gizlet OS release for its SoC. */
 site.get("/install/:id", async (c) => {
   const handheld = findHandheld(c.req.param("id"));
   if (handheld?.status !== "supported") return notFound(c);
-  const data = handheldData(handheld.id, await availableR36Release(c.env.BUCKET, c.env.DL_ORIGIN));
+  const data = handheldData(handheld.id, await availableOsBoardsRelease(c.env.BUCKET, c.env.DL_ORIGIN));
   if (!data) return notFound(c);
   return respond(c, "handheld", data);
 });

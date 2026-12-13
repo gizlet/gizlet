@@ -57,6 +57,26 @@ xpath "string(//details[@class='manual']//a[contains(@href, 'SHA256SUMS')]/@href
 body contains "Gizlet OS release <b>v0.2.10</b>"
 xpath "string(//li[@id='step-4']//dl[@class='boot-notes'])" contains "1024×768"
 
+# Allwinner H700 handhelds share the H700 SoC image.
+GET {{base}}/install/rg35xxplus?lang=en
+HTTP 200
+[Asserts]
+xpath "string(//h1)" == "RG35XX Plus"
+xpath "string(//li[@id='step-3']//div[@class='image-pick']/b)" == "H700 image"
+xpath "string(//li[@id='step-3']//div[@class='image-pick'])" contains "Shared with the RG40XX H"
+xpath "string(//details[@class='manual']//a[contains(@href, '.img.gz')]/@href)" == "https://gizlet.io/assets/releases/v0.2.10/soc/allwinner/h700/gizlet-os-h700.img.gz"
+xpath "string(//details[@class='manual']//a[contains(@href, 'SHA256SUMS')]/@href)" == "https://gizlet.io/assets/releases/v0.2.10/soc/allwinner/h700/SHA256SUMS"
+
+# Allwinner A133P TRIMUI Brick Pro uses the A133 SoC image.
+GET {{base}}/install/trimui-brick-pro?lang=en
+HTTP 200
+[Asserts]
+xpath "string(//h1)" == "TRIMUI Brick Pro"
+xpath "string(//li[@id='step-3']//div[@class='image-pick']/b)" == "A133 image"
+xpath "string(//details[@class='manual']//a[contains(@href, '.img.gz')]/@href)" == "https://gizlet.io/assets/releases/v0.2.10/soc/allwinner/a133/gizlet-os-a133.img.gz"
+xpath "string(//details[@class='manual']//a[contains(@href, 'SHA256SUMS')]/@href)" == "https://gizlet.io/assets/releases/v0.2.10/soc/allwinner/a133/SHA256SUMS"
+xpath "string(//li[@id='step-4']//dl[@class='boot-notes'])" contains "eMMC"
+
 GET {{base}}/install/wiki:R36MAX_2
 HTTP 404
 

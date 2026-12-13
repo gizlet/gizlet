@@ -363,15 +363,18 @@ xpath "count(//ol[@class='flow-steps']/li)" == 4
 xpath "string(//ol[@class='flow-steps']//*[@aria-current='step']//b)" == "Choose a handheld"
 xpath "count(//ol[@class='flow-steps']//span[@class='flow-link wait'])" == 3
 xpath "count(//ol[@class='flow-steps']//a)" == 0
-xpath "count(//ul[@class='choose-cards']/li/a[@class='choose-card'])" == 2
+xpath "count(//ul[@class='choose-cards']/li/a[@class='choose-card'])" == 5
 xpath "string((//a[@class='choose-card'])[1]/@href)" == "/install/r36s"
 xpath "string((//a[@class='choose-card'])[2]/@href)" == "/install/r36max2"
 xpath "string(//a[@href='/install/r36max2']//strong)" == "R36MAX2"
+xpath "count(//a[@class='choose-card'][@href='/install/rg35xxplus'])" == 1
+xpath "count(//a[@class='choose-card'][@href='/install/rg40xxh'])" == 1
+xpath "count(//a[@class='choose-card'][@href='/install/trimui-brick-pro'])" == 1
 xpath "count(//a[contains(@href, '.img')])" == 0
 xpath "count(//a[contains(@href, '/assets/releases/')])" == 0
 xpath "count(//li[@class='is-released'])" == 0
-xpath "count(//ul[@class='hh-list']/li[@class='is-voting'])" == 16
-xpath "count(//button[@class='want' and @data-device])" == 16
+xpath "count(//ul[@class='hh-list']/li[@class='is-voting'])" == 13
+xpath "count(//button[@class='want' and @data-device])" == 13
 xpath "count(//div[@id='handheld-results']//table)" == 0
 xpath "count(//section[@class='catalog-credits']//li)" == 4
 xpath "count(//section[@id='handhelds']//nav[contains(@class,'chips')]/a)" == 3
@@ -387,14 +390,14 @@ GET {{base}}/install?status=all&q=rg351&lang=en
 HTTP 200
 [Asserts]
 xpath "count(//li[@data-search and not(@hidden)])" == 3
-xpath "count(//button[@class='want' and @data-device])" == 16
+xpath "count(//button[@class='want' and @data-device])" == 13
 
 # The old Released list is the cards now: asking for it shows them and the default list.
 GET {{base}}/install?status=supported&lang=en
 HTTP 200
 [Asserts]
-xpath "count(//a[@class='choose-card'])" == 2
-xpath "count(//li[@data-search])" == 16
+xpath "count(//a[@class='choose-card'])" == 5
+xpath "count(//li[@data-search])" == 13
 xpath "string(//nav[contains(@class,'chips')]/a[@aria-current='page'])" == "Voting"
 
 GET {{base}}/install?status=catalog&lang=en

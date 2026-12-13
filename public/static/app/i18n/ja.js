@@ -245,6 +245,9 @@ export default {
       panel0: "初代 R36S、Panel 0（ST7703）",
       variants: "R36S V12、V20、G80C / G80CA の Panel 8（ST7703）または Panel 9（NV3051D）",
       max2: "R36MAX2、1024×768",
+      h700plus: "Anbernic RG35XX Plus（標準・rev6 パネル）。共通の H700 イメージは RG35XX 2024 / H / SP / Pro / RG28XX / RG34XX / RG CubeXX にも対応",
+      h700rg40: "Anbernic RG40XX H（標準・v2 パネル）および RG40XX V（共通の H700 イメージ）",
+      brickpro: "TRIMUI Brick Pro（TG4040）、3.95 インチ 1024×768 IPS",
     },
     updateTitle: "すでに Gizlet OS をお使いですか？",
     updateText: "「TF カード」で既存のシステムカードを選び、「システムを更新」を選択します。対応カードではアプリ、セーブデータ、設定が保持されます。",
@@ -286,6 +289,27 @@ export default {
       r36max2: {
         unsupported: [],
         notes: [{ title: "ランチャーのレイアウト", text: "ランチャーは R36MAX2 の 4.5 インチ 1024×768 画面に合わせて表示されます。" }],
+      },
+      rg35xxplus: {
+        unsupported: [],
+        notes: [
+          { title: "他の H700 機種やパネルを選ぶ", text: "H700 イメージの既定は RG35XX Plus です。他の Anbernic H700 機種や rev6 パネルでは、GIZLETBOOT パーティションに空の force-<dtb名> ファイルを作成します。" },
+          { title: "microSD のみで起動", text: "Gizlet OS は TF1 の microSD カードのみで動作し、純正カードには触れません。" },
+        ],
+      },
+      rg40xxh: {
+        unsupported: [],
+        notes: [
+          { title: "RG40XX H のデバイスツリーを選択する", text: "H700 イメージは Anbernic H700 各機種で共通のため、書き込み後に GIZLETBOOT パーティションへ空の force-sun50i-h700-anbernic-rg40xx-h（または -v2-panel）ファイルを作成してください。" },
+          { title: "microSD のみで起動", text: "Gizlet OS は TF1 の microSD カードのみで動作し、純正カードには触れません。" },
+        ],
+      },
+      "trimui-brick-pro": {
+        unsupported: [],
+        notes: [
+          { title: "内蔵 eMMC は書き換えません", text: "TRIMUI Brick Pro は内蔵 eMMC より先に外部 TF カードから起動します。Gizlet OS は内蔵 eMMC を /media/emmc/ に読み取り専用でマウントし、純正システムには触れません。" },
+          { title: "オープンソース PowerVR グラフィックス", text: "メインライン Linux の PowerVR ドライバと Runtime 1 の Mesa Vulkan + Zink を使用します。初期実機向けの調整を継続しています。" },
+        ],
       },
     },
   },

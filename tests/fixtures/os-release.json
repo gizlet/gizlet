@@ -9,6 +9,20 @@
           "checksum": "soc/rockchip/rk3326/SHA256SUMS"
         }
       }
+    },
+    "allwinner": {
+      "h700": {
+        "image": {
+          "path": "soc/allwinner/h700/gizlet-os-h700.img.gz",
+          "checksum": "soc/allwinner/h700/SHA256SUMS"
+        }
+      },
+      "a133": {
+        "image": {
+          "path": "soc/allwinner/a133/gizlet-os-a133.img.gz",
+          "checksum": "soc/allwinner/a133/SHA256SUMS"
+        }
+      }
     }
   }
 }

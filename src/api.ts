@@ -104,14 +104,13 @@ import { assertIndexingAllowed, DMCA_EMAIL, listTakedowns, ownerKeyForGithub, re
 import { resolvePackageRuntimes } from "./runtimes";
 import { developerFor, developerJson } from "./developers";
 import { myContributions, socialContributors, type RankingScope } from "./contributors";
-import { deviceView, findCatalogHandheld, findHandheld, handheldImage, handheldJson, listHandhelds, needsR36Release, portProgress, wantCounts } from "./devices";
+import { deviceView, findCatalogHandheld, findHandheld, handheldImage, handheldJson, listHandhelds, needsOsRelease, portProgress, wantCounts } from "./devices";
 import type { Env } from "./env";
 import { appCanManage, canManage, githubUser, NotFound, repositoryIdAt, reader, UpstreamError, UserTokenRejected } from "./github";
 import { adoptRepositoryId, claimLink, getLink, LINK_MAX, LINK_MIN, linkProblem, minLengthOf, normalizeLinkId, releaseLink, resolveLink, shortLinkIn, shortUrl, type LinkProblem } from "./links";
 import { reportInfected } from "./mirror";
-import { availableR36Release } from "./os-release";
+import { availableOsBoardsRelease, latestOsRelease } from "./os-release";
 import { AuthError, verifyActionsToken, type ActionsClaims } from "./oidc";
-import { latestOsRelease } from "./os-release";
 import { channelState, deleteGizlet, ensureGizlet, indexRelease, isDeletedGizlet, pickInstallRecovering, setVisibility } from "./registry";
 import { renderMarkdown } from "./markdown";
 import { postRendering } from "./blog-page";
@@ -793,7 +792,7 @@ api.get("/api/v1/handhelds", async (c) => {
   if (requested !== undefined && !view) return apiError(c, 400, "bad_request", "status must be released, developing, voting or unpicked");
   const [counts, ports] = await Promise.all([wantCounts(c.env), portProgress(c.env)]);
   const listing = listHandhelds(view ?? "tracked", { q: c.req.query("q"), page: c.req.query("page") }, counts, ports);
-  const release = needsR36Release(listing.rows) ? await availableR36Release(c.env.BUCKET, c.env.DL_ORIGIN) : null;
+  const release = needsOsRelease(listing.rows) ? await availableOsBoardsRelease(c.env.BUCKET, c.env.DL_ORIGIN) : null;
   const handhelds = listing.rows.flatMap((entry) => {
     const download_url = handheldImage(entry, release);
     if (view === "released" && !download_url) return [];

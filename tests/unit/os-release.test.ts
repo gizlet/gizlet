@@ -1,8 +1,9 @@
-// The RK3326 / R36 family's card image in the latest Gizlet OS release (src/os-release.ts):
-// listed as rockchip.rk3326 since 0.8.0, gameconsole.r36 in 0.4.50–0.7.x, and gameconsole.r36s before.
+// Board / SoC card images in the latest Gizlet OS release (src/os-release.ts):
+// rockchip.rk3326 (since 0.8.0; legacy gameconsole.r36 / gameconsole.r36s),
+// allwinner.h700, and allwinner.a133.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { latestR36Release } from "../../src/os-release.ts";
+import { boardReleaseFor, latestOsBoardsRelease, latestR36Release } from "../../src/os-release.ts";
 
 /** An R2 bucket holding these manifests, by release tag. */
 function bucket(manifests: Record<string, unknown>) {
@@ -47,6 +48,39 @@ test("the newest release's RK3326 SoC image", async () => {
     filename: "gizlet-os-rk3326.img.gz",
     checksum: "https://gizlet.io/assets/releases/v0.8.0/soc/rockchip/rk3326/SHA256SUMS",
   });
+});
+
+test("multi-SoC release exposes rockchip.rk3326, allwinner.h700 and allwinner.a133", async () => {
+  const multi = {
+    schema_version: 1,
+    tag: "v0.9.0",
+    boards: {
+      rockchip: {
+        rk3326: { image: { path: "soc/rockchip/rk3326/gizlet-os-rk3326.img.gz", checksum: "soc/rockchip/rk3326/SHA256SUMS" } },
+      },
+      allwinner: {
+        h700: { image: { path: "soc/allwinner/h700/gizlet-os-h700.img.gz", checksum: "soc/allwinner/h700/SHA256SUMS" } },
+        a133: { image: { path: "soc/allwinner/a133/gizlet-os-a133.img.gz", checksum: "soc/allwinner/a133/SHA256SUMS" } },
+      },
+    },
+  };
+  const release = await latestOsBoardsRelease(bucket({ "v0.9.0": multi }), origin);
+  assert.equal(release?.tag, "v0.9.0");
+  assert.deepEqual(boardReleaseFor(release, ["allwinner.h700"]), {
+    tag: "v0.9.0",
+    board: "allwinner.h700",
+    image: "https://gizlet.io/assets/releases/v0.9.0/soc/allwinner/h700/gizlet-os-h700.img.gz",
+    filename: "gizlet-os-h700.img.gz",
+    checksum: "https://gizlet.io/assets/releases/v0.9.0/soc/allwinner/h700/SHA256SUMS",
+  });
+  assert.deepEqual(boardReleaseFor(release, ["allwinner.a133"]), {
+    tag: "v0.9.0",
+    board: "allwinner.a133",
+    image: "https://gizlet.io/assets/releases/v0.9.0/soc/allwinner/a133/gizlet-os-a133.img.gz",
+    filename: "gizlet-os-a133.img.gz",
+    checksum: "https://gizlet.io/assets/releases/v0.9.0/soc/allwinner/a133/SHA256SUMS",
+  });
+  assert.equal(boardReleaseFor(release, ["rockchip.rk3566"]), null);
 });
 
 test("rockchip.rk3326 takes precedence when a manifest lists both", async () => {
