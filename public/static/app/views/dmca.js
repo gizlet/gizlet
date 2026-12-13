@@ -1,1 +1,39 @@
-import{html as c}from"../html.js";import{rich as n}from"../text.js";import{copyButton as s,icon as a}from"../ui.js";const d=!0,h=(l,t)=>`${t.dmca.heading} · Gizlet`;function m(l,{t}){const e=t.dmca,o=l.contactEmail;return c`<section class="band"> <div class="wrap"> <h1 class="display">${e.heading}</h1> <p class="lede">${e.lede}</p> </div> </section> <div class="wrap prose"> <section class="acct-card"> <h2>${e.agentTitle}</h2> <p>${e.agentText}</p> <p class="btns"> <a class="btn" href="mailto:${o}">${a("envelope")}${o}</a> ${s(o,t.devices.copy,t.devices.copied)} </p> </section> <h2>${e.noticeTitle}</h2> <p>${e.noticeIntro}</p> <ol>${e.noticeItems.map(i=>c`<li>${n(i)}</li>`)}</ol> <h2>${e.counterTitle}</h2> <p>${e.counterIntro}</p> <ol>${e.counterItems.map(i=>c`<li>${n(i)}</li>`)}</ol> <h2>${e.repeatTitle}</h2> <p>${e.repeatText}</p> <h2>${e.isolationTitle}</h2> <p>${e.isolationText}</p> </div>`}export{m as render,h as title,d as wide};
+import { html } from "../html.js";
+import { rich } from "../text.js";
+import { copyButton, icon } from "../ui.js";
+
+export const wide = true;
+
+export const title = (_d, t) => `${t.dmca.heading} · Gizlet`;
+
+export function render({ contactEmail }, { t }) {
+  const policy = t.dmca;
+  return html`<section class="band">
+  <div class="wrap">
+    <h1 class="display">${policy.heading}</h1>
+    <p class="lede">${policy.lede}</p>
+  </div>
+</section>
+<div class="wrap dmca-page">
+  <section class="acct-card">
+    <h2>${policy.agentTitle}</h2>
+    <p>${policy.agentText}</p>
+    <div class="btns">
+      <a class="btn" href="mailto:${contactEmail}">${icon("envelope-simple")}${contactEmail}</a>
+      ${copyButton(contactEmail, t.devices.copy, t.devices.copied)}
+    </div>
+  </section>
+  <div class="prose">
+    <h2>${policy.noticeTitle}</h2>
+    <p>${policy.noticeIntro}</p>
+    <ol>${policy.noticeItems.map((item) => html`<li>${rich(item)}</li>`)}</ol>
+    <h2>${policy.counterTitle}</h2>
+    <p>${policy.counterIntro}</p>
+    <ol>${policy.counterItems.map((item) => html`<li>${rich(item)}</li>`)}</ol>
+    <h2>${policy.repeatTitle}</h2>
+    <p>${policy.repeatText}</p>
+    <h2>${policy.isolationTitle}</h2>
+    <p>${policy.isolationText}</p>
+  </div>
+</div>`;
+}

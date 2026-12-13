@@ -86,6 +86,42 @@ test("sidebar rail uses vertical keyboard navigation and aligns Security groups 
   await expect(problems).toEqual([]);
 });
 
+test("layout: account panels keep one gutter and the handle form stays inside its card", async ({ page, baseURL, problems }) => {
+  await page.context().setExtraHTTPHeaders({ "cf-connecting-ip": "192.0.2.136" });
+  await signUpAccount(page, baseURL!, `layout-insets-${Date.now()}@example.test`, "/account#fame");
+  for (const lang of ["en", "zh-CN", "zh-TW", "ja"]) {
+    await page.goto(`/account?lang=${lang}#fame`);
+    await ready(page, "account");
+    for (const width of [320, 375, 720, 721, 768, 1440]) {
+      await page.setViewportSize({ width, height: 844 });
+      await page.locator("#tab-fame").click();
+      await page.evaluate(() => document.fonts.ready);
+      const metrics = await page.locator("#handle-form").evaluate((form) => {
+        const pad = form.parentElement!, rail = document.querySelector(".acct-tabs")!.getBoundingClientRect();
+        const box = pad.getBoundingClientRect(), field = form.getBoundingClientRect();
+        return {
+          gutters: [rail.left, innerWidth - rail.right, box.left - 1, innerWidth - box.right - 1],
+          insets: [field.left - box.left, box.right - field.right],
+          input: form.querySelector("input")!.clientWidth,
+          buttonInside: form.querySelector("button")!.getBoundingClientRect().right <= field.right,
+        };
+      });
+      const label = `${lang} at ${width}px`, gutter = width <= 720 ? 18 : 32, inset = width < 600 ? 16 : 24;
+      if (width < 960) expect(metrics.gutters, label).toEqual([0, 0, gutter, gutter]);
+      expect(metrics.insets, label).toEqual([inset, inset]);
+      expect(metrics.input, label).toBeGreaterThan(0);
+      expect(metrics.buttonInside, label).toBe(true);
+      await page.locator("#tab-gizlets").click();
+      const empty = page.locator(".empty.acct-link");
+      await expect(empty).toBeVisible();
+      expect(await empty.evaluate((el) => el.scrollWidth <= el.clientWidth), label).toBe(true);
+    }
+  }
+  await page.goto("/device");
+  await ready(page, "device");
+  expect(await page.locator("#device").evaluate((form) => document.querySelector("footer")!.getBoundingClientRect().top - form.getBoundingClientRect().bottom)).toBe(72);
+});
+
 test("narrow viewports render one scrollable tab row with zero page overflow and keep the selected tab in view", async ({ page, baseURL, problems }) => {
   await page.context().setExtraHTTPHeaders({ "cf-connecting-ip": "192.0.2.132" });
   await signUpAccount(page, baseURL!, `layout-narrow-${Date.now()}@example.test`, "/account#security");

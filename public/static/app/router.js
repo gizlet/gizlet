@@ -346,7 +346,6 @@ async function show(url, page, how, n) {
       navigator.serviceWorker?.controller?.postMessage({ type: "language" });
     }
     document.querySelector("body > header").outerHTML = layout.header(ctx).toString();
-    document.body.classList.toggle("home", Boolean(view.wide));
     main.dataset.view = page.view;
     main.dataset.rendered = String(Date.now());
     if (css !== null) {

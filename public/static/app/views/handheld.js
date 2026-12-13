@@ -89,7 +89,7 @@ export function render(d, ctx) {
     <div class="copy">
       <a class="back" href="/install">${icon("arrow-left")} ${t.back}</a>
       <p class="kicker">${d.maker}</p>
-      <h1 class="display">${d.name}</h1>
+      <h1 class="display${d.name.length > 5 ? " long-name" : ""}">${d.name}</h1>
       <p class="lede">${t.detailLede(d.name)}</p>
     </div>
     <div class="device-art">${handheld(bootScreen, d.body, "big")}</div>

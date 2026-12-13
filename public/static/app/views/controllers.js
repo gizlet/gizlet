@@ -21,7 +21,7 @@ export function render(_d, { t }) {
 </section>
 <section class="acct-card">
   <h2>${p.controller}</h2>
-  <label class="ctl-row"><input type="checkbox" id="ctl-swap"> ${p.swap}</label>
+  <label class="ctl-swap"><input type="checkbox" id="ctl-swap"><span>${p.swap}</span></label>
   <div class="ctl-dead" id="ctl-dead"></div>
 </section>
 <script type="application/json" id="player-i18n">${raw(JSON.stringify({ ...p, title: undefined, reserved: p.reserved("{key}"), remove: p.remove("{key}") }).replace(/</g, "\\u003c"))}</script>
