@@ -527,7 +527,7 @@ export default {
       groups: { desktop: "デスクトップ版", website: "ウェブサイト", handheld: "携帯機", start: "まずはここから", make: "つくる", publish: "公開する", reference: "リファレンス" },
       posts: {
         "flash-gizlet-os-r36s": "インストール", "desktop-launcher": "デスクトップ版ランチャー",
-        "device-sign-in": "デバイスログイン", openrouter: "OpenRouter 連携", "earn-fame": "Fame を獲得", "follow-gizlet": "最新情報の追い方",
+        "device-sign-in": "デバイスログイン", openrouter: "OpenRouter 連携", "earn-fame": "Fame を獲得", "store-default-ranking": "ストアの並び順と厳選", "follow-gizlet": "最新情報の追い方",
         handhelds: "対応機種と投票", "launcher-basics": "携帯機ランチャー",
         "your-first-gizlet-in-one-sentence": "一文ではじめての Gizlet", "how-gizlet-works": "Gizlet の仕組み",
         "choose-a-stack": "技術スタックの選び方", "handheld-game-design": "携帯機向けの設計",
