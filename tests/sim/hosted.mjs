@@ -186,6 +186,25 @@ async function build({
   // Submitting before Step 2 (PUT .../packages) MUST return 409 packages_not_registered.
   if (testIncomplete) {
     await refused(await call("POST", `${H}/builds/${open.build}/submit`, { token: open.upload_token }), 409, "packages_not_registered", "submit before registering packages");
+
+    // Omit the Mac package so a valid size reaches missing_package without reserving or uploading a large blob.
+    const gib = 1024 ** 3;
+    for (const [target, size, code] of [
+      [OS.target, gib + 1, "missing_package"],
+      [OS.target, 2 * gib, "missing_package"],
+      [OS.target, 2 * gib + 1, "bad_file"],
+      ["wasm32-unknown-emscripten", gib / 2 + 1, "bad_file"],
+    ]) {
+      await refused(
+        await call("PUT", `${H}/builds/${open.build}/packages`, {
+          token: open.upload_token,
+          body: { packages: [{ target, tier: OS.tier, size, sha256: sha(icon) }] },
+        }),
+        422,
+        code,
+        `checking ${target} package size ${size}`,
+      );
+    }
   }
 
   // Step 2: Patch ZIPs locally with open.version, hash final patched bytes, register packages using upload_token ONLY.
