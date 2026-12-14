@@ -5,7 +5,7 @@
  * for one) and handheld.js (that handheld's four-step guide).
  */
 import type { Env } from "./env";
-import catalogData from "./handheld-catalog.json";
+import catalogData from "./handheld-catalog.json" with { type: "json" };
 import type { R36Release } from "./os-release";
 
 export type Status = "supported" | "wanted";
@@ -128,6 +128,25 @@ const catalog: CatalogEntry[] = [
   ...HANDHELDS,
   ...catalogData.filter((entry) => !tracked.has(entry.id)),
 ];
+
+/** Authoritative handheld catalog for external consumers (e.g. dashboard.gizlet.io). */
+export function handheldCatalog() {
+  return catalog.map((h) => {
+    const reference = references.get(h.id);
+    const known = tracked.get(h.id);
+    return {
+      id: h.id,
+      name: h.name,
+      maker: h.maker ?? "",
+      soc: h.soc ?? "",
+      screen: h.screen ?? "",
+      supported: known?.status === "supported",
+      tracked: Boolean(known),
+      wiki: reference?.wiki ?? null,
+      space: reference?.space ?? null,
+    };
+  });
+}
 const CATALOG_PAGE_SIZE = 40;
 
 /** How many accounts want each handheld. */

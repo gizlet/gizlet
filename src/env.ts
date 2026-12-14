@@ -14,6 +14,8 @@ export interface Env {
   CLOUD_QUOTA_BYTES?: string;
 
   SITE_ORIGIN: string;
+  /** Origin of the standalone staff dashboard (dashboard.gizlet.io) allowed for SSO redirects. */
+  DASHBOARD_ORIGIN?: string;
   DL_ORIGIN: string;
   /** github.com, or a fixture server in local tests. */
   GITHUB_WEB: string;

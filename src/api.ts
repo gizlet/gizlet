@@ -104,7 +104,7 @@ import { assertIndexingAllowed, DMCA_EMAIL, listTakedowns, ownerKeyForGithub, re
 import { resolvePackageRuntimes } from "./runtimes";
 import { developerFor, developerJson } from "./developers";
 import { myContributions, socialContributors, type RankingScope } from "./contributors";
-import { deviceView, findCatalogHandheld, findHandheld, handheldImage, handheldJson, listHandhelds, needsR36Release, portProgress, wantCounts } from "./devices";
+import { deviceView, findCatalogHandheld, findHandheld, handheldCatalog, handheldImage, handheldJson, listHandhelds, needsR36Release, portProgress, wantCounts } from "./devices";
 import type { Env } from "./env";
 import { appCanManage, canManage, githubUser, NotFound, repositoryIdAt, reader, UpstreamError, UserTokenRejected } from "./github";
 import { adoptRepositoryId, claimLink, getLink, LINK_MAX, LINK_MIN, linkProblem, minLengthOf, normalizeLinkId, releaseLink, resolveLink, shortLinkIn, shortUrl, type LinkProblem } from "./links";
@@ -262,6 +262,7 @@ api.get("/api/v1", (c) =>
       "GET /api/v1/resolve?url=",
       "GET /api/v1/links/{id}",
       "GET /api/v1/handhelds?status=&q=&page=",
+      "GET /api/v1/handhelds/catalog",
       "GET /api/v1/os/releases/latest?channel=",
       "POST /api/v1/publish",
       "POST /api/v1/hosted/inspect",
@@ -786,6 +787,10 @@ api.get("/api/v1/resolve", async (c) => {
     ...(short ? { short_link: short } : {}),
   });
 });
+
+api.get("/api/v1/handhelds/catalog", (c) =>
+  c.json({ handhelds: handheldCatalog() }, 200, { "cache-control": "public, max-age=300" }),
+);
 
 api.get("/api/v1/handhelds", async (c) => {
   const requested = c.req.query("status");

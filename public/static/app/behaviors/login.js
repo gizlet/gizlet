@@ -6,14 +6,19 @@ export function mount(root, signal) {
   const form = root.querySelector("#signin");
   const submit = form.querySelector("button[type=submit]");
   const toggle = root.querySelector("#toggle");
-  const next = nextPath("/account");
+  const dashboardOrigin = form.dataset.dashboardOrigin ?? "";
+  const next = nextPath("/account", dashboardOrigin ? [dashboardOrigin] : []);
+  const goNext = (opts) => {
+    if (/^https?:\/\//i.test(next)) location.assign(next);
+    else router.navigate(next, opts);
+  };
   // Email links come back here: signed in once confirmed, else with ?error= (an expired link, say).
   const params = new URLSearchParams(location.search);
   const callbackURL = `/login?${new URLSearchParams({ verified: "1", next })}`;
   if (params.get("error")) message(Object.hasOwn(t.errors ?? {}, params.get("error")) ? t.errors[params.get("error")] : t.errors?.INVALID_TOKEN);
   else if (params.get("deleted") === "1") message(t.accountDeleted);
   else if (params.get("verified") === "1") {
-    router.forget().then(() => router.navigate(next, { replace: true }));
+    router.forget().then(() => goNext({ replace: true }));
     return;
   }
   let signingUp = false;
@@ -41,7 +46,7 @@ export function mount(root, signal) {
       }
       await call("/sign-in/email", { email, password, callbackURL });
       await router.forget();
-      router.navigate(next);
+      goNext();
     } catch (err) {
       message(err.message);
     } finally {

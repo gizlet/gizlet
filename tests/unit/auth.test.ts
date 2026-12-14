@@ -3,19 +3,43 @@ import { test } from "node:test";
 
 const g = globalThis as unknown as { location: URL };
 
-async function nextPathFor(next: string): Promise<string> {
+async function nextPathFor(next: string, allowedOrigins?: string[]): Promise<string> {
   g.location = new URL(`https://gizlet.io/login?next=${encodeURIComponent(next)}`);
   // @ts-expect-error: the browser module has no type declarations.
-  const { nextPath } = (await import("../../public/static/app/auth.js")) as { nextPath: (fallback: string) => string };
-  return nextPath("/account");
+  const { nextPath } = (await import("../../public/static/app/auth.js")) as { nextPath: (fallback: string, allowedOrigins?: string[]) => string };
+  return nextPath("/account", allowedOrigins);
 }
 
-test("login return paths stay on this site", async () => {
+test("login return paths stay on this site or allowed dashboard origin", async () => {
   assert.equal(await nextPathFor("/device?user_code=ABCD"), "/device?user_code=ABCD");
   assert.equal(await nextPathFor("/a/../account#x"), "/account#x");
   for (const bad of ["//evil.example", "/\\evil.example", "/\\\\evil.example", "https://evil.example/", "javascript:alert(1)", "evil", "/\t/evil.example"]) {
     assert.equal(await nextPathFor(bad), "/account", JSON.stringify(bad));
   }
+  const allowed = ["https://dashboard.gizlet.io"];
+  assert.equal(await nextPathFor("https://dashboard.gizlet.io/gizlets?q=os#top", allowed), "https://dashboard.gizlet.io/gizlets?q=os#top");
+  for (const bad of [
+    "https://dashboard.gizlet.io.evil.example/",
+    "http://dashboard.gizlet.io/overview",
+    "https://user@dashboard.gizlet.io/overview",
+    "https://evil.example/",
+    "//dashboard.gizlet.io/overview",
+    "javascript:alert(1)",
+  ]) {
+    assert.equal(await nextPathFor(bad, allowed), "/account", JSON.stringify(bad));
+  }
+  // Without explicit allowlist, dashboard origin is still rejected.
+  assert.equal(await nextPathFor("https://dashboard.gizlet.io/overview"), "/account");
+});
+
+test("authOptions trusts DASHBOARD_ORIGIN when configured", async () => {
+  const { authOptions } = await import("../../src/auth.ts");
+  const base = { SITE_ORIGIN: "https://gizlet.io", GITHUB_API: "https://api.github.com", BETTER_AUTH_SECRET: "x", MAIL_FROM: "Gizlet <hello@gizlet.io>" };
+  assert.deepEqual(authOptions(base, {} as never).trustedOrigins, ["https://gizlet.io"]);
+  assert.deepEqual(
+    authOptions({ ...base, DASHBOARD_ORIGIN: "https://dashboard.gizlet.io/" }, {} as never).trustedOrigins,
+    ["https://gizlet.io", "https://dashboard.gizlet.io"],
+  );
 });
 
 test("device page helpers keep only user_code, detect device next paths, and pick safe account labels", async () => {

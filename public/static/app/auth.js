@@ -48,17 +48,38 @@ export async function api(method, path, body) {
   throw new Error(t.errors?.[data?.error?.code] ?? data?.error?.message ?? fmt(t.requestFailed, { status: res.status }));
 }
 
-/** A path on this site to return to, from ?next=; anything that resolves elsewhere is ignored. */
-export function nextPath(fallback) {
+/**
+ * A destination to return to after sign-in, from ?next=: same-origin paths, or full URLs whose
+ * origin matches one of `allowedOrigins` (e.g. dashboard.gizlet.io). Everything else is ignored.
+ */
+export function nextPath(fallback, allowedOrigins = []) {
   const next = new URLSearchParams(location.search).get("next");
-  if (!next || !next.startsWith("/")) return fallback;
+  if (!next) return fallback;
+  if (next.startsWith("/")) {
+    let url;
+    try {
+      url = new URL(next, location.origin);
+    } catch {
+      return fallback;
+    }
+    return url.origin === location.origin ? url.pathname + url.search + url.hash : fallback;
+  }
+  if (!allowedOrigins.length || !/^https?:\/\//i.test(next)) return fallback;
   let url;
   try {
-    url = new URL(next, location.origin);
+    url = new URL(next);
   } catch {
     return fallback;
   }
-  return url.origin === location.origin ? url.pathname + url.search + url.hash : fallback;
+  if (url.username || url.password) return fallback;
+  const allowed = new Set();
+  for (const origin of allowedOrigins) {
+    if (!origin) continue;
+    try {
+      allowed.add(new URL(origin).origin);
+    } catch {}
+  }
+  return allowed.has(url.origin) ? url.origin + url.pathname + url.search + url.hash : fallback;
 }
 
 export function signIn(next) {
