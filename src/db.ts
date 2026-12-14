@@ -2,7 +2,6 @@ import type { Env } from "./env";
 import { LEARNING, type Genre } from "./categories.ts";
 import { appCategoryCondition, genreCondition, tagSql } from "./catalog-filters.ts";
 import { deviceArtUrl } from "./device-art.ts";
-import { parseFeaturedConfig } from "./featured-config.ts";
 import { compareVersions, stableVersionSql, storedClassification, storedSpec, tierRunsOn, type Channel, type Control, type GamePlatform, type GizletToml, type Kind, type PackageSpec, type Tier } from "./schema.ts";
 import { ratingAverage } from "./score.ts";
 import { WEB_TARGET } from "./check.ts";
@@ -226,6 +225,7 @@ export function summary(env: Env, g: GizletRow) {
     device_cover_url: g.cover && g.latest_tag ? deviceArtUrl(env, g.repo, g.latest_tag, "cover.png") : null,
     version: g.version,
     tag: g.latest_tag,
+    created_at: new Date(g.created_at).toISOString(),
     updated_at: new Date(g.updated_at).toISOString(),
     targets: parse<string[]>(g.targets, []),
     tiers: parse<string[]>(g.tiers, []),
@@ -506,9 +506,49 @@ export interface ListQuery {
  */
 export const listChannel = (channel: Channel | null): Channel => channel ?? "stable";
 
-export type ListSort = "fame" | "updated" | "score" | "rating" | "downloads" | "likes" | "comments";
-export const LIST_SORTS: readonly ListSort[] = ["fame", "updated", "score", "rating", "downloads", "likes", "comments"];
-const ORDER: Record<ListSort, string> = {
+export type ListSort = "default" | "fame" | "updated" | "score" | "rating" | "downloads" | "likes" | "comments";
+export const LIST_SORTS: readonly ListSort[] = ["default", "fame", "updated", "score", "rating", "downloads", "likes", "comments"];
+
+/** Weights for the unified `default` ranking (web Explore, home, and handheld/desktop Store). */
+export const DEFAULT_RANK_WEIGHTS = {
+  fameMax: 100,
+  fameK: 200,
+  newMax: 30,
+  newHalfLifeDays: 7,
+  updateMax: 8,
+  updateHalfLifeDays: 3,
+} as const;
+
+const MS_PER_DAY = 86_400_000;
+
+/**
+ * Default ranking score (0–138): saturating cumulative Fame + 7-day half-life new-launch
+ * boost (`created_at`) + 3-day half-life recent-update pulse (`updated_at`).
+ */
+export function defaultScore(flame: number, createdAtMs: number, updatedAtMs: number, nowMs: number): number {
+  const f = Math.max(0, flame);
+  const ageDays = Math.max(0, (nowMs - createdAtMs) / MS_PER_DAY);
+  const updateDays = Math.max(0, (nowMs - updatedAtMs) / MS_PER_DAY);
+  const { fameMax, fameK, newMax, newHalfLifeDays, updateMax, updateHalfLifeDays } = DEFAULT_RANK_WEIGHTS;
+  return (
+    (fameMax * f) / (f + fameK) +
+    newMax / (1 + ageDays / newHalfLifeDays) +
+    updateMax / (1 + updateDays / updateHalfLifeDays)
+  );
+}
+
+/** D1/SQLite `ORDER BY` clause for `sort=default` using pure arithmetic (no `log`/`exp`/`pow`). */
+export function defaultOrderSql(table: string, nowParam: string): string {
+  const { fameMax, fameK, newMax, newHalfLifeDays, updateMax, updateHalfLifeDays } = DEFAULT_RANK_WEIGHTS;
+  const f = `max(0.0, CAST(${table}.flame AS REAL))`;
+  return `(
+    ${fameMax}.0 * ${f} / (${f} + ${fameK}.0)
+    + ${newMax}.0 / (1.0 + max(0.0, CAST(${nowParam} - ${table}.created_at AS REAL) / ${MS_PER_DAY}.0) / ${newHalfLifeDays}.0)
+    + ${updateMax}.0 / (1.0 + max(0.0, CAST(${nowParam} - ${table}.updated_at AS REAL) / ${MS_PER_DAY}.0) / ${updateHalfLifeDays}.0)
+  ) DESC, ${table}.flame DESC, ${table}.updated_at DESC, ${table}.repo ASC`;
+}
+
+const ORDER: Record<Exclude<ListSort, "default">, string> = {
   fame: "flame DESC, updated_at DESC, repo ASC",
   updated: "updated_at DESC, repo",
   score: "score DESC, updated_at DESC, repo",
@@ -630,7 +670,9 @@ export async function listGizlets(env: Env, query: ListQuery): Promise<GizletRow
   if (query.genres) {
     where.push(query.genres.length ? `(${query.genres.map((genre) => genreCondition(genre, bind)).join(" OR ")})` : "0");
   }
-  const sql = `SELECT * FROM gizlets WHERE ${where.join(" AND ")} ORDER BY ${ORDER[query.sort ?? "fame"]} LIMIT ${bind(query.limit)} OFFSET ${bind(query.offset)}`;
+  const sort = query.sort ?? "default";
+  const orderBy = sort === "default" ? defaultOrderSql("gizlets", bind(Date.now())) : ORDER[sort];
+  const sql = `SELECT * FROM gizlets WHERE ${where.join(" AND ")} ORDER BY ${orderBy} LIMIT ${bind(query.limit)} OFFSET ${bind(query.offset)}`;
   const { results } = await env.DB.prepare(sql).bind(...binds).all<GizletRow>();
   return results;
 }
@@ -655,23 +697,40 @@ export async function exploreFacets(env: Env, query: { q?: string; picks?: boole
 }
 
 /**
- * Home lists: hand-picked collections plus automatic sections, all of listed gizlets; a device passes
- * what it can install, and the API its channel (listChannel).
+ * Compatibility home & featured lists: curator `awesome` picks plus automatic sections, all of
+ * listed gizlets ranked by `default` (with `new` by newest update and `popular` by downloads).
+ * A device passes what it can install, and the API its channel (listChannel).
  */
 export async function featured(env: Env, filter: DeviceFilter = {}, channel?: Channel) {
-  const collections = await loadFeaturedCollections(env);
-  const repos = [...new Set(collections.flatMap((collection) => collection.repos))];
-  const statement = (sql: (listed: string) => string, ...first: unknown[]) => {
-    const binds = [...first];
-    const listed = [publicListed("g", channel), ...deviceConditions("g", filter, binder(binds), channel)].join(" AND ");
-    return env.DB.prepare(sql(listed)).bind(...binds);
+  const now = Date.now();
+  const statement = (sql: (listed: string, bind: (v: unknown) => string) => string) => {
+    const binds: unknown[] = [];
+    const bind = binder(binds);
+    const listed = [publicListed("g", channel), ...deviceConditions("g", filter, bind, channel)].join(" AND ");
+    return env.DB.prepare(sql(listed, bind)).bind(...binds);
   };
-  const [{ results: items = [] } = {}, { results: recent = [] } = {}, { results: popular = [] } = {}] = await env.DB.batch<GizletRow>([
-    statement((listed) => `SELECT g.* FROM json_each(?1) AS pick JOIN gizlets g ON g.repo = pick.value WHERE ${listed}`, JSON.stringify(repos)),
-    statement((listed) => `SELECT g.* FROM gizlets g WHERE ${listed} ORDER BY g.updated_at DESC LIMIT 24`),
+  const [
+    { results: awesomeRows = [] } = {},
+    { results: rankedApps = [] } = {},
+    { results: rankedServices = [] } = {},
+    { results: recent = [] } = {},
+    { results: popular = [] } = {},
+  ] = await env.DB.batch<GizletRow>([
+    statement(
+      (listed, bind) =>
+        `SELECT g.* FROM gizlets g WHERE ${listed} AND EXISTS (SELECT 1 FROM json_each(g.marks) WHERE value = 'awesome') ORDER BY ${defaultOrderSql("g", bind(now))} LIMIT 24`,
+    ),
+    statement(
+      (listed, bind) =>
+        `SELECT g.* FROM gizlets g WHERE ${listed} AND g.kind = 'app' ORDER BY ${defaultOrderSql("g", bind(now))} LIMIT 48`,
+    ),
+    statement(
+      (listed, bind) =>
+        `SELECT g.* FROM gizlets g WHERE ${listed} AND g.kind = 'service' ORDER BY ${defaultOrderSql("g", bind(now))} LIMIT 24`,
+    ),
+    statement((listed) => `SELECT g.* FROM gizlets g WHERE ${listed} ORDER BY g.updated_at DESC, g.repo ASC LIMIT 12`),
     statement((listed) => `SELECT g.* FROM gizlets g WHERE ${listed} AND g.downloads > 0 ORDER BY g.downloads DESC, g.updated_at DESC LIMIT 12`),
   ]);
-  const byRepo = new Map(items.map((g) => [g.repo, g]));
   const section = (id: string, title: string, titles: Record<string, string>, layout: string, rows: GizletRow[]) => ({
     id,
     title,
@@ -679,69 +738,24 @@ export async function featured(env: Env, filter: DeviceFilter = {}, channel?: Ch
     layout,
     gizlets: rows.map((g) => summary(env, g)),
   });
-  const curated = collections.map((collection) => {
-    const rows = collection.repos.flatMap((repo) => {
-      const gizlet = byRepo.get(repo);
-      return gizlet ? [gizlet] : [];
-    });
-    return section(collection.id, collection.title, collection.titles ?? {}, collection.layout, rows);
-  });
-  const hero = curated.find((c) => c.layout === "hero")?.gizlets ?? [];
+  const games = rankedApps.filter((g) => rowClassification(g).category === "game").slice(0, 24);
+  const apps = rankedApps.filter((g) => rowClassification(g).category === "app").slice(0, 24);
+  const fallbackHero = [...rankedApps, ...rankedServices]
+    .sort((a, b) =>
+      defaultScore(b.flame, b.created_at, b.updated_at, now) - defaultScore(a.flame, a.created_at, a.updated_at, now)
+      || b.flame - a.flame
+      || b.updated_at - a.updated_at
+      || a.repo.localeCompare(b.repo),
+    )
+    .slice(0, 3);
+  const hero = (awesomeRows.length ? awesomeRows : fallbackHero).map((g) => summary(env, g));
   const sections = [
-    ...curated.filter((c) => c.layout !== "hero"),
-    section("new", "New & updated", { "zh-CN": "最新上架与更新" }, "row", recent.slice(0, 12)),
-    section("games", "Games", { "zh-CN": "游戏" }, "grid", recent.filter((g) => g.kind === "app" && rowClassification(g).category === "game")),
-    section("apps", "Apps & tools", { "zh-CN": "应用" }, "grid", recent.filter((g) => g.kind === "app" && rowClassification(g).category === "app")),
-    section("services", "Services", { "zh-CN": "服务" }, "grid", recent.filter((g) => g.kind === "service")),
+    section("staff-picks", "Awesome", { "zh-CN": "编辑精选", "zh-TW": "編輯精選", ja: "編集部のおすすめ" }, "row", awesomeRows),
+    section("new", "New & updated", { "zh-CN": "最新上架与更新" }, "row", recent),
+    section("games", "Games", { "zh-CN": "游戏" }, "grid", games),
+    section("apps", "Apps & tools", { "zh-CN": "应用" }, "grid", apps),
+    section("services", "Services", { "zh-CN": "服务" }, "grid", rankedServices),
     section("popular", "Most downloaded", { "zh-CN": "下载最多" }, "row", popular),
   ].filter((s) => s.gizlets.length > 0);
-  return { hero: hero.length ? hero : recent.slice(0, 3).map((g) => summary(env, g)), sections };
-}
-
-interface CollectionRow {
-  id: string;
-  title: string;
-  titles: string;
-  layout: string;
-  position: number;
-}
-
-interface CollectionItemRow {
-  collection_id: string;
-  repo: string;
-  position: number;
-}
-
-/** Prefer live collections stored in D1 (`collections` / `collection_items`), falling back to `FEATURED_JSON` while D1 is empty. */
-async function loadFeaturedCollections(env: Env) {
-  const [{ results: cols = [] } = {}, { results: items = [] } = {}] = await env.DB.batch<CollectionRow | CollectionItemRow>([
-    env.DB.prepare("SELECT id, title, titles, layout, position FROM collections ORDER BY position, id"),
-    env.DB.prepare("SELECT collection_id, repo, position FROM collection_items ORDER BY position, repo"),
-  ]);
-  const colRows = cols as CollectionRow[];
-  if (colRows.length > 0) {
-    const byCol = new Map<string, string[]>();
-    for (const item of items as CollectionItemRow[]) {
-      const list = byCol.get(item.collection_id) ?? [];
-      list.push(item.repo);
-      byCol.set(item.collection_id, list);
-    }
-    return colRows.map((c) => ({
-      id: c.id,
-      title: c.title,
-      titles: parse<Record<string, string>>(c.titles, {}),
-      layout: (c.layout === "hero" || c.layout === "grid" ? c.layout : "row") as "hero" | "row" | "grid",
-      repos: byCol.get(c.id) ?? [],
-    }));
-  }
-  return getFeaturedCollections(env.FEATURED_JSON);
-}
-
-function getFeaturedCollections(raw?: string) {
-  try {
-    return parseFeaturedConfig(raw);
-  } catch (error) {
-    console.error(error);
-    return [];
-  }
+  return { hero, sections };
 }

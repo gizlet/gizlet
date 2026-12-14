@@ -62,7 +62,7 @@ export async function homeData(env: Env, badUrl?: string) {
 }
 
 /** Explore's orders (views/explore.js), the first the default. */
-type Sort = Extract<ListSort, "likes" | "updated" | "downloads" | "comments">;
+type Sort = Extract<ListSort, "default" | "likes" | "updated" | "downloads" | "comments">;
 
 /** Explore's filters from its query; anything it does not know is left out. */
 function exploreFilters(query: Record<string, string | undefined>) {

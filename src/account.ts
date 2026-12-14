@@ -192,6 +192,7 @@ function unreleasedHostedSummary(env: Env, h: HostedRow): ReturnType<typeof summ
     device_cover_url: null,
     version: null,
     tag: null,
+    created_at: new Date(h.created_at).toISOString(),
     updated_at: new Date(h.created_at).toISOString(),
     targets: [],
     tiers: [],

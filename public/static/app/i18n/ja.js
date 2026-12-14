@@ -1075,7 +1075,7 @@ export default {
       apps: "アプリとツール",
       services: "サービス",
       sort: "並べ替え",
-      sorts: { likes: "いいねが多い順", updated: "新着順", downloads: "ダウンロード数順", comments: "コメントが多い順" },
+      sorts: { default: "デフォルト", likes: "いいねが多い順", updated: "新着順", downloads: "ダウンロード数順", comments: "コメントが多い順" },
       show: "表示",
       allPublished: "公開中のすべて",
       picksOnly: "ストアのおすすめのみ",

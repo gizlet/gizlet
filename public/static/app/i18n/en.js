@@ -1078,7 +1078,7 @@ export default {
       apps: "Apps & tools",
       services: "Services",
       sort: "Sort by",
-      sorts: { likes: "Most liked", updated: "Newest", downloads: "Most downloaded", comments: "Most discussed" },
+      sorts: { default: "Default", likes: "Most liked", updated: "Newest", downloads: "Most downloaded", comments: "Most discussed" },
       show: "Show",
       allPublished: "All published",
       picksOnly: "Store picks only",

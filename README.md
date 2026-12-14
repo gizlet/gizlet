@@ -54,8 +54,8 @@ Every route with a gizlet's key takes `github.com/{owner}/{repo}` and, for a [ho
 
 | Request | Answer |
 | --- | --- |
-| `GET /api/v1/featured?kind=&target=&tier=&channel=` | Hand-picked collections and automatic sections, listed gizlets only; a device passes what it can install. Without `channel` (or `stable`), only gizlets with a ready stable release; with `channel=dev`, those with only development releases too, each with `channels` |
-| `GET /api/v1/gizlets?q=&kind=&category=&platform=&tag=&target=&tier=&mark=&sort=&scope=&channel=&limit=&cursor=` | Search, listed gizlets only (`scope=device`, the default), or what Explore shows (`scope=web`). `runtime` gizlets are excluded from all discovery queries. `channel` is as in `featured`. `kind` is `app` or `service`, `category` (`game` or `app`) selects apps, `platform` filters foreground apps (`kind = "app"`, both `game` and `app`: `native`, `portmaster`, `nes`, `snes`, `gb`, `gba`, `pce`, `wswan`, `psp`), `tag` selects a subcategory by ID or legacy alias, `mark` is `awesome` or `scanned`, `sort` is `fame` (default), `updated`, `score`, `rating`, `downloads`, `likes` or `comments`. The default ranks matching gizlets by cumulative `fame` descending, then by newest update and finally by full `repo` ascending, before pagination. The `tags` response field lists canonical subcategory IDs. Both `category=learning` and `tag=education` still select apps tagged `learning`. |
+| `GET /api/v1/featured?kind=&target=&tier=&channel=` | Compatibility Store & home lists: `awesome` gizlets (in `default` rank order) for `hero` and `staff-picks`, plus automatic sections (`new`, `games`, `apps`, `services`, `popular`), listed gizlets only; a device passes what it can install. Without `channel` (or `stable`), only gizlets with a ready stable release; with `channel=dev`, those with only development releases too, each with `channels` |
+| `GET /api/v1/gizlets?q=&kind=&category=&platform=&tag=&target=&tier=&mark=&sort=&scope=&channel=&limit=&cursor=` | Search and catalog listing, listed gizlets only (`scope=device`, the default), or what Explore shows (`scope=web`). `runtime` gizlets are excluded from all discovery queries. `channel` is as in `featured`. `kind` is `app` or `service`, `category` (`game` or `app`) selects apps, `platform` filters foreground apps (`kind = "app"`, both `game` and `app`: `native`, `portmaster`, `nes`, `snes`, `gb`, `gba`, `pce`, `wswan`, `psp`), `tag` selects a subcategory by ID or legacy alias, `mark` is `awesome` or `scanned`, `sort` is `default` (default), `fame`, `updated`, `score`, `rating`, `downloads`, `likes` or `comments`. `default` ranks matching gizlets by `100 * flame / (flame + 200) + 30 / (1 + age_days / 7) + 8 / (1 + update_days / 3)` descending (tie-broken by `flame` descending, `updated_at` descending, `repo` ascending) before pagination. Each summary includes `created_at` and `updated_at`. The `tags` response field lists canonical subcategory IDs. Both `category=learning` and `tag=education` still select apps tagged `learning`. |
 | `GET /api/v1/gizlets/github.com/{owner}/{repo}` | One gizlet, published or listed (indexes it on first sight; `403` `unpublished` or `blocked` otherwise), with its `developer` (`login`, `kind`, `name`, `bio`, `location`, `followers`, `github_url`, `page_url`, `avatar_url` as a 128×128 PNG, `links` of `{kind, name, url, shown}`). Gizlets carry `owner`, `kind`, `category` (`null` for a service), `marks`, `rating` (`average`, `count`), `score`, `likes`, `comments`, `fame`, `private`, `publish` (`false` when its `gizlet.toml` opts out of the lists; `visibility` is then `unpublished`, yet it is served) and `background` (`["audio"]` for an app that keeps playing in the background on Gizlet OS, otherwise `[]`). Its fields describe the shown release: the newest stable one, else the newest development release. `channels` is `{"stable": {"version", "tag", "published_at"} \| null, "dev": {...} \| null}`, `dev` only while a development release is newer than every stable one |
 | `GET /api/v1/gizlets/github.com/{owner}/{repo}/comments?cursor=` | The newest 20 comments, each with its `replies`, and `next_cursor` for the next page; `count` is every comment that is not deleted |
 | `GET /api/v1/developers/github.com/{owner}` | A developer (as in a gizlet's `developer`) and their gizlets with a page; `404` for an owner without one |
@@ -324,29 +324,6 @@ CI follows the [gizlet/.github](https://github.com/gizlet/.github) setup, as in 
 Build, test and deploy use the ARM64 runner mapped by `linux-arm64` in the `RUNNERS` organization variable and fall back to GitHub's `ubuntu-24.04-arm` runner. Comment-triggered workflows run their copy on `main`, so a pull request that changes them is tested by the old ones.
 
 Cloudflare resources: Worker `gizlet` with custom domains for `gizlet.io` and `www.gizlet.io` and a Browser Run binding (`BROWSER`) for Fame cards' PNGs, D1 `gizlet` and R2 buckets `gizlet-assets` and `gizlet-cloud` (private, with no public access or domain: only the Worker reads accounts' cloud storage), all in APAC, Queues `gizlet-mirror` and `gizlet-mirror-dlq`, Hyperdrive config `gizlet` for the Neon database (Singapore, direct endpoint) with query caching off, so a revoked session is never served from cache. Email Sending is enabled for `gizlet.io` (its bounce MX and SPF on `cf-bounce.gizlet.io`, DKIM and DMARC in the zone). The GitHub OAuth app's callback URL is `https://gizlet.io/api/v1/auth/callback/github`.
-
-## Publishing featured content
-
-Edit the `FEATURED_JSON` repository variable under **Settings → Secrets and variables → Actions → Variables**. The variable follows the same deploy flow as `SITE_DOMAINS`. In **Actions → CI → Run workflow**, select `main` and leave both inputs blank. The workflow validates the JSON before deploying it as a Worker binding. Only repository users with write access or higher can dispatch the workflow.
-
-```json
-[
-  {
-    "id": "hero",
-    "title": "Featured",
-    "layout": "hero",
-    "repos": ["gizlet/little-prince"]
-  },
-  {
-    "id": "staff-picks",
-    "title": "Staff picks",
-    "titles": { "zh-CN": "编辑精选" },
-    "repos": ["gizlet/overeaten", "gizlet/browser"]
-  }
-]
-```
-
-The arrays set collection and repository order. The optional `titles` object supplies translations. Layout defaults to `row` and also accepts `grid` or `hero`, with at most one hero collection. The homepage shows the first eligible hero entry. Repositories must be listed and have a ready release to appear. When the variable is unset or `[]`, the homepage uses its automatic lists and recent hero fallback. The normalized JSON must fit the Worker's 5 KB binding limit.
 
 ## License
 

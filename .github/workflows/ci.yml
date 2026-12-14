@@ -144,17 +144,6 @@ jobs:
           node-version: 24
           package-manager-cache: false
       - run: pnpm install --frozen-lockfile
-      - name: Validate featured content
-        id: featured
-        env:
-          FEATURED_JSON: ${{ vars.FEATURED_JSON }}
-        run: |
-          node --input-type=module -e '
-            import { appendFileSync } from "node:fs";
-            import { parseFeaturedConfig } from "./src/featured-config.ts";
-            const collections = parseFeaturedConfig(process.env.FEATURED_JSON);
-            appendFileSync(process.env.GITHUB_OUTPUT, `json=${JSON.stringify(collections)}\n`);
-          '
       - name: Install sops
         run: |
           base="https://github.com/getsops/sops/releases/download/${SOPS_VERSION}"
@@ -197,12 +186,11 @@ jobs:
         env:
           SOPS_AGE_KEY: ${{ secrets.SOPS_AGE_KEY }}
           SITE_DOMAINS: ${{ vars.SITE_DOMAINS }}
-          FEATURED_JSON: ${{ steps.featured.outputs.json }}
         run: |
           secrets="$RUNNER_TEMP/worker-secrets.json"
           trap 'rm -f "$secrets"' EXIT
           (umask 077 && sops decrypt --output-type json secrets/worker.enc.yaml > "$secrets")
-          vars=(--var "FEATURED_JSON:$FEATURED_JSON")
+          vars=()
           if [[ -n "$SITE_DOMAINS" ]]; then vars+=(--var "SITE_DOMAINS:$SITE_DOMAINS"); fi
           pnpm exec wrangler deploy --minify --secrets-file "$secrets" "${vars[@]}"
       # The new version can take a few seconds to answer everywhere: each request is tried again for up to 30 s.

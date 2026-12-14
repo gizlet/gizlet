@@ -1075,7 +1075,7 @@ export default {
       apps: "应用",
       services: "服务",
       sort: "排序",
-      sorts: { likes: "最多点赞", updated: "最新", downloads: "下载最多", comments: "讨论最多" },
+      sorts: { default: "默认", likes: "最多点赞", updated: "最新", downloads: "下载最多", comments: "讨论最多" },
       show: "显示",
       allPublished: "全部已发布",
       picksOnly: "只看商店精选",
