@@ -307,3 +307,126 @@ test("an entry opens its page on Gizlet in place, and its icon the profile on th
   await expect(dialog).toBeHidden();
   await expect(page).toHaveURL(/\/github\.com\/fixture-org$/);
 });
+
+test("Gizlet user Fame leaderboard opens from the header on desktop and mobile, toggles scope, recovers from errors, and navigates in place", async ({ page, problems }) => {
+  const scopes: string[] = [];
+  let calls = 0;
+  await page.route("**/api/v1/fame/leaderboard*", async (route) => {
+    calls++;
+    const scope = new URL(route.request().url()).searchParams.get("scope") ?? "season";
+    scopes.push(scope);
+    if (calls === 1) return route.fulfill({ status: 503, json: { error: "unavailable" } });
+    if (calls === 2) return route.fulfill({ json: { scope, season: 0, users: [] } });
+    if (scope === "total") {
+      return route.fulfill({
+        json: {
+          scope: "total",
+          season: null,
+          users: [
+            { rank: 1, handle: "pixel-runner", name: "Pixel Runner", page: "/@pixel-runner", fame: 325, tier: null, gizlets: 0, verified: false },
+            { rank: 2, handle: "fixture-dev", name: "Fixture Dev", page: "/@fixture-dev", fame: 250, tier: null, gizlets: 2, verified: true },
+          ],
+        },
+      });
+    }
+    return route.fulfill({
+      json: {
+        scope: "season",
+        season: 0,
+        users: [
+          { rank: 1, handle: "fixture-dev", name: "Fixture Dev", page: "/@fixture-dev", fame: 166, tier: "bronze", gizlets: 2, verified: true },
+          { rank: 2, handle: "pixel-runner", name: "Pixel Runner", page: "/@pixel-runner", fame: 42, tier: "graphite", gizlets: 0, verified: false },
+          { rank: 3, handle: "nightowl", name: "nightowl", page: "/@nightowl", fame: 12, tier: "graphite", gizlets: 0, verified: false },
+        ],
+      },
+    });
+  });
+
+  // Opening the home page does not wake the leaderboard API (preserves Neon sleep).
+  await page.goto("/");
+  await ready(page, "home");
+  expect(calls).toBe(0);
+
+  // First button in .header-social is the Gizlet Fame button.
+  await expect(page.locator("header .header-social .social-link").first()).toHaveClass(/fame-link/);
+  await page.locator("header .fame-link").click();
+  const dialog = page.locator("#fame-dialog");
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByText("The leaderboard could not load.")).toBeVisible();
+
+  // Retry returns empty state.
+  await dialog.getByRole("button", { name: "Try again" }).click();
+  await expect(dialog.getByText("No ranked accounts yet.")).toBeVisible();
+
+  // Close and reopen loads season rows: creator + pure player + same-name handle, no external arrows.
+  await page.keyboard.press("Escape");
+  await page.locator("header .fame-link").click();
+  await expect(dialog.locator(".contributor-list")).toHaveAttribute("aria-busy", "false");
+  await expect(dialog.locator(".contributor-social")).toHaveCount(0);
+  const rows = dialog.locator(".social-links li");
+  await expect(rows).toHaveCount(3);
+  await expect(rows.nth(0).locator(".contributor-identity")).toContainText("Fixture Dev");
+  await expect(rows.nth(0).locator(".contributor-identity")).toContainText("@fixture-dev · 2 gizlets");
+  await expect(rows.nth(0).locator(".fame-tier-dot")).toHaveClass(/tier-bronze/);
+  await expect(rows.nth(0).locator(".contributor-fame b")).toHaveText("166");
+  // Pure player (0 gizlets) omits gizlet count.
+  await expect(rows.nth(1).locator(".contributor-identity")).toContainText("Pixel Runner");
+  await expect(rows.nth(1).locator(".contributor-identity small")).toHaveText("@pixel-runner");
+  // Same-name handle does not duplicate name and @handle.
+  await expect(rows.nth(2).locator(".contributor-identity b")).toHaveText("@nightowl");
+  await expect(rows.nth(2).locator(".contributor-identity small")).toHaveCount(0);
+
+  // Toggle to All time: requests scope=total and hides season tier dots.
+  await dialog.locator('[data-scope="total"]').click();
+  await expect(dialog.locator(".contributor-list")).toHaveAttribute("aria-busy", "false");
+  await expect(dialog.locator(".fame-tier-dot")).toHaveCount(0);
+  await expect(rows.nth(0).locator(".contributor-fame b")).toHaveText("325");
+  expect(scopes).toEqual(["season", "season", "season", "total"]);
+
+  // Clicking the Fame guide or handle link navigates in place and closes the dialog.
+  await markDocument(page);
+  await dialog.locator('a[href="/blog/earn-fame"]').click();
+  await ready(page, "post");
+  expect(await sameDocument(page)).toBe(true);
+  await expect(dialog).toBeHidden();
+
+  // Mobile popover (375px) also opens #fame-dialog and switches languages cleanly.
+  await page.setViewportSize({ width: 375, height: 720 });
+  await page.goto("/?lang=zh-CN");
+  await ready(page, "home");
+  await page.locator("header .site-toggle").click();
+  await page.locator("header .fame-link").click();
+  await expect(dialog).toBeVisible();
+  await expect(dialog.locator("#fame-title")).toHaveText("Gizlet Fame 排行榜");
+  await expect(dialog.locator(".contributor-list")).toHaveAttribute("aria-busy", "false");
+  await expect(dialog.locator(".fame-tier-dot").first()).toHaveAttribute("title", "青铜");
+  await page.keyboard.press("Escape");
+});
+
+test("clicking a Gizlet Fame leaderboard row opens the user's card page in place", async ({ page, problems }) => {
+  await page.context().setExtraHTTPHeaders({ "cf-connecting-ip": "192.0.2.30" });
+  await githubSignIn(page, "fixture-dev");
+  const me = await (await page.request.get("/api/v1/me")).json();
+  const handle = me.user.handle;
+  expect(handle).toBeTruthy();
+  await page.route("**/api/v1/fame/leaderboard*", async (route) =>
+    route.fulfill({
+      json: {
+        scope: "season",
+        season: 0,
+        users: [{ rank: 1, handle, name: "Fixture Dev", page: `/@${handle}`, fame: 166, tier: "bronze", gizlets: 1, verified: true }],
+      },
+    }),
+  );
+  await page.goto("/");
+  await ready(page, "home");
+  await markDocument(page);
+  await page.locator("header .fame-link").click();
+  const dialog = page.locator("#fame-dialog");
+  await expect(dialog.locator(".contributor-list")).toHaveAttribute("aria-busy", "false");
+  await dialog.locator(".contributor-page").first().click();
+  await ready(page, "card");
+  expect(await sameDocument(page)).toBe(true);
+  await expect(dialog).toBeHidden();
+  await expect(page).toHaveURL(new RegExp(`/@${handle}$`));
+});

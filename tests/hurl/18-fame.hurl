@@ -361,6 +361,29 @@ jsonpath "$.contributors[?(@.login == 'fame-dev')].fame" == 166
 GET {{base}}/api/v1/social/contributors/github?scope=forever
 HTTP 400
 
+# Gizlet user Fame leaderboard: fame-dev appears with the same Fame and tier as their card;
+# the pure player (fan) has no handle yet, so they do not appear until they choose one.
+GET {{base}}/api/v1/fame/leaderboard
+HTTP 200
+[Asserts]
+header "cache-control" == "no-store"
+jsonpath "$.scope" == "season"
+jsonpath "$.season" == 0
+jsonpath "$.users[?(@.handle == 'fame-dev')].fame" == 166
+jsonpath "$.users[?(@.handle == 'fame-dev')].tier" == "bronze"
+jsonpath "$.users[?(@.handle == 'fame-dev')].gizlets" == 1
+jsonpath "$.users[?(@.handle == 'fame-dev')].verified" == true
+jsonpath "$.users[?(@.handle == 'fame-dev')].page" == "/@fame-dev"
+body not contains "Fame Fan"
+
+GET {{base}}/api/v1/fame/leaderboard?scope=total
+HTTP 200
+[Asserts]
+jsonpath "$.scope" == "total"
+jsonpath "$.season" == null
+jsonpath "$.users[?(@.handle == 'fame-dev')].fame" == 166
+jsonpath "$.users[?(@.handle == 'fame-dev')].tier" == null
+
 GET {{base}}/api/v1/users/fame-dev/card
 HTTP 200
 [Asserts]
@@ -466,6 +489,17 @@ Authorization: Bearer {{fan}}
 Content-Type: application/json
 {"handle": "fan-two-{{run}}"}
 HTTP 200
+
+# Once the pure player chooses a handle, they appear on the Gizlet user Fame leaderboard too.
+GET {{base}}/api/v1/fame/leaderboard
+HTTP 200
+[Asserts]
+jsonpath "$.users[?(@.handle == 'fan-two-{{run}}')].name" == "Fame Fan"
+jsonpath "$.users[?(@.handle == 'fan-two-{{run}}')].fame" == 5
+jsonpath "$.users[?(@.handle == 'fan-two-{{run}}')].tier" == "graphite"
+jsonpath "$.users[?(@.handle == 'fan-two-{{run}}')].gizlets" == 0
+jsonpath "$.users[?(@.handle == 'fan-two-{{run}}')].verified" == false
+jsonpath "$.users[?(@.handle == 'fan-two-{{run}}')].page" == "/@fan-two-{{run}}"
 
 PUT {{base}}/api/v1/me/handle
 Authorization: Bearer {{fan}}

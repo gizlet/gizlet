@@ -66,6 +66,7 @@ export function header(ctx) {
     <a class="shop-link" href="/shop" aria-label="${t.shop.nav}" title="${t.shop.nav}"${ctx.path === "/shop" ? raw(' aria-current="page"') : ""}>${icon("storefront")}<span class="mobile-only">${t.shop.nav}</span></a>
   </div>
   <div class="header-social">
+    <button type="button" class="social-link fame-link dialog-opener" data-dialog="fame-dialog" aria-haspopup="dialog" aria-label="${t.social.fame.title}" title="${t.social.fame.label}">${icon("fire")}</button>
     <a class="social-link discord-link dialog-opener" href="${DISCORD_URL}" data-dialog="discord-dialog" aria-haspopup="dialog" aria-label="${t.nav.discordTitle}" title="${t.nav.discord}">${icon("discord-logo")}</a>
     <button type="button" class="social-link qq-link dialog-opener" data-dialog="qq-dialog" aria-haspopup="dialog" aria-label="${t.social.qq.title}" title="${t.social.qq.label}">${qqIcon}</button>
     ${socialNetworks.map((network) => html`<button type="button" class="social-link ${network.id}-link dialog-opener" data-dialog="${network.id}-dialog" aria-haspopup="dialog" aria-label="${network.name}" title="${network.name}">${icon(`${network.id}-logo`)}</button>`)}
@@ -106,9 +107,29 @@ function networkDialog(t, network) {
 </dialog>`;
 }
 
+function fameDialog(t) {
+  const s = t.social;
+  const f = s.fame;
+  const tiers = JSON.stringify(t.card.tiers);
+  return html`<dialog id="fame-dialog" class="modal social-modal" aria-labelledby="fame-title" closedby="any">
+  <div class="social-head fame-head">${icon("fire")}<h2 id="fame-title">${f.title}</h2></div>
+  <div class="modal-body">
+    <p>${f.what}</p>
+    <p class="social-ranking-note"><a href="/blog/earn-fame">${s.earnFame}</a> · <a href="/account#fame">${f.setHandle}</a></p>
+    <div class="contributor-list" data-platform="gizlet" data-loading="${f.loading}" data-empty="${f.empty}" data-error="${f.failed}" data-one="${s.gizletOne}" data-many="${s.gizletMany}" data-fame="${s.fameHelp}" data-tiers="${tiers}">
+      <div class="contributor-scope" role="group" aria-label="${s.scope.label}"><button type="button" class="small" data-scope="season" aria-pressed="true">${s.scope.season}</button><button type="button" class="small secondary" data-scope="total" aria-pressed="false">${s.scope.total}</button></div>
+      <ol class="social-links contributor-links" aria-label="${f.title}" hidden></ol>
+      <p role="status">${f.loading}</p>
+      <button type="button" class="link contributor-retry" hidden>${s.retry}</button>
+    </div>
+    <form method="dialog" class="btns social-actions"><button class="link">${s.close}</button></form>
+  </div>
+</dialog>`;
+}
+
 function socialDialogs(t) {
   const s = t.social;
-  return html`<dialog id="discord-dialog" class="modal social-modal" aria-labelledby="discord-title" closedby="any">
+  return html`${fameDialog(t)}<dialog id="discord-dialog" class="modal social-modal" aria-labelledby="discord-title" closedby="any">
   <div class="social-head discord-head">${icon("discord-logo")}<h2 id="discord-title">${s.discord.title}</h2></div>
   <div class="modal-body">
     <p>${s.discord.what}</p>

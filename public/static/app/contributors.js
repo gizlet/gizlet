@@ -1,13 +1,13 @@
-// The contributor lists in the X, GitHub and Discord dialogs (layout.js): loaded when a dialog opens,
-// ranked by this season's Fame or, with the toggle, every season's (src/contributors.ts).
+// The leaderboards in the header's Fame, X, GitHub and Discord dialogs (layout.js): loaded when a
+// dialog opens, ranked by this season's Fame or, with the toggle, every season's (src/contributors.ts).
 import { html } from "./html.js";
 import { fmt } from "./text.js";
 import { GIZLET_PAGE, icon } from "./ui.js";
 
 /**
- * One entry: a link to its page on the site (`page`), then an icon that opens its profile on the
- * network (`url`) in a new tab. `labels`: `official`, `one`, `many`, `fame` and `open`, the strings
- * the list's data attributes carry, and `network`, its name.
+ * One entry on a social network's board: a link to its page on the site (`page`), then an icon
+ * that opens its profile on the network (`url`) in a new tab. `labels`: `official`, `one`, `many`,
+ * `fame` and `open`, the strings the list's data attributes carry, and `network`, its name.
  */
 export function contributorRow(entry, labels, numbers) {
   const count = !entry.official && typeof entry.gizlets === "number" ? ` · ${(entry.gizlets === 1 ? labels.one : labels.many).replace("{count}", numbers.format(entry.gizlets))}` : "";
@@ -19,6 +19,25 @@ export function contributorRow(entry, labels, numbers) {
     </a><a class="contributor-social" href="${entry.url}" target="_blank" rel="noopener noreferrer" aria-label="${open}" title="${open}">${icon("arrow-square-out")}</a></li>`;
 }
 
+/**
+ * One entry on the Gizlet user Fame leaderboard: opens the account's /@<handle> card page in place,
+ * with its season tier swatch (when ranking a season) and optional public gizlet count.
+ */
+export function fameUserRow(entry, labels, numbers, tiers = {}) {
+  const sameName = entry.name.toLowerCase() === entry.handle.toLowerCase();
+  const count = typeof entry.gizlets === "number" && entry.gizlets > 0
+    ? (entry.gizlets === 1 ? labels.one : labels.many).replace("{count}", numbers.format(entry.gizlets))
+    : "";
+  const sub = sameName ? count : `@${entry.handle}${count ? ` · ${count}` : ""}`;
+  const tierName = entry.tier && Object.hasOwn(tiers, entry.tier) ? tiers[entry.tier] : "";
+  return html`<li><a class="contributor-page" href="${entry.page}">
+      <span class="contributor-rank">${entry.rank}</span>
+      <span class="contributor-identity"><b>${sameName ? `@${entry.handle}` : entry.name}</b>${sub ? html`<small>${sub}</small>` : ""}</span>
+      ${tierName ? html`<span class="fame-tier-dot tier-${entry.tier}" title="${tierName}" aria-label="${tierName}"></span>` : ""}
+      <span class="contributor-fame" title="${labels.fame}"><b>${numbers.format(entry.fame)}</b>${icon("fire")}</span>
+    </a></li>`;
+}
+
 export function contributors(node) {
   const dialog = node.closest("dialog");
   const status = node.querySelector('[role="status"]');
@@ -26,6 +45,13 @@ export function contributors(node) {
   const retry = node.querySelector(".contributor-retry");
   const scopes = [...node.querySelectorAll("[data-scope]")];
   const numbers = new Intl.NumberFormat(node.ownerDocument.documentElement.lang);
+  const isGizlet = node.dataset.platform === "gizlet";
+  let tiers = {};
+  if (node.dataset.tiers) {
+    try {
+      tiers = JSON.parse(node.dataset.tiers);
+    } catch {}
+  }
   const fallback = node.dataset.officialUrl ? { official: true, name: "Gizlet", url: node.dataset.officialUrl, page: GIZLET_PAGE } : null;
   let controller;
   let scope = "season";
@@ -38,6 +64,12 @@ export function contributors(node) {
     return entries.length;
   }
 
+  function renderUsers(users) {
+    list.innerHTML = String(html`${users.map((entry, index) => fameUserRow({ ...entry, rank: entry.rank ?? index + 1 }, node.dataset, numbers, tiers))}`);
+    list.hidden = users.length === 0;
+    return users.length;
+  }
+
   async function load() {
     controller?.abort();
     const request = new AbortController();
@@ -45,15 +77,23 @@ export function contributors(node) {
     node.setAttribute("aria-busy", "true");
     status.textContent = node.dataset.loading;
     status.hidden = false;
-    render(fallback, []);
+    if (isGizlet) renderUsers([]);
+    else render(fallback, []);
     retry.hidden = true;
     try {
-      const response = await fetch(`/api/v1/social/contributors/${node.dataset.platform}${scope === "season" ? "" : `?scope=${scope}`}`, { signal: request.signal, cache: "no-store" });
-      if (!response.ok) throw new Error("contributors unavailable");
+      const query = scope === "season" ? "" : `?scope=${scope}`;
+      const endpoint = isGizlet ? `/api/v1/fame/leaderboard${query}` : `/api/v1/social/contributors/${node.dataset.platform}${query}`;
+      const response = await fetch(endpoint, { signal: request.signal, cache: "no-store" });
+      if (!response.ok) throw new Error("leaderboard unavailable");
       const data = await response.json();
-      if (!Array.isArray(data.contributors)) throw new Error("invalid contributors");
       if (!node.isConnected || request.signal.aborted) return;
-      status.hidden = render(data.official ?? fallback, data.contributors) > 0;
+      if (isGizlet) {
+        if (!Array.isArray(data.users)) throw new Error("invalid leaderboard");
+        status.hidden = renderUsers(data.users) > 0;
+      } else {
+        if (!Array.isArray(data.contributors)) throw new Error("invalid contributors");
+        status.hidden = render(data.official ?? fallback, data.contributors) > 0;
+      }
       status.textContent = node.dataset.empty;
     } catch (error) {
       if (request.signal.aborted || !node.isConnected) return;

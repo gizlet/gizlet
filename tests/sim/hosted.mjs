@@ -420,6 +420,29 @@ const board = await json(await call("GET", "/api/v1/social/contributors/github")
 if (board.contributors.some((e) => e.login === OWNER.toLowerCase() || e.page === `/@${OWNER}`)) {
   fail("owner without GitHub should not appear on GitHub leaderboard");
 }
+// Before listing, the hosted gizlet has earned 0 Fame, so its owner does not appear yet.
+const fameBefore = await json(await call("GET", "/api/v1/fame/leaderboard"), 200);
+if (fameBefore.users.some((u) => u.handle.toLowerCase() === OWNER.toLowerCase())) {
+  fail(`zero-Fame hosted owner should not appear on Gizlet Fame leaderboard: ${JSON.stringify(fameBefore.users)}`);
+}
+if (process.env.ADMIN_TOKEN) {
+  await json(
+    await call("POST", `/api/v1/admin/gizlets/${KEY}/visibility`, { token: process.env.ADMIN_TOKEN, body: { visibility: "listed" } }),
+    200,
+    "listing hosted gizlet for Fame leaderboard",
+  );
+  // Still absent from GitHub leaderboard, now ranked on Gizlet's user Fame leaderboard.
+  const ghAfter = await json(await call("GET", "/api/v1/social/contributors/github"), 200);
+  if (ghAfter.contributors.some((e) => e.login === OWNER.toLowerCase() || e.page === `/@${OWNER}`)) {
+    fail("listed owner without GitHub should still not appear on GitHub leaderboard");
+  }
+  const fameAfter = await json(await call("GET", "/api/v1/fame/leaderboard"), 200);
+  const hostedEntry = fameAfter.users.find((u) => u.handle.toLowerCase() === OWNER.toLowerCase());
+  if (!hostedEntry || hostedEntry.page !== `/@${OWNER}` || hostedEntry.gizlets < 1 || hostedEntry.fame < 50 || hostedEntry.verified !== false) {
+    fail(`listed hosted-only owner missing or wrong on Gizlet Fame leaderboard: ${JSON.stringify(fameAfter.users)}`);
+  }
+  log("admin", `listed hosted-only owner @${OWNER} appeared on Gizlet Fame leaderboard (${hostedEntry.fame} Fame) while staying off GitHub board`);
+}
 
 // --- GitHub Actions of unbound repo --------------------------------------------------------------
 const actions = async (repo, ref = "refs/heads/main", event = "push") => (await (await fetch(`${FIXTURE}/token?${new URLSearchParams({ repo, ref, event })}`)).json()).value;

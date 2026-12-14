@@ -37,6 +37,15 @@ export default {
     gizletMany: "{count} 个 gizlet",
     fameHelp: "本赛季 Fame：别人在你上架作品上的动作，加上你在别人作品上的动作。",
     scope: { label: "排行", season: "本赛季", total: "历史总榜" },
+    fame: {
+      label: "Fame 排行榜",
+      title: "Gizlet Fame 排行榜",
+      what: "所有 Gizlet 账号按 Fame 排名，包含玩家与创作者。点任意一行打开对方的 Fame 卡片页。",
+      setHandle: "设置 @用户名上榜",
+      loading: "正在加载排行榜…",
+      empty: "本赛季暂时还没有上榜用户。",
+      failed: "排行榜暂时无法加载。",
+    },
     x: {
       what: "X（原 Twitter）是一个可以发布短帖、图片和视频，也能参与讨论的社交平台。关注 gizlet 开发者，可以看到项目动态和他们正在做的事。",
     },
