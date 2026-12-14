@@ -46,7 +46,8 @@ export const empty = (picture, text, { action = "", cls = "", id, hidden = false
  * Tabs, which tabs.js switches: `items` are `{ id, text, panel, href?, group? }`, where `panel` is
  * the id of what the tab shows. Tabs with an `href` are links (an address keeps the tab), others
  * buttons. `variant` is "folder" (cut into the page below a band), "segmented" (switches one field's
- * view), or "rail" (a vertical sidebar with optional groups that becomes a folder strip when narrow).
+ * view), "underline" (a row above a collection), or "rail" (a vertical sidebar with optional groups
+ * that becomes a folder strip when narrow).
  */
 export const tablist = (label, items, { variant = "", selected = items[0]?.id } = {}) => {
   let prevGroup;
@@ -208,16 +209,26 @@ export function art(g, big = false) {
   return src ? html`<img class="pic" src="${src}" alt="" loading="lazy" decoding="async">` : html`<span class="pic ${pattern(g.repo)}"></span>`;
 }
 
-export function cart(g, t, lang) {
+/** Cover cartridges put the caption outside the shell, keeping the artwork unobstructed. */
+export function cart(g, t, lang, { cover = false } = {}) {
+  const face = html`<span class="grip" aria-hidden="true"></span>
+  <span class="label${cover && !g.cover_url ? " icon-only" : ""}">${art(g, cover)}${g.play_url ? html`<span class="cart-play" role="img" aria-label="${t.community.gizlet.playWeb}" title="${t.community.gizlet.playWeb}">${icon("play")}</span>` : ""}</span>`;
+  const fame = cover || g.fame ? html`<span class="fame" title="${t.community.gizlet.fame}">${icon("fire")}${famed(lang, g.fame ?? 0)}</span>` : "";
+  const link = html`href="${pageOf(g.repo)}" data-sheet="${g.repo}"`;
+  const colors = `${shell(g)}${patternClasses(g)}`;
+  if (cover) return html`<a class="cart cover-cart ${colors}" ${link}>
+    <span class="cart-case">${face}</span>
+    <span class="cart-caption"><span class="name">${nameOf(g, lang)}</span>${fame}</span>
+  </a>`;
+
   const platform = g.kind === "app" && g.platform && g.platform !== "native"
     ? (t.community.explore.platformNames[g.platform] ?? g.platform)
     : null;
-  return html`<a class="cart ${shell(g)}${patternClasses(g)}" href="${pageOf(g.repo)}" data-sheet="${g.repo}"${lightShell(g.color) ? html` data-light-shell` : ""}>
-  <span class="grip" aria-hidden="true"></span>
-  <span class="label">${art(g)}${g.play_url ? html`<span class="cart-play" role="img" aria-label="${t.community.gizlet.playWeb}" title="${t.community.gizlet.playWeb}">${icon("play")}</span>` : ""}</span>
+  return html`<a class="cart ${colors}" ${link}${lightShell(g.color) ? html` data-light-shell` : ""}>
+  ${face}
   <span class="name">${nameOf(g, lang)}</span>
   <span class="repo">${g.repo.replace(/^github\.com\//, "")}</span>
-  <span class="meta"><span class="cart-category">${t.home.category[g.category ?? g.kind] ?? t.home.category.app}</span>${platform ? html`<span class="cart-platform">${platform}</span>` : ""}${g.version ? html`<span class="cart-version">v${g.version}</span>` : ""}${g.fame ? html`<span class="fame" title="${t.community.gizlet.fame}">${icon("fire")}${famed(lang, g.fame)}</span>` : ""}</span>
+  <span class="meta"><span class="cart-category">${t.home.category[g.category ?? g.kind] ?? t.home.category.app}</span>${platform ? html`<span class="cart-platform">${platform}</span>` : ""}${g.version ? html`<span class="cart-version">v${g.version}</span>` : ""}${fame}</span>
 </a>`;
 }
 

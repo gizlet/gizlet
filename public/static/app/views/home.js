@@ -5,7 +5,7 @@ import { signInDialog } from "../community.js";
 import { html, raw } from "../html.js";
 import { localized, rich } from "../text.js";
 import { gizletStyles, patternClasses } from "../theme.js";
-import { art, bootScreen, cart, DISCORD_URL, empty, ghostCart, handheld, icon, nameOf, pageOf, shell, STORE_HOST } from "../ui.js";
+import { art, bootScreen, cart, DISCORD_URL, empty, ghostCart, handheld, icon, nameOf, pageOf, shell, STORE_HOST, tablist } from "../ui.js";
 
 export const wide = true;
 
@@ -23,6 +23,35 @@ const ticker = (t) => {
   const cycle = html`<div class="cycle">${t.home.facts.map((fact) => html`<span>${fact}</span><i></i>`)}</div>`;
   return html`<div class="ticker" aria-hidden="true"><div class="run">${cycle}${cycle}</div></div>`;
 };
+
+/** Keep hand-picked collections on display. The automatic lists often overlap, so share one grid area. */
+function shelf(sections, t, lang) {
+  if (!sections.length) return html`<div class="row-head"><h2>${t.home.emptyTitle}</h2></div>
+    ${empty(ghostCart, t.home.emptyText, { action: html`<a class="btn" href="#make">${t.home.emptyButton}</a>` })}`;
+
+  const automatic = (s) => Object.hasOwn(t.home.sections, s.id);
+  const picks = sections.filter((s) => !automatic(s));
+  const lists = sections.filter(automatic);
+  const all = html`<a href="/explore">${t.home.seeAll}${icon("arrow-right")}</a>`;
+  const grid = (s) => html`<div class="carts cover-grid">${s.gizlets.map((g) => cart(g, t, lang, { cover: true }))}</div>`;
+  const collections = picks.map((s, i) => html`<div class="shelf-picks">
+    <div class="row-head"><h2>${icon("star")}${localized(s.titles, s.title, lang)}</h2>${i === 0 ? all : ""}</div>
+    ${grid(s)}
+  </div>`);
+  if (!lists.length) return collections;
+  if (lists.length === 1) return html`${collections}
+    <div class="row-head"><h2>${t.home.sections[lists[0].id]}</h2>${picks.length ? "" : all}</div>
+    ${grid(lists[0])}`;
+
+  const tabs = lists.map(({ id }) => ({ id: `shelf-tab-${id}`, panel: `shelf-${id}`, text: t.home.sections[id] }));
+  return html`${collections}
+    ${picks.length ? "" : html`<div class="row-head"><h2>${t.nav.explore}</h2>${all}</div>`}
+    ${tablist(t.nav.explore, tabs, { variant: "underline" })}
+    ${lists.map((s, i) => html`<div class="shelf-panel" role="tabpanel" id="${tabs[i].panel}" aria-labelledby="${tabs[i].id}"${i ? raw(" hidden") : ""}>
+      <h2>${tabs[i].text}</h2>
+      ${grid(s)}
+    </div>`)}`;
+}
 
 const community = (t) => {
   const c = t.home.community;
@@ -45,8 +74,6 @@ const community = (t) => {
 
 export function render(d, { t, lang }) {
   const star = d.star;
-  // Automatic sections by id; hand-picked collections by their own titles.
-  const title = (s) => (Object.hasOwn(t.home.sections, s.id) ? t.home.sections[s.id] : localized(s.titles, s.title, lang));
   const screen = star ? html`<span class="now">${art(star, true)}<b>${nameOf(star, lang)}</b></span>` : bootScreen;
   return html`<section class="stage">
   <div class="wrap stage-grid">
@@ -78,13 +105,7 @@ export function render(d, { t, lang }) {
 ${ticker(t)}
 
 <section id="gizlets" class="wrap shelf">
-  ${d.sections.length
-    ? d.sections.map(
-        (s) => html`<div class="row-head"><h2>${title(s)}</h2><a href="/explore">${t.home.seeAll}</a></div>
-  <div class="carts">${s.gizlets.map((g) => cart(g, t, lang))}</div>`,
-      )
-    : html`<div class="row-head"><h2>${t.home.emptyTitle}</h2></div>
-  ${empty(ghostCart, t.home.emptyText, { action: html`<a class="btn" href="#make">${t.home.emptyButton}</a>` })}`}
+  ${shelf(d.sections, t, lang)}
 </section>
 
 ${community(t)}
