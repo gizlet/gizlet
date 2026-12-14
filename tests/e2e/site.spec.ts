@@ -659,6 +659,47 @@ test("a page changed in place shows its gizlets' colours without asking for a st
   expect(styles).toEqual([]);
 });
 
+test("the home shelf keeps a single title and Fame line when switching collections", async ({ page, problems }) => {
+  // The small local catalogue normally fits in one automatic list.
+  await page.route("**/_data/en/", async (route) => {
+    const response = await route.fetch();
+    const json = await response.json();
+    const g = json.data.sections.flatMap((s: { gizlets: { repo: string }[] }) => s.gizlets)
+      .find((item: { repo: string }) => `/${item.repo}` === SNAIL);
+    json.data.sections = [
+      { id: "picks", title: "Staff picks", gizlets: [{ ...g, cover_url: null }] },
+      { id: "new", gizlets: [g] },
+      { id: "games", gizlets: [{ ...g, name: "Rocket Snail ".repeat(6), fame: 50 }] },
+    ];
+    await route.fulfill({ response, json });
+  });
+  await page.goto("/explore");
+  await ready(page, "explore");
+  await page.locator("header .brand").click();
+  await ready(page, "home");
+  const shelf = page.locator("#gizlets");
+  await expect(shelf.locator(".shelf-picks img")).toHaveAttribute("src", /icon\.webp$/);
+  await expect(shelf.locator(".cart-category, .cart-platform, .cart-version, .repo")).toHaveCount(0);
+  await shelf.getByRole("tab", { selected: true }).press("ArrowRight");
+  const panel = shelf.getByRole("tabpanel", { name: "Games" });
+  const cart = panel.locator("a.cart");
+  await expect(cart.locator("img")).toHaveAttribute("src", /cover\.webp$/);
+  await expect(cart.locator(".fame")).toHaveText("50");
+  for (const width of [1280, 320]) {
+    await page.setViewportSize({ width, height: 800 });
+    const title = (await cart.locator(".name").boundingBox())!;
+    const fame = (await cart.locator(".fame").boundingBox())!;
+    expect(title.x + title.width).toBeLessThan(fame.x);
+    expect(Math.abs(title.y + title.height / 2 - fame.y - fame.height / 2)).toBeLessThan(1);
+    expect(fame.x + fame.width).toBeLessThan(width);
+  }
+  await cart.click();
+  await expect(page.locator("dialog.sheet[open] #sheet-title")).toHaveText("Rocket Snail");
+  await page.goBack();
+  await expect(cart).toBeFocused();
+  expect(problems).toEqual([]);
+});
+
 test("a gizlet opens in a sheet over Explore, and Back closes it", async ({ page }) => {
   let loads = 0;
   await page.context().route("https://fixture-org.github.io/rocket-snail/", route => {
