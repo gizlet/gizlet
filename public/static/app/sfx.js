@@ -237,7 +237,7 @@ const keyMoved = () => moving === inputs && performance.now() - inputAt < SAME_P
  * closing sounds).
  */
 function pressSound(el) {
-  if (el.matches(":disabled, [aria-disabled='true'], button.like, .sheet-close, form[method='dialog'] :is(button:not([type='button']), input[type='submit'])")) return null;
+  if (el.matches(":disabled, [aria-disabled='true'], button.like, button.helpful-btn, .sheet-close, form[method='dialog'] :is(button:not([type='button']), input[type='submit'])")) return null;
   if (el.localName === "summary") return el.parentElement?.open ? "close" : "open";
   if (el.hasAttribute("aria-expanded")) return el.getAttribute("aria-expanded") === "true" ? "close" : "open";
   if (el.matches(".cart")) return "insert";

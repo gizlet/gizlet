@@ -115,7 +115,10 @@ export async function cleanDeletedAccount(env: Env, pool: Pool, userId: string):
       WHERE repo IN (SELECT repo FROM likes WHERE user_id=?1)`).bind(userId),
     database.prepare(`UPDATE gizlets SET comment_count=(SELECT count(*) FROM comments WHERE repo=gizlets.repo AND user_id<>?1 AND deleted_at IS NULL)
       WHERE repo IN (SELECT repo FROM comments WHERE user_id=?1)`).bind(userId),
+    database.prepare(`UPDATE blog_posts SET helpful_count=(SELECT count(*) FROM blog_helpful WHERE post_id=blog_posts.id AND user_id<>?1)
+      WHERE id IN (SELECT post_id FROM blog_helpful WHERE user_id=?1)`).bind(userId),
     database.prepare("DELETE FROM likes WHERE user_id=?").bind(userId),
+    database.prepare("DELETE FROM blog_helpful WHERE user_id=?").bind(userId),
     database.prepare("DELETE FROM wants WHERE user_id=?").bind(userId),
     database.prepare("DELETE FROM input_mappings WHERE user_id=?").bind(userId),
     database.prepare(`UPDATE comments SET user_id='', author_name='', author_image=NULL, author_github=NULL, developer=0, body='',

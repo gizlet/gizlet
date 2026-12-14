@@ -115,7 +115,7 @@ export async function blogPostData(env: Env, slug: string, lang: Locale) {
   const neighbour = (q: ReturnType<typeof postSummary> | undefined) => (q && at >= 0 ? { slug: q.slug, title: q.title, locale: q.locale } : null);
   return {
     ...postSummary(p), html, headings, frame: isHtml ? frameUrl(p.slug, locale) : null, minutes: readingMinutes(text),
-    count: section.length, previous: neighbour(order[at - 1]), next: neighbour(order[at + 1]),
+    helpful_count: p.helpful_count, count: section.length, previous: neighbour(order[at - 1]), next: neighbour(order[at + 1]),
   };
 }
 

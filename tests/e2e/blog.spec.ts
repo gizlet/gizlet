@@ -874,3 +874,99 @@ async function pick(scope: Locator, label: string) {
   await scope.getByRole("option", { name: label, exact: true }).click();
   await expect(scope.getByRole("listbox")).toBeHidden();
 }
+
+test("readers mark a blog post helpful with confetti, sign-in handoff, reduced motion, and editor count", async ({ browser, baseURL, page, problems }) => {
+  await blogTab(page);
+  const slug = `helpful-e2e-${Date.now()}`;
+  const title = `Helpful post ${Date.now()}`;
+  const id = await draft(page, slug, title);
+  const pub = await page.request.post(`/api/v1/me/blog/posts/${id}/publish`, { data: { revision: 1 } });
+  expect(pub.ok()).toBe(true);
+
+  // Create a regular reader account (no staff role) to verify sign-in handoff and toggling.
+  const readerEmail = `reader-${Date.now()}@example.com`;
+  const readerPassword = "a reader e2e password";
+  const api = await browser.newContext({ baseURL });
+  const signUp = await api.request.post("/api/v1/auth/sign-up/email", {
+    headers: { origin: baseURL! },
+    data: { email: readerEmail, password: readerPassword, name: "Helpful Reader", callbackURL: "/account" },
+  });
+  expect(signUp.ok()).toBe(true);
+  const mail = (await (await api.request.get(`/api/v1/dev/mail?to=${encodeURIComponent(readerEmail)}`)).json()) as { link: string };
+  await api.request.get(mail.link);
+  await api.close();
+
+  // Signed-out visitor: clicking Helpful opens the sign-in modal; signing in returns and auto-marks with confetti.
+  const readerCtx = await browser.newContext({ baseURL });
+  const reader = await readerCtx.newPage();
+  const readerProblems: string[] = [];
+  reader.on("pageerror", (e) => readerProblems.push(`script error: ${e.message}`));
+  reader.on("console", (m) => {
+    if (m.type() === "error" && /Content Security Policy|Refused to/.test(m.text())) readerProblems.push(m.text());
+  });
+  try {
+    await reader.goto(`/blog/${slug}`);
+    await ready(reader, "post");
+    const btn = reader.locator("button.helpful-btn");
+    await expect(btn).toHaveAttribute("aria-pressed", "false");
+    await expect(btn.locator(".helpful-n")).toHaveText("0");
+    await expect(reader.locator(".blog-helpful-prompt")).toHaveText("Was this post helpful?");
+
+    // A forged ?helpful=1 query without going through the modal does not mark the post.
+    await reader.goto(`/blog/${slug}?helpful=1`);
+    await ready(reader, "post");
+    await expect(reader).toHaveURL(new RegExp(`/blog/${slug}$`));
+    await expect(btn).toHaveAttribute("aria-pressed", "false");
+
+    await btn.click();
+    const modal = reader.locator("#blog-helpful-signin");
+    await expect(modal).toBeVisible();
+    await modal.getByRole("link", { name: "Sign in" }).click();
+    await ready(reader, "login");
+    await reader.fill('#signin input[name="email"]', readerEmail);
+    await reader.fill('#signin input[name="password"]', readerPassword);
+    await reader.click('#signin button[type="submit"]');
+    await ready(reader, "post");
+    await expect(reader).toHaveURL(new RegExp(`/blog/${slug}#blog-helpful$`));
+    await expect(btn).toHaveAttribute("aria-pressed", "true");
+    await expect(btn.locator(".helpful-n")).toHaveText("1");
+    await expect(reader.locator(".blog-helpful-prompt")).toHaveText("Marked as helpful. Thanks for the feedback!");
+    // Confetti canvas spawns cleanly and removes itself once the burst finishes.
+    await expect(reader.locator("canvas.confetti-burst")).toHaveCount(0, { timeout: 5000 });
+
+    // Toggle off (no confetti), then toggle back on (spawns confetti canvas, then cleans up).
+    await btn.click();
+    await expect(btn).toHaveAttribute("aria-pressed", "false");
+    await expect(btn.locator(".helpful-n")).toHaveText("0");
+    await expect(reader.locator(".blog-helpful-prompt")).toHaveText("Was this post helpful?");
+    await expect(reader.locator("canvas.confetti-burst")).toHaveCount(0);
+
+    await btn.click();
+    await expect(btn).toHaveAttribute("aria-pressed", "true");
+    await expect(btn.locator(".helpful-n")).toHaveText("1");
+    await expect(reader.locator("canvas.confetti-burst")).toHaveCount(1);
+    await expect(reader.locator("canvas.confetti-burst")).toHaveCount(0, { timeout: 5000 });
+
+    // Reduced motion: toggling on still works without spawning the confetti canvas.
+    await reader.emulateMedia({ reducedMotion: "reduce" });
+    await btn.click();
+    await expect(btn).toHaveAttribute("aria-pressed", "false");
+    await btn.click();
+    await expect(btn).toHaveAttribute("aria-pressed", "true");
+    await expect(btn.locator(".helpful-n")).toHaveText("1");
+    await expect(reader.locator("canvas.confetti-burst")).toHaveCount(0);
+    expect(readerProblems).toEqual([]);
+  } finally {
+    await readerCtx.close();
+  }
+
+  // Editor sees the post's helpful count in the Blog editor list on /account#blog.
+  await blogTab(page);
+  const row = page.locator("#blog-posts li", { hasText: title });
+  await expect(row.locator(".blog-row-helpful")).toContainText("1 person found this helpful");
+  await expect(row.locator(".blog-row-helpful")).toHaveAttribute("data-helpful-count", "1");
+
+  // Clean up test post.
+  expect((await page.request.delete(`/api/v1/me/blog/posts/${id}`)).status()).toBe(204);
+  expect(problems).toEqual([]);
+});

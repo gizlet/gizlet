@@ -36,6 +36,11 @@ test("expired confirmation preserves the account; failed and late cloud writes a
     const files = new Set(["users/old/profiles/save", "users/other/profiles/save"]);
     let unavailable = true;
     const sqlite = migrated();
+    sqlite.exec(`
+      INSERT INTO blog_posts (id, slug, title, published_slug, published_title, published_at, revised_at, helpful_count, created_by, updated_by, created_at, updated_at)
+      VALUES (99, 'cleanup-post', 'Cleanup', 'cleanup-post', 'Cleanup', 1, 1, 2, 'old', 'old', 1, 1);
+      INSERT INTO blog_helpful (post_id, user_id, created_at) VALUES (99, 'old', 10), (99, 'other', 20);
+    `);
     const env = {
       DB: d1(sqlite), HYPERDRIVE: { connectionString: server.url },
       // Fame's card pictures (src/fame.ts forgetFameAccount): none for this account.
@@ -53,6 +58,9 @@ test("expired confirmation preserves the account; failed and late cloud writes a
     unavailable = false;
     await cleanup(env);
     assert.deepEqual([...files], ["users/other/profiles/save"]);
+    assert.equal(sqlite.prepare("SELECT helpful_count FROM blog_posts WHERE id = 99").get()?.helpful_count, 1);
+    assert.equal(sqlite.prepare("SELECT count(*) AS n FROM blog_helpful WHERE user_id = 'old'").get()?.n, 0);
+    assert.equal(sqlite.prepare("SELECT count(*) AS n FROM blog_helpful WHERE post_id = 99").get()?.n, 1);
     const delayed = await pool.query(`SELECT retry_at = created_at + interval '1 hour' AS scheduled FROM account_deletion_cleanup WHERE user_id='old'`);
     assert.equal(delayed.rows[0].scheduled, true);
     files.add("users/old/profiles/late-upload");
