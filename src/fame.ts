@@ -550,65 +550,94 @@ export async function fameOfLogins(env: Env, pool: Pool | null, logins: string[]
 /** SQL: a settled season's gizlet row whose gizlet is still shown on Gizlet. */
 const SHOWN_SG = "EXISTS (SELECT 1 FROM gizlets shown WHERE shown.repo = sg.repo AND shown.visibility NOT IN ('unpublished', 'blocked') AND shown.kind != 'runtime')";
 
+export type FameCandidateSource = "own" | "hosted" | "github";
+
+export interface FameCandidateRow {
+  k: string;
+  p: number;
+}
+
 /**
- * Top candidate user ids and GitHub logins (lowercase) with Fame > 0 in this season or every
- * season, bounded per source so Postgres never receives an unbounded list of 1-point accounts.
- * `fameParts` then adds up every resolved account's exact total across all three sources.
+ * One deterministically ordered page (`p DESC, k ASC`) of candidate keys and scores for each
+ * requested source (`own`, `hosted`, `github`). Callers page forward until the eligible top 20
+ * strictly exceeds the sum of remaining per-source floors (or all sources exhaust), so ineligible
+ * accounts (no public handle, unregistered GitHub owners) can never crowd out eligible users.
  */
-export async function fameCandidates(env: Env, scope: RankingScope, limit = 200): Promise<{ current: SeasonRow; userIds: string[]; logins: string[] }> {
+export async function fameCandidatePage(
+  env: Env,
+  scope: RankingScope,
+  offsets: Partial<Record<FameCandidateSource, number>>,
+  limit = 200,
+): Promise<{ current: SeasonRow; pages: Partial<Record<FameCandidateSource, FameCandidateRow[]>> }> {
   const seasons = await listSeasons(env);
   const current = seasonAt(seasons, Date.now());
   const live = scope === "season" ? [current.number] : seasons.filter((s) => s.settled_at === null).map((s) => s.number);
   const seasonsJson = JSON.stringify(live);
-  const [own, hosted, github] =
-    scope === "season"
-      ? await env.DB.batch<{ k: string }>([
-          env.DB.prepare(
-            `SELECT user_id AS k FROM fame_records WHERE season IN (SELECT value FROM json_each(?1)) AND user_id IS NOT NULL
-              GROUP BY user_id HAVING sum(user_points) > 0 ORDER BY sum(user_points) DESC LIMIT ?2`,
-          ).bind(seasonsJson, limit),
-          env.DB.prepare(
-            `SELECT h.owner_user_id AS k FROM fame_records JOIN hosted_gizlets h ON h.repo = fame_records.repo
-              WHERE fame_records.season IN (SELECT value FROM json_each(?1)) AND ${STILL_SHOWN}
-              GROUP BY h.owner_user_id HAVING sum(fame_records.gizlet_points) > 0 ORDER BY sum(fame_records.gizlet_points) DESC LIMIT ?2`,
-          ).bind(seasonsJson, limit),
-          env.DB.prepare(
-            `SELECT owner AS k FROM fame_records WHERE season IN (SELECT value FROM json_each(?1)) AND repo LIKE 'github.com/%' AND ${STILL_SHOWN}
-              GROUP BY owner HAVING sum(gizlet_points) > 0 ORDER BY sum(gizlet_points) DESC LIMIT ?2`,
-          ).bind(seasonsJson, limit),
-        ])
-      : await env.DB.batch<{ k: string }>([
-          env.DB.prepare(
-            `SELECT k FROM (
+  const queries: [FameCandidateSource, D1PreparedStatement][] = [];
+  if (offsets.own !== undefined) {
+    queries.push([
+      "own",
+      scope === "season"
+        ? env.DB.prepare(
+            `SELECT user_id AS k, sum(user_points) AS p FROM fame_records WHERE season IN (SELECT value FROM json_each(?1)) AND user_id IS NOT NULL
+              GROUP BY user_id HAVING p > 0 ORDER BY p DESC, k ASC LIMIT ?2 OFFSET ?3`,
+          ).bind(seasonsJson, limit, offsets.own)
+        : env.DB.prepare(
+            `SELECT k, sum(p) AS p FROM (
                SELECT user_id AS k, sum(user_points) AS p FROM fame_records WHERE season IN (SELECT value FROM json_each(?1)) AND user_id IS NOT NULL GROUP BY user_id
                UNION ALL
                SELECT user_id AS k, sum(own) AS p FROM fame_season_users GROUP BY user_id
-             ) GROUP BY k HAVING sum(p) > 0 ORDER BY sum(p) DESC LIMIT ?2`,
-          ).bind(seasonsJson, limit),
-          env.DB.prepare(
-            `SELECT k FROM (
+             ) GROUP BY k HAVING sum(p) > 0 ORDER BY p DESC, k ASC LIMIT ?2 OFFSET ?3`,
+          ).bind(seasonsJson, limit, offsets.own),
+    ]);
+  }
+  if (offsets.hosted !== undefined) {
+    queries.push([
+      "hosted",
+      scope === "season"
+        ? env.DB.prepare(
+            `SELECT h.owner_user_id AS k, sum(fame_records.gizlet_points) AS p FROM fame_records JOIN hosted_gizlets h ON h.repo = fame_records.repo
+              WHERE fame_records.season IN (SELECT value FROM json_each(?1)) AND ${STILL_SHOWN}
+              GROUP BY h.owner_user_id HAVING p > 0 ORDER BY p DESC, k ASC LIMIT ?2 OFFSET ?3`,
+          ).bind(seasonsJson, limit, offsets.hosted)
+        : env.DB.prepare(
+            `SELECT k, sum(p) AS p FROM (
                SELECT h.owner_user_id AS k, sum(fame_records.gizlet_points) AS p FROM fame_records JOIN hosted_gizlets h ON h.repo = fame_records.repo
                 WHERE fame_records.season IN (SELECT value FROM json_each(?1)) AND ${STILL_SHOWN} GROUP BY h.owner_user_id
                UNION ALL
                SELECT h.owner_user_id AS k, sum(sg.fame) AS p FROM fame_season_gizlets sg JOIN seasons s ON s.number = sg.season JOIN hosted_gizlets h ON h.repo = sg.repo
                 WHERE s.settled_at IS NOT NULL AND ${SHOWN_SG} GROUP BY h.owner_user_id
-             ) GROUP BY k HAVING sum(p) > 0 ORDER BY sum(p) DESC LIMIT ?2`,
-          ).bind(seasonsJson, limit),
-          env.DB.prepare(
-            `SELECT k FROM (
+             ) GROUP BY k HAVING sum(p) > 0 ORDER BY p DESC, k ASC LIMIT ?2 OFFSET ?3`,
+          ).bind(seasonsJson, limit, offsets.hosted),
+    ]);
+  }
+  if (offsets.github !== undefined) {
+    queries.push([
+      "github",
+      scope === "season"
+        ? env.DB.prepare(
+            `SELECT owner AS k, sum(gizlet_points) AS p FROM fame_records WHERE season IN (SELECT value FROM json_each(?1)) AND repo LIKE 'github.com/%' AND ${STILL_SHOWN}
+              GROUP BY owner HAVING p > 0 ORDER BY p DESC, k ASC LIMIT ?2 OFFSET ?3`,
+          ).bind(seasonsJson, limit, offsets.github)
+        : env.DB.prepare(
+            `SELECT k, sum(p) AS p FROM (
                SELECT owner AS k, sum(gizlet_points) AS p FROM fame_records
                 WHERE season IN (SELECT value FROM json_each(?1)) AND repo LIKE 'github.com/%' AND ${STILL_SHOWN} GROUP BY owner
                UNION ALL
                SELECT sg.owner AS k, sum(sg.fame) AS p FROM fame_season_gizlets sg JOIN seasons s ON s.number = sg.season
                 WHERE s.settled_at IS NOT NULL AND sg.repo LIKE 'github.com/%' AND ${SHOWN_SG} GROUP BY sg.owner
-             ) GROUP BY k HAVING sum(p) > 0 ORDER BY sum(p) DESC LIMIT ?2`,
-          ).bind(seasonsJson, limit),
-        ]);
-  return {
-    current,
-    userIds: [...new Set([...own!.results, ...hosted!.results].map((r) => r.k))],
-    logins: [...new Set(github!.results.map((r) => r.k.toLowerCase()))],
-  };
+             ) GROUP BY k HAVING sum(p) > 0 ORDER BY p DESC, k ASC LIMIT ?2 OFFSET ?3`,
+          ).bind(seasonsJson, limit, offsets.github),
+    ]);
+  }
+  const pages: Partial<Record<FameCandidateSource, FameCandidateRow[]>> = {};
+  if (!queries.length) return { current, pages };
+  const results = await env.DB.batch<FameCandidateRow>(queries.map(([, s]) => s));
+  queries.forEach(([source], i) => {
+    const rows = results[i]!.results;
+    pages[source] = source === "github" ? rows.map((r) => ({ k: r.k.toLowerCase(), p: r.p })) : rows;
+  });
+  return { current, pages };
 }
 
 /**

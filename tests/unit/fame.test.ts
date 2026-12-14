@@ -9,7 +9,7 @@ import {
   backfillSeasonZero,
   claimDevice,
   CRON_JUDGE_BUDGET,
-  fameCandidates,
+  fameCandidatePage,
   fameOfLogins,
   forgetFameAccount,
   gizletHistory,
@@ -26,6 +26,7 @@ import {
   type Actor,
   type AuthorCheck,
 } from "../../src/fame.ts";
+import { fameLeaderboard } from "../../src/contributors.ts";
 import { accounts, applyMigration, d1, migrated, MIGRATIONS } from "./d1-sqlite.ts";
 
 const REPO = "github.com/dev/game";
@@ -498,9 +499,10 @@ test("a deleted account is forgotten: its name and handhelds in the log, its own
 });
 
 /** A gizlet published from a computer (src/hosted.ts): gizlet.io/<handle>/<slug>, owned by an account. */
+let nextHostedId = 1e12;
 function host(db: DatabaseSync, repo: string, userId: string, handle: string) {
   const slug = repo.split("/")[2]!;
-  db.prepare("INSERT INTO hosted_gizlets (repo, owner_user_id, owner, slug, app_id, name, repository_id, version, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, '0.1.0', 0)").run(repo, userId, handle, slug, repo, slug, 1e12 + repo.length);
+  db.prepare("INSERT INTO hosted_gizlets (repo, owner_user_id, owner, slug, app_id, name, repository_id, version, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, '0.1.0', 0)").run(repo, userId, handle, slug, repo, slug, ++nextHostedId);
 }
 
 test("an account's Fame counts the gizlets it hosts, live and settled, never another's under a handle that is a GitHub login", async () => {
@@ -566,7 +568,7 @@ test("settling a season gives a deleted account no totals back for the gizlets i
   assert.equal((await seasonStats(env, (await listSeasons(env))[0]!, "u1", null)).fame, 1);
 });
 
-test("fameCandidates finds players, hosted owners and GitHub owners across live and settled seasons, excluding hidden gizlets", async () => {
+test("fameCandidatePage finds players, hosted owners and GitHub owners across live and settled seasons, excluding hidden gizlets", async () => {
   const db = migrated();
   const HOSTED = "gizlet.io/mochi/hosted-game";
   const HIDDEN = "github.com/hidden-dev/taken-down";
@@ -589,10 +591,11 @@ test("fameCandidates finds players, hosted owners and GitHub owners across live 
   // Hide HIDDEN: its owner stops appearing in GitHub candidates.
   db.prepare("UPDATE gizlets SET visibility = 'unpublished' WHERE repo = ?").run(HIDDEN);
 
-  const live = await fameCandidates(env, "season");
+  const live = await fameCandidatePage(env, "season", { own: 0, hosted: 0, github: 0 }, 200);
   assert.equal(live.current.number, 0);
-  assert.deepEqual(live.userIds.sort(), ["u-host", "u-player"]);
-  assert.deepEqual(live.logins, ["dev"]);
+  assert.deepEqual(live.pages.own, [{ k: "u-player", p: 3 }]);
+  assert.deepEqual(live.pages.hosted, [{ k: "u-host", p: 55 }]);
+  assert.deepEqual(live.pages.github, [{ k: "dev", p: 55 }]);
 
   // Settle season 0 and move into season 1 with no new events yet: season 1 is empty, total still sees everyone from season 0.
   assert.equal(await scheduleSeason(env, 1, Date.now() + 50, null), "ok");
@@ -600,13 +603,109 @@ test("fameCandidates finds players, hosted owners and GitHub owners across live 
   endedAgo(db, 31 * 60 * 1000);
   assert.deepEqual((await maintainFame(env, pool as never)).settled, [0]);
 
-  const s1 = await fameCandidates(env, "season");
+  const s1 = await fameCandidatePage(env, "season", { own: 0, hosted: 0, github: 0 }, 200);
   assert.equal(s1.current.number, 1);
-  assert.deepEqual(s1.userIds, []);
-  assert.deepEqual(s1.logins, []);
+  assert.deepEqual(s1.pages, { own: [], hosted: [], github: [] });
 
-  const total = await fameCandidates(env, "total");
+  const total = await fameCandidatePage(env, "total", { own: 0, hosted: 0, github: 0 }, 200);
   assert.equal(total.current.number, 1);
-  assert.deepEqual(total.userIds.sort(), ["u-host", "u-player"]);
-  assert.deepEqual(total.logins, ["dev"]);
+  assert.deepEqual(total.pages.own, [{ k: "u-player", p: 3 }]);
+  assert.deepEqual(total.pages.hosted, [{ k: "u-host", p: 55 }]);
+  assert.deepEqual(total.pages.github, [{ k: "dev", p: 55 }]);
+});
+
+/** Stand-in Postgres pool for `fameLeaderboard` queries. */
+function leaderboardPool(
+  users: { user_id: string; name: string | null; handle: string | null; github_login?: string | null; github_id?: string | null; created_at?: number }[],
+) {
+  return {
+    async query(_sql: string, params: unknown[]) {
+      const ids = new Set(params[0] as string[]);
+      const logins = new Set((params[1] as string[]).map((l) => l.toLowerCase()));
+      const rows = users
+        .filter((u) => (u.handle !== null && ids.has(u.user_id)) || (u.github_id != null && u.github_login != null && logins.has(u.github_login.toLowerCase())))
+        .sort((a, b) => (a.created_at ?? 0) - (b.created_at ?? 0) || a.user_id.localeCompare(b.user_id, "en"))
+        .map((u) => ({
+          user_id: u.user_id,
+          name: u.name,
+          handle: u.handle,
+          created_at: new Date(u.created_at ?? 0),
+          github_login: u.github_id != null ? (u.github_login ?? null) : null,
+          github_id: u.github_id ?? null,
+        }));
+      return { rows };
+    },
+  };
+}
+
+test("fameLeaderboard pages past ineligible accounts (no handle, unregistered GitHub) and discovers combined-score leaders", async () => {
+  const db = migrated();
+  const env = setUp(db);
+  // Seed gizlets: 4 unregistered GitHub owners (high Fame), 1 registered GitHub dev, and 1 combined-score account's repos.
+  const seedRecord = (key: string, repo: string, owner: string, userId: string | null, userPoints: number, gizletPoints: number) => {
+    db.prepare(
+      "INSERT INTO fame_records (key, season, kind, repo, owner, user_id, user_points, gizlet_points, event_id, day, created_at) VALUES (?, 0, 'like', ?, ?, ?, ?, ?, NULL, '2026-12-14', 1)",
+    ).run(key, repo, owner, userId, userPoints, gizletPoints);
+  };
+  for (let i = 1; i <= 4; i++) {
+    const repo = `github.com/unreg-${i}/g`;
+    addGizlet(db, repo, `unreg-${i}`, "listed");
+    seedRecord(`unreg-${i}`, repo, `unreg-${i}`, null, 0, 100 + i);
+  }
+  addGizlet(db, REPO, "reg-dev", "listed");
+  seedRecord("reg-dev-gh", REPO, "reg-dev", null, 0, 50);
+
+  // 5 handle-less players ahead of 1 eligible player (1 Fame).
+  for (let i = 1; i <= 5; i++) seedRecord(`nohandle-${i}`, REPO, "reg-dev", `nohandle-${i}`, 20 + i, 0);
+  seedRecord("eligible-player", REPO, "reg-dev", "u-player", 1, 0);
+
+  // 20 single-source eligible players with 10 Fame each, plus `u-combo` who earns 5+5+5 = 15 across
+  // own, hosted and github (below the first pages of all three streams, yet #2 overall behind reg-dev).
+  const pgUsers: Parameters<typeof leaderboardPool>[0] = [
+    ...Array.from({ length: 5 }, (_, i) => ({ user_id: `nohandle-${i + 1}`, name: `Hidden ${i + 1}`, handle: null })),
+    { user_id: "u-player", name: "Eligible Player", handle: "eligible-player", created_at: 10 },
+    { user_id: "u-reg-dev", name: "Reg Dev", handle: "reg-dev", github_login: "reg-dev", github_id: "500", created_at: 20 },
+  ];
+  for (let i = 1; i <= 20; i++) {
+    const id = `u-ten-${String(i).padStart(2, "0")}`;
+    seedRecord(`ten-${i}`, REPO, "reg-dev", id, 10, 0);
+    pgUsers.push({ user_id: id, name: `Ten ${i}`, handle: `ten-${String(i).padStart(2, "0")}`, created_at: 100 + i });
+  }
+  const COMBO_GH = "github.com/combo-gh/g";
+  const COMBO_HOSTED = "gizlet.io/combo/g";
+  addGizlet(db, COMBO_GH, "combo-gh", "listed");
+  addGizlet(db, COMBO_HOSTED, "combo", "listed");
+  host(db, COMBO_HOSTED, "u-combo", "combo");
+  // Add 3 higher-scoring hosted owners without handles so u-combo's hosted=5 sits on page 2+ as well.
+  for (let i = 1; i <= 3; i++) {
+    const r = `gizlet.io/h-hidden-${i}/g`;
+    addGizlet(db, r, `h-hidden-${i}`, "listed");
+    host(db, r, `nohandle-${i}`, `h-hidden-${i}`);
+    seedRecord(`h-hidden-${i}`, r, `h-hidden-${i}`, null, 0, 30 + i);
+  }
+  seedRecord("combo-own", REPO, "reg-dev", "u-combo", 5, 0);
+  seedRecord("combo-hosted", COMBO_HOSTED, "combo", null, 0, 5);
+  seedRecord("combo-gh", COMBO_GH, "combo-gh", null, 0, 5);
+  pgUsers.push({ user_id: "u-combo", name: "Combo User", handle: "combo", github_login: "combo-gh", github_id: "700", created_at: 30 });
+
+  // Small pageSize=4 forces multi-page threshold traversal across all three sources.
+  const result = await fameLeaderboard(env, leaderboardPool(pgUsers) as never, "season", { pageSize: 4, maxPages: 20 });
+  assert.equal(result.season, 0);
+  assert.equal(result.users.length, 20);
+  assert.deepEqual(
+    result.users.slice(0, 3).map(({ rank, handle, fame }) => ({ rank, handle, fame })),
+    [
+      { rank: 1, handle: "reg-dev", fame: 50 },
+      { rank: 2, handle: "combo", fame: 15 },
+      { rank: 3, handle: "ten-01", fame: 10 },
+    ],
+  );
+  // With only the handle-less players + 1 eligible player (1 Fame) in Postgres, paging still finds the 1-Fame player.
+  const onlyOne = await fameLeaderboard(
+    env,
+    leaderboardPool(pgUsers.filter((u) => u.handle === null || u.user_id === "u-player")) as never,
+    "season",
+    { pageSize: 2, maxPages: 20 },
+  );
+  assert.deepEqual(onlyOne.users.map(({ rank, handle, fame }) => ({ rank, handle, fame })), [{ rank: 1, handle: "eligible-player", fame: 1 }]);
 });
