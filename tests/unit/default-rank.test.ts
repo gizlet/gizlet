@@ -183,12 +183,47 @@ test("featured() is driven by awesome marks in default rank order and falls back
   db.close();
 });
 
-test("migration 0055 migrates featured gizlets to awesome, credits Fame once, drops collections, and keeps remove_gizlet working", () => {
+test("featured() queries games and apps separately so high-Fame games never starve the apps section", async () => {
+  const db = migrated();
+  const now = Date.now();
+  const env = makeEnv(db);
+
+  for (let i = 0; i < 52; i++) {
+    insertGizlet(db, {
+      repo: `github.com/test/game-${String(i).padStart(2, "0")}`,
+      name: `Game ${i}`,
+      category: "game",
+      flame: 500 + i,
+      createdAt: now - 5 * DAY,
+      updatedAt: now - 5 * DAY,
+    });
+  }
+  insertGizlet(db, {
+    repo: "github.com/test/utility-app",
+    name: "Utility App",
+    category: "app",
+    flame: 50,
+    createdAt: now - 30 * DAY,
+    updatedAt: now - 30 * DAY,
+  });
+
+  const res = await featured(env);
+  const games = res.sections.find((s) => s.id === "games");
+  const apps = res.sections.find((s) => s.id === "apps");
+  assert.equal(games?.gizlets.length, 24);
+  assert.deepEqual(apps?.gizlets.map((g) => g.repo), ["github.com/test/utility-app"]);
+  db.close();
+});
+
+test("migration 0055 migrates featured gizlets to awesome, credits the started season only, and retains legacy tables for zero-downtime deploy", () => {
   const m0055 = MIGRATIONS.find((f) => f.startsWith("0055_"));
   assert.ok(m0055, "0055 migration must exist");
   const db = migrated(m0055);
 
   const now = Date.now();
+  // Schedule a future season (started_at in the future, unsettled): 0055 must still credit season 0.
+  db.prepare(`INSERT INTO seasons (number, started_at, tiers) VALUES (1, ?, '[0,100,300,800,2000,5000,10000]')`).run(now + 10 * DAY);
+
   // Seed two of the four known FEATURED_JSON repos, one extra repo via legacy collection_items,
   // and one repo that is already awesome (must stay idempotent).
   insertGizlet(db, { repo: "github.com/gizlet/overeaten", name: "Overeaten", flame: 123, score: 50, marks: [], createdAt: now, updatedAt: now });
@@ -202,17 +237,20 @@ test("migration 0055 migrates featured gizlets to awesome, credits Fame once, dr
   // Apply 0055
   applyMigration(db, m0055);
 
-  // Legacy tables dropped; blog_featured preserved
+  // Legacy tables are retained during this deploy so the running Worker never errors before rollout;
+  // blog_featured is always preserved.
   const tables = db.prepare(`SELECT name FROM sqlite_master WHERE type = 'table'`).all().map((r) => String(r.name));
-  assert.ok(!tables.includes("collections"));
-  assert.ok(!tables.includes("collection_items"));
+  assert.ok(tables.includes("collections"));
+  assert.ok(tables.includes("collection_items"));
   assert.ok(tables.includes("blog_featured"));
 
-  // Migrated rows got awesome mark, score +10, preserved scanned, and +100 Fame
+  // Migrated rows got awesome mark, score +10, preserved scanned, and +100 Fame in season 0 (not future season 1).
   const overeaten = db.prepare(`SELECT marks, score, flame FROM gizlets WHERE repo = 'github.com/gizlet/overeaten'`).get() as { marks: string; score: number; flame: number };
   assert.equal(overeaten.marks, '["awesome"]');
   assert.equal(overeaten.score, 60);
   assert.equal(overeaten.flame, 223);
+  const overeatenRecord = db.prepare(`SELECT season, gizlet_points FROM fame_records WHERE key = 'github.com/gizlet/overeaten:awesome'`).get() as { season: number; gizlet_points: number };
+  assert.deepEqual({ ...overeatenRecord }, { season: 0, gizlet_points: 100 });
 
   const prince = db.prepare(`SELECT marks, score, flame FROM gizlets WHERE repo = 'github.com/li3g/little-prince'`).get() as { marks: string; score: number; flame: number };
   assert.equal(prince.marks, '["awesome","scanned"]');
@@ -228,12 +266,5 @@ test("migration 0055 migrates featured gizlets to awesome, credits Fame once, dr
   const already = db.prepare(`SELECT marks, score FROM gizlets WHERE repo = 'github.com/test/already-awesome'`).get() as { marks: string; score: number };
   assert.equal(already.marks, '["awesome"]');
   assert.equal(already.score, 60);
-
-  // Trigger remove_gizlet succeeds after collection_items was dropped
-  assert.doesNotThrow(() => {
-    db.prepare(`INSERT INTO deleted_gizlets (repo, purged_at) VALUES ('github.com/test/from-collection', ?)`).run(now);
-  });
-  const remaining = db.prepare(`SELECT 1 FROM gizlets WHERE repo = 'github.com/test/from-collection'`).get();
-  assert.equal(remaining, undefined);
   db.close();
 });

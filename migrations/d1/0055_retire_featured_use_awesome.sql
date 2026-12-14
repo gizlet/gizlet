@@ -1,4 +1,7 @@
--- Retire static FEATURED_JSON & legacy collections tables; migrate active featured gizlets to awesome.
+-- Migrate active featured gizlets (and any legacy D1 collection_items) to awesome marks.
+-- Note: dropping `collection_items` / `collections` and rebuilding `remove_gizlet` is deferred
+-- to the next migration after this Worker deploys, because the previous Worker queries those
+-- tables in loadFeaturedCollections() during the migration-before-deploy window.
 
 -- 1. Mark active featured gizlets (plus any live D1 collection_items) as awesome.
 --    Idempotent; empty test databases are a no-op.
@@ -36,13 +39,16 @@ WHERE (
   AND EXISTS (SELECT 1 FROM marks m WHERE m.repo = gizlets.repo AND m.mark = 'awesome')
   AND marks NOT LIKE '%"awesome"%';
 
--- 3. Grant the one-time awesome Fame (+100) for listed migrated gizlets missing a record.
+-- 3. Grant the one-time awesome Fame (+100) for listed migrated gizlets in the active started season.
 INSERT OR IGNORE INTO fame_records (
   key, season, kind, repo, owner, user_id, user_points, gizlet_points, event_id, day, created_at
 )
 SELECT
   g.repo || ':awesome',
-  coalesce((SELECT max(number) FROM seasons WHERE settled_at IS NULL), 0),
+  coalesce(
+    (SELECT max(number) FROM seasons WHERE settled_at IS NULL AND started_at <= CAST(strftime('%s', 'now') AS INTEGER) * 1000),
+    0
+  ),
   'awesome',
   g.repo,
   lower(g.owner),
@@ -82,23 +88,3 @@ WHERE (
   OR repo IN (SELECT repo FROM collection_items)
 )
   AND EXISTS (SELECT 1 FROM marks m WHERE m.repo = gizlets.repo AND m.mark = 'awesome');
-
--- 5. Rebuild remove_gizlet trigger without collection_items, then drop legacy featured tables.
---    blog_featured (0041_blog_featured.sql) pins blog posts on /blog and is intentionally kept.
-DROP TRIGGER IF EXISTS remove_gizlet;
-CREATE TRIGGER remove_gizlet AFTER INSERT ON deleted_gizlets BEGIN
-  DELETE FROM links WHERE gizlet = 'repo:' || NEW.repo OR
-    (repository_id = (SELECT repository_id FROM gizlets WHERE repo = NEW.repo)
-     AND NOT EXISTS (SELECT 1 FROM gizlets WHERE repo != NEW.repo AND repository_id = links.repository_id));
-  DELETE FROM packages WHERE repo = NEW.repo;
-  DELETE FROM releases WHERE repo = NEW.repo;
-  DELETE FROM marks WHERE repo = NEW.repo;
-  DELETE FROM ratings WHERE repo = NEW.repo;
-  DELETE FROM likes WHERE repo = NEW.repo;
-  DELETE FROM comments WHERE repo = NEW.repo;
-  DELETE FROM misses WHERE repo = NEW.repo;
-  DELETE FROM gizlets WHERE repo = NEW.repo;
-END;
-
-DROP TABLE IF EXISTS collection_items;
-DROP TABLE IF EXISTS collections;

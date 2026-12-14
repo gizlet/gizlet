@@ -706,30 +706,35 @@ export async function featured(env: Env, filter: DeviceFilter = {}, channel?: Ch
   const statement = (sql: (listed: string, bind: (v: unknown) => string) => string) => {
     const binds: unknown[] = [];
     const bind = binder(binds);
-    const listed = [publicListed("g", channel), ...deviceConditions("g", filter, bind, channel)].join(" AND ");
+    const listed = [publicListed("gizlets", channel), ...deviceConditions("gizlets", filter, bind, channel)].join(" AND ");
     return env.DB.prepare(sql(listed, bind)).bind(...binds);
   };
   const [
     { results: awesomeRows = [] } = {},
-    { results: rankedApps = [] } = {},
+    { results: games = [] } = {},
+    { results: apps = [] } = {},
     { results: rankedServices = [] } = {},
     { results: recent = [] } = {},
     { results: popular = [] } = {},
   ] = await env.DB.batch<GizletRow>([
     statement(
       (listed, bind) =>
-        `SELECT g.* FROM gizlets g WHERE ${listed} AND EXISTS (SELECT 1 FROM json_each(g.marks) WHERE value = 'awesome') ORDER BY ${defaultOrderSql("g", bind(now))} LIMIT 24`,
+        `SELECT * FROM gizlets WHERE ${listed} AND EXISTS (SELECT 1 FROM json_each(gizlets.marks) WHERE value = 'awesome') ORDER BY ${defaultOrderSql("gizlets", bind(now))} LIMIT 24`,
     ),
     statement(
       (listed, bind) =>
-        `SELECT g.* FROM gizlets g WHERE ${listed} AND g.kind = 'app' ORDER BY ${defaultOrderSql("g", bind(now))} LIMIT 48`,
+        `SELECT * FROM gizlets WHERE ${listed} AND ${appCategoryCondition("game", bind)} ORDER BY ${defaultOrderSql("gizlets", bind(now))} LIMIT 24`,
     ),
     statement(
       (listed, bind) =>
-        `SELECT g.* FROM gizlets g WHERE ${listed} AND g.kind = 'service' ORDER BY ${defaultOrderSql("g", bind(now))} LIMIT 24`,
+        `SELECT * FROM gizlets WHERE ${listed} AND ${appCategoryCondition("app", bind)} ORDER BY ${defaultOrderSql("gizlets", bind(now))} LIMIT 24`,
     ),
-    statement((listed) => `SELECT g.* FROM gizlets g WHERE ${listed} ORDER BY g.updated_at DESC, g.repo ASC LIMIT 12`),
-    statement((listed) => `SELECT g.* FROM gizlets g WHERE ${listed} AND g.downloads > 0 ORDER BY g.downloads DESC, g.updated_at DESC LIMIT 12`),
+    statement(
+      (listed, bind) =>
+        `SELECT * FROM gizlets WHERE ${listed} AND gizlets.kind = 'service' ORDER BY ${defaultOrderSql("gizlets", bind(now))} LIMIT 24`,
+    ),
+    statement((listed) => `SELECT * FROM gizlets WHERE ${listed} ORDER BY gizlets.updated_at DESC, gizlets.repo ASC LIMIT 12`),
+    statement((listed) => `SELECT * FROM gizlets WHERE ${listed} AND gizlets.downloads > 0 ORDER BY gizlets.downloads DESC, gizlets.updated_at DESC LIMIT 12`),
   ]);
   const section = (id: string, title: string, titles: Record<string, string>, layout: string, rows: GizletRow[]) => ({
     id,
@@ -738,9 +743,7 @@ export async function featured(env: Env, filter: DeviceFilter = {}, channel?: Ch
     layout,
     gizlets: rows.map((g) => summary(env, g)),
   });
-  const games = rankedApps.filter((g) => rowClassification(g).category === "game").slice(0, 24);
-  const apps = rankedApps.filter((g) => rowClassification(g).category === "app").slice(0, 24);
-  const fallbackHero = [...rankedApps, ...rankedServices]
+  const fallbackHero = [...games, ...apps, ...rankedServices]
     .sort((a, b) =>
       defaultScore(b.flame, b.created_at, b.updated_at, now) - defaultScore(a.flame, a.created_at, a.updated_at, now)
       || b.flame - a.flame
