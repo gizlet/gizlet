@@ -150,7 +150,7 @@ GET {{base}}/explore?genre=nonsense&sort=sideways&lang=en
 HTTP 200
 [Asserts]
 xpath "string(//nav[@aria-label='Categories']//a[@aria-current='page']/span[1])" == "All categories"
-xpath "string(//nav[@aria-label='Sort by']//a[@aria-current='page'])" == "Most liked"
+xpath "string(//nav[@aria-label='Sort by']//a[@aria-current='page'])" == "Default"
 
 # The sheet: the gizlet in short, without the page around it; and its data, which the browser renders the same.
 GET {{base}}/_data/en/github.com/fixture-org/fan-favourite?view=sheet

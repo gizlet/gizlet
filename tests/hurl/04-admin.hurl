@@ -1,19 +1,26 @@
-# The featured variable names one listed, one published and one missing gizlet.
+# Without awesome marks yet, /api/v1/featured falls back to listed gizlets in default order
+# and omits the staff-picks section.
 GET {{base}}/api/v1/featured
 HTTP 200
 [Asserts]
 jsonpath "$.hero[0].repo" == "github.com/fixture-org/hello-gizlet"
-jsonpath "$.sections[0].id" == "picks"
-jsonpath "$.sections[0].gizlets" count == 1
-jsonpath "$.sections[0].gizlets[0].repo" == "github.com/fixture-org/hello-gizlet"
+jsonpath "$.sections[?(@.id == 'staff-picks')]" not exists
 
-GET {{base}}/?lang=zh-CN
+# Marking a published (not yet listed) gizlet awesome does not put it in /api/v1/featured.
+PUT {{base}}/api/v1/admin/gizlets/github.com/fixture-org/on-demand/marks/awesome
+Authorization: Bearer {{admin_token}}
+{"note": "pick for featured test"}
 HTTP 200
 [Asserts]
-xpath "string(//a[@class='caption']/@href)" == "/github.com/fixture-org/hello-gizlet"
-xpath "string(//section[@id='gizlets']//h2[1])" == "编辑精选"
+jsonpath "$.marks" contains "awesome"
 
-# An admin can list it anyway.
+GET {{base}}/api/v1/featured
+HTTP 200
+[Asserts]
+jsonpath "$.hero[?(@.repo == 'github.com/fixture-org/on-demand')]" not exists
+jsonpath "$.sections[?(@.id == 'staff-picks')]" not exists
+
+# Once an admin lists it, its awesome mark puts it into /api/v1/featured, /api/v1/gizlets?mark=awesome and home.
 POST {{base}}/api/v1/admin/gizlets/github.com/fixture-org/on-demand/visibility
 Authorization: Bearer {{admin_token}}
 {"visibility": "listed"}
@@ -26,14 +33,40 @@ GET {{base}}/api/v1/gizlets?q=on-demand
 HTTP 200
 [Asserts]
 jsonpath "$.gizlets" count == 1
+jsonpath "$.gizlets[0].created_at" isString
+
+GET {{base}}/api/v1/gizlets?mark=awesome
+HTTP 200
+[Asserts]
+jsonpath "$.gizlets" count == 1
+jsonpath "$.gizlets[0].repo" == "github.com/fixture-org/on-demand"
 
 GET {{base}}/api/v1/featured
 HTTP 200
 [Asserts]
+jsonpath "$.hero" count == 1
 jsonpath "$.hero[0].repo" == "github.com/fixture-org/on-demand"
-jsonpath "$.sections[0].id" == "picks"
+jsonpath "$.sections[0].id" == "staff-picks"
+jsonpath "$.sections[0].gizlets" count == 1
 jsonpath "$.sections[0].gizlets[0].repo" == "github.com/fixture-org/on-demand"
-jsonpath "$.sections[0].gizlets[1].repo" == "github.com/fixture-org/hello-gizlet"
+
+GET {{base}}/?lang=zh-CN
+HTTP 200
+[Asserts]
+xpath "string(//a[@class='caption']/@href)" == "/github.com/fixture-org/on-demand"
+xpath "string(//section[@id='gizlets']//h2[1])" == "编辑精选"
+
+# Removing the awesome mark takes it out of staff-picks immediately.
+DELETE {{base}}/api/v1/admin/gizlets/github.com/fixture-org/on-demand/marks/awesome
+Authorization: Bearer {{admin_token}}
+HTTP 200
+[Asserts]
+jsonpath "$.marks" count == 0
+
+GET {{base}}/api/v1/featured
+HTTP 200
+[Asserts]
+jsonpath "$.sections[?(@.id == 'staff-picks')]" not exists
 
 # Back to the checks' verdict.
 POST {{base}}/api/v1/admin/gizlets/github.com/fixture-org/on-demand/visibility

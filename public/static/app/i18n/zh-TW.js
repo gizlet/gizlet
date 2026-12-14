@@ -1085,7 +1085,7 @@ export default {
       apps: "應用與工具",
       services: "服務",
       sort: "排序",
-      sorts: { likes: "最多讚", updated: "最新", downloads: "下載最多", comments: "討論最多" },
+      sorts: { default: "預設", likes: "最多讚", updated: "最新", downloads: "下載最多", comments: "討論最多" },
       show: "顯示",
       allPublished: "全部已發布",
       picksOnly: "只看商店精選",
