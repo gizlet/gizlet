@@ -32,7 +32,7 @@ const BEHAVIORS = {
   login: ["login"],
   device: ["device"],
   lan: ["lan"],
-  account: ["account", "blog-admin", "blog-frame", "apps-admin", "staff-admin", "code-copy"],
+  account: ["account", "code-copy"],
   cloud: ["cloud"],
   controllers: ["controllers"],
   "gizlet-manage": ["gizlet-manage"],

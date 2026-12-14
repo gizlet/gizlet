@@ -4,7 +4,7 @@
 import { fmt } from "../auth.js";
 import { router } from "../nav.js";
 import { play } from "../sfx.js";
-import { strings } from "../staff.js";
+import { strings } from "../client.js";
 import { plural } from "../text.js";
 
 // The post a sign-in from the dialog is for. localStorage, since an email sign-up link opens in

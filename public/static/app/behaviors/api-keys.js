@@ -1,6 +1,6 @@
 // Personal API keys in Account > Security. Only the read-only input holds a revealed secret.
 import { fmt, t } from "../auth.js";
-import { caller, el } from "../staff.js";
+import { caller, el } from "../client.js";
 import { moment } from "../text.js";
 
 const PATH = "/api/v1/me/api-keys";

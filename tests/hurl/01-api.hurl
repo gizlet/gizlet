@@ -55,4 +55,4 @@ HTTP 401
 jsonpath "$.error.code" == "unauthorized"
 
 POST {{base}}/api/v1/admin/gizlets/github.com/fixture-org/hello-gizlet/visibility
-HTTP 401
+HTTP 404

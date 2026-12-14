@@ -1,16 +1,13 @@
 // gizlet.io/account for the signed-in user: profile, their Fame this season with their handle and what
 // Fame recorded of them, the handhelds they want, their cloud storage, their gizlets as cartridges,
 // short links, and security (sign-in methods, devices and sessions, API keys, account deletion). The
-// forms work through behaviors/account.js and behaviors/api-keys.js. Blog editors, curators and admins
-// also get the Staff tabs, which behaviors/blog-admin.js, apps-admin.js and staff-admin.js fill in.
+// forms work through behaviors/account.js and behaviors/api-keys.js. Staff members get a single link
+// to the standalone Staff Dashboard (dashboard.gizlet.io).
 // Data: src/account.ts (accountData), as src/site.ts sends it.
 import { html, raw } from "../html.js";
-import { LOCALES, LOCALE_NAMES } from "../locales.js";
 import { bytes, day, fmt, localized, moment, rich } from "../text.js";
 import { gizletStyles, patternClasses } from "../theme.js";
-import { art, count, dropdown, empty, ghostCart, handheld, icon, pageOf, pill, setFold, setFoot, setGroup, setRow, shell, tablist } from "../ui.js";
-import { CATEGORIES } from "../blog-categories.js";
-import { chip } from "./blog.js";
+import { art, count, empty, ghostCart, handheld, icon, pageOf, pill, setFold, setFoot, setGroup, setRow, shell, tablist } from "../ui.js";
 import { amount, madeBy } from "./cloud.js";
 
 export const wide = true;
@@ -29,18 +26,13 @@ const GROUPS = {
   profile: "mine", fame: "mine", handhelds: "mine", cloud: "mine",
   gizlets: "make",
   security: "account",
-  blog: "staff", apps: "staff", users: "staff",
 };
 
-/** Panels that hold single-column settings groups cap at 760 px; grids and staff tables fill the right column. */
+/** Panels that hold single-column settings groups cap at 760 px; grids fill the right column. */
 const NARROW = new Set(["profile", "fame", "security"]);
 
-/** What a staff role allows (src/roles.ts): admins may do everything. */
-const ABILITY = { blog: "editor", apps: "curator", users: null };
-export const can = (staff, what) => Boolean(staff?.roles.includes("admin") || (ABILITY[what] && staff?.roles.includes(ABILITY[what])));
-
-/** The tabs an account has: staff roles add Blog editor, Apps and Users. */
-export const tabsOf = (d) => [...TABS, ...["blog", "apps", "users"].filter((tab) => can(d.staff, tab))];
+/** The tabs an account has. */
+export const tabsOf = () => [...TABS];
 
 const BODIES = ["body-sun", "body-coral", "body-mint", "body-sky"];
 
@@ -305,9 +297,12 @@ ${store.profiles.length < store.max_profiles
     </div>
     <div class="set-acts"><button type="button" class="link" id="deletion-cancel">${t.deletion.cancel}</button></div>`))}`;
 
-  const tabs = tabsOf(d);
+  const tabs = tabsOf();
   const counts = { handhelds: d.wants.length, cloud: store.profiles.length, gizlets: mine.gizlets.length };
-  const panels = { profile, fame, handhelds, cloud, gizlets, security, blog: can(d.staff, "blog") && blogPanel(all, host), apps: can(d.staff, "apps") && appsPanel(all), users: can(d.staff, "users") && usersPanel(d.staff, all) };
+  const panels = { profile, fame, handhelds, cloud, gizlets, security };
+  const staffLink = d.staff?.roles?.length && d.staff.dashboardUrl
+    ? html`<a class="btn small sun acct-staff-link" id="staff-dashboard-link" href="${d.staff.dashboardUrl}${lang === "zh-CN" ? "/?lang=zh-CN" : ""}" target="_blank" rel="noopener">${t.staffDashboard} ${icon("arrow-square-out")}</a>`
+    : "";
   return html`<section class="band acct-band">
   <div class="wrap acct-hero">
     ${avatar(user)}
@@ -316,6 +311,7 @@ ${store.profiles.length < store.max_profiles
       <h1 class="display" id="acct-name">${user.name}</h1>
       <p class="acct-sub"><span id="acct-email">${user.email}</span>${mine.github_login ? html` · <a href="https://github.com/${mine.github_login}">@${mine.github_login}</a>` : ""} · ${t.since(day(lang, user.createdAt))}</p>
     </div>
+    ${staffLink}
   </div>
 </section>
 <div class="wrap acct" data-min="${mine.link_min_length}" data-host="${host}" data-handle="${d.fame.handle ?? ""}" data-github="${mine.github_login ?? ""}" data-github-enabled="${d.githubEnabled ? "1" : ""}">
@@ -366,85 +362,4 @@ function famePanel(all, lang, fame, contribution, host) {
     { lede: t.historyText, panel: fame.history.events.length > 0 },
     fame.history.events.length ? html`<ul class="fame-history">${fame.history.events.map(row)}</ul>` : empty("fire", t.noHistory),
   )}`;
-}
-
-/** The Blog editor panel, which behaviors/blog-admin.js runs. */
-function blogPanel(all, host) {
-  const b = all.blog;
-  const t = b.js;
-  const languages = LOCALES.map((locale) => [locale, LOCALE_NAMES[locale], locale]);
-  return html`<div class="acct-head"><h2>${b.account.blog}</h2><p>${b.account.blogText}</p></div>
-<div class="blog-admin" id="blog-admin">
-  <div class="blog-bar"><button type="button" id="blog-new">${icon("plus")}${t.newPost}</button><a href="/blog">${b.index.title} ${icon("arrow-right")}</a></div>
-  <section class="blog-pins" aria-labelledby="blog-pins-title">
-    <h3 id="blog-pins-title">${t.pins}</h3>
-    <p class="note">${t.pinsText}</p>
-    <ol class="blog-rows" id="blog-pins" hidden></ol>
-    <p class="acct-note" id="blog-pins-none" hidden>${t.pinsNone}</p>
-  </section>
-  <h3 class="blog-all-title">${t.allPosts}</h3>
-  <ul class="blog-rows" id="blog-posts" hidden></ul>
-  <p class="acct-note" id="blog-none" hidden>${t.none}</p>
-  <form id="blog-editor" class="acct-card blog-editor" method="post" hidden novalidate>
-    <div class="blog-editor-head"><span class="pill" id="blog-state"></span><a id="blog-view" target="_blank" hidden>${t.view} ${icon("arrow-square-out")}</a><button type="button" class="link" id="blog-close">${t.close}</button></div>
-    <label>${t.slug} <span class="addr field blog-slug"><span class="prefix">${host}/blog/</span><input name="slug" maxlength="80" autocomplete="off" autocapitalize="off" spellcheck="false" required></span><small class="note" id="blog-slug-hint"></small></label>
-    <fieldset class="blog-categories" id="blog-categories">
-      <legend>${t.category} <span class="req" aria-hidden="true">*</span></legend>
-      ${CATEGORIES.map((c) => html`<label class="cat-${c}"><input type="radio" name="category" value="${c}" required>${chip(c, "small")}${b.sections[c].name}</label>`)}
-    </fieldset>
-    <fieldset class="blog-format" id="blog-format">
-      <legend>${t.format}</legend>
-      ${[["markdown", "Markdown"], ["html", "HTML"]].map(([value, name]) => html`<label><input type="radio" name="format" value="${value}">${name}</label>`)}
-      <small class="note">${t.formatShared}</small>
-    </fieldset>
-    <label>${t.tags}<input name="tags" placeholder="${t.tagsHint}"></label>
-    <div class="blog-fields blog-languages">
-      ${[["source_locale", t.sourceLanguage], ["edition", t.editLanguage]].map(([name, label]) => html`
-        <div class="blog-language"><label for="blog-${name}">${label}</label>
-          ${dropdown(name, languages, { id: `blog-${name}`, label })}
-        </div>`)}
-    </div>
-    <label>${t.title} <input name="title" maxlength="200" autocomplete="off"></label>
-    <label>${t.summary} <textarea name="summary" rows="2" maxlength="500"></textarea><small class="note">${t.summaryHint}</small></label>
-    <div class="blog-field">
-      <div class="blog-body-bar">
-        ${tablist(t.body, [{ id: "blog-write", panel: "blog-body", text: t.write }, { id: "blog-show", panel: "blog-preview", text: t.preview }], { variant: "segmented" })}
-        <button type="button" class="secondary small" id="blog-image">${icon("image")}${t.image}</button>
-        <input type="file" id="blog-image-file" accept="image/png,image/jpeg,image/webp,image/avif,image/gif" multiple hidden>
-      </div>
-      <textarea id="blog-body" name="body" rows="22" aria-label="${t.body}"></textarea>
-      <small class="note" id="blog-image-hint">${t.imageHint}</small>
-      <details class="blog-syntax"><summary>${t.syntax}</summary><dl>${t.syntaxItems.map(([lines, use]) => html`<div><dt><code>${lines.map((line) => html`<span>${line}</span>`)}</code></dt><dd>${use}</dd></div>`)}</dl></details>
-      <div class="prose blog-body blog-preview" id="blog-preview" role="tabpanel" hidden></div>
-    </div>
-    <p class="blog-problem" id="blog-problem" role="alert"></p>
-    <div class="blog-actions"><button type="submit" class="secondary">${t.save}</button><button type="button" id="blog-publish">${t.publish}</button><button type="button" class="secondary" id="blog-withdraw">${t.withdraw}</button><button type="button" class="link danger" id="blog-delete">${icon("trash")}${t.remove}</button></div>
-  </form>
-</div>`;
-}
-
-/** The Apps panel: gizlets' visibility, which behaviors/apps-admin.js lists and sets. */
-function appsPanel(all) {
-  const t = all.staff.apps;
-  return html`<div class="acct-head"><h2>${t.title}</h2><p>${t.text}</p></div>
-<form id="apps-find" class="apps-find" method="post" novalidate>
-  <label for="apps-q" class="visually-hidden">${t.search}</label>
-  <div class="addr">${icon("magnifying-glass")}<input id="apps-q" name="q" type="search" placeholder="${t.placeholder}" autocomplete="off" spellcheck="false">${dropdown("visibility", [["", t.all], ...Object.entries(t.states)], { label: t.filter })}<button type="submit">${t.search}</button></div>
-</form>
-<ul class="apps-rows" id="apps-list" hidden></ul>
-<p class="acct-note" id="apps-none" hidden>${t.none}</p>
-<p class="apps-more"><button type="button" class="secondary" id="apps-more" hidden>${t.more}</button></p>`;
-}
-
-/** The Users panel: who has which role, which behaviors/staff-admin.js lists and changes. */
-function usersPanel(staff, all) {
-  const t = all.staff.users;
-  return html`<div class="acct-head"><h2>${t.title}</h2><p>${t.text}</p></div>
-<form id="staff-find" class="blog-find" method="post" novalidate>
-  <label for="staff-find-email" class="visually-hidden">${t.email}</label>
-  <div class="addr">${icon("magnifying-glass")}<input id="staff-find-email" name="email" type="email" placeholder="${t.email}" autocomplete="off" required><button type="submit">${t.find}</button></div>
-</form>
-<div id="staff-found" class="blog-found" aria-live="polite"></div>
-<ul class="blog-members" id="staff-members" data-me="${staff.me}" hidden></ul>
-<p class="acct-note" id="staff-none" hidden>${t.none}</p>`;
 }

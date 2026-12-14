@@ -1,5 +1,5 @@
-// Shared by the account page's staff tabs (behaviors/blog-admin.js, apps-admin.js, staff-admin.js):
-// their strings, JSON calls to the API with errors in the page's language, the toast, and elements
+// Shared by account behaviors (behaviors/account.js, api-keys.js, gizlet-manage.js):
+// strings, JSON calls to the API with errors in the page's language, the toast, and elements
 // built without parsing text as HTML.
 import { fmt, message } from "./auth.js";
 

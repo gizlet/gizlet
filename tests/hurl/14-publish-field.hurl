@@ -50,8 +50,7 @@ HTTP 200
 [Asserts]
 body contains "href=\"/github.com/fixture-org/opt-out\""
 
-POST {{base}}/api/v1/admin/gizlets/github.com/fixture-org/opt-out/visibility
-Authorization: Bearer {{admin_token}}
+POST {{base}}/api/v1/dev/gizlets/github.com/fixture-org/opt-out/visibility
 {"visibility": "listed"}
 HTTP 200
 [Asserts]
@@ -148,8 +147,7 @@ jsonpath "$.gizlets[0].version" == "2.0.0"
 jsonpath "$.gizlets[0].visibility" == "unpublished"
 
 # Handing the visibility back to the checks does not put it in the lists either.
-POST {{base}}/api/v1/admin/gizlets/github.com/fixture-org/opt-out/visibility
-Authorization: Bearer {{admin_token}}
+POST {{base}}/api/v1/dev/gizlets/github.com/fixture-org/opt-out/visibility
 {"visibility": "auto"}
 HTTP 200
 [Asserts]
@@ -195,8 +193,7 @@ jsonpath "$.gizlets[0].status" == "update"
 jsonpath "$.gizlets[0].version" == "3.0.0"
 
 # An admin's take-down still wins: no install, no update.
-POST {{base}}/api/v1/admin/gizlets/github.com/fixture-org/opt-out/visibility
-Authorization: Bearer {{admin_token}}
+POST {{base}}/api/v1/dev/gizlets/github.com/fixture-org/opt-out/visibility
 {"visibility": "unpublished", "reason": "test"}
 HTTP 200
 [Asserts]
@@ -210,8 +207,7 @@ HTTP 403
 jsonpath "$.error.code" == "unpublished"
 
 # And so does blocking.
-POST {{base}}/api/v1/admin/gizlets/github.com/fixture-org/opt-out/visibility
-Authorization: Bearer {{admin_token}}
+POST {{base}}/api/v1/dev/gizlets/github.com/fixture-org/opt-out/visibility
 {"visibility": "blocked", "reason": "test"}
 HTTP 200
 [Asserts]
@@ -248,8 +244,7 @@ HTTP 200
 [Asserts]
 jsonpath "$.status" == "ready"
 
-POST {{base}}/api/v1/admin/gizlets/github.com/fixture-org/opt-out-failed/visibility
-Authorization: Bearer {{admin_token}}
+POST {{base}}/api/v1/dev/gizlets/github.com/fixture-org/opt-out-failed/visibility
 {"visibility": "listed"}
 HTTP 200
 [Asserts]

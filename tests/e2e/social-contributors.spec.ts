@@ -24,8 +24,8 @@ test("verified X accounts inherit only their GitHub owner's season Fame and lose
   const me = () => page.request.get("/api/v1/me").then((response) => response.json());
   const board = (platform: string) => page.request.get(`/api/v1/social/contributors/${platform}`).then((response) => response.json());
   const visibility = async (repo: string, value: string) => {
-    const response = await page.request.post(`/api/v1/admin/gizlets/github.com/fixture-dev/${repo}/visibility`, {
-      headers: { authorization: "Bearer dev-admin" }, data: { visibility: value },
+    const response = await page.request.post(`/api/v1/dev/gizlets/github.com/fixture-dev/${repo}/visibility`, {
+      data: { visibility: value },
     });
     expect(response.ok()).toBe(true);
   };

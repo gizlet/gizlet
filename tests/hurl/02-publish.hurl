@@ -39,8 +39,7 @@ HTTP 200
 [Asserts]
 jsonpath "$.gizlets" count == 0
 
-POST {{base}}/api/v1/admin/gizlets/github.com/fixture-org/hello-gizlet/visibility
-Authorization: Bearer {{admin_token}}
+POST {{base}}/api/v1/dev/gizlets/github.com/fixture-org/hello-gizlet/visibility
 {"visibility": "listed"}
 HTTP 200
 [Asserts]

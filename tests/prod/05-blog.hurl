@@ -81,17 +81,24 @@ HTTP 404
 [Asserts]
 jsonpath "$.view" == "message"
 
-# Blog posts' own HTML runs only in sandboxed frames (src/blog-frame.ts): the editor's preview page
-# has no origin of its own, may be framed only by the site, and is never indexed or kept.
+# Legacy staff/admin routes and the editor preview frame moved to dashboard.gizlet.io and return 404 here.
 GET https://gizlet.io/blog-frame/preview
-HTTP 200
-[Asserts]
-header "content-security-policy" startsWith "sandbox allow-scripts "
-header "content-security-policy" not contains "allow-same-origin"
-header "content-security-policy" contains "frame-ancestors https://gizlet.io"
-header "x-robots-tag" == "noindex"
-header "cache-control" == "no-store"
-body contains "/static/blog-frame.js"
+HTTP 404
+
+GET https://gizlet.io/api/v1/admin/dmca
+HTTP 404
+
+GET https://gizlet.io/api/v1/me/blog/posts
+HTTP 404
+
+GET https://gizlet.io/api/v1/me/apps
+HTTP 404
+
+GET https://gizlet.io/api/v1/me/staff/members
+HTTP 404
+
+GET https://gizlet.io/api/v1/dev/mail
+HTTP 404
 
 GET https://gizlet.io/blog-frame/en/handhelds
 HTTP 404

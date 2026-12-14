@@ -425,9 +425,9 @@ const fameBefore = await json(await call("GET", "/api/v1/fame/leaderboard"), 200
 if (fameBefore.users.some((u) => u.handle.toLowerCase() === OWNER.toLowerCase())) {
   fail(`zero-Fame hosted owner should not appear on Gizlet Fame leaderboard: ${JSON.stringify(fameBefore.users)}`);
 }
-if (process.env.ADMIN_TOKEN) {
+{
   await json(
-    await call("POST", `/api/v1/admin/gizlets/${KEY}/visibility`, { token: process.env.ADMIN_TOKEN, body: { visibility: "listed" } }),
+    await call("POST", `/api/v1/dev/gizlets/${KEY}/visibility`, { body: { visibility: "listed" } }),
     200,
     "listing hosted gizlet for Fame leaderboard",
   );
@@ -551,11 +551,10 @@ const hgStableInstall = await installed(HG, "stable", hgOpen.version, hgSha);
 log("developer", `manual 4-step upload ${hgSub.tag} on github.com/fixture-org/hello-gizlet reused GitHub art and became stable synchronously`);
 
 // 3) Direct-hash quarantine + automatic stable_tag rollback when infected
-if (process.env.ADMIN_TOKEN) {
+{
   const hgRel = await json(await call("GET", `${HG}/releases/${encodeURIComponent(hgSub.tag)}`), 200);
   await json(
-    await call("POST", `/api/v1/admin/gizlets/github.com/fixture-org/hello-gizlet/releases/${encodeURIComponent(hgSub.tag)}/scan`, {
-      token: process.env.ADMIN_TOKEN,
+    await call("POST", `/api/v1/dev/gizlets/github.com/fixture-org/hello-gizlet/releases/${encodeURIComponent(hgSub.tag)}/scan`, {
       body: { result: "infected", revision: hgRel.revision, engine: "TestAV", note: "eicar-direct" },
     }),
     200,

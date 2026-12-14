@@ -398,16 +398,13 @@ jsonpath "$.comments[0].author.name" == ""
 jsonpath "$.comments[0].replies" count == 2
 
 # Admins delete anyone's; once no reply is left, the deleted comment goes too.
-DELETE {{base}}/api/v1/admin/comments/{{reply}}
-Authorization: Bearer {{admin_token}}
+DELETE {{base}}/api/v1/dev/comments/{{reply}}
 HTTP 204
 
-DELETE {{base}}/api/v1/admin/comments/{{reply2}}
-Authorization: Bearer {{admin_token}}
+DELETE {{base}}/api/v1/dev/comments/{{reply2}}
 HTTP 204
 
-DELETE {{base}}/api/v1/admin/comments/{{reply2}}
-Authorization: Bearer {{admin_token}}
+DELETE {{base}}/api/v1/dev/comments/{{reply2}}
 HTTP 404
 
 GET {{base}}/api/v1/gizlets/github.com/fixture-org/fan-favourite/comments
@@ -513,8 +510,7 @@ PUT {{base}}/api/v1/me/likes/github.com/fixture-org/taken-down
 Authorization: Bearer {{fan}}
 HTTP 200
 
-POST {{base}}/api/v1/admin/gizlets/github.com/fixture-org/taken-down/visibility
-Authorization: Bearer {{admin_token}}
+POST {{base}}/api/v1/dev/gizlets/github.com/fixture-org/taken-down/visibility
 {"visibility": "unpublished", "reason": "safety review"}
 HTTP 200
 [Asserts]
@@ -567,8 +563,7 @@ HTTP 200
 jsonpath "$.gizlets[0].status" == "unpublished"
 
 # Its files stay, so it can come back: the package is still served from R2 then.
-POST {{base}}/api/v1/admin/gizlets/github.com/fixture-org/taken-down/visibility
-Authorization: Bearer {{admin_token}}
+POST {{base}}/api/v1/dev/gizlets/github.com/fixture-org/taken-down/visibility
 {"visibility": "published"}
 HTTP 200
 [Asserts]
@@ -586,8 +581,7 @@ header "x-checksum-sha256" == "{{taken_sha}}"
 
 # --- Blocked: malware, and every mirrored file deleted --------------------------------------------
 
-POST {{base}}/api/v1/admin/gizlets/github.com/fixture-org/taken-down/visibility
-Authorization: Bearer {{admin_token}}
+POST {{base}}/api/v1/dev/gizlets/github.com/fixture-org/taken-down/visibility
 {"visibility": "blocked", "reason": "malware"}
 HTTP 200
 [Asserts]
@@ -608,8 +602,7 @@ GET {{base}}/assets{{taken_url}}
 HTTP 403
 
 # Handed back, the package is no longer in R2: the download host hands off to GitHub.
-POST {{base}}/api/v1/admin/gizlets/github.com/fixture-org/taken-down/visibility
-Authorization: Bearer {{admin_token}}
+POST {{base}}/api/v1/dev/gizlets/github.com/fixture-org/taken-down/visibility
 {"visibility": "auto"}
 HTTP 200
 [Asserts]
@@ -635,8 +628,7 @@ HTTP 200
 [Asserts]
 jsonpath "$.status" == "mirroring"
 
-POST {{base}}/api/v1/admin/gizlets/github.com/fixture-org/held-block/visibility
-Authorization: Bearer {{admin_token}}
+POST {{base}}/api/v1/dev/gizlets/github.com/fixture-org/held-block/visibility
 {"visibility": "blocked", "reason": "malware"}
 HTTP 200
 
@@ -656,8 +648,7 @@ jsonpath "$.packages[0].sha256" == null
 jsonpath "$.packages[0].url" == null
 
 # Handed back, its art is not in R2: the download host sends it to GitHub.
-POST {{base}}/api/v1/admin/gizlets/github.com/fixture-org/held-block/visibility
-Authorization: Bearer {{admin_token}}
+POST {{base}}/api/v1/dev/gizlets/github.com/fixture-org/held-block/visibility
 {"visibility": "auto"}
 HTTP 200
 
@@ -665,15 +656,13 @@ GET {{base}}/assets/github.com/fixture-org/held-block/v1.0.0/store/icon.png
 HTTP 302
 
 # Old names of the states still work.
-POST {{base}}/api/v1/admin/gizlets/github.com/fixture-org/taken-down/visibility
-Authorization: Bearer {{admin_token}}
+POST {{base}}/api/v1/dev/gizlets/github.com/fixture-org/taken-down/visibility
 {"visibility": "listing"}
 HTTP 200
 [Asserts]
 jsonpath "$.visibility" == "listed"
 
-POST {{base}}/api/v1/admin/gizlets/github.com/fixture-org/taken-down/visibility
-Authorization: Bearer {{admin_token}}
+POST {{base}}/api/v1/dev/gizlets/github.com/fixture-org/taken-down/visibility
 {"visibility": "unlisted"}
 HTTP 200
 [Asserts]

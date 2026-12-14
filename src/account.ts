@@ -1,8 +1,8 @@
 /**
  * The data behind gizlet.io/account for the signed-in user: profile, the handhelds they want and the
  * devices signed in, their cloud storage, their gizlets, short links, sign-in methods, and their
- * staff roles, which add the Blog editor, Apps and Users tabs (src/roles.ts). The page is
- * public/static/app/views/account.js; the API (src/api.ts) serves the same data under /v1/me.
+ * staff roles (src/roles.ts), which show a link to the standalone Staff Dashboard (`dashboard.gizlet.io`).
+ * The page is public/static/app/views/account.js; the API (src/api.ts) serves the same data under /v1/me.
  */
 import type { Pool } from "pg";
 import { cardData, cardUrl, type CardData } from "./card";
@@ -484,7 +484,7 @@ export function accountPageData(env: Env, d: AccountData, githubEnabled: boolean
     githubEnabled,
     xEnabled: Boolean(env.X_CLIENT_ID && env.X_CLIENT_SECRET),
     discordEnabled: Boolean(env.DISCORD_CLIENT_ID && env.DISCORD_CLIENT_SECRET),
-    /** The user's staff roles (src/roles.ts), which add tabs, and their id, which the Users tab marks. */
-    staff: { roles: d.roles, me: user.id },
+    /** The user's staff roles (src/roles.ts) and the standalone Staff Dashboard origin. */
+    staff: { roles: d.roles, dashboardUrl: env.DASHBOARD_ORIGIN || null },
   };
 }
