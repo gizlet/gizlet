@@ -6,6 +6,7 @@ import { fmt } from "../auth.js";
 import { router } from "../nav.js";
 import { busy, caller, el, say, strings } from "../staff.js";
 import { selectTab } from "../tabs.js";
+import { plural } from "../text.js";
 import { frameHtml, liveBlocks, PREVIEW_FRAME } from "../frames.js";
 
 const STATE_PILL = { draft: "wait", published: "ok", changed: "warn" };
@@ -132,12 +133,23 @@ export async function mount(root, signal) {
 
   const where = (p) => `${blog.sections[p.category]?.name ?? p.category} · /blog/${p.published_slug ?? p.slug}`;
 
+  function helpfulStat(p) {
+    const n = p.helpful_count ?? 0;
+    const text = plural(lang, blog.post.helpfulCount, n);
+    return el(
+      "span",
+      { class: `blog-row-helpful${n ? " has-votes" : ""}`, "data-helpful-count": n },
+      el("span", { class: "ph-icon ph-thumbs-up", "aria-hidden": "true" }),
+      text,
+    );
+  }
+
   function row(p) {
     const pinned = featured.includes(p.id);
     return el(
       "li",
       { class: "blog-row", "data-id": p.id },
-      el("div", { class: "blog-row-txt" }, el("b", {}, p.title), el("small", {}, `${where(p)} · ${fmt(t.edited, { date: when(p.updated_at) })}`)),
+      el("div", { class: "blog-row-txt" }, el("b", {}, p.title), el("small", {}, `${where(p)} · ${fmt(t.edited, { date: when(p.updated_at) })} · `, helpfulStat(p))),
       el("span", { class: `pill ${STATE_PILL[p.state]}` }, t.states[p.state]),
       el(
         "span",

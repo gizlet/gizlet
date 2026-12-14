@@ -1133,6 +1133,110 @@ DELETE {{base}}/api/v1/me/blog/posts/{{live}}
 Authorization: Bearer {{writer}}
 HTTP 204
 
+# --- Helpful marks on published posts ------------------------------------------------------------
+
+# Signed out: 401.
+GET {{base}}/api/v1/me/blog/helpful
+HTTP 401
+
+GET {{base}}/api/v1/me/blog/helpful/hello-{{run}}
+HTTP 401
+
+PUT {{base}}/api/v1/me/blog/helpful/hello-{{run}}
+HTTP 401
+
+DELETE {{base}}/api/v1/me/blog/helpful/hello-{{run}}
+HTTP 401
+
+# A sandboxed frame (Origin: null) cannot change helpful marks.
+PUT {{base}}/api/v1/me/blog/helpful/hello-{{run}}
+Origin: null
+Authorization: Bearer {{boss}}
+HTTP 403
+[Asserts]
+jsonpath "$.error.code" == "invalid_origin"
+
+# Draft and nonexistent slugs return 404.
+GET {{base}}/api/v1/me/blog/helpful/second-{{run}}
+Authorization: Bearer {{boss}}
+HTTP 404
+
+PUT {{base}}/api/v1/me/blog/helpful/second-{{run}}
+Authorization: Bearer {{boss}}
+HTTP 404
+
+GET {{base}}/api/v1/me/blog/helpful/no-such-post-{{run}}
+Authorization: Bearer {{boss}}
+HTTP 404
+
+# Published post starts at 0.
+GET {{base}}/api/v1/me/blog/helpful/hello-{{run}}
+Authorization: Bearer {{boss}}
+HTTP 200
+[Asserts]
+header "cache-control" == "no-store"
+jsonpath "$.slug" == "hello-{{run}}"
+jsonpath "$.helpful" == false
+jsonpath "$.helpful_count" == 0
+
+# Mark helpful; marking again is idempotent.
+PUT {{base}}/api/v1/me/blog/helpful/hello-{{run}}
+Authorization: Bearer {{boss}}
+HTTP 200
+[Asserts]
+header "cache-control" == "no-store"
+jsonpath "$.slug" == "hello-{{run}}"
+jsonpath "$.helpful" == true
+jsonpath "$.helpful_count" == 1
+
+PUT {{base}}/api/v1/me/blog/helpful/hello-{{run}}
+Authorization: Bearer {{boss}}
+HTTP 200
+[Asserts]
+jsonpath "$.helpful" == true
+jsonpath "$.helpful_count" == 1
+
+# Second account increments to 2.
+PUT {{base}}/api/v1/me/blog/helpful/hello-{{run}}
+Authorization: Bearer {{writer}}
+HTTP 200
+[Asserts]
+jsonpath "$.helpful" == true
+jsonpath "$.helpful_count" == 2
+
+GET {{base}}/api/v1/me/blog/helpful
+Authorization: Bearer {{boss}}
+HTTP 200
+[Asserts]
+jsonpath "$.helpful" contains "hello-{{run}}"
+
+# Both the rendered page, its JSON data, and the editor post list report helpful_count = 2.
+GET {{base}}/_data/en/blog/hello-{{run}}
+HTTP 200
+[Asserts]
+jsonpath "$.data.helpful_count" == 2
+
+GET {{base}}/blog/hello-{{run}}?lang=en
+HTTP 200
+[Asserts]
+xpath "string(//button[@data-helpful='hello-{{run}}']//span[@class='helpful-n'])" == "2"
+
+GET {{base}}/api/v1/me/blog/posts
+Authorization: Bearer {{writer}}
+HTTP 200
+[Asserts]
+jsonpath "$.posts[?(@.id=={{post}})].helpful_count" == 2
+
+# Unmarking decrements to 1.
+DELETE {{base}}/api/v1/me/blog/helpful/hello-{{run}}
+Authorization: Bearer {{writer}}
+HTTP 200
+[Asserts]
+header "cache-control" == "no-store"
+jsonpath "$.slug" == "hello-{{run}}"
+jsonpath "$.helpful" == false
+jsonpath "$.helpful_count" == 1
+
 # --- Withdrawing and deleting --------------------------------------------------------------------
 
 POST {{base}}/api/v1/me/blog/posts/{{post}}/withdraw
@@ -1149,6 +1253,21 @@ HTTP 404
 
 GET {{base}}/blog/hello-{{run}}.md
 HTTP 404
+
+# Once withdrawn, helpful endpoints return 404 and the slug drops from the reader's list.
+GET {{base}}/api/v1/me/blog/helpful/hello-{{run}}
+Authorization: Bearer {{boss}}
+HTTP 404
+
+PUT {{base}}/api/v1/me/blog/helpful/hello-{{run}}
+Authorization: Bearer {{boss}}
+HTTP 404
+
+GET {{base}}/api/v1/me/blog/helpful
+Authorization: Bearer {{boss}}
+HTTP 200
+[Asserts]
+jsonpath "$.helpful" not contains "hello-{{run}}"
 
 # Still pinned, but readers no longer see it.
 GET {{base}}/blog
@@ -1218,6 +1337,23 @@ Authorization: Bearer {{boss}}
 Content-Type: image/png
 file,fixtures/repos/rocket-snail/store/icon.png;
 HTTP 403
+
+# Any signed-in reader (with no staff role) can still mark a published post helpful and undo it.
+PUT {{base}}/api/v1/me/blog/helpful/handhelds
+Authorization: Bearer {{writer}}
+HTTP 200
+[Asserts]
+jsonpath "$.slug" == "handhelds"
+jsonpath "$.helpful" == true
+jsonpath "$.helpful_count" == 1
+
+DELETE {{base}}/api/v1/me/blog/helpful/handhelds
+Authorization: Bearer {{writer}}
+HTTP 200
+[Asserts]
+jsonpath "$.slug" == "handhelds"
+jsonpath "$.helpful" == false
+jsonpath "$.helpful_count" == 0
 
 # --- Pages that are not there ---------------------------------------------------------------------
 
