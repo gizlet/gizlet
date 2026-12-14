@@ -139,6 +139,8 @@ header nav a { padding: 8px 14px; font-weight: 600; font-size: 15px; border-radi
 .header-social { display: flex; flex: none; }
 .header-social .social-link { display: grid; place-items: center; width: 36px; height: 40px; padding: 0; font-size: 23px; background: transparent; border: 0; border-radius: 10px; text-decoration: none; transition: color .12s; }
 .header-social .social-link:focus-visible { outline-color: currentColor; outline-offset: 0; }
+.fame-link { color: #f2541b; }
+.fame-link:hover { color: #c93e0e; }
 .discord-link { color: var(--discord); }
 .discord-link:hover { color: var(--discord-deep); }
 .qq-link { color: var(--qq); }
@@ -537,6 +539,8 @@ html:has(.modal[open]) { overflow: hidden; }
 .social-head { display: flex; align-items: center; gap: 14px; padding: 22px 28px; color: #fff; background: var(--discord); }
 .social-head h2 { margin: 0; color: #fff; font-size: 22px; }
 .social-head .ph-icon, .social-head .qq-icon { font-size: 34px; }
+.fame-head { background: var(--cobalt); }
+.fame-head .ph-fire { color: var(--sun); }
 .qq-head { background: var(--qq); }
 .youtube-head { background: var(--youtube); }
 .x-head, .github-head, .tiktok-head { background: var(--ink); }
@@ -567,6 +571,14 @@ html:has(.modal[open]) { overflow: hidden; }
 .contributor-identity b { margin-inline-end: 8px; }
 .contributor-fame { display: inline-flex; align-items: center; gap: 4px; flex: none; font-variant-numeric: tabular-nums; }
 .contributor-fame .ph-fire { color: var(--coral); }
+.fame-tier-dot { flex: none; width: 10px; height: 10px; border-radius: 50%; }
+.fame-tier-dot.tier-graphite { background: linear-gradient(135deg, #686b72, #2f3136); }
+.fame-tier-dot.tier-bronze { background: linear-gradient(135deg, #c79a72, #6e4a2e); }
+.fame-tier-dot.tier-silver { background: linear-gradient(135deg, #f4f6f7, #9fa6ae); box-shadow: inset 0 0 0 1px #10111430; }
+.fame-tier-dot.tier-gold { background: linear-gradient(135deg, #f6e4b2, #b58943); box-shadow: inset 0 0 0 1px #8c6a3744; }
+.fame-tier-dot.tier-platinum { background: linear-gradient(135deg, #9aa5b5, #474f5c); }
+.fame-tier-dot.tier-blackgold { background: #141416; box-shadow: 0 0 0 1.5px #e6c989; }
+.fame-tier-dot.tier-prism { background: conic-gradient(from 0deg, #7fb0ff, #e58bff, #ffd36b, #7ff0d0, #7fb0ff); }
 .contributor-retry { margin-bottom: 22px; }
 .social-help { margin-bottom: 22px; }
 .social-help summary { font-weight: 650; cursor: pointer; }

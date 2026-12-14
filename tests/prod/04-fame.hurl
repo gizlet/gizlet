@@ -26,3 +26,20 @@ HTTP 200
 jsonpath "$.days" exists
 body not contains "device"
 body not contains "user_id"
+
+GET https://gizlet.io/api/v1/fame/leaderboard
+HTTP 200
+[Asserts]
+header "cache-control" == "no-store"
+jsonpath "$.scope" == "season"
+jsonpath "$.users" exists
+
+GET https://gizlet.io/api/v1/fame/leaderboard?scope=total
+HTTP 200
+[Asserts]
+jsonpath "$.scope" == "total"
+jsonpath "$.season" == null
+jsonpath "$.users" exists
+
+GET https://gizlet.io/api/v1/fame/leaderboard?scope=invalid
+HTTP 400

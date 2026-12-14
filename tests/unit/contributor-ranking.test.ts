@@ -1,6 +1,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { contributorRanking, officialProfile, type Account, type FameParts, type GitHubOwner } from "../../src/contributor-ranking.ts";
+import {
+  contributorRanking,
+  officialProfile,
+  userFameRanking,
+  type Account,
+  type FameParts,
+  type FameUserAccount,
+  type GitHubOwner,
+} from "../../src/contributor-ranking.ts";
+import { DEFAULT_THRESHOLDS } from "../../src/fame-rules.ts";
 
 const owner = (login: string, gizlets = 1, github_id: number | null = null, name: string | null = null): GitHubOwner => ({ login, name, github_id, gizlets });
 const account = (user_id: string, fields: Partial<Account> = {}): Account => ({
@@ -114,4 +123,81 @@ test("the official X profile must be explicitly configured as a valid profile", 
   const owners = [owner("owner")];
   const accounts = [account("u", { github_login: "owner", github_id: "1", x_login: "official", x_id: "1" })];
   assert.deepEqual(contributorRanking("x", owners, accounts, fame({ owner: 50 }), ["https://x.com/official"]), []);
+});
+
+const fameUser = (user_id: string, fields: Partial<FameUserAccount> = {}): FameUserAccount => ({
+  user_id,
+  name: null,
+  handle: null,
+  github_login: null,
+  github_id: null,
+  hosted: 0,
+  ...fields,
+});
+
+test("userFameRanking ranks players, hosted-only creators and GitHub creators with public handles", () => {
+  const owners = [owner("dev-gh", 2, 100, "Dev GitHub"), owner("unregistered-org", 5, 200, "Gizlet")];
+  const users = [
+    fameUser("u-dev", { name: "Dev", handle: "Dev-GH", github_login: "dev-gh", github_id: "100", hosted: 1 }),
+    fameUser("u-host", { name: "Mochi", handle: "mochi", hosted: 1 }),
+    fameUser("u-player", { name: "Player One", handle: "player-one" }),
+    fameUser("u-nohandle", { name: "Secret Email", handle: null }),
+    fameUser("u-zero", { name: "Zero", handle: "zero-user" }),
+  ];
+  const parts = fame({ "dev-gh": 700, "unregistered-org": 9999 }, { "u-dev": 120, "u-host": 150, "u-player": 45, "u-nohandle": 500, "u-zero": 0 });
+  assert.deepEqual(userFameRanking(owners, users, parts, DEFAULT_THRESHOLDS), [
+    { rank: 1, handle: "Dev-GH", name: "Dev", page: "/@Dev-GH", fame: 820, tier: "gold", gizlets: 3, verified: true },
+    { rank: 2, handle: "mochi", name: "Mochi", page: "/@mochi", fame: 150, tier: "bronze", gizlets: 1, verified: false },
+    { rank: 3, handle: "player-one", name: "Player One", page: "/@player-one", fame: 45, tier: "graphite", gizlets: 0, verified: false },
+  ]);
+  // All-time scope passes null thresholds and omits season tiers.
+  assert.deepEqual(
+    userFameRanking(owners, users, parts, null).map(({ rank, handle, fame, tier }) => ({ rank, handle, fame, tier })),
+    [
+      { rank: 1, handle: "Dev-GH", fame: 820, tier: null },
+      { rank: 2, handle: "mochi", fame: 150, tier: null },
+      { rank: 3, handle: "player-one", fame: 45, tier: null },
+    ],
+  );
+});
+
+test("userFameRanking guards renamed GitHub logins, breaks ties deterministically, and caps at 20", () => {
+  const owners = [owner("renamed", 1, 100)];
+  const claimer = fameUser("u-claimer", { name: "Claimer", handle: "claimer", github_login: "renamed", github_id: "999" });
+  const developer = fameUser("u-dev", { name: "Original", handle: "orig", github_login: "renamed", github_id: "100" });
+  const parts = fame({ renamed: 300 }, { "u-claimer": 10, "u-dev": 20 });
+  assert.deepEqual(
+    userFameRanking(owners, [claimer, developer], parts, DEFAULT_THRESHOLDS).map(({ rank, handle, fame, gizlets, tier, verified }) => ({ rank, handle, fame, gizlets, tier, verified })),
+    [
+      { rank: 1, handle: "orig", fame: 320, gizlets: 1, tier: "silver", verified: false },
+      { rank: 2, handle: "claimer", fame: 10, gizlets: 0, tier: "graphite", verified: false },
+    ],
+  );
+  // Even if the original developer has no handle (excluded from the board), the claimer still cannot steal their login's Fame.
+  const noHandleDev = fameUser("u-dev", { name: "Original", handle: null, github_login: "renamed", github_id: "100" });
+  assert.deepEqual(
+    userFameRanking([], [noHandleDev, claimer], parts, DEFAULT_THRESHOLDS).map(({ handle, fame }) => ({ handle, fame })),
+    [{ handle: "claimer", fame: 10 }],
+  );
+
+  // Tie-breakers: fame DESC, gizlets DESC, handle ASC (case-insensitive), top 20.
+  const tied = [
+    fameUser("u1", { name: " ", handle: "zeta" }),
+    fameUser("u2", { name: "Alpha", handle: "alpha" }),
+    fameUser("u3", { name: "Maker", handle: "maker", hosted: 2 }),
+  ];
+  assert.deepEqual(
+    userFameRanking([], tied, fame({}, { u1: 50, u2: 50, u3: 50 }), DEFAULT_THRESHOLDS).map(({ rank, handle, name, gizlets }) => ({ rank, handle, name, gizlets })),
+    [
+      { rank: 1, handle: "maker", name: "Maker", gizlets: 2 },
+      { rank: 2, handle: "alpha", name: "Alpha", gizlets: 0 },
+      { rank: 3, handle: "zeta", name: "zeta", gizlets: 0 },
+    ],
+  );
+  const crowd = Array.from({ length: 25 }, (_, i) => fameUser(`u-${i}`, { name: `User ${i}`, handle: `user-${String(i).padStart(2, "0")}` }));
+  const scores = Object.fromEntries(crowd.map((u, i) => [u.user_id, 100 - i]));
+  const board = userFameRanking([], crowd, fame({}, scores), DEFAULT_THRESHOLDS);
+  assert.equal(board.length, 20);
+  assert.equal(board[0]!.rank, 1);
+  assert.equal(board[19]!.rank, 20);
 });

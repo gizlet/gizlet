@@ -37,6 +37,15 @@ export default {
     gizletMany: "{count} 個の gizlet",
     fameHelp: "今シーズンの Fame：携帯機ストアにある自分の gizlet へのみんなのアクションと、ほかの gizlet への自分のアクション。",
     scope: { label: "ランキング", season: "今シーズン", total: "通算" },
+    fame: {
+      label: "Fame ランキング",
+      title: "Gizlet Fame ランキング",
+      what: "プレイヤーもクリエイターも含む、すべての Gizlet アカウントの Fame ランキングです。行を押すと Fame カードを開きます。",
+      setHandle: "@ハンドルを設定して参加",
+      loading: "ランキングを読み込み中…",
+      empty: "ランキング対象アカウントはまだありません。",
+      failed: "ランキングを読み込めませんでした。",
+    },
     x: {
       what: "X（旧 Twitter）は、短い文章や画像、動画を投稿し、会話に参加できるソーシャルプラットフォームです。gizlet の開発者をフォローすると、プロジェクトの最新情報や制作の様子を見られます。",
     },

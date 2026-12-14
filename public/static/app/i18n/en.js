@@ -37,6 +37,15 @@ export default {
     gizletMany: "{count} gizlets",
     fameHelp: "Fame this season: what people do on your gizlets in the handheld Store, and what you do on others'.",
     scope: { label: "Ranking", season: "This season", total: "All time" },
+    fame: {
+      label: "Fame leaderboard",
+      title: "Gizlet Fame leaderboard",
+      what: "All Gizlet accounts ranked by Fame, players and creators alike. Open any row to view their Fame card.",
+      setHandle: "Set a @handle to appear",
+      loading: "Loading leaderboard…",
+      empty: "No ranked accounts yet.",
+      failed: "The leaderboard could not load.",
+    },
     x: {
       what: "X (formerly Twitter) is a social platform for short posts, photos, videos and conversations. Follow gizlet creators for updates and things they're working on.",
     },

@@ -547,6 +547,70 @@ export async function fameOfLogins(env: Env, pool: Pool | null, logins: string[]
   return new Map([...byLogin].map(([login, p]) => [login, p + (byAccount.get(accounts.get(login) ?? "") ?? 0)]));
 }
 
+/** SQL: a settled season's gizlet row whose gizlet is still shown on Gizlet. */
+const SHOWN_SG = "EXISTS (SELECT 1 FROM gizlets shown WHERE shown.repo = sg.repo AND shown.visibility NOT IN ('unpublished', 'blocked') AND shown.kind != 'runtime')";
+
+/**
+ * Top candidate user ids and GitHub logins (lowercase) with Fame > 0 in this season or every
+ * season, bounded per source so Postgres never receives an unbounded list of 1-point accounts.
+ * `fameParts` then adds up every resolved account's exact total across all three sources.
+ */
+export async function fameCandidates(env: Env, scope: RankingScope, limit = 200): Promise<{ current: SeasonRow; userIds: string[]; logins: string[] }> {
+  const seasons = await listSeasons(env);
+  const current = seasonAt(seasons, Date.now());
+  const live = scope === "season" ? [current.number] : seasons.filter((s) => s.settled_at === null).map((s) => s.number);
+  const seasonsJson = JSON.stringify(live);
+  const [own, hosted, github] =
+    scope === "season"
+      ? await env.DB.batch<{ k: string }>([
+          env.DB.prepare(
+            `SELECT user_id AS k FROM fame_records WHERE season IN (SELECT value FROM json_each(?1)) AND user_id IS NOT NULL
+              GROUP BY user_id HAVING sum(user_points) > 0 ORDER BY sum(user_points) DESC LIMIT ?2`,
+          ).bind(seasonsJson, limit),
+          env.DB.prepare(
+            `SELECT h.owner_user_id AS k FROM fame_records JOIN hosted_gizlets h ON h.repo = fame_records.repo
+              WHERE fame_records.season IN (SELECT value FROM json_each(?1)) AND ${STILL_SHOWN}
+              GROUP BY h.owner_user_id HAVING sum(fame_records.gizlet_points) > 0 ORDER BY sum(fame_records.gizlet_points) DESC LIMIT ?2`,
+          ).bind(seasonsJson, limit),
+          env.DB.prepare(
+            `SELECT owner AS k FROM fame_records WHERE season IN (SELECT value FROM json_each(?1)) AND repo LIKE 'github.com/%' AND ${STILL_SHOWN}
+              GROUP BY owner HAVING sum(gizlet_points) > 0 ORDER BY sum(gizlet_points) DESC LIMIT ?2`,
+          ).bind(seasonsJson, limit),
+        ])
+      : await env.DB.batch<{ k: string }>([
+          env.DB.prepare(
+            `SELECT k FROM (
+               SELECT user_id AS k, sum(user_points) AS p FROM fame_records WHERE season IN (SELECT value FROM json_each(?1)) AND user_id IS NOT NULL GROUP BY user_id
+               UNION ALL
+               SELECT user_id AS k, sum(own) AS p FROM fame_season_users GROUP BY user_id
+             ) GROUP BY k HAVING sum(p) > 0 ORDER BY sum(p) DESC LIMIT ?2`,
+          ).bind(seasonsJson, limit),
+          env.DB.prepare(
+            `SELECT k FROM (
+               SELECT h.owner_user_id AS k, sum(fame_records.gizlet_points) AS p FROM fame_records JOIN hosted_gizlets h ON h.repo = fame_records.repo
+                WHERE fame_records.season IN (SELECT value FROM json_each(?1)) AND ${STILL_SHOWN} GROUP BY h.owner_user_id
+               UNION ALL
+               SELECT h.owner_user_id AS k, sum(sg.fame) AS p FROM fame_season_gizlets sg JOIN seasons s ON s.number = sg.season JOIN hosted_gizlets h ON h.repo = sg.repo
+                WHERE s.settled_at IS NOT NULL AND ${SHOWN_SG} GROUP BY h.owner_user_id
+             ) GROUP BY k HAVING sum(p) > 0 ORDER BY sum(p) DESC LIMIT ?2`,
+          ).bind(seasonsJson, limit),
+          env.DB.prepare(
+            `SELECT k FROM (
+               SELECT owner AS k, sum(gizlet_points) AS p FROM fame_records
+                WHERE season IN (SELECT value FROM json_each(?1)) AND repo LIKE 'github.com/%' AND ${STILL_SHOWN} GROUP BY owner
+               UNION ALL
+               SELECT sg.owner AS k, sum(sg.fame) AS p FROM fame_season_gizlets sg JOIN seasons s ON s.number = sg.season
+                WHERE s.settled_at IS NOT NULL AND sg.repo LIKE 'github.com/%' AND ${SHOWN_SG} GROUP BY sg.owner
+             ) GROUP BY k HAVING sum(p) > 0 ORDER BY sum(p) DESC LIMIT ?2`,
+          ).bind(seasonsJson, limit),
+        ]);
+  return {
+    current,
+    userIds: [...new Set([...own!.results, ...hosted!.results].map((r) => r.k))],
+    logins: [...new Set(github!.results.map((r) => r.k.toLowerCase()))],
+  };
+}
+
 /**
  * Fame in its two parts, this season or every season: what people did on the gizlets in GitHub
  * logins' repositories (`byLogin`, lowercase), and by account (`byAccount`, by user id) what the
@@ -563,7 +627,6 @@ export async function fameParts(env: Env, logins: string[], userIds: string[], s
   const usersJson = JSON.stringify([...byAccount.keys()]);
   const seasonsJson = JSON.stringify(live);
   const loginsJson = JSON.stringify([...byLogin.keys()]);
-  const shown = "EXISTS (SELECT 1 FROM gizlets shown WHERE shown.repo = sg.repo AND shown.visibility NOT IN ('unpublished', 'blocked') AND shown.kind != 'runtime')";
   const parts: [Map<string, number>, D1PreparedStatement][] = [
     [byLogin, env.DB.prepare(
       `SELECT owner AS k, sum(gizlet_points) AS p FROM fame_records WHERE season IN (SELECT value FROM json_each(?1)) AND repo LIKE 'github.com/%'
@@ -580,13 +643,13 @@ export async function fameParts(env: Env, logins: string[], userIds: string[], s
     parts.push(
       [byLogin, env.DB.prepare(
         `SELECT sg.owner AS k, sum(sg.fame) AS p FROM fame_season_gizlets sg JOIN seasons s ON s.number = sg.season
-          WHERE s.settled_at IS NOT NULL AND sg.repo LIKE 'github.com/%' AND sg.owner IN (SELECT value FROM json_each(?1)) AND ${shown}
+          WHERE s.settled_at IS NOT NULL AND sg.repo LIKE 'github.com/%' AND sg.owner IN (SELECT value FROM json_each(?1)) AND ${SHOWN_SG}
           GROUP BY sg.owner`,
       ).bind(loginsJson)],
       [byAccount, env.DB.prepare("SELECT user_id AS k, sum(own) AS p FROM fame_season_users WHERE user_id IN (SELECT value FROM json_each(?1)) GROUP BY user_id").bind(usersJson)],
       [byAccount, env.DB.prepare(
         `SELECT h.owner_user_id AS k, sum(sg.fame) AS p FROM fame_season_gizlets sg JOIN seasons s ON s.number = sg.season JOIN hosted_gizlets h ON h.repo = sg.repo
-          WHERE s.settled_at IS NOT NULL AND h.owner_user_id IN (SELECT value FROM json_each(?1)) AND ${shown}
+          WHERE s.settled_at IS NOT NULL AND h.owner_user_id IN (SELECT value FROM json_each(?1)) AND ${SHOWN_SG}
           GROUP BY h.owner_user_id`,
       ).bind(usersJson)],
     );

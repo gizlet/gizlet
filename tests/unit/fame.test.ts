@@ -9,6 +9,7 @@ import {
   backfillSeasonZero,
   claimDevice,
   CRON_JUDGE_BUDGET,
+  fameCandidates,
   fameOfLogins,
   forgetFameAccount,
   gizletHistory,
@@ -563,4 +564,49 @@ test("settling a season gives a deleted account no totals back for the gizlets i
   assert.equal((db.prepare("SELECT count(*) AS n FROM fame_season_users WHERE user_id = 'gone'").get() as { n: number }).n, 0);
   assert.equal((db.prepare("SELECT fame FROM fame_season_gizlets WHERE repo = ?").get(HOSTED) as { fame: number }).fame, 55, "the gizlet keeps its own");
   assert.equal((await seasonStats(env, (await listSeasons(env))[0]!, "u1", null)).fame, 1);
+});
+
+test("fameCandidates finds players, hosted owners and GitHub owners across live and settled seasons, excluding hidden gizlets", async () => {
+  const db = migrated();
+  const HOSTED = "gizlet.io/mochi/hosted-game";
+  const HIDDEN = "github.com/hidden-dev/taken-down";
+  addGizlet(db, REPO, "dev", "listed");
+  addGizlet(db, HOSTED, "mochi", "listed");
+  addGizlet(db, HIDDEN, "hidden-dev", "listed");
+  host(db, HOSTED, "u-host", "mochi");
+  const env = setUp(db);
+  const pool = accounts([
+    { id: "u-player", login: null },
+    { id: "u-host", login: null },
+    { id: "u-dev", login: "dev" },
+    { id: "u-hidden", login: "hidden-dev" },
+  ]);
+  await maintainFame(env, pool as never);
+  for (const repo of [REPO, HOSTED, HIDDEN]) {
+    await recordEvent(env, { action: "list", repo, actor: null });
+    await recordEvent(env, { action: "like", repo, actor: actor("u-player"), author: false });
+  }
+  // Hide HIDDEN: its owner stops appearing in GitHub candidates.
+  db.prepare("UPDATE gizlets SET visibility = 'unpublished' WHERE repo = ?").run(HIDDEN);
+
+  const live = await fameCandidates(env, "season");
+  assert.equal(live.current.number, 0);
+  assert.deepEqual(live.userIds.sort(), ["u-host", "u-player"]);
+  assert.deepEqual(live.logins, ["dev"]);
+
+  // Settle season 0 and move into season 1 with no new events yet: season 1 is empty, total still sees everyone from season 0.
+  assert.equal(await scheduleSeason(env, 1, Date.now() + 50, null), "ok");
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  endedAgo(db, 31 * 60 * 1000);
+  assert.deepEqual((await maintainFame(env, pool as never)).settled, [0]);
+
+  const s1 = await fameCandidates(env, "season");
+  assert.equal(s1.current.number, 1);
+  assert.deepEqual(s1.userIds, []);
+  assert.deepEqual(s1.logins, []);
+
+  const total = await fameCandidates(env, "total");
+  assert.equal(total.current.number, 1);
+  assert.deepEqual(total.userIds.sort(), ["u-host", "u-player"]);
+  assert.deepEqual(total.logins, ["dev"]);
 });

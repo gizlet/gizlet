@@ -31,6 +31,27 @@ HTTP 400
 [Asserts]
 jsonpath "$.error.code" == "bad_request"
 
+GET {{base}}/api/v1/fame/leaderboard
+HTTP 200
+[Asserts]
+header "cache-control" == "no-store"
+jsonpath "$.scope" == "season"
+jsonpath "$.season" == 0
+jsonpath "$.users" exists
+
+GET {{base}}/api/v1/fame/leaderboard?scope=total
+HTTP 200
+[Asserts]
+header "cache-control" == "no-store"
+jsonpath "$.scope" == "total"
+jsonpath "$.season" == null
+jsonpath "$.users" exists
+
+GET {{base}}/api/v1/fame/leaderboard?scope=weekly
+HTTP 400
+[Asserts]
+jsonpath "$.error.code" == "bad_request"
+
 GET {{base}}/blog/earn-fame?lang=en
 HTTP 200
 [Asserts]

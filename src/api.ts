@@ -103,7 +103,7 @@ import { featured, getGizlet, gizletDetail, installTags, isRemoved, LIST_SORTS, 
 import { assertIndexingAllowed, DMCA_EMAIL, listTakedowns, ownerKeyForGithub, recordTakedown, RemovedReleaseError, RepeatInfringerError, TAKEDOWN_KINDS, type TakedownKind } from "./dmca";
 import { resolvePackageRuntimes } from "./runtimes";
 import { developerFor, developerJson } from "./developers";
-import { myContributions, socialContributors, type RankingScope } from "./contributors";
+import { fameLeaderboard, myContributions, socialContributors, type RankingScope } from "./contributors";
 import { deviceView, findCatalogHandheld, findHandheld, handheldCatalog, handheldImage, handheldJson, listHandhelds, needsR36Release, portProgress, wantCounts } from "./devices";
 import type { Env } from "./env";
 import { appCanManage, canManage, githubUser, NotFound, repositoryIdAt, reader, UpstreamError, UserTokenRejected } from "./github";
@@ -313,6 +313,7 @@ api.get("/api/v1", (c) =>
       "DELETE /api/v1/me/comments/{id}",
       "GET /api/v1/developers/github.com/{owner}",
       "GET /api/v1/social/contributors/{github|x|discord}?scope=season|total",
+      "GET /api/v1/fame/leaderboard?scope=season|total",
       "GET /api/v1/gizlets/github.com/{owner}/{repo}/history",
       "GET /api/v1/seasons",
       "GET /api/v1/users/{handle}/card?season=",
@@ -336,6 +337,13 @@ api.get("/api/v1/social/contributors/:platform", async (c) => {
   // Accounts' own Fame needs their GitHub logins, from Postgres, on every platform.
   const listing = await withAuth(c, ({ pool }) => socialContributors(c.env, platform, pool, scope));
   return c.json({ platform, scope, ...listing }, 200, { "cache-control": "no-store" });
+});
+
+api.get("/api/v1/fame/leaderboard", async (c) => {
+  const scope = (c.req.query("scope") ?? "season") as RankingScope;
+  if (scope !== "season" && scope !== "total") return apiError(c, 400, "bad_request", "scope must be season or total");
+  const listing = await withAuth(c, ({ pool }) => fameLeaderboard(c.env, pool, scope));
+  return c.json({ scope, ...listing }, 200, { "cache-control": "no-store" });
 });
 
 /**
