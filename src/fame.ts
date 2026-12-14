@@ -2,7 +2,7 @@
  * Fame by season: the log of what people do on gizlets, the points it earns, and each season's
  * totals (D1 migration 0029_fame_seasons.sql). The rules themselves are in src/fame-rules.ts.
  *
- * Every like, comment, rating, download, listing and awesome mark is written to `fame_events` as it
+ * Every like, comment, rating, download and listing is written to `fame_events` as it
  * happens, with who did it as they were then and how it was judged, and kept for LOG_DAYS. One that
  * earns points writes a `fame_records` row under its key in the same batch, so whatever arrives at the
  * same moment, a key scores once. When a gizlet is listed, or a handheld signs in, the events of the
@@ -130,7 +130,7 @@ const creditDay = (season: SeasonRow, at: number, now: number) => dayOf(at >= se
 /** A record's columns, as fame_records orders them: key, season, kind, repo, owner, user_id, points, event_id, day, created_at. */
 function recordValues(season: SeasonRow, kind: ScoredKind, g: Pick<GizletState, "repo" | "owner">, userId: string | null, eventId: number | null, day: string, now: number) {
   const points = FAME_POINTS[kind];
-  const once = kind === "list" || kind === "awesome";
+  const once = kind === "list";
   return [recordKey(season.number, kind, g.repo, userId), season.number, kind, g.repo, g.owner.toLowerCase(), once ? null : userId, once ? 0 : points.user, points.gizlet, eventId, day, now];
 }
 
@@ -258,10 +258,8 @@ const parseDetail = (s: string): Record<string, unknown> => {
   }
 };
 
-/** Whether the like, comment, rating or awesome mark an event made is still there. */
+/** Whether the like, comment or rating an event made is still there. */
 async function stillThere(env: Env, e: EventRow, userId: string | null): Promise<boolean> {
-  // Staff mark a gizlet, whoever did: the mark itself must still be on it.
-  if (e.action === "awesome") return Boolean(await env.DB.prepare("SELECT 1 FROM marks WHERE repo = ? AND mark = 'awesome'").bind(e.repo).first());
   if (userId === null) return true;
   if (e.action === "like") return Boolean(await env.DB.prepare("SELECT 1 FROM likes WHERE repo = ? AND user_id = ?").bind(e.repo, userId).first());
   if (e.action === "rate") return Boolean(await env.DB.prepare("SELECT 1 FROM ratings WHERE repo = ? AND user_id = ?").bind(e.repo, userId).first());
@@ -788,7 +786,7 @@ interface BackfillRow {
 }
 
 /**
- * Season 0's start: the likes, top-level comments, ratings, listings and awesome marks that were
+ * Season 0's start: the likes, top-level comments, ratings and listings that were
  * there before seasons, scored as the rules score them now, on listed gizlets, never for their
  * developers (by their linked GitHub login, and comments by their developer mark). Downloads from
  * before have nobody to credit; they stay in the flames only (`fame_base`).
@@ -803,9 +801,8 @@ export async function backfillSeasonZero(env: Env, pool: Pool | null, authorFor:
   const listed = "g.visibility = 'listed' AND g.publish != 0";
   // What came after season 0 began is in the log, judged as it happened.
   const before = s0.started_at;
-  const [list, awesome, likes, comments, ratings] = await env.DB.batch<BackfillRow>([
+  const [list, likes, comments, ratings] = await env.DB.batch<BackfillRow>([
     env.DB.prepare(`SELECT g.repo, g.owner, g.updated_at AS at FROM gizlets g WHERE ${listed}`),
-    env.DB.prepare(`SELECT g.repo, g.owner, m.created_at AS at FROM marks m JOIN gizlets g ON g.repo = m.repo WHERE m.mark = 'awesome' AND m.created_at < ? AND ${listed}`).bind(before),
     env.DB.prepare(`SELECT g.repo, g.owner, l.user_id, l.created_at AS at FROM likes l JOIN gizlets g ON g.repo = l.repo WHERE l.created_at < ? AND ${listed}`).bind(before),
     env.DB.prepare(
       `SELECT g.repo, g.owner, c.user_id, min(c.created_at) AS at FROM comments c JOIN gizlets g ON g.repo = c.repo
@@ -855,7 +852,6 @@ export async function backfillSeasonZero(env: Env, pool: Pool | null, authorFor:
     }
   };
   add("list", list!.results);
-  add("awesome", awesome!.results);
   add("like", likes!.results);
   add("comment", comments!.results);
   add("rate", ratings!.results);

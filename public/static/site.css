@@ -2123,7 +2123,6 @@ body.card-capture canvas.capture { position: fixed; top: 0; left: 0; display: bl
 .rating .star:hover, .rating .star:focus-visible { opacity: 1; }
 .rating-stars:hover .star { color: var(--sun); opacity: 1; }
 .rating-stars .star:hover ~ .star { color: inherit; opacity: .45; }
-.gz-awesome { margin-bottom: -18px; }
 .gz-flame .ph-fire { margin-inline-end: 4px; color: var(--coral); }
 .gz-history { margin-top: 56px; }
 .gz-history > .note { margin: 8px 0 20px; color: var(--dim); }
@@ -2137,7 +2136,6 @@ body.card-capture canvas.capture { position: fixed; top: 0; left: 0; display: bl
 .history-none { color: var(--dim); }
 
 .contributor-scope { display: flex; gap: 6px; margin-bottom: 12px; }
-.apps-awesome[aria-pressed="true"] { background: var(--cobalt); color: #fff; }
 
 @media (max-width: 900px) {
   .card-hero { grid-template-columns: 1fr; }

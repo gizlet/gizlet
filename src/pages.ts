@@ -47,12 +47,13 @@ export function card(env: Env, g: Summary) {
 
 export async function homeData(env: Env, badUrl?: string) {
   const [{ hero, sections: all }, total] = await Promise.all([featured(env), exploreTotal(env)]);
-  // The automatic sections overlap; while the shelf is small, skip one that would only repeat carts.
-  const shown = new Set<string>();
+  // Skip sections whose top 8 gizlets are identical to an earlier section (small catalogs).
+  const seenLists = new Set<string>();
   const sections = all.filter((s) => {
-    const fresh = s.gizlets.slice(0, 8).some((g) => !shown.has(g.repo));
-    for (const g of s.gizlets.slice(0, 8)) shown.add(g.repo);
-    return fresh;
+    const key = s.gizlets.slice(0, 8).map((g) => g.repo).join("\0");
+    if (!key || seenLists.has(key)) return false;
+    seenLists.add(key);
+    return true;
   });
   return {
     star: hero[0] ? card(env, hero[0]) : null,
@@ -209,7 +210,7 @@ function gizletBasics(env: Env, g: GizletRow, d: Detail) {
     publish: d.publish,
     likes: d.likes,
     comments: d.comments,
-    /** Marks shown on its page: awesome (set by curators), scanned. */
+    /** Marks shown on its page: scanned. */
     marks: d.marks,
     rating: d.rating,
     /** It has no stable release, so what the page shows is a development release. */

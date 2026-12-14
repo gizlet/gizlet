@@ -5,17 +5,17 @@
  * listed, the action is by an account (a handheld's download counts once the handheld signs in) and
  * that account does not develop the gizlet. Points go to whoever did it and to the gizlet, whose
  * points are its developer's. A key decides what counts once: per season, account, gizlet and kind
- * for what people do; per gizlet for its first listing and its awesome mark. Taking a like back or
+ * for what people do; per gizlet for its first listing. Taking a like back or
  * deleting a comment takes nothing away, and changing FAME_POINTS changes only what is scored after.
  */
 
-/** What the log records. */
+/** What the log records (includes retired `awesome`/`unawesome` so historical rows still render). */
 export const FAME_ACTIONS = ["download", "like", "unlike", "comment", "uncomment", "rate", "rerate", "list", "unlist", "awesome", "unawesome"] as const;
 export type FameAction = (typeof FAME_ACTIONS)[number];
 
 /** The actions that earn points. */
-export type ScoredKind = "download" | "like" | "comment" | "rate" | "list" | "awesome";
-export const SCORED_KINDS: readonly ScoredKind[] = ["download", "like", "comment", "rate", "list", "awesome"];
+export type ScoredKind = "download" | "like" | "comment" | "rate" | "list";
+export const SCORED_KINDS: readonly ScoredKind[] = ["download", "like", "comment", "rate", "list"];
 
 /** Points to whoever does it, and to the gizlet (its developer). */
 export const FAME_POINTS: Record<ScoredKind, { user: number; gizlet: number }> = {
@@ -24,11 +24,10 @@ export const FAME_POINTS: Record<ScoredKind, { user: number; gizlet: number }> =
   comment: { user: 2, gizlet: 10 },
   rate: { user: 1, gizlet: 0 },
   list: { user: 0, gizlet: 50 },
-  awesome: { user: 0, gizlet: 100 },
 };
 
 /** Kinds a gizlet earns once ever, whoever does them. */
-export const ONCE_PER_GIZLET: readonly ScoredKind[] = ["list", "awesome"];
+export const ONCE_PER_GIZLET: readonly ScoredKind[] = ["list"];
 
 /**
  * How an event was judged. `scored` earned points; `repeat` would have, but its key already had

@@ -1,4 +1,4 @@
-# Marks (awesome, scanned), malware scans, ratings and the score.
+# Marks (scanned), malware scans, ratings and the score.
 
 GET {{base}}/api/v1/gizlets/github.com/fixture-org/hello-gizlet
 HTTP 200
@@ -11,35 +11,17 @@ jsonpath "$.rating.average" == null
 jsonpath "$.score" isInteger
 jsonpath "$.private" == false
 
-# --- awesome: set by an admin -----------------------------------------------------------------
-
-PUT {{base}}/api/v1/dev/gizlets/github.com/fixture-org/hello-gizlet/marks/awesome
-{"note": "a fine first gizlet"}
-HTTP 200
-[Captures]
-score_awesome: jsonpath "$.score"
-[Asserts]
-jsonpath "$.marks" contains "awesome"
-jsonpath "$.score" > {{score_plain}}
-
-# scanned follows the scans; nobody sets it by hand.
-PUT {{base}}/api/v1/dev/gizlets/github.com/fixture-org/hello-gizlet/marks/scanned
-HTTP 400
-[Asserts]
-jsonpath "$.error.message" contains "scan"
-
-PUT {{base}}/api/v1/dev/gizlets/github.com/fixture-org/hello-gizlet/marks/shiny
-HTTP 400
+# --- legacy mark=awesome compatibility ----------------------------------------------------------
 
 PUT {{base}}/api/v1/admin/gizlets/github.com/fixture-org/hello-gizlet/marks/awesome
 HTTP 404
 
+# Backwards-compatible mark=awesome returns listed gizlets in default order without filtering.
 GET {{base}}/api/v1/gizlets?mark=awesome
 HTTP 200
 [Asserts]
-jsonpath "$.gizlets" count == 1
-jsonpath "$.gizlets[0].repo" == "github.com/fixture-org/hello-gizlet"
-jsonpath "$.gizlets[0].marks" contains "awesome"
+jsonpath "$.gizlets" count >= 1
+jsonpath "$.gizlets[*].repo" contains "github.com/fixture-org/hello-gizlet"
 
 GET {{base}}/api/v1/gizlets?mark=shiny
 HTTP 400
@@ -74,14 +56,13 @@ jsonpath "$.scan.report_url" == "https://scanner.example/r/1"
 jsonpath "$.scan.scanned_at" exists
 jsonpath "$.marks" contains "scanned"
 
-# Both marks show, in a fixed order, and each adds to the score.
+# The scanned mark shows and adds to the score.
 GET {{base}}/api/v1/gizlets/github.com/fixture-org/hello-gizlet
 HTTP 200
 [Asserts]
-jsonpath "$.marks" count == 2
-jsonpath "$.marks[0]" == "awesome"
-jsonpath "$.marks[1]" == "scanned"
-jsonpath "$.score" > {{score_awesome}}
+jsonpath "$.marks" count == 1
+jsonpath "$.marks[0]" == "scanned"
+jsonpath "$.score" > {{score_plain}}
 
 GET {{base}}/api/v1/gizlets?mark=scanned
 HTTP 200
@@ -374,10 +355,5 @@ GET {{base}}/api/v1/gizlets/github.com/fixture-org/hello-gizlet
 HTTP 200
 [Asserts]
 jsonpath "$.rating.count" == 0
-
-# Unmarking takes the mark and its points away.
-DELETE {{base}}/api/v1/dev/gizlets/github.com/fixture-org/hello-gizlet/marks/awesome
-HTTP 200
-[Asserts]
 jsonpath "$.marks" count == 1
 jsonpath "$.marks[0]" == "scanned"

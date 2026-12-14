@@ -204,7 +204,7 @@ HTTP 200
 [Asserts]
 xpath "string(/html/@lang)" == "zh-CN"
 xpath "string(//h1)" contains "一个链接"
-body contains "最新上架与更新"
+body contains "精选"
 
 # A bad ?lang= is ignored, and sets no cookie.
 GET {{base}}/open?url=nope&lang=xx

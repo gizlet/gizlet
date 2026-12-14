@@ -1,6 +1,6 @@
 // A gizlet's page, gizlet.io/github.com/<owner>/<repo>: a band in the gizlet's own colour with its
-// cartridge going into a handheld, the link to install it, a like button and its star rating, its
-// awesome mark, screenshots, the about page from its repository, comments and its activity of the
+// cartridge going into a handheld, the link to install it, a like button and its star rating,
+// screenshots, the about page from its repository, comments and its activity of the
 // last 30 days, its controls, its developer with their links and its details.
 // `sheet` is the same gizlet in short, which Explore, the home page and developer pages open over
 // themselves (behaviors/sheet.js). Everything comes from the Worker and its download paths, so the
@@ -79,11 +79,10 @@ function status(d, t) {
   if (d.kind === "runtime") {
     return html`<p class="gz-status">${pill("wait", t.home.category.runtime, "code")}${t.share.runtimePageNote}</p>`;
   }
-  const awesome = d.marks?.includes("awesome") ? html`<p class="gz-status gz-awesome">${pill("ok", c.awesome, "seal-check")}${c.awesomeText}</p>` : "";
-  if (!d.publish) return html`${awesome}<p class="gz-status">${pill("wait", c.optedOut, "circle")}${c.optedOutText}</p>`;
-  if (d.visibility === "listed") return html`${awesome}<p class="gz-status">${pill("ok", c.pick, "storefront")}${c.pickText}</p>`;
+  if (!d.publish) return html`<p class="gz-status">${pill("wait", c.optedOut, "circle")}${c.optedOutText}</p>`;
+  if (d.visibility === "listed") return html`<p class="gz-status">${pill("ok", c.pick, "storefront")}${c.pickText}</p>`;
   const why = d.why ? html` <code>${d.why}</code>` : "";
-  return html`${awesome}<p class="gz-status">${pill("wait", c.published, "circle")}${c.publishedText}${why}</p>`;
+  return html`<p class="gz-status">${pill("wait", c.published, "circle")}${c.publishedText}${why}</p>`;
 }
 
 /** Clickable runtime dependency badges showing name, slug, version and package size. */

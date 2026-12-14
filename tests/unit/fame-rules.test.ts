@@ -5,14 +5,13 @@ import { DEFAULT_THRESHOLDS, FAME_POINTS, judge, parseThresholds, recordKey, rin
 
 const listed = { listed: true, userId: "u1", author: false };
 
-test("points follow the table: downloads 1/1, likes 1/5, comments 2/10, ratings 1/0, listing 50, awesome 100", () => {
+test("points follow the table: downloads 1/1, likes 1/5, comments 2/10, ratings 1/0, listing 50", () => {
   assert.deepEqual(FAME_POINTS, {
     download: { user: 1, gizlet: 1 },
     like: { user: 1, gizlet: 5 },
     comment: { user: 2, gizlet: 10 },
     rate: { user: 1, gizlet: 0 },
     list: { user: 0, gizlet: 50 },
-    awesome: { user: 0, gizlet: 100 },
   });
 });
 
@@ -27,23 +26,22 @@ test("nothing scores before the gizlet is listed, for its developers, or for a h
   assert.equal(judge({ action: "download", ...listed, userId: null, author: null }).outcome, "unclaimed");
 });
 
-test("taking back, replies and changing a rating earn nothing", () => {
-  for (const action of ["unlike", "uncomment", "rerate", "unlist", "unawesome"] as const) assert.equal(judge({ action, ...listed }).outcome, "no_points");
+test("taking back, replies, retired awesome actions and changing a rating earn nothing", () => {
+  for (const action of ["unlike", "uncomment", "rerate", "unlist", "awesome", "unawesome"] as const) assert.equal(judge({ action, ...listed }).outcome, "no_points");
   assert.equal(judge({ action: "comment", ...listed, reply: true }).outcome, "reply");
 });
 
-test("a listing and an awesome mark score for the gizlet whoever does them, once listed", () => {
+test("a listing scores for the gizlet whoever does it, once listed", () => {
   assert.deepEqual(judge({ action: "list", listed: true, userId: null, author: null }), { outcome: "scored", kind: "list" });
-  assert.deepEqual(judge({ action: "awesome", listed: true, userId: null, author: null }), { outcome: "scored", kind: "awesome" });
-  assert.equal(judge({ action: "awesome", listed: false, userId: null, author: null }).outcome, "not_listed");
+  assert.equal(judge({ action: "list", listed: false, userId: null, author: null }).outcome, "not_listed");
 });
 
-test("keys count once a season per account, gizlet and kind; listings and awesome marks once ever", () => {
+test("keys count once a season per account, gizlet and kind; listings once ever", () => {
   assert.equal(recordKey(0, "like", "github.com/a/b", "u1"), "s0:u1:github.com/a/b:like");
   assert.notEqual(recordKey(0, "like", "github.com/a/b", "u1"), recordKey(1, "like", "github.com/a/b", "u1"));
   assert.notEqual(recordKey(0, "like", "github.com/a/b", "u1"), recordKey(0, "download", "github.com/a/b", "u1"));
   assert.equal(recordKey(0, "list", "github.com/a/b", null), "github.com/a/b:list");
-  assert.equal(recordKey(3, "awesome", "github.com/a/b", "u9"), recordKey(0, "awesome", "github.com/a/b", null));
+  assert.equal(recordKey(3, "list", "github.com/a/b", "u9"), recordKey(0, "list", "github.com/a/b", null));
 });
 
 test("tiers: the highest threshold reached, with season 0's defaults", () => {

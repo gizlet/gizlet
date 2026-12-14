@@ -319,16 +319,8 @@ jsonpath "$.events[0].outcome" == "repeat"
 jsonpath "$.events[0].device" startsWith "…"
 jsonpath "$.events[?(@.outcome == 'scored')].action" contains "download"
 
-# --- Awesome: +100, once -----------------------------------------------------------------------
-
-PUT {{base}}/api/v1/dev/gizlets/github.com/fame-dev/fame-game/marks/awesome
-{}
-HTTP 200
-[Asserts]
-jsonpath "$.marks" contains "awesome"
-
 # --- Three numbers that agree: the flame, the ranking and the developer's card ------------------
-# 50 listed + 5 like + 10 comment + 0 rating + 1 download + 100 awesome.
+# 50 listed + 5 like + 10 comment + 0 rating + 1 download.
 
 GET {{base}}/api/v1/gizlets/github.com/fame-dev/fame-game
 [Options]
@@ -336,14 +328,13 @@ retry: 20
 retry-interval: 250ms
 HTTP 200
 [Asserts]
-jsonpath "$.fame" == 166
-jsonpath "$.marks" contains "awesome"
+jsonpath "$.fame" == 66
 
 GET {{base}}/api/v1/social/contributors/github
 HTTP 200
 [Asserts]
 jsonpath "$.scope" == "season"
-jsonpath "$.contributors[?(@.login == 'fame-dev')].fame" == 166
+jsonpath "$.contributors[?(@.login == 'fame-dev')].fame" == 66
 jsonpath "$.contributors[?(@.login == 'fame-dev')].gizlets" == 1
 # Its entry opens the developer's own page on the site, and its icon their GitHub profile.
 jsonpath "$.contributors[?(@.login == 'fame-dev')].page" == "/@fame-dev"
@@ -353,7 +344,7 @@ GET {{base}}/api/v1/social/contributors/github?scope=total
 HTTP 200
 [Asserts]
 jsonpath "$.scope" == "total"
-jsonpath "$.contributors[?(@.login == 'fame-dev')].fame" == 166
+jsonpath "$.contributors[?(@.login == 'fame-dev')].fame" == 66
 
 GET {{base}}/api/v1/social/contributors/github?scope=forever
 HTTP 400
@@ -366,8 +357,8 @@ HTTP 200
 header "cache-control" == "no-store"
 jsonpath "$.scope" == "season"
 jsonpath "$.season" == 0
-jsonpath "$.users[?(@.handle == 'fame-dev')].fame" == 166
-jsonpath "$.users[?(@.handle == 'fame-dev')].tier" == "bronze"
+jsonpath "$.users[?(@.handle == 'fame-dev')].fame" == 66
+jsonpath "$.users[?(@.handle == 'fame-dev')].tier" == "graphite"
 jsonpath "$.users[?(@.handle == 'fame-dev')].gizlets" == 1
 jsonpath "$.users[?(@.handle == 'fame-dev')].verified" == true
 jsonpath "$.users[?(@.handle == 'fame-dev')].page" == "/@fame-dev"
@@ -378,7 +369,7 @@ HTTP 200
 [Asserts]
 jsonpath "$.scope" == "total"
 jsonpath "$.season" == null
-jsonpath "$.users[?(@.handle == 'fame-dev')].fame" == 166
+jsonpath "$.users[?(@.handle == 'fame-dev')].fame" == 66
 jsonpath "$.users[?(@.handle == 'fame-dev')].tier" == null
 
 GET {{base}}/api/v1/users/fame-dev/card
@@ -386,9 +377,9 @@ HTTP 200
 [Asserts]
 jsonpath "$.handle" == "fame-dev"
 jsonpath "$.verified" == true
-jsonpath "$.fame" == 166
-jsonpath "$.tier.key" == "bronze"
-jsonpath "$.next.key" == "silver"
+jsonpath "$.fame" == 66
+jsonpath "$.tier.key" == "graphite"
+jsonpath "$.next.key" == "bronze"
 jsonpath "$.role" == "creator"
 jsonpath "$.crafted_downloads" == 1
 jsonpath "$.crafted_likes" == 1
@@ -404,7 +395,7 @@ GET {{base}}/api/v1/me
 Authorization: Bearer {{dev}}
 HTTP 200
 [Asserts]
-jsonpath "$.contribution.fame" == 166
+jsonpath "$.contribution.fame" == 66
 jsonpath "$.contribution.gizlets" == 1
 
 # --- The gizlet's public history: no ids, handhelds or stars, nothing taken back -----------------
@@ -418,7 +409,6 @@ jsonpath "$.days[0].events[*].action" contains "like"
 jsonpath "$.days[0].events[*].action" contains "comment"
 jsonpath "$.days[0].events[*].action" contains "rate"
 jsonpath "$.days[0].events[*].action" contains "list"
-jsonpath "$.days[0].events[*].action" contains "awesome"
 body not contains "unlike"
 body not contains "uncomment"
 body not contains "{{fan_id}}"
@@ -546,7 +536,7 @@ GET {{base}}/_data/en/@fame-dev
 HTTP 200
 [Asserts]
 jsonpath "$.view" == "card"
-jsonpath "$.data.card.fame" == 166
+jsonpath "$.data.card.fame" == 66
 jsonpath "$.data.works[0].repo" == "github.com/fame-dev/fame-game"
 
 # Handles match whatever their case; the page answers at the handle as written.
@@ -588,14 +578,14 @@ HTTP 302
 [Asserts]
 header "Location" == "/github.com/fixture-org"
 
-# The gizlet's page: its awesome mark, stars to rate it and its activity.
+# The gizlet's page: stars to rate it and its activity (no awesome mark).
 GET {{base}}/github.com/fame-dev/fame-game?lang=en
 HTTP 200
 [Asserts]
-xpath "count(//p[contains(@class, 'gz-awesome')])" == 1
+xpath "count(//p[contains(@class, 'gz-awesome')])" == 0
 xpath "count(//div[@class='rating']//button[@data-stars])" == 5
 xpath "count(//section[@id='history']//li[contains(@class, 'history-download')])" == 1
-xpath "string(//dd[@class='gz-flame'])" contains "166"
+xpath "string(//dd[@class='gz-flame'])" contains "66"
 
 # The account's Fame tab: its card, handle and history.
 GET {{base}}/account?lang=en
