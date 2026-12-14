@@ -272,6 +272,7 @@ site.get("/login", (c) => {
     x: Boolean(c.env.X_CLIENT_ID && c.env.X_CLIENT_SECRET),
     discord: Boolean(c.env.DISCORD_CLIENT_ID && c.env.DISCORD_CLIENT_SECRET),
     forDevice,
+    dashboardOrigin: c.env.DASHBOARD_ORIGIN ?? "",
   });
 });
 

@@ -105,3 +105,11 @@ GET {{base}}/api/v1/handhelds?status=catalog&q=G350
 HTTP 200
 [Asserts]
 jsonpath "$.handhelds[0].id" == "batlexp-g350"
+
+GET {{base}}/api/v1/handhelds/catalog
+HTTP 200
+[Asserts]
+header "Cache-Control" contains "max-age=300"
+jsonpath "$.handhelds[0].id" == "r36s"
+jsonpath "$.handhelds[0].supported" == true
+jsonpath "$.handhelds" count > 100

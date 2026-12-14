@@ -81,5 +81,11 @@ HTTP 200
 [Asserts]
 xpath "string(//nav[@aria-label='Categories']//a[@aria-current='page']/span[1])" == "Services"
 
+GET https://gizlet.io/api/v1/handhelds/catalog
+HTTP 200
+[Asserts]
+header "cache-control" contains "max-age=300"
+jsonpath "$.handhelds" count > 100
+
 GET https://gizlet.io/api/v1/me/ratings
 HTTP 401
