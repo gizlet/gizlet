@@ -44,8 +44,7 @@ jsonpath "$.status" == "ready"
 jsonpath "$.visibility" == "published"
 jsonpath "$.visibility_reason" == "awaiting editorial approval"
 
-POST {{base}}/api/v1/admin/gizlets/github.com/fixture-org/rocket-snail/visibility
-Authorization: Bearer {{admin_token}}
+POST {{base}}/api/v1/dev/gizlets/github.com/fixture-org/rocket-snail/visibility
 {"visibility": "listed"}
 HTTP 200
 [Asserts]

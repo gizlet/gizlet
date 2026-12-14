@@ -239,68 +239,45 @@ HTTP 200
 [Asserts]
 jsonpath "$.choices[0].message.content" == "Hello from Gizlet. The AI gateway works."
 
-# The same key gains and loses the associated capability immediately after each fixture-admin change.
+# Legacy staff/admin routes moved to dashboard.gizlet.io and return 404 here, while /api/v1/me reflects role updates immediately.
 GET {{base}}/api/v1/me/blog/posts
 Authorization: Bearer {{key}}
-HTTP 403
+HTTP 404
 
 GET {{base}}/api/v1/me/apps
 Authorization: Bearer {{key}}
-HTTP 403
+HTTP 404
 
 GET {{base}}/api/v1/me/staff/members
 Authorization: Bearer {{key}}
-HTTP 403
+HTTP 404
 
-PUT {{base}}/api/v1/admin/users/{{owner_id}}/roles/editor
-Authorization: Bearer {{admin_token}}
+PUT {{base}}/api/v1/dev/users/{{owner_id}}/roles/editor
 HTTP 200
 
-GET {{base}}/api/v1/me/blog/posts
+GET {{base}}/api/v1/me
 Authorization: Bearer {{key}}
 HTTP 200
 [Asserts]
-jsonpath "$.posts" isCollection
+jsonpath "$.user.roles" contains "editor"
 
-DELETE {{base}}/api/v1/admin/users/{{owner_id}}/roles/editor
-Authorization: Bearer {{admin_token}}
+DELETE {{base}}/api/v1/dev/users/{{owner_id}}/roles/editor
 HTTP 200
 
-GET {{base}}/api/v1/me/blog/posts
-Authorization: Bearer {{key}}
-HTTP 403
-
-PUT {{base}}/api/v1/admin/users/{{owner_id}}/roles/curator
-Authorization: Bearer {{admin_token}}
-HTTP 200
-
-GET {{base}}/api/v1/me/apps
+GET {{base}}/api/v1/me
 Authorization: Bearer {{key}}
 HTTP 200
 [Asserts]
-jsonpath "$.admin" == false
+jsonpath "$.user.roles" count == 0
 
-GET {{base}}/api/v1/me/staff/members
-Authorization: Bearer {{key}}
-HTTP 403
-
-DELETE {{base}}/api/v1/admin/users/{{owner_id}}/roles/curator
-Authorization: Bearer {{admin_token}}
+PUT {{base}}/api/v1/dev/users/{{owner_id}}/roles/admin
 HTTP 200
 
-GET {{base}}/api/v1/me/apps
-Authorization: Bearer {{key}}
-HTTP 403
-
-PUT {{base}}/api/v1/admin/users/{{owner_id}}/roles/admin
-Authorization: Bearer {{admin_token}}
-HTTP 200
-
-GET {{base}}/api/v1/me/staff/members
+GET {{base}}/api/v1/me
 Authorization: Bearer {{key}}
 HTTP 200
 [Asserts]
-jsonpath "$.members[*].user_id" contains "{{owner_id}}"
+jsonpath "$.user.roles" contains "admin"
 
 # Even an account admin's key cannot use account security operations.
 GET {{base}}/api/v1/me/api-keys
@@ -352,15 +329,10 @@ jsonpath "$.proof" not exists
 
 PUT {{base}}/api/v1/admin/users/{{owner_id}}/roles/curator
 Authorization: Bearer {{key}}
-HTTP 401
+HTTP 404
 
-DELETE {{base}}/api/v1/admin/users/{{owner_id}}/roles/admin
-Authorization: Bearer {{admin_token}}
+DELETE {{base}}/api/v1/dev/users/{{owner_id}}/roles/admin
 HTTP 200
-
-GET {{base}}/api/v1/me/staff/members
-Authorization: Bearer {{key}}
-HTTP 403
 
 # Fill the remaining nine slots, check the boundary, then release one and issue a replacement.
 POST {{base}}/api/v1/me/api-keys

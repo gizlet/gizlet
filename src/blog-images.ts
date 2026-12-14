@@ -1,5 +1,5 @@
 /**
- * Images for blog posts, uploaded by the blog's editors (`POST /api/v1/me/blog/images`) and served
+ * Images for blog posts, uploaded by editors through `dashboard.gizlet.io` and served
  * from R2 at `/assets/blog/images/<name>` (src/dl.ts). Photos and screenshots are made WebP no larger
  * than BLOG_IMAGE_MAX_SIDE by Cloudflare Images, which also drops their metadata (a phone's location,
  * say); GIFs are kept as they are, so they still move. Files are named by their bytes' hash, so the

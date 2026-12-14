@@ -285,13 +285,11 @@ POST {{base}}/api/v1/updates
 HTTP 400
 
 # --- Lists ---------------------------------------------------------------------------------------
-POST {{base}}/api/v1/admin/gizlets/github.com/fixture-org/two-channels/visibility
-Authorization: Bearer {{admin_token}}
+POST {{base}}/api/v1/dev/gizlets/github.com/fixture-org/two-channels/visibility
 {"visibility": "listed"}
 HTTP 200
 
-POST {{base}}/api/v1/admin/gizlets/github.com/fixture-org/dev-only/visibility
-Authorization: Bearer {{admin_token}}
+POST {{base}}/api/v1/dev/gizlets/github.com/fixture-org/dev-only/visibility
 {"visibility": "listed"}
 HTTP 200
 

@@ -42,8 +42,6 @@ export interface Env {
   /** "1" uses local fixtures for development and tests. */
   DEV_HOST_OVERRIDE: string;
 
-  /** Bearer token for /v1/admin. */
-  ADMIN_TOKEN?: string;
   /** Signs and encrypts Better Auth cookies and tokens. */
   BETTER_AUTH_SECRET: string;
   /**

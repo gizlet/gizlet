@@ -34,8 +34,7 @@ jsonpath "$.kind" == "service"
 jsonpath "$.category" == null
 jsonpath "$.package.file" == "dev.fixture.clockservice-1.0.0-aarch64-unknown-linux-gnu-lite.gzl"
 
-POST {{base}}/api/v1/admin/gizlets/github.com/fixture-org/clock-service/visibility
-Authorization: Bearer {{admin_token}}
+POST {{base}}/api/v1/dev/gizlets/github.com/fixture-org/clock-service/visibility
 {"visibility": "listed"}
 HTTP 200
 [Asserts]
@@ -86,13 +85,11 @@ HTTP 200
 jsonpath "$.kind" == "app"
 jsonpath "$.category" == "game"
 
-POST {{base}}/api/v1/admin/gizlets/github.com/fixture-org/v2-app/visibility
-Authorization: Bearer {{admin_token}}
+POST {{base}}/api/v1/dev/gizlets/github.com/fixture-org/v2-app/visibility
 {"visibility": "listed"}
 HTTP 200
 
-POST {{base}}/api/v1/admin/gizlets/github.com/fixture-org/no-schema/visibility
-Authorization: Bearer {{admin_token}}
+POST {{base}}/api/v1/dev/gizlets/github.com/fixture-org/no-schema/visibility
 {"visibility": "listed"}
 HTTP 200
 
@@ -395,8 +392,7 @@ HTTP 200
 xpath "string(//p[@class='kicker'])" startsWith "Service"
 
 # Blocking an approved gizlet takes it out of every list and off the download host.
-POST {{base}}/api/v1/admin/gizlets/github.com/fixture-org/clock-service/visibility
-Authorization: Bearer {{admin_token}}
+POST {{base}}/api/v1/dev/gizlets/github.com/fixture-org/clock-service/visibility
 {"visibility": "blocked", "reason": "test block"}
 HTTP 200
 
@@ -417,8 +413,7 @@ GET {{base}}/assets/github.com/fixture-org/clock-service/v1.0.0/dev.fixture.cloc
 HTTP 403
 
 # Handing it back to the checks does not list it again: that takes a new approval.
-POST {{base}}/api/v1/admin/gizlets/github.com/fixture-org/clock-service/visibility
-Authorization: Bearer {{admin_token}}
+POST {{base}}/api/v1/dev/gizlets/github.com/fixture-org/clock-service/visibility
 {"visibility": "auto"}
 HTTP 200
 [Asserts]

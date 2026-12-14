@@ -387,15 +387,13 @@ HTTP 200
 # An admin lowers the developer's minimum to 3 (by email; a user id works too).
 PUT {{base}}/api/v1/admin/users/dev-{{run}}@example.com/link-min-length
 {"min_length": 3}
-HTTP 401
+HTTP 404
 
-PUT {{base}}/api/v1/admin/users/dev-{{run}}@example.com/link-min-length
-Authorization: Bearer {{admin_token}}
+PUT {{base}}/api/v1/dev/users/dev-{{run}}@example.com/link-min-length
 {"min_length": 2}
 HTTP 400
 
-PUT {{base}}/api/v1/admin/users/dev-{{run}}@example.com/link-min-length
-Authorization: Bearer {{admin_token}}
+PUT {{base}}/api/v1/dev/users/dev-{{run}}@example.com/link-min-length
 {"min_length": 3}
 HTTP 200
 [Asserts]
@@ -408,8 +406,7 @@ Authorization: Bearer {{dev}}
 HTTP 200
 
 # Raising it again keeps the ids the account has; only new ones must be longer.
-PUT {{base}}/api/v1/admin/users/{{dev_id}}/link-min-length
-Authorization: Bearer {{admin_token}}
+PUT {{base}}/api/v1/dev/users/{{dev_id}}/link-min-length
 {"min_length": 8}
 HTTP 200
 
@@ -433,20 +430,17 @@ HTTP 200
 jsonpath "$.user.link_min_length" == 8
 
 # Admins set any valid id, whoever has it; the gizlet's previous one is held.
-PUT {{base}}/api/v1/admin/links/rs
-Authorization: Bearer {{admin_token}}
+PUT {{base}}/api/v1/dev/links/rs
 {"repo": "github.com/fixture-org/rocket-snail"}
 HTTP 400
 
-PUT {{base}}/api/v1/admin/links/fun
-Authorization: Bearer {{admin_token}}
+PUT {{base}}/api/v1/dev/links/fun
 {"repo": "https://github.com/Fixture-Org/rocket-snail"}
 HTTP 200
 [Asserts]
 jsonpath "$.repo" == "github.com/fixture-org/rocket-snail"
 
-PUT {{base}}/api/v1/admin/links/mae-hello
-Authorization: Bearer {{admin_token}}
+PUT {{base}}/api/v1/dev/links/mae-hello
 {"repo": "github.com/fixture-org/rocket-snail"}
 HTTP 200
 
@@ -461,8 +455,7 @@ HTTP 200
 jsonpath "$.current" == false
 
 # Taking one back frees it at once.
-DELETE {{base}}/api/v1/admin/links/zap
-Authorization: Bearer {{admin_token}}
+DELETE {{base}}/api/v1/dev/links/zap
 HTTP 204
 
 GET {{base}}/api/v1/links/zap
@@ -471,8 +464,7 @@ HTTP 404
 jsonpath "$.error.available" == true
 
 # A blocked gizlet's links lead nowhere, and are not free either.
-POST {{base}}/api/v1/admin/gizlets/github.com/fixture-org/rocket-snail/visibility
-Authorization: Bearer {{admin_token}}
+POST {{base}}/api/v1/dev/gizlets/github.com/fixture-org/rocket-snail/visibility
 {"visibility": "blocked", "reason": "test"}
 HTTP 200
 
@@ -484,8 +476,7 @@ HTTP 404
 [Asserts]
 jsonpath "$.error.available" == false
 
-POST {{base}}/api/v1/admin/gizlets/github.com/fixture-org/rocket-snail/visibility
-Authorization: Bearer {{admin_token}}
+POST {{base}}/api/v1/dev/gizlets/github.com/fixture-org/rocket-snail/visibility
 {"visibility": "auto"}
 HTTP 200
 
@@ -614,8 +605,7 @@ HTTP 404
 
 # A linked repository is renamed and another is created at its old path: the link follows the
 # repository to its new name. An admin link on a gizlet published from Actions (so with its id).
-PUT {{base}}/api/v1/admin/links/snail-home
-Authorization: Bearer {{admin_token}}
+PUT {{base}}/api/v1/dev/links/snail-home
 {"repo": "github.com/fixture-org/rocket-snail"}
 HTTP 200
 

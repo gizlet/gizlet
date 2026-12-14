@@ -71,8 +71,7 @@ GET {{base}}/assets/github.com/fixture-org/rocket-snail/v9.9.9/~device/icon.png
 HTTP 404
 
 # Home lists for a handheld: apps with a package for its target and tier.
-POST {{base}}/api/v1/admin/gizlets/github.com/fixture-org/hello-gizlet/visibility
-Authorization: Bearer {{admin_token}}
+POST {{base}}/api/v1/dev/gizlets/github.com/fixture-org/hello-gizlet/visibility
 {"visibility": "listed"}
 HTTP 200
 
@@ -87,8 +86,7 @@ HTTP 200
 [Asserts]
 jsonpath "$.status" == "ready"
 
-POST {{base}}/api/v1/admin/gizlets/github.com/fixture-org/clock-service/visibility
-Authorization: Bearer {{admin_token}}
+POST {{base}}/api/v1/dev/gizlets/github.com/fixture-org/clock-service/visibility
 {"visibility": "listed"}
 HTTP 200
 
@@ -128,8 +126,7 @@ HTTP 200
 [Asserts]
 jsonpath "$.status" == "ready"
 
-POST {{base}}/api/v1/admin/gizlets/github.com/fixture-org/mixed-tiers/visibility
-Authorization: Bearer {{admin_token}}
+POST {{base}}/api/v1/dev/gizlets/github.com/fixture-org/mixed-tiers/visibility
 {"visibility": "listed"}
 HTTP 200
 
@@ -154,8 +151,7 @@ HTTP 200
 [Asserts]
 jsonpath "$.gizlets" count == 1
 
-POST {{base}}/api/v1/admin/gizlets/github.com/fixture-org/mixed-tiers/visibility
-Authorization: Bearer {{admin_token}}
+POST {{base}}/api/v1/dev/gizlets/github.com/fixture-org/mixed-tiers/visibility
 {"visibility": "auto"}
 HTTP 200
 

@@ -221,18 +221,21 @@ test("disclosure rows open and sidebar links jump to sections without JavaScript
   }
 });
 
-test("staff accounts see only their role's tabs in the Staff group and /controllers keeps its card spacing", async ({ page, baseURL, problems }) => {
+test("staff accounts see a Staff Dashboard link without inline staff tabs and /controllers keeps its card spacing", async ({ page, baseURL, problems }) => {
   await page.context().setExtraHTTPHeaders({ "cf-connecting-ip": "192.0.2.134" });
   await signUpAccount(page, baseURL!, `layout-staff-${Date.now()}@example.test`, "/account");
   const me = await (await page.request.get("/api/v1/me")).json();
 
-  expect((await page.request.put(`/api/v1/admin/users/${me.user.id}/roles/editor`, { headers: { authorization: "Bearer dev-admin" } })).ok()).toBe(true);
+  await expect(page.locator("#staff-dashboard-link")).toHaveCount(0);
+  expect((await page.request.put(`/api/v1/dev/users/${me.user.id}/roles/editor`)).ok()).toBe(true);
   await page.reload();
   await ready(page, "account");
-  await expect(page.locator(".acct-tabs .tablist-group")).toHaveCount(4);
-  await expect(page.locator("#tab-blog")).toBeVisible();
+  await expect(page.locator(".acct-tabs .tablist-group")).toHaveCount(3);
+  await expect(page.locator("#tab-blog")).toHaveCount(0);
   await expect(page.locator("#tab-apps")).toHaveCount(0);
   await expect(page.locator("#tab-users")).toHaveCount(0);
+  await expect(page.locator("#staff-dashboard-link")).toBeVisible();
+  await expect(page.locator("#staff-dashboard-link")).toHaveAttribute("href", "https://dashboard.gizlet.io");
 
   // /controllers still keeps the 18px spacing between its stacked cards.
   await page.goto("/controllers");

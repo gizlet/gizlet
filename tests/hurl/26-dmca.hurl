@@ -89,8 +89,7 @@ HTTP 200
 body not contains "href=\"/github.com/dmca-dev/rom-1\""
 
 # 3. DMCA takedowns leverage unpublished/blocked, track metadata, and trigger repeat-infringer block after 3 strikes.
-POST {{base}}/api/v1/admin/gizlets/github.com/dmca-dev/rom-1/dmca
-Authorization: Bearer {{admin_token}}
+POST {{base}}/api/v1/dev/gizlets/github.com/dmca-dev/rom-1/dmca
 {"visibility": "unpublished", "claimant": "Rights Org", "reference": "DMCA-2026-01", "reason": "Copyrighted ROM pack"}
 HTTP 200
 [Asserts]
@@ -126,8 +125,7 @@ HTTP 200
 [Asserts]
 jsonpath "$.status" == "ready"
 
-POST {{base}}/api/v1/admin/gizlets/github.com/dmca-dev/rom-2/visibility
-Authorization: Bearer {{admin_token}}
+POST {{base}}/api/v1/dev/gizlets/github.com/dmca-dev/rom-2/visibility
 {"visibility": "unpublished", "takedown_kind": "dmca", "claimant": "Rights Org", "reference": "DMCA-2026-02", "reason": "Second copyrighted ROM"}
 HTTP 200
 [Asserts]
@@ -154,8 +152,7 @@ HTTP 200
 [Asserts]
 jsonpath "$.status" == "ready"
 
-POST {{base}}/api/v1/admin/gizlets/github.com/dmca-dev/rom-3/visibility
-Authorization: Bearer {{admin_token}}
+POST {{base}}/api/v1/dev/gizlets/github.com/dmca-dev/rom-3/visibility
 {"visibility": "blocked", "dmca": true, "claimant": "Rights Org", "reference": "DMCA-2026-03", "reason": "Repeat copyright infringement"}
 HTTP 200
 [Asserts]
@@ -163,8 +160,7 @@ jsonpath "$.visibility" == "blocked"
 jsonpath "$.repeat_infringer_count" == 3
 jsonpath "$.repeat_infringer" == true
 
-GET {{base}}/api/v1/admin/dmca?owner=github:dmca-dev
-Authorization: Bearer {{admin_token}}
+GET {{base}}/api/v1/dev/dmca?owner=github:dmca-dev
 HTTP 200
 [Asserts]
 jsonpath "$.contact_email" == "dmca@gizlet.io"
@@ -189,15 +185,13 @@ GET {{base}}/api/v1/gizlets/github.com/dmca-dev/rom-4
 HTTP 404
 
 # Restoring one DMCA takedown (counter-notice) drops active strikes to 2 and lifts the owner block.
-POST {{base}}/api/v1/admin/gizlets/github.com/dmca-dev/rom-2/visibility
-Authorization: Bearer {{admin_token}}
+POST {{base}}/api/v1/dev/gizlets/github.com/dmca-dev/rom-2/visibility
 {"visibility": "published", "reason": "valid counter-notice accepted"}
 HTTP 200
 [Asserts]
 jsonpath "$.visibility" == "published"
 
-GET {{base}}/api/v1/admin/dmca?owner=github:dmca-dev&active=1
-Authorization: Bearer {{admin_token}}
+GET {{base}}/api/v1/dev/dmca?owner=github:dmca-dev&active=1
 HTTP 200
 [Asserts]
 jsonpath "$.takedowns" count == 2

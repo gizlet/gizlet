@@ -6,7 +6,7 @@
 # GitHub is the test fixture server (tests/fixtures/server.mjs) and Postgres is in-memory
 # PGlite, so nothing touches the network and every start is fresh. A few fixture gizlets are
 # published on start, among them tests/fixtures/repos/rocket-snail, a service, and two-channels and
-# dev-only for release channels, and approved for listing; the admin token is `dev-admin`.
+# dev-only for release channels, and approved for listing via the dev-only fixture route.
 # Linking GitHub on /account goes to the fixture's GitHub, which lets you pick a fixture user;
 # fixture-dev administers every fixture-org repository.
 set -euo pipefail
@@ -59,7 +59,6 @@ launch_worker() {
     --var "DISCORD_CLIENT_SECRET:fixture-discord-secret" \
     --var "OIDC_ISSUER:$FIXTURE" \
     --var "OIDC_JWKS_URL:$FIXTURE/.well-known/jwks" \
-    --var "ADMIN_TOKEN:dev-admin" \
     --var "CARD_RENDERER_URL:$RENDERER" \
     --var "BETTER_AUTH_SECRET:dev-secret-$(openssl rand -hex 16)" \
     --var "LAN_TICKET_KEY:$LAN_KEY" \
@@ -117,8 +116,8 @@ publish_dev fixture-org/dev-only v0.1.0-dev.3
 for repo in on-demand voting-demo symlink clock-service v2-app web-game; do curl -fsS -o /dev/null "$API/api/v1/gizlets/github.com/fixture-org/$repo" || true; done
 # Listing takes an editor's approval; on-demand and voting-demo stay published, on the web only.
 for repo in rocket-snail hello-gizlet clock-service v2-app two-channels dev-only; do
-  curl -fsS -o /dev/null -X POST -H 'authorization: Bearer dev-admin' \
-    "$API/api/v1/admin/gizlets/github.com/fixture-org/$repo/visibility" -d '{"visibility": "listed"}' || true
+  curl -fsS -o /dev/null -X POST -H 'content-type: application/json' \
+    "$API/api/v1/dev/gizlets/github.com/fixture-org/$repo/visibility" -d '{"visibility": "listed"}' || true
 done
 echo "==> Sample gizlets published: $SITE/github.com/fixture-org/rocket-snail"
 wait "$worker_job"

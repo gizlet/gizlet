@@ -39,19 +39,14 @@ import { minUnprivileged } from "./no-root";
 import {
   createPost,
   deletePost,
-  getPost,
   isPostProblem,
   CATEGORIES as BLOG_CATEGORIES,
   RESERVED_SLUGS,
-  listPosts,
-  featuredIds,
   FEATURED_MAX,
   setFeatured,
   parsePostInput,
   postJson,
   publishPost,
-  updatePost,
-  withdrawPost,
   type PostInput,
   type PostRow,
   type PostWrite,
@@ -112,13 +107,8 @@ import { reportInfected } from "./mirror";
 import { availableR36Release } from "./os-release";
 import { AuthError, verifyActionsToken, type ActionsClaims } from "./oidc";
 import { latestOsRelease } from "./os-release";
-import { channelState, deleteGizlet, ensureGizlet, indexRelease, isDeletedGizlet, pickInstallRecovering, setVisibility } from "./registry";
-import { renderMarkdown } from "./markdown";
-import { postRendering } from "./blog-page";
-import { PREVIEW_FRAME } from "../public/static/app/frames.js";
-import { DEFAULT_LOCALE, LOCALES as SITE_LOCALES, type Locale } from "./i18n";
-import { card } from "./pages";
-import { can, findStaffUser, GRANTABLE, isRole, rolesOf, setRole, staffMembers, type Ability, type Role } from "./roles";
+import { channelState, ensureGizlet, indexRelease, isDeletedGizlet, pickInstallRecovering, setVisibility } from "./registry";
+import { isRole, rolesOf, setRole } from "./roles";
 import { ADMIN_MARKS, MARKS, ratingAverage, rescore, type Mark } from "./score";
 import { HOSTED_HOST, hostedRef, isHostedKey, pagePath, parseRepoAddress, repoRef, type RepoRef } from "./repo";
 import { canonicalCategory, GENRES } from "./categories";
@@ -215,11 +205,11 @@ const accountCors = cors({
   maxAge: 86400,
 });
 // A sandboxed frame's scripts (a blog post's, src/blog-frame.ts; a web game's, src/play.ts) have an
-// opaque origin, which browsers send as `Origin: null`: such a request never changes an account, nor
-// reaches the operators' routes, whatever it carries.
+// opaque origin, which browsers send as `Origin: null`: such a request never changes an account,
+// whatever it carries.
 api.use("*", async (c, next) => {
   const path = new URL(c.req.url).pathname;
-  const guarded = path === "/api/v1/me" || path.startsWith("/api/v1/me/") || path.startsWith("/api/v1/admin/");
+  const guarded = path === "/api/v1/me" || path.startsWith("/api/v1/me/");
   if (guarded && c.req.method !== "GET" && c.req.method !== "HEAD" && c.req.header("origin") === "null") {
     return apiError(c, 403, "invalid_origin", "Requests from a sandboxed frame cannot change an account.");
   }
@@ -320,7 +310,6 @@ api.get("/api/v1", (c) =>
       "GET /api/v1/me/fame?season=",
       "GET /api/v1/me/fame/history?cursor=",
       "PUT /api/v1/me/handle",
-      "PUT|DELETE /api/v1/me/apps/github.com/{owner}/{repo}/marks/awesome",
     ],
   }),
 );
@@ -2110,322 +2099,23 @@ api.delete(WANT, (c) =>
   }),
 );
 
-// --- Staff (src/roles.ts): the blog's editors, apps' curators, and admins who manage them --------
-
-const DENIED: Record<Ability, [string, string]> = {
-  blog: ["not_blog_editor", "only blog editors can do this"],
-  apps: ["not_app_curator", "only app curators can do this"],
-  users: ["not_admin", "only admins can do this"],
-};
-
-/**
- * The signed-in user, if their roles allow `what`: else a 401, or a 403 `not_blog_editor`,
- * `not_app_curator` or `not_admin`. Roles are read on every request, so revoking one takes effect at once.
- */
-function staff(c: C, what: Ability, fn: (user: MeUser, pool: AuthPool, roles: Role[]) => Promise<Response>): Promise<Response> {
-  return signedIn(c, async (user, pool) => {
-    const roles = await rolesOf(pool, user.id);
-    if (!can(roles, what)) return apiError(c, 403, DENIED[what][0], DENIED[what][1]);
-    return fn(user, pool, roles);
-  });
-}
-
 /** Writes take application/json only, so another site's form cannot post one. */
 const notJson = (c: C) => !(c.req.header("content-type") ?? "").toLowerCase().startsWith("application/json");
-
-const BLOG_POST = "/api/v1/me/blog/posts/:id{[0-9]{1,15}}";
-const postIdOf = (c: C) => Number(c.req.param("id"));
 
 /** The JSON body, or null; writes take application/json only, so another site's form cannot post one. */
 const jsonBody = async (c: C): Promise<Record<string, unknown> | null> => (notJson(c) ? null : ((await c.req.json().catch(() => null)) as Record<string, unknown> | null));
 
-/** A post's fields from the body, checked; or the error to answer with. */
-function postInput(c: C, b: Record<string, unknown> | null): PostInput | Response {
-  if (!b) return apiError(c, 400, "bad_request", "send application/json");
-  const input = parsePostInput(b);
-  if (isPostProblem(input)) {
-    const message = {
-      bad_slug: `slug must be lowercase letters, digits and single hyphens, and not one of ${RESERVED_SLUGS.join(", ")}`, no_title: "title is required",
-      bad_value: input.field === "category" ? `category must be one of ${BLOG_CATEGORIES.join(", ")}` : `invalid ${input.field}`, too_long: `${input.field} is too long`,
-    }[input.code];
-    return apiError(c, 400, input.code, message, { field: input.field });
+// --- Local test & fixture hooks (DEV_HOST_OVERRIDE=1 only; 404 in production) --------------------
+// Production staff & operator mutations live exclusively in gizlet/gizlet-dashboard (dashboard.gizlet.io).
+
+api.use("/api/v1/dev/*", async (c, next) => {
+  if (c.env.DEV_HOST_OVERRIDE !== "1") {
+    return apiError(c, 404, "not_found", `no route for ${c.req.method} ${new URL(c.req.url).pathname}`);
   }
-  return input;
-}
+  await next();
+});
 
-/** The draft revision a save or publish was made from: `revision` as the post's JSON gave it. */
-const revisionOf = (b: Record<string, unknown> | null) => (typeof b?.revision === "number" && Number.isSafeInteger(b.revision) && b.revision > 0 ? b.revision : null);
-
-/** A post write's answer: the post, or why nothing changed. */
-async function postWrite(c: C, write: () => Promise<PostWrite | PostRow | null>, status: 200 | 201 = 200): Promise<Response> {
-  let w: PostWrite | PostRow | null;
-  try {
-    w = await write();
-  } catch (e) {
-    // The unique indexes back the slug checks up.
-    if (e instanceof Error && /UNIQUE constraint failed/i.test(e.message)) w = { problem: "slug_taken" };
-    else throw e;
-  }
-  const post = w && "problem" in w ? null : w && "post" in w ? w.post : w;
-  if (post) return c.json(postJson(c.env, post), status, noStore);
-  const problem = w && "problem" in w ? w.problem : "not_found";
-  if (problem === "stale") return apiError(c, 409, "stale", "the post was saved by someone else since this revision; load it again");
-  if (problem === "slug_taken") return apiError(c, 409, "slug_taken", "another post has this slug", { field: "slug" });
-  return apiError(c, 404, "not_found", "no such post");
-}
-
-/** Every post, and the ids of those pinned to the overview, in their order. */
-api.get("/api/v1/me/blog/posts", (c) =>
-  staff(c, "blog", async () => {
-    const [posts, featured] = await Promise.all([listPosts(c.env), featuredIds(c.env)]);
-    return c.json({ posts: posts.map((p) => postJson(c.env, p, false)), featured }, 200, noStore);
-  }),
-);
-
-/**
- * Pin posts to the blog's overview, in this order, in place of those before. Body: {"featured": [ids]};
- * answers the same with the pins as they now are. Readers see only the published ones, at once.
- */
-api.put("/api/v1/me/blog/featured", (c) =>
-  staff(c, "blog", async () => {
-    if (notJson(c)) return apiError(c, 400, "bad_request", "send application/json");
-    const b = await c.req.json<{ featured?: unknown }>().catch(() => null);
-    const ids = b?.featured;
-    if (!Array.isArray(ids) || ids.some((id) => !Number.isSafeInteger(id) || id < 1) || new Set(ids).size !== ids.length) {
-      return apiError(c, 400, "bad_request", 'body must be {"featured": [<post id>, ...]}, each id once', { field: "featured" });
-    }
-    if (ids.length > FEATURED_MAX) return apiError(c, 400, "too_long", `at most ${FEATURED_MAX} posts can be pinned`, { field: "featured" });
-    return c.json({ featured: await setFeatured(c.env, ids) }, 200, noStore);
-  }),
-);
-
-/** A new draft. Body: {"slug", "title", "category", "summary"?, "body"?}; `category` is one of the blog's sections. */
-api.post("/api/v1/me/blog/posts", (c) =>
-  staff(c, "blog", async (u) => {
-    const input = postInput(c, await jsonBody(c));
-    if (input instanceof Response) return input;
-    const { category } = input;
-    if (!category) return apiError(c, 400, "no_category", `category is required: one of ${BLOG_CATEGORIES.join(", ")}`, { field: "category" });
-    return postWrite(c, () => createPost(c.env, { ...input, category }, u.id), 201);
-  }),
-);
-
-api.get(BLOG_POST, (c) =>
-  staff(c, "blog", async () => {
-    const p = await getPost(c.env, postIdOf(c));
-    return p ? c.json(postJson(c.env, p), 200, noStore) : apiError(c, 404, "not_found", "no such post");
-  }),
-);
-
-/**
- * Save the draft. Body: the fields and the `revision` they were made from; `409 stale` when another
- * save came first. Readers keep seeing the published copy until the post is published again.
- */
-api.put(BLOG_POST, (c) =>
-  staff(c, "blog", async (u) => {
-    const b = await jsonBody(c);
-    const input = postInput(c, b);
-    if (input instanceof Response) return input;
-    const revision = revisionOf(b);
-    if (!revision) return apiError(c, 400, "bad_request", "revision is required: the post's revision these changes were made from");
-    return postWrite(c, () => updatePost(c.env, postIdOf(c), revision, input, u.id));
-  }),
-);
-
-/**
- * Publish the saved draft: readers see it at /blog/<slug> at once. Body: {"revision"}, the draft the
- * editor saw; `409 stale` when another save came since.
- */
-api.post(`${BLOG_POST}/publish`, (c) =>
-  staff(c, "blog", async (u) => {
-    const b = await jsonBody(c);
-    if (!b) return apiError(c, 400, "bad_request", "send application/json");
-    const revision = revisionOf(b);
-    if (!revision) return apiError(c, 400, "bad_request", 'body must be {"revision": <the draft\'s revision>}');
-    return postWrite(c, () => publishPost(c.env, postIdOf(c), revision, u.id));
-  }),
-);
-
-/** Take the post off the blog at once; its draft stays. */
-api.post(`${BLOG_POST}/withdraw`, (c) =>
-  staff(c, "blog", async () => {
-    if (notJson(c)) return apiError(c, 400, "bad_request", "send application/json");
-    return postWrite(c, () => withdrawPost(c.env, postIdOf(c)));
-  }),
-);
-
-api.delete(BLOG_POST, (c) =>
-  staff(c, "blog", async () => ((await deletePost(c.env, postIdOf(c))) ? c.body(null, 204) : apiError(c, 404, "not_found", "no such post"))),
-);
-
-/**
- * Markdown as the blog renders it. Body: {"body": "...", "locale"?}, the edition's language, which
- * titles its callouts and its link cards; answers {"html"}.
- * Its live blocks are frames of /blog-frame/preview, each with its number (data-live), into which the
- * editor writes the block; an HTML post's preview is that frame alone, and needs no call here.
- */
-api.post("/api/v1/me/blog/preview", (c) =>
-  staff(c, "blog", async () => {
-    if (notJson(c)) return apiError(c, 400, "bad_request", "send application/json");
-    const b = await c.req.json<{ body?: unknown; locale?: unknown }>().catch(() => null);
-    if (typeof b?.body !== "string") return apiError(c, 400, "bad_request", 'body must be {"body": "<markdown>"}');
-    if (b.body.length > 200_000) return apiError(c, 400, "too_long", "body is too long", { field: "body" });
-    const locale = (SITE_LOCALES as readonly unknown[]).includes(b.locale) ? (b.locale as Locale) : DEFAULT_LOCALE;
-    // Live blocks as the preview's frames, numbered for the editor to send each its source.
-    const frames = { src: () => PREVIEW_FRAME, title: "Preview", preview: true };
-    return c.json({ html: renderMarkdown(b.body, { ...(await postRendering(c.env, b.body, locale)), blog: true, frames }) }, 200, noStore);
-  }),
-);
-
-/**
- * An image for a post: the body is its bytes, sent with its `image/*` content type (which no form of
- * another site can send). Answers `201 {"path", "name", "type"}`, the path to write in the post.
- */
-api.post("/api/v1/me/blog/images", (c) =>
-  staff(c, "blog", async () => {
-    if (!(c.req.header("content-type") ?? "").toLowerCase().startsWith("image/")) return apiError(c, 400, "bad_request", "send the image's bytes with its image/* content type");
-    if (Number(c.req.header("content-length") ?? 0) > BLOG_IMAGE_MAX_BYTES) return apiError(c, 413, "too_large", `images are at most ${BLOG_IMAGE_MAX_BYTES / 1024 / 1024} MB`);
-    const bytes = new Uint8Array(await c.req.arrayBuffer());
-    if (bytes.length > BLOG_IMAGE_MAX_BYTES) return apiError(c, 413, "too_large", `images are at most ${BLOG_IMAGE_MAX_BYTES / 1024 / 1024} MB`);
-    if (!bytes.length) return apiError(c, 400, "bad_image", "the image is empty");
-    const image = await storeBlogImage(c.env, bytes);
-    if (!image) return apiError(c, 400, "bad_image", "not an image this site can show: use PNG, JPEG, WebP, AVIF or GIF");
-    return c.json(image, 201, noStore);
-  }),
-);
-
-/** Everyone with a role, admins first. */
-api.get("/api/v1/me/staff/members", (c) => staff(c, "users", async (_, pool) => c.json({ members: await staffMembers(pool) }, 200, noStore)));
-
-/** An existing account by its email, with its roles. */
-api.get("/api/v1/me/staff/users", (c) =>
-  staff(c, "users", async (_, pool) => {
-    const email = (c.req.query("email") ?? "").trim();
-    if (!/^[^\s@]+@[^\s@]+$/.test(email)) return apiError(c, 400, "bad_request", "email is required");
-    const user = await findStaffUser(pool, email);
-    return user ? c.json({ user }, 200, noStore) : apiError(c, 404, "no_user", "no account has this email");
-  }),
-);
-
-/**
- * Give an account a role (PUT) or take it away (DELETE): `editor` or `curator`. Admins are the
- * operators' to manage, with the admin token; their own roles cannot change here.
- */
-const STAFF_ROLE = "/api/v1/me/staff/members/:user/roles/:role";
-const setStaffRole = (granted: boolean) => (c: C) =>
-  staff(c, "users", async (u, pool) => {
-    const role = c.req.param("role") as Role;
-    if (!GRANTABLE.includes(role)) return apiError(c, 400, "bad_request", `role must be ${GRANTABLE.join(" or ")}`);
-    const id = c.req.param("user") ?? "";
-    const target = await findStaffUser(pool, id);
-    if (!target || target.user_id !== id) return apiError(c, 404, "no_user", "no such user");
-    if (target.roles.includes("admin")) return apiError(c, 409, "is_admin", "admins are managed with the admin token");
-    return c.json({ user: await setRole(pool, target.user_id, role, granted, u.id) }, 200, noStore);
-  });
-api.put(STAFF_ROLE, setStaffRole(true));
-api.delete(STAFF_ROLE, setStaffRole(false));
-
-// --- Apps (src/roles.ts): curators set gizlets' visibility -----------------------------------------
-
-const APPS_PAGE = 50;
-
-/** A gizlet as the Apps tab shows it: what it is, and its visibility as set. */
-function appJson(env: Env, g: GizletRow) {
-  const sum = summary(env, g);
-  return {
-    repo: g.repo,
-    name: g.name,
-    names: sum.names,
-    owner: g.owner,
-    kind: g.kind,
-    version: g.version,
-    icon_url: isRemoved(g.visibility) ? null : card(env, sum).icon_url,
-    private: g.private === 1,
-    /** As an admin or curator set it, or as the checks left it. */
-    visibility: g.visibility,
-    /** Set by hand; false while the checks decide (`auto`). */
-    locked: g.visibility_locked === 1,
-    reason: g.visibility_reason,
-    /** False when its gizlet.toml says `publish = false`: out of every list, whatever is set. */
-    publish: g.publish !== 0,
-    /** Marked awesome by a curator: its first mark on a listed gizlet adds to its Fame (src/fame.ts). */
-    awesome: sum.marks.includes("awesome"),
-    updated_at: new Date(g.updated_at).toISOString(),
-  };
-}
-
-/** Gizlets for curators, latest updated first: `q` matches the repository, name or id; `visibility` filters; `offset` pages. */
-api.get("/api/v1/me/apps", (c) =>
-  staff(c, "apps", async (_, __, roles) => {
-    const q = (c.req.query("q") ?? "").trim().toLowerCase().slice(0, 100);
-    const visibility = c.req.query("visibility") ?? "";
-    if (visibility && !VISIBILITIES.includes(visibility as Visibility)) return apiError(c, 400, "bad_request", `visibility must be ${VISIBILITIES.join(", ")}`);
-    const offset = Math.max(0, Math.min(Number.parseInt(c.req.query("offset") ?? "0", 10) || 0, 100_000));
-    const like = `%${q.replace(/[\\%_]/g, (ch) => `\\${ch}`)}%`;
-    const { results } = await c.env.DB.prepare(
-      `SELECT * FROM gizlets WHERE (?1 = '' OR lower(repo) LIKE ?2 ESCAPE '\\' OR lower(name) LIKE ?2 ESCAPE '\\' OR lower(app_id) LIKE ?2 ESCAPE '\\')
-         AND (?3 = '' OR visibility = ?3) ORDER BY updated_at DESC LIMIT ?4 OFFSET ?5`,
-    )
-      .bind(q, like, visibility, APPS_PAGE + 1, offset)
-      .all<GizletRow>();
-    return c.json({ gizlets: results.slice(0, APPS_PAGE).map((g) => appJson(c.env, g)), more: results.length > APPS_PAGE, admin: roles.includes("admin") }, 200, noStore);
-  }),
-);
-
-api.delete(`/api/v1/me/apps/${KEY}`, (c) =>
-  staff(c, "apps", async (_, __, roles) => {
-    if (!roles.includes("admin")) return apiError(c, 403, "not_admin", "only admins can delete a gizlet");
-    const repo = ref(c);
-    if (!repo || !(await deleteGizlet(c.env, repo.key))) return apiError(c, 404, "not_found", "gizlet is not indexed");
-    return c.body(null, 204);
-  }),
-);
-
-/**
- * A gizlet's visibility, set by a curator. Body: {"visibility": "listed" | "published" | "unpublished"
- * | "auto", "reason"?}. Blocking (for malware: it deletes the gizlet's files) and unblocking are for admins.
- */
-api.post(`/api/v1/me/apps/${KEY}/visibility`, (c) =>
-  staff(c, "apps", async (user, pool, roles) => {
-    if (notJson(c)) return apiError(c, 400, "bad_request", "send application/json");
-    const r = ref(c);
-    if (!r || !(await getGizlet(c.env, r.key))) return apiError(c, 404, "not_found", "gizlet is not indexed");
-    const b = await c.req.json<{ visibility?: unknown; reason?: unknown; dmca?: unknown; takedown_kind?: unknown; claimant?: unknown; reference?: unknown }>().catch(() => null);
-    const v = b?.visibility;
-    if (v !== "auto" && !VISIBILITIES.includes(v as Visibility)) return apiError(c, 400, "bad_request", `visibility must be ${VISIBILITIES.join(", ")} or auto`);
-    const admin = roles.includes("admin");
-    const denied = () => apiError(c, 403, "admin_only", "only admins can block or unblock a gizlet");
-    if (v === "blocked" && !admin) return denied();
-    const td = parseTakedownOptions(b, v);
-    if ("error" in td) return apiError(c, 400, "bad_request", td.error);
-    const existing = (await getGizlet(c.env, r.key))!;
-    // A curator's change leaves a blocked gizlet blocked, in the same write: an admin may block it meanwhile.
-    const changed = await setVisibility(c.env, r.key, v as Visibility | "auto", td.reason, { keepBlocked: !admin, actor: actorOf(user), pool });
-    const gizlet = await getGizlet(c.env, r.key);
-    if (!gizlet) return apiError(c, 404, "not_found", "gizlet is not indexed");
-    if (!changed) return denied();
-    const takedown = td.record ? await recordTakedown(c.env, existing, { ...td.record, visibility: v as "unpublished" | "blocked", actor: user.handle ?? user.name }) : null;
-    return c.json({ gizlet: appJson(c.env, gizlet), ...(takedown ? { takedown, repeat_infringer_count: takedown.strikeCount, repeat_infringer: takedown.repeatInfringer } : {}) }, 200, noStore);
-  }),
-);
-
-/**
- * Mark a gizlet awesome, or take the mark back: curators pick the gizlets worth a look. The first
- * awesome mark of a listed gizlet adds to its Fame (src/fame.ts).
- */
-const setAwesome = (on: boolean) => (c: C) =>
-  staff(c, "apps", async (user) => {
-    const r = ref(c);
-    if (!r || !(await getGizlet(c.env, r.key))) return apiError(c, 404, "not_found", "gizlet is not indexed");
-    await markAwesome(c, r.key, on, null, actorOf(user));
-    const gizlet = (await getGizlet(c.env, r.key))!;
-    return c.json({ gizlet: appJson(c.env, gizlet) }, 200, noStore);
-  });
-api.put(`/api/v1/me/apps/${KEY}/marks/awesome`, setAwesome(true));
-api.delete(`/api/v1/me/apps/${KEY}/marks/awesome`, setAwesome(false));
-
-/** Set or clear a gizlet's awesome mark, logging the change for Fame; whether it changed. */
-async function markAwesome(c: C, repo: string, on: boolean, note: string | null, actor: Actor | null): Promise<boolean> {
+async function markAwesomeDev(c: C, repo: string, on: boolean, note: string | null, actor: Actor | null): Promise<boolean> {
   const had = Boolean(await c.env.DB.prepare("SELECT 1 FROM marks WHERE repo = ? AND mark = 'awesome'").bind(repo).first());
   if (on) {
     await c.env.DB.prepare("INSERT INTO marks (repo, mark, note, created_at) VALUES (?, 'awesome', ?, ?) ON CONFLICT (repo, mark) DO UPDATE SET note = coalesce(excluded.note, marks.note)")
@@ -2440,52 +2130,12 @@ async function markAwesome(c: C, repo: string, on: boolean, note: string | null,
   return changed;
 }
 
-// --- Curation (bearer ADMIN_TOKEN) -------------------------------------------------------------
-
-api.use("/api/v1/admin/*", async (c, next) => {
-  const expected = c.env.ADMIN_TOKEN;
-  const got = /^Bearer\s+(.+)$/i.exec(c.req.header("authorization") ?? "")?.[1] ?? "";
-  if (!expected || !(await timingSafeEqual(got, expected))) return apiError(c, 401, "unauthorized", "admin token required");
-  await next();
-});
-
-async function timingSafeEqual(a: string, b: string): Promise<boolean> {
-  const enc = new TextEncoder();
-  const [x, y] = await Promise.all([crypto.subtle.digest("SHA-256", enc.encode(a)), crypto.subtle.digest("SHA-256", enc.encode(b))]);
-  return crypto.subtle.timingSafeEqual(x, y);
-}
-
-api.put("/api/v1/admin/handhelds/:handheld/port", async (c) => {
-  const id = c.req.param("handheld");
-  const device = findCatalogHandheld(id);
-  if (!device) return apiError(c, 404, "not_found", "handheld is not in the catalog");
-  if (findHandheld(id)?.status === "supported") return apiError(c, 409, "supported", `${device.name} is supported already`);
-  const body = await c.req.json<{ progress?: unknown; estimated_release_date?: unknown }>().catch(() => null);
-  const progress = body?.progress;
-  const estimate = body?.estimated_release_date;
-  if (estimate !== undefined && estimate !== null && !isCalendarDate(estimate)) {
-    return apiError(c, 400, "bad_request", "estimated_release_date must be a date in YYYY-MM-DD format or null");
-  }
-  if (progress !== "developing" && progress !== "voting" && progress !== "unpicked") {
-    return apiError(c, 400, "bad_request", "progress must be developing, voting or unpicked");
-  }
-  if (progress !== "developing" && estimate) {
-    return apiError(c, 400, "bad_request", "only a developing handheld can have an estimated release date");
-  }
-  const port = await c.env.DB.prepare(`INSERT INTO handheld_ports (handheld, progress, estimated_release_date) VALUES (?, ?, ?)
-    ON CONFLICT (handheld) DO UPDATE SET progress = excluded.progress,
-      estimated_release_date = CASE WHEN ? THEN excluded.estimated_release_date ELSE handheld_ports.estimated_release_date END
-    RETURNING estimated_release_date`).bind(id, progress, estimate ?? null, progress !== "developing" || estimate !== undefined ? 1 : 0).first<{ estimated_release_date: string | null }>();
-  return c.json({ handheld: id, progress, estimated_release_date: port?.estimated_release_date ?? null });
-});
-
 function isCalendarDate(value: unknown): value is string {
   if (typeof value !== "string" || !/^[1-9]\d{3}-\d{2}-\d{2}$/.test(value)) return false;
   const date = new Date(`${value}T00:00:00Z`);
   return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
 }
 
-/** Older names of visibilities: `listing` is listed, and `unlisted` is what is now published. */
 const VISIBILITY_ALIASES: Record<string, Visibility> = { listing: "listed", unlisted: "published" };
 
 function optMeta(v: unknown, max: number): string | null {
@@ -2510,11 +2160,101 @@ function parseTakedownOptions(
   return { reason, record: kind ? { kind, claimant, reference, reason } : null };
 }
 
-/**
- * Body: {"visibility": "published" | "listed" | "unpublished" | "blocked" | "auto", "reason"?: string, "takedown_kind"?: "dmca" | "malware" | "policy", "claimant"?: string, "reference"?: string, "dmca"?: boolean}.
- * Unpublishing takes a gizlet down for its content; blocking, for malware or severe abuse, also deletes its files.
- */
-api.post(`/api/v1/admin/gizlets/${KEY}/visibility`, async (c) => {
+function devPostInput(c: C, b: Record<string, unknown> | null): PostInput | Response {
+  if (!b) return apiError(c, 400, "bad_request", "send application/json");
+  const input = parsePostInput(b);
+  if (isPostProblem(input)) {
+    const message = {
+      bad_slug: `slug must be lowercase letters, digits and single hyphens, and not one of ${RESERVED_SLUGS.join(", ")}`, no_title: "title is required",
+      bad_value: input.field === "category" ? `category must be one of ${BLOG_CATEGORIES.join(", ")}` : `invalid ${input.field}`, too_long: `${input.field} is too long`,
+    }[input.code];
+    return apiError(c, 400, input.code, message, { field: input.field });
+  }
+  return input;
+}
+
+async function devPostWrite(c: C, write: () => Promise<PostWrite | PostRow | null>, status: 200 | 201 = 200): Promise<Response> {
+  let w: PostWrite | PostRow | null;
+  try {
+    w = await write();
+  } catch (e) {
+    if (e instanceof Error && /UNIQUE constraint failed/i.test(e.message)) w = { problem: "slug_taken" };
+    else throw e;
+  }
+  const post = w && "problem" in w ? null : w && "post" in w ? w.post : w;
+  if (post) return c.json(postJson(c.env, post), status, noStore);
+  const problem = w && "problem" in w ? w.problem : "not_found";
+  if (problem === "stale") return apiError(c, 409, "stale", "stale revision");
+  if (problem === "slug_taken") return apiError(c, 409, "slug_taken", "another post has this slug", { field: "slug" });
+  return apiError(c, 404, "not_found", "no such post");
+}
+
+api.post("/api/v1/dev/blog/posts", async (c) => {
+  const b = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
+  const input = devPostInput(c, b);
+  if (input instanceof Response) return input;
+  const { category } = input;
+  if (!category) return apiError(c, 400, "no_category", `category is required: one of ${BLOG_CATEGORIES.join(", ")}`, { field: "category" });
+  const authorId = typeof b?.author_id === "string" ? b.author_id : "dev-fixture";
+  return devPostWrite(c, () => createPost(c.env, { ...input, category }, authorId), 201);
+});
+
+api.post("/api/v1/dev/blog/posts/:id{[0-9]{1,15}}/publish", async (c) => {
+  const b = (await c.req.json<{ revision?: unknown }>().catch(() => null)) ?? {};
+  const rev = typeof b.revision === "number" && Number.isSafeInteger(b.revision) && b.revision > 0 ? b.revision : 1;
+  return devPostWrite(c, () => publishPost(c.env, Number(c.req.param("id")), rev, "dev-fixture"));
+});
+
+api.delete("/api/v1/dev/blog/posts/:id{[0-9]{1,15}}", async (c) =>
+  (await deletePost(c.env, Number(c.req.param("id")))) ? c.body(null, 204) : apiError(c, 404, "not_found", "no such post"),
+);
+
+api.put("/api/v1/dev/blog/featured", async (c) => {
+  const b = await c.req.json<{ featured?: unknown }>().catch(() => null);
+  const ids = b?.featured;
+  if (!Array.isArray(ids) || ids.some((id) => !Number.isSafeInteger(id) || id < 1) || new Set(ids).size !== ids.length) {
+    return apiError(c, 400, "bad_request", 'body must be {"featured": [<post id>, ...]}');
+  }
+  if (ids.length > FEATURED_MAX) return apiError(c, 400, "too_long", `at most ${FEATURED_MAX} posts can be pinned`);
+  return c.json({ featured: await setFeatured(c.env, ids) }, 200, noStore);
+});
+
+api.post("/api/v1/dev/blog/images", async (c) => {
+  if (!(c.req.header("content-type") ?? "").toLowerCase().startsWith("image/")) return apiError(c, 400, "bad_request", "image/* content type required");
+  const bytes = new Uint8Array(await c.req.arrayBuffer());
+  if (!bytes.length || bytes.length > BLOG_IMAGE_MAX_BYTES) return apiError(c, 400, "bad_image", "invalid image size");
+  const image = await storeBlogImage(c.env, bytes);
+  if (!image) return apiError(c, 400, "bad_image", "unsupported image format");
+  return c.json(image, 201, noStore);
+});
+
+api.put("/api/v1/dev/handhelds/:handheld/port", async (c) => {
+  const id = c.req.param("handheld");
+  const device = findCatalogHandheld(id);
+  if (!device) return apiError(c, 404, "not_found", "handheld is not in the catalog");
+  if (findHandheld(id)?.status === "supported") return apiError(c, 409, "supported", `${device.name} is supported already`);
+  const body = await c.req.json<{ progress?: unknown; estimated_release_date?: unknown }>().catch(() => null);
+  const progress = body?.progress;
+  const estimate = body?.estimated_release_date;
+  if (estimate !== undefined && estimate !== null && !isCalendarDate(estimate)) {
+    return apiError(c, 400, "bad_request", "estimated_release_date must be a date in YYYY-MM-DD format or null");
+  }
+  if (progress !== "developing" && progress !== "voting" && progress !== "unpicked") {
+    return apiError(c, 400, "bad_request", "progress must be developing, voting or unpicked");
+  }
+  if (progress !== "developing" && estimate) {
+    return apiError(c, 400, "bad_request", "only a developing handheld can have an estimated release date");
+  }
+  const port = await c.env.DB.prepare(`INSERT INTO handheld_ports (handheld, progress, estimated_release_date) VALUES (?, ?, ?)
+    ON CONFLICT (handheld) DO UPDATE SET progress = excluded.progress,
+      estimated_release_date = CASE WHEN ? THEN excluded.estimated_release_date ELSE handheld_ports.estimated_release_date END
+    RETURNING estimated_release_date`).bind(id, progress, estimate ?? null, progress !== "developing" || estimate !== undefined ? 1 : 0).first<{ estimated_release_date: string | null }>();
+  return c.json({ handheld: id, progress, estimated_release_date: port?.estimated_release_date ?? null });
+});
+
+const DEV_GIZLET = `/api/v1/dev/gizlets/${KEY}`;
+
+api.post(`${DEV_GIZLET}/visibility`, async (c) => {
   const r = ref(c);
   const existing = r ? await getGizlet(c.env, r.key) : null;
   if (!r || !existing) return apiError(c, 404, "not_found", "gizlet is not indexed");
@@ -2524,7 +2264,7 @@ api.post(`/api/v1/admin/gizlets/${KEY}/visibility`, async (c) => {
   const td = parseTakedownOptions(b, v);
   if ("error" in td) return apiError(c, 400, "bad_request", td.error);
   await withAuth(c, ({ pool }) => setVisibility(c.env, r.key, v as Visibility | "auto", td.reason, { pool }));
-  const takedown = td.record ? await recordTakedown(c.env, existing, { ...td.record, visibility: v as "unpublished" | "blocked", actor: "admin" }) : null;
+  const takedown = td.record ? await recordTakedown(c.env, existing, { ...td.record, visibility: v as "unpublished" | "blocked", actor: "dev-fixture" }) : null;
   const g = (await getGizlet(c.env, r.key))!;
   return c.json({
     repo: g.repo,
@@ -2536,8 +2276,7 @@ api.post(`/api/v1/admin/gizlets/${KEY}/visibility`, async (c) => {
   });
 });
 
-/** Dedicated DMCA takedown endpoint (defaults visibility to `unpublished`, supports `blocked`, records strike). */
-api.post(`/api/v1/admin/gizlets/${KEY}/dmca`, async (c) => {
+api.post(`${DEV_GIZLET}/dmca`, async (c) => {
   const r = ref(c);
   const existing = r ? await getGizlet(c.env, r.key) : null;
   if (!r || !existing) return apiError(c, 404, "not_found", "gizlet is not indexed");
@@ -2548,7 +2287,7 @@ api.post(`/api/v1/admin/gizlets/${KEY}/dmca`, async (c) => {
   const claimant = optMeta(b?.claimant, 200);
   const reference = optMeta(b?.reference, 120);
   await withAuth(c, ({ pool }) => setVisibility(c.env, r.key, v, reason, { pool }));
-  const takedown = await recordTakedown(c.env, existing, { kind: "dmca", visibility: v, claimant, reference, reason, actor: "admin" });
+  const takedown = await recordTakedown(c.env, existing, { kind: "dmca", visibility: v, claimant, reference, reason, actor: "dev-fixture" });
   const g = (await getGizlet(c.env, r.key))!;
   return c.json({
     repo: g.repo,
@@ -2561,7 +2300,7 @@ api.post(`/api/v1/admin/gizlets/${KEY}/dmca`, async (c) => {
   });
 });
 
-api.get("/api/v1/admin/dmca", async (c) => {
+api.get("/api/v1/dev/dmca", async (c) => {
   const repo = c.req.query("repo")?.trim().toLowerCase() || undefined;
   const ownerKey = c.req.query("owner")?.trim().toLowerCase() || undefined;
   const activeOnly = c.req.query("active") === "1";
@@ -2569,10 +2308,7 @@ api.get("/api/v1/admin/dmca", async (c) => {
   return c.json({ contact_email: DMCA_EMAIL, ...data });
 });
 
-const ADMIN_GIZLET = `/api/v1/admin/gizlets/${KEY}`;
-
-/** Delete anyone's comment. */
-api.delete("/api/v1/admin/comments/:id", async (c) => {
+api.delete("/api/v1/dev/comments/:id", async (c) => {
   const id = Number(c.req.param("id"));
   const deleted = Number.isSafeInteger(id) ? await deleteComment(c.env, id, null) : null;
   if (!deleted) return apiError(c, 404, "not_found", "no such comment");
@@ -2585,12 +2321,7 @@ api.delete("/api/v1/admin/comments/:id", async (c) => {
   return c.body(null, 204);
 });
 
-/**
- * Schedule the next season of Fame: it starts at `starts_at` (ISO 8601, in the future) and ends the
- * one before then. Body: {"starts_at": "...", "tiers"?: [0, ...] (seven rising thresholds; the
- * previous season's by default)}. A season that has not started can be scheduled again.
- */
-api.put("/api/v1/admin/seasons/:number", async (c) => {
+api.put("/api/v1/dev/seasons/:number", async (c) => {
   const number = Number(c.req.param("number"));
   if (!Number.isSafeInteger(number) || number < 1) return apiError(c, 400, "bad_request", "season must be a number from 1");
   const b = await c.req.json<{ starts_at?: unknown; tiers?: unknown }>().catch(() => null);
@@ -2609,14 +2340,9 @@ api.put("/api/v1/admin/seasons/:number", async (c) => {
   return c.json({ seasons: (await listSeasons(c.env)).map((s) => seasonJson(s)) });
 });
 
-/** Run Fame's part of the cron now: season 0's start, settling and purging seasons, and the log's retention. */
-api.post("/api/v1/admin/fame/maintain", (c) => withAuth(c, async ({ pool }) => c.json(await maintainFame(c.env, pool, authorCheck(c.env, pool)), 200, noStore)));
+api.post("/api/v1/dev/fame/maintain", (c) => withAuth(c, async ({ pool }) => c.json(await maintainFame(c.env, pool, authorCheck(c.env, pool)), 200, noStore)));
 
-/**
- * Set a short link by hand. Body: {"repo": "<GitHub repository address>"}. Any valid id, of any
- * length from LINK_MIN; one live for another gizlet moves. The gizlet's previous id is held 30 days.
- */
-api.put("/api/v1/admin/links/:id", async (c) => {
+api.put("/api/v1/dev/links/:id", async (c) => {
   const id = normalizeLinkId(c.req.param("id"));
   const problem = linkProblem(id);
   if (problem) return linkError(c, problem);
@@ -2625,7 +2351,6 @@ api.put("/api/v1/admin/links/:id", async (c) => {
   if (!r) return apiError(c, 400, "bad_request", 'body must be {"repo": "github.com/<owner>/<repo>"}');
   let g = await getGizlet(c.env, r.key);
   if (!g) return apiError(c, 404, "not_found", "gizlet is not indexed");
-  // Bound to the repository, not its path, wherever GitHub says which it is.
   if (g.repository_id == null) {
     const repositoryId = await repositoryIdAt(c.env, r);
     if (typeof repositoryId === "number") g = await adoptRepositoryId(c.env, g, repositoryId);
@@ -2634,18 +2359,13 @@ api.put("/api/v1/admin/links/:id", async (c) => {
   return c.json(linkJson(c, id, g));
 });
 
-/** Take a short link back at once: it stops working and anyone may claim it. */
-api.delete("/api/v1/admin/links/:id", async (c) => {
+api.delete("/api/v1/dev/links/:id", async (c) => {
   const res = await c.env.DB.prepare("DELETE FROM links WHERE id = ?").bind(normalizeLinkId(c.req.param("id"))).run();
   if (!res.meta.changes) return apiError(c, 404, "not_found", "no such link");
   return c.body(null, 204);
 });
 
-/**
- * An account's shortest short link. Body: {"min_length": 3-32}. The account is named by its user
- * id, or by its email. Ids it already has stay.
- */
-api.put("/api/v1/admin/users/:user/link-min-length", async (c) => {
+api.put("/api/v1/dev/users/:user/link-min-length", async (c) => {
   const b = await c.req.json<{ min_length?: unknown }>().catch(() => null);
   const n = b?.min_length;
   if (typeof n !== "number" || !Number.isInteger(n) || n < LINK_MIN || n > LINK_MAX) return apiError(c, 400, "bad_request", `min_length must be ${LINK_MIN}-${LINK_MAX}`);
@@ -2660,11 +2380,7 @@ api.put("/api/v1/admin/users/:user/link-min-length", async (c) => {
   });
 });
 
-/**
- * Give an account a role (PUT) or take it away (DELETE), by its user id: `admin`, `editor` or
- * `curator`. This is how the first admin is made, and how one is recovered (scripts/role.sh).
- */
-const adminRole = (granted: boolean) => async (c: C) => {
+const devRole = (granted: boolean) => async (c: C) => {
   const role = c.req.param("role");
   if (!isRole(role)) return apiError(c, 400, "bad_request", "role must be admin, editor or curator");
   return withAuth(c, async ({ pool }) => {
@@ -2673,11 +2389,10 @@ const adminRole = (granted: boolean) => async (c: C) => {
     return c.json({ user });
   });
 };
-api.put("/api/v1/admin/users/:user/roles/:role", adminRole(true));
-api.delete("/api/v1/admin/users/:user/roles/:role", adminRole(false));
+api.put("/api/v1/dev/users/:user/roles/:role", devRole(true));
+api.delete("/api/v1/dev/users/:user/roles/:role", devRole(false));
 
-/** Set a mark by hand (awesome). Body: {"note"?: string}. */
-api.put(`${ADMIN_GIZLET}/marks/:mark`, async (c) => {
+api.put(`${DEV_GIZLET}/marks/:mark`, async (c) => {
   const r = ref(c);
   if (!r || !(await getGizlet(c.env, r.key))) return apiError(c, 404, "not_found", "gizlet is not indexed");
   const mark = c.req.param("mark") as Mark;
@@ -2686,16 +2401,16 @@ api.put(`${ADMIN_GIZLET}/marks/:mark`, async (c) => {
   }
   const b = await c.req.json<{ note?: unknown }>().catch(() => ({}) as { note?: unknown });
   const note = typeof b.note === "string" && b.note.trim() ? b.note.trim().slice(0, 500) : null;
-  await markAwesome(c, r.key, true, note, null);
+  await markAwesomeDev(c, r.key, true, note, null);
   const g = (await getGizlet(c.env, r.key))!;
   return c.json({ repo: g.repo, marks: JSON.parse(g.marks) as string[], score: g.score });
 });
 
-api.delete(`${ADMIN_GIZLET}/marks/:mark`, async (c) => {
+api.delete(`${DEV_GIZLET}/marks/:mark`, async (c) => {
   const r = ref(c);
   if (!r || !(await getGizlet(c.env, r.key))) return apiError(c, 404, "not_found", "gizlet is not indexed");
   if (c.req.param("mark") === "awesome") {
-    await markAwesome(c, r.key, false, null, null);
+    await markAwesomeDev(c, r.key, false, null, null);
   } else {
     await c.env.DB.prepare("DELETE FROM marks WHERE repo = ? AND mark = ?").bind(r.key, c.req.param("mark")).run();
     await rescore(c.env, r.key);
@@ -2704,14 +2419,7 @@ api.delete(`${ADMIN_GIZLET}/marks/:mark`, async (c) => {
   return c.json({ repo: g.repo, marks: JSON.parse(g.marks) as string[], score: g.score });
 });
 
-/**
- * A malware scan of a release's packages, from a scanner. Body: {"result": "clean" | "infected",
- * "revision"?: n, "engine"?, "report_url"?, "note"?}. A clean scan of the newest ready release
- * marks the gizlet `scanned`; an infected one fails the release, so nothing of it is served.
- * Blocking the gizlet as well (`visibility`) deletes all its files.
- * A re-index of the tag (a new revision) clears the scan.
- */
-api.post(`${ADMIN_GIZLET}/releases/:tag/scan`, async (c) => {
+api.post(`${DEV_GIZLET}/releases/:tag/scan`, async (c) => {
   const r = ref(c);
   if (!r) return apiError(c, 404, "not_found", "gizlet is not indexed");
   const tag = c.req.param("tag");

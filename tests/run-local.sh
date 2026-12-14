@@ -14,7 +14,6 @@ STATE=$(mktemp -d "${TMPDIR:-/tmp}/gizlet-test.XXXXXX")
 # Access-Control-Allow-Origin headers that name its own origin. Cookies for it never reach
 # 127.0.0.1, so the tests authenticate with bearer tokens only.
 SITE="http://gizlet.test"
-ADMIN_TOKEN="test-admin-$(date +%s)"
 source scripts/local-env.sh
 start_local_services
 
@@ -63,7 +62,6 @@ pnpm exec wrangler dev --port "${DEV_PORT:-0}" --inspector-port 0 --ip 127.0.0.1
   --var "EXPLORE_PAGE_SIZE:2" \
   --var "OIDC_ISSUER:$FIXTURE" \
   --var "OIDC_JWKS_URL:$FIXTURE/.well-known/jwks" \
-  --var "ADMIN_TOKEN:$ADMIN_TOKEN" \
   --var "BETTER_AUTH_SECRET:test-secret-$(openssl rand -hex 16)" \
   --var "LAN_TICKET_KEY:$LAN_KEY" \
   >"$STATE/dev.log" 2>&1 &
@@ -80,7 +78,6 @@ if [[ ${#files[@]} -gt 0 ]]; then
     --variable "base=$API" \
     --variable "site=$SITE" \
     --variable "fixture=$FIXTURE" \
-    --variable "admin_token=$ADMIN_TOKEN" \
     --variable "run=$(date +%s)" \
     "${files[@]}" || status=$?
 fi
@@ -92,7 +89,7 @@ fi
 # The hosted gizlet simulation runs with the full suite, or alone with `pnpm test:hurl hosted`.
 if [[ $status -eq 0 && ( -z $pattern || $pattern == hosted ) ]]; then
   echo "--- hosted gizlet simulation (tests/sim/hosted.mjs) ---"
-  BASE="$API" FIXTURE="$FIXTURE" SITE="$SITE" ADMIN_TOKEN="$ADMIN_TOKEN" node tests/sim/hosted.mjs || status=$?
+  BASE="$API" FIXTURE="$FIXTURE" SITE="$SITE" node tests/sim/hosted.mjs || status=$?
 fi
 if [[ $status -ne 0 ]]; then
   echo "--- wrangler dev log (tail) ---"

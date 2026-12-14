@@ -6,39 +6,33 @@ xpath "string(//p[@class='hh-empty'])" == "目前还没有正在开发的掌机�
 
 PUT {{base}}/api/v1/admin/handhelds/r35s/port
 {"progress": "developing"}
-HTTP 401
+HTTP 404
 
-PUT {{base}}/api/v1/admin/handhelds/r36s/port
-Authorization: Bearer {{admin_token}}
+PUT {{base}}/api/v1/dev/handhelds/r36s/port
 {"progress": "developing"}
 HTTP 409
 
-PUT {{base}}/api/v1/admin/handhelds/batlexp-g350/port
-Authorization: Bearer {{admin_token}}
+PUT {{base}}/api/v1/dev/handhelds/batlexp-g350/port
 {"progress": "developing", "estimated_release_date": "2027-02-29"}
 HTTP 400
 
-PUT {{base}}/api/v1/admin/handhelds/batlexp-g350/port
-Authorization: Bearer {{admin_token}}
+PUT {{base}}/api/v1/dev/handhelds/batlexp-g350/port
 {"progress": "developing", "estimated_release_date": "2026-12-18"}
 HTTP 200
 [Asserts]
 jsonpath "$.estimated_release_date" == "2026-12-18"
 
-PUT {{base}}/api/v1/admin/handhelds/batlexp-g350/port
-Authorization: Bearer {{admin_token}}
+PUT {{base}}/api/v1/dev/handhelds/batlexp-g350/port
 {"progress": "developing"}
 HTTP 200
 [Asserts]
 jsonpath "$.estimated_release_date" == "2026-12-18"
 
-PUT {{base}}/api/v1/admin/handhelds/r35s/port
-Authorization: Bearer {{admin_token}}
+PUT {{base}}/api/v1/dev/handhelds/r35s/port
 {"progress": "testing"}
 HTTP 400
 
-PUT {{base}}/api/v1/admin/handhelds/r35s/port
-Authorization: Bearer {{admin_token}}
+PUT {{base}}/api/v1/dev/handhelds/r35s/port
 {"progress": "developing"}
 HTTP 200
 
@@ -69,8 +63,7 @@ xpath "count(//div[@id='handheld-results']//button[@class='want'])" == 2
 xpath "string(//time[@datetime='2026-12-18'])" == "2026-12-18"
 body contains "预计上线"
 
-PUT {{base}}/api/v1/admin/handhelds/batlexp-g350/port
-Authorization: Bearer {{admin_token}}
+PUT {{base}}/api/v1/dev/handhelds/batlexp-g350/port
 {"progress": "developing", "estimated_release_date": null}
 HTTP 200
 [Asserts]
@@ -86,13 +79,11 @@ HTTP 200
 [Asserts]
 xpath "count(//button[@data-device='r35s'])" == 0
 
-PUT {{base}}/api/v1/admin/handhelds/r35s/port
-Authorization: Bearer {{admin_token}}
+PUT {{base}}/api/v1/dev/handhelds/r35s/port
 {"progress": "voting"}
 HTTP 200
 
-PUT {{base}}/api/v1/admin/handhelds/batlexp-g350/port
-Authorization: Bearer {{admin_token}}
+PUT {{base}}/api/v1/dev/handhelds/batlexp-g350/port
 {"progress": "unpicked"}
 HTTP 200
 

@@ -23,8 +23,7 @@ jsonpath "$.visibility" == "published"
 jsonpath "$.fame" == 0
 
 # Season 0 starts with what was there before it (nothing of this gizlet's yet).
-POST {{base}}/api/v1/admin/fame/maintain
-Authorization: Bearer {{admin_token}}
+POST {{base}}/api/v1/dev/fame/maintain
 HTTP 200
 
 GET {{base}}/api/v1/seasons
@@ -158,8 +157,7 @@ jsonpath "$.card.tier.key" == "graphite"
 
 # --- Listed: +50, and the like that waited counts now ------------------------------------------
 
-POST {{base}}/api/v1/admin/gizlets/github.com/fame-dev/fame-game/visibility
-Authorization: Bearer {{admin_token}}
+POST {{base}}/api/v1/dev/gizlets/github.com/fame-dev/fame-game/visibility
 {"visibility": "listed"}
 HTTP 200
 
@@ -323,8 +321,7 @@ jsonpath "$.events[?(@.outcome == 'scored')].action" contains "download"
 
 # --- Awesome: +100, once -----------------------------------------------------------------------
 
-PUT {{base}}/api/v1/admin/gizlets/github.com/fame-dev/fame-game/marks/awesome
-Authorization: Bearer {{admin_token}}
+PUT {{base}}/api/v1/dev/gizlets/github.com/fame-dev/fame-game/marks/awesome
 {}
 HTTP 200
 [Asserts]
@@ -613,29 +610,25 @@ xpath "count(//ul[@class='fame-history']/li)" >= 8
 
 PUT {{base}}/api/v1/admin/seasons/1
 {"starts_at": "2099-01-01T00:00:00Z"}
-HTTP 401
+HTTP 404
 
-PUT {{base}}/api/v1/admin/seasons/2
-Authorization: Bearer {{admin_token}}
+PUT {{base}}/api/v1/dev/seasons/2
 {"starts_at": "2099-01-01T00:00:00Z"}
 HTTP 409
 [Asserts]
 jsonpath "$.error.code" == "not_next"
 
-PUT {{base}}/api/v1/admin/seasons/1
-Authorization: Bearer {{admin_token}}
+PUT {{base}}/api/v1/dev/seasons/1
 {"starts_at": "2020-01-01T00:00:00Z"}
 HTTP 400
 [Asserts]
 jsonpath "$.error.code" == "too_early"
 
-PUT {{base}}/api/v1/admin/seasons/1
-Authorization: Bearer {{admin_token}}
+PUT {{base}}/api/v1/dev/seasons/1
 {"starts_at": "2099-01-01T00:00:00Z", "tiers": [0, 50, 40, 400, 1000, 2500, 5000]}
 HTTP 400
 
-PUT {{base}}/api/v1/admin/seasons/1
-Authorization: Bearer {{admin_token}}
+PUT {{base}}/api/v1/dev/seasons/1
 {"starts_at": "2099-01-01T00:00:00Z", "tiers": [0, 50, 150, 400, 1000, 2500, 5000]}
 HTTP 200
 [Asserts]

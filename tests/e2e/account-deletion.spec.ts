@@ -33,7 +33,7 @@ test("delete a same-name GitHub-only user, release its identity and preserve the
   try {
     const admin = await adminContext.newPage();
     const keeper = await register(admin, origin, adminEmail);
-    expect((await admin.request.put(`/api/v1/admin/users/${keeper.id}/roles/admin`, { headers: { authorization: "Bearer dev-admin" } })).ok()).toBe(true);
+    expect((await admin.request.put(`/api/v1/dev/users/${keeper.id}/roles/admin`)).ok()).toBe(true);
 
     await page.goto("/login?next=%2Faccount%23security");
     await ready(page, "login");
@@ -42,7 +42,7 @@ test("delete a same-name GitHub-only user, release its identity and preserve the
     expect(duplicate.sign_in_methods).toEqual(["github"]);
     expect(duplicate.user).toMatchObject({ name: keeper.name, email: githubEmail });
     expect(duplicate.user.id).not.toBe(keeper.id);
-    expect((await page.request.put(`/api/v1/admin/users/${duplicate.user.id}/roles/editor`, { headers: { authorization: "Bearer dev-admin" } })).ok()).toBe(true);
+    expect((await page.request.put(`/api/v1/dev/users/${duplicate.user.id}/roles/editor`)).ok()).toBe(true);
     expect((await me(page)).user.roles).toEqual(["editor"]);
     const oldSave = await page.request.post("/api/v1/me/cloud/profiles", { data: { name: "Duplicate's save" } });
     expect(oldSave.status()).toBe(201);

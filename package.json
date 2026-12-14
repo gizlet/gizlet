@@ -15,8 +15,7 @@
     "test:e2e": "playwright test",
     "test:hurl": "bash tests/run-local.sh",
     "cf": "bash scripts/cf.sh",
-    "minify": "node scripts/minify.ts",
-    "role": "bash scripts/role.sh"
+    "minify": "node scripts/minify.ts"
   },
   "dependencies": {
     "@cloudflare/puppeteer": "2.0.1",

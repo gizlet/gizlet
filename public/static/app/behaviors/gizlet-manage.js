@@ -5,7 +5,7 @@
 // stable_tag pointer switching / rollback.
 import { api as accountApi, call, fmt, t } from "../auth.js";
 import { router } from "../nav.js";
-import { caller, el, say } from "../staff.js";
+import { caller, el, say } from "../client.js";
 import { moment } from "../text.js";
 import { pageOf } from "../ui.js";
 import { patchZipVersion, readManifest } from "../zip-patch.js";

@@ -44,13 +44,11 @@ jsonpath "$.packages[0].runtimes[0]" == "github.com/fixture-org/mesa-rt"
 jsonpath "$.packages[0].mount_names[0]" == "frt_3.5.2.squashfs"
 
 # Even if an admin explicitly lists a runtime, it is FORCED out of discovery, Explore, featured, and rankings.
-POST {{base}}/api/v1/admin/gizlets/github.com/fixture-org/mesa-rt/visibility
-Authorization: Bearer {{admin_token}}
+POST {{base}}/api/v1/dev/gizlets/github.com/fixture-org/mesa-rt/visibility
 {"visibility": "listed"}
 HTTP 200
 
-POST {{base}}/api/v1/admin/gizlets/github.com/fixture-org/godot-runner/visibility
-Authorization: Bearer {{admin_token}}
+POST {{base}}/api/v1/dev/gizlets/github.com/fixture-org/godot-runner/visibility
 {"visibility": "listed"}
 HTTP 200
 

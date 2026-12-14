@@ -13,8 +13,7 @@ jsonpath "$.private" == false
 
 # --- awesome: set by an admin -----------------------------------------------------------------
 
-PUT {{base}}/api/v1/admin/gizlets/github.com/fixture-org/hello-gizlet/marks/awesome
-Authorization: Bearer {{admin_token}}
+PUT {{base}}/api/v1/dev/gizlets/github.com/fixture-org/hello-gizlet/marks/awesome
 {"note": "a fine first gizlet"}
 HTTP 200
 [Captures]
@@ -24,18 +23,16 @@ jsonpath "$.marks" contains "awesome"
 jsonpath "$.score" > {{score_plain}}
 
 # scanned follows the scans; nobody sets it by hand.
-PUT {{base}}/api/v1/admin/gizlets/github.com/fixture-org/hello-gizlet/marks/scanned
-Authorization: Bearer {{admin_token}}
+PUT {{base}}/api/v1/dev/gizlets/github.com/fixture-org/hello-gizlet/marks/scanned
 HTTP 400
 [Asserts]
 jsonpath "$.error.message" contains "scan"
 
-PUT {{base}}/api/v1/admin/gizlets/github.com/fixture-org/hello-gizlet/marks/shiny
-Authorization: Bearer {{admin_token}}
+PUT {{base}}/api/v1/dev/gizlets/github.com/fixture-org/hello-gizlet/marks/shiny
 HTTP 400
 
 PUT {{base}}/api/v1/admin/gizlets/github.com/fixture-org/hello-gizlet/marks/awesome
-HTTP 401
+HTTP 404
 
 GET {{base}}/api/v1/gizlets?mark=awesome
 HTTP 200
@@ -57,20 +54,17 @@ revision: jsonpath "$.revision"
 jsonpath "$.scan" == null
 
 # A scan of an older revision is refused: the tag was indexed again since.
-POST {{base}}/api/v1/admin/gizlets/github.com/fixture-org/hello-gizlet/releases/v0.2.0/scan
-Authorization: Bearer {{admin_token}}
+POST {{base}}/api/v1/dev/gizlets/github.com/fixture-org/hello-gizlet/releases/v0.2.0/scan
 {"result": "clean", "revision": 999}
 HTTP 409
 [Asserts]
 jsonpath "$.error.code" == "revision_changed"
 
-POST {{base}}/api/v1/admin/gizlets/github.com/fixture-org/hello-gizlet/releases/v0.2.0/scan
-Authorization: Bearer {{admin_token}}
+POST {{base}}/api/v1/dev/gizlets/github.com/fixture-org/hello-gizlet/releases/v0.2.0/scan
 {"result": "maybe"}
 HTTP 400
 
-POST {{base}}/api/v1/admin/gizlets/github.com/fixture-org/hello-gizlet/releases/v0.2.0/scan
-Authorization: Bearer {{admin_token}}
+POST {{base}}/api/v1/dev/gizlets/github.com/fixture-org/hello-gizlet/releases/v0.2.0/scan
 {"result": "clean", "revision": {{revision}}, "engine": "ClamAV 1.4", "report_url": "https://scanner.example/r/1"}
 HTTP 200
 [Asserts]
@@ -108,8 +102,7 @@ HTTP 200
 [Asserts]
 jsonpath "$.status" == "ready"
 
-POST {{base}}/api/v1/admin/gizlets/github.com/fixture-org/infected/releases/v1.0.0/scan
-Authorization: Bearer {{admin_token}}
+POST {{base}}/api/v1/dev/gizlets/github.com/fixture-org/infected/releases/v1.0.0/scan
 {"result": "infected", "engine": "ClamAV 1.4", "note": "Linux.Trojan.Fixture"}
 HTTP 200
 [Asserts]
@@ -203,8 +196,7 @@ jsonpath "$.packages[0].sha256" == "{{twin_sha}}"
 GET {{base}}/api/v1/gizlets/github.com/fixture-org/twin-b/install?target=aarch64-unknown-linux-gnu&tier=lite
 HTTP 200
 
-POST {{base}}/api/v1/admin/gizlets/github.com/fixture-org/twin-a/releases/v1.0.0/scan
-Authorization: Bearer {{admin_token}}
+POST {{base}}/api/v1/dev/gizlets/github.com/fixture-org/twin-a/releases/v1.0.0/scan
 {"result": "infected", "note": "Linux.Trojan.Twin"}
 HTTP 200
 [Asserts]
@@ -223,8 +215,7 @@ GET {{base}}/assets/github.com/fixture-org/twin-b/v1.0.0/dev.fixture.twina-1.0.0
 HTTP 410
 
 # Reporting again redoes the follow-up work of every affected release, already failed or not.
-POST {{base}}/api/v1/admin/gizlets/github.com/fixture-org/twin-a/releases/v1.0.0/scan
-Authorization: Bearer {{admin_token}}
+POST {{base}}/api/v1/dev/gizlets/github.com/fixture-org/twin-a/releases/v1.0.0/scan
 {"result": "infected", "note": "Linux.Trojan.Twin"}
 HTTP 200
 [Asserts]
@@ -385,8 +376,7 @@ HTTP 200
 jsonpath "$.rating.count" == 0
 
 # Unmarking takes the mark and its points away.
-DELETE {{base}}/api/v1/admin/gizlets/github.com/fixture-org/hello-gizlet/marks/awesome
-Authorization: Bearer {{admin_token}}
+DELETE {{base}}/api/v1/dev/gizlets/github.com/fixture-org/hello-gizlet/marks/awesome
 HTTP 200
 [Asserts]
 jsonpath "$.marks" count == 1

@@ -2,7 +2,7 @@
 // Better Auth (/api/v1/auth) and the API (/api/v1/me, /api/v1/links). The page is rendered signed in.
 import { api, call, fmt, message, t } from "../auth.js";
 import { router } from "../nav.js";
-import { caller, el } from "../staff.js";
+import { caller, el } from "../client.js";
 import { selectTab } from "../tabs.js";
 import { manageKeys } from "./api-keys.js";
 
