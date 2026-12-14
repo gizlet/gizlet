@@ -231,7 +231,7 @@ const COLOR = /^#[0-9a-fA-F]{6}$/;
 const LANG = /^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$/;
 const IMAGE = /\.(png|jpe?g|webp)$/i;
 /** The largest package the registry accepts and mirrors. */
-export const MAX_PACKAGE_BYTES = 1024 * 1024 * 1024;
+export const MAX_PACKAGE_BYTES = 2 * 1024 * 1024 * 1024;
 export const MAX_TOML_BYTES = 64 * 1024;
 /** Runtimes a gizlet may ask for. */
 export const RUNTIMES = [1];
