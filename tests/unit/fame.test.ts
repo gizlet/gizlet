@@ -63,7 +63,7 @@ async function current(env: never) {
   return seasonAt(await listSeasons(env), Date.now());
 }
 
-test("season 0 starts with what was there: listings, awesome marks, likes, top-level comments and ratings, never the developers'", async () => {
+test("season 0 starts with what was there: listings, likes, top-level comments and ratings, never the developers'", async () => {
   const migration = MIGRATIONS.find((f) => f.startsWith("0029_fame_seasons"))!;
   const db = migrated(migration);
   addGizlet(db, REPO, "dev", "listed", 40);
@@ -72,8 +72,7 @@ test("season 0 starts with what was there: listings, awesome marks, likes, top-l
     INSERT INTO comments (id, repo, parent_id, user_id, author_name, developer, body, created_at) VALUES
       (1, '${REPO}', NULL, 'u2', 'U2', 0, 'hi', 1), (2, '${REPO}', 1, 'u3', 'U3', 0, 'reply', 1),
       (3, '${REPO}', NULL, 'udev', 'Dev', 1, 'thanks', 1), (4, '${REPO}', NULL, 'u2', 'U2', 0, 'again', 2);
-    INSERT INTO ratings VALUES ('${REPO}', 'u1', 4, 1, 1);
-    INSERT INTO marks VALUES ('${REPO}', 'awesome', NULL, 1);`);
+    INSERT INTO ratings VALUES ('${REPO}', 'u1', 4, 1, 1);`);
   for (const f of MIGRATIONS.filter((f) => f >= migration)) applyMigration(db, f);
   const env = setUp(db);
   // A like after season 0 began is in the log already; the start does not score it again.
@@ -87,18 +86,17 @@ test("season 0 starts with what was there: listings, awesome marks, likes, top-l
   assert.equal(await backfillSeasonZero(env, pool as never, authors), true);
   assert.equal(await backfillSeasonZero(env, pool as never, authors), false, "once");
   assert.deepEqual(records(db), [
-    { key: `${REPO}:awesome`, user_points: 0, gizlet_points: 100 },
     { key: `${REPO}:list`, user_points: 0, gizlet_points: 50 },
     { key: `s0:u1:${REPO}:like`, user_points: 1, gizlet_points: 5 },
     { key: `s0:u1:${REPO}:rate`, user_points: 1, gizlet_points: 0 },
     { key: `s0:u2:${REPO}:comment`, user_points: 2, gizlet_points: 10 },
   ]);
-  assert.equal(flame(db, REPO), 40 + 165);
+  assert.equal(flame(db, REPO), 40 + 65);
   assert.equal(flame(db, OTHER), 7, "a gizlet that is not listed earns nothing");
   const s0 = await current(env);
   assert.equal((await seasonStats(env, s0, "u1", null)).fame, 2);
-  assert.equal((await seasonStats(env, s0, "udev", "dev")).fame, 165);
-  assert.equal((await fameOfLogins(env, pool as never, ["dev"], "season")).get("dev"), 165, "the ranking adds what the card shows");
+  assert.equal((await seasonStats(env, s0, "udev", "dev")).fame, 65);
+  assert.equal((await fameOfLogins(env, pool as never, ["dev"], "season")).get("dev"), 65, "the ranking adds what the card shows");
 });
 
 test("only listed gizlets earn; listing one judges again what waited, and a handheld signing in claims its downloads", async () => {
@@ -149,15 +147,14 @@ test("only listed gizlets earn; listing one judges again what waited, and a hand
   assert.equal(await recordEvent(env, { action: "unlike", repo: REPO, actor: actor("u1") }), "no_points");
   assert.equal((await seasonStats(env, s0, "u1", null)).fame, 1 + 2 + 1);
   assert.equal(flame(db, REPO), 56 + 10);
-  // Marked awesome: +100, once.
-  assert.equal(await recordEvent(env, { action: "awesome", repo: REPO, actor: null }), "scored");
+  // Retired awesome actions earn nothing.
+  assert.equal(await recordEvent(env, { action: "awesome", repo: REPO, actor: null }), "no_points");
   assert.equal(await recordEvent(env, { action: "unawesome", repo: REPO, actor: null }), "no_points");
-  assert.equal(await recordEvent(env, { action: "awesome", repo: REPO, actor: null }), "repeat");
-  assert.equal(flame(db, REPO), 166);
+  assert.equal(flame(db, REPO), 66);
   // The developer's card: everything their gizlet earned. The ranking says the same; so does the flame.
   const pool = accounts([{ id: "dev-account", login: "dev" }]);
-  assert.equal((await seasonStats(env, s0, "dev-account", "dev")).fame, 166);
-  assert.equal((await fameOfLogins(env, pool as never, ["dev"], "season")).get("dev"), 166);
+  assert.equal((await seasonStats(env, s0, "dev-account", "dev")).fame, 66);
+  assert.equal((await fameOfLogins(env, pool as never, ["dev"], "season")).get("dev"), 66);
   const dev = await seasonStats(env, s0, "dev-account", "dev");
   assert.deepEqual([dev.crafted_downloads, dev.crafted_likes], [1, 1]);
   // Without GitHub linked, the gizlet's points are not the account's.
@@ -233,7 +230,7 @@ test("a new season counts again; a settled season keeps its totals, flames add e
   assert.equal((await fameOfLogins(env, pool as never, ["dev"], "total")).get("dev"), 60);
   assert.equal((await fameOfLogins(env, pool as never, ["dev"], "season")).get("dev"), 5);
 
-  // 30 days after settling, the season's records go, except listings and awesome marks.
+  // 30 days after settling, the season's records go, except once-ever records (listings and legacy awesome).
   db.prepare("UPDATE seasons SET settled_at = ? WHERE number = 0").run(Date.now() - 31 * 86_400_000);
   assert.deepEqual((await maintainFame(env, pool as never)).purged, [0]);
   assert.deepEqual(
@@ -244,22 +241,16 @@ test("a new season counts again; a settled season keeps its totals, flames add e
   assert.equal(await recordEvent(env, { action: "list", repo: REPO, actor: null }), "repeat", "a gizlet lists once, ever");
 });
 
-test("an awesome mark taken back before the listing counts nothing; one still there counts when listed", async () => {
+test("retired awesome events earn nothing even when a gizlet is listed later", async () => {
   const db = migrated();
   addGizlet(db, REPO, "dev", "published");
-  addGizlet(db, OTHER, "team", "published");
   const env = setUp(db);
-  assert.equal(await recordEvent(env, { action: "awesome", repo: REPO, actor: null }), "not_listed");
+  assert.equal(await recordEvent(env, { action: "awesome", repo: REPO, actor: null }), "no_points");
   assert.equal(await recordEvent(env, { action: "unawesome", repo: REPO, actor: null }), "no_points");
-  db.exec(`INSERT INTO marks VALUES ('${OTHER}', 'awesome', NULL, 1)`);
-  assert.equal(await recordEvent(env, { action: "awesome", repo: OTHER, actor: actor("curator") }), "not_listed");
-  for (const repo of [REPO, OTHER]) {
-    const before = await listingState(env, repo);
-    db.prepare("UPDATE gizlets SET visibility = 'listed' WHERE repo = ?").run(repo);
-    await noteListing(env, repo, before, null, authors);
-  }
+  const before = await listingState(env, REPO);
+  db.prepare("UPDATE gizlets SET visibility = 'listed' WHERE repo = ?").run(REPO);
+  await noteListing(env, REPO, before, null, authors);
   assert.equal(flame(db, REPO), 50);
-  assert.equal(flame(db, OTHER), 150);
 });
 
 test("every season's ranking leaves out a gizlet taken down after its season settled", async () => {

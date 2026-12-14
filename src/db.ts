@@ -80,7 +80,7 @@ export interface GizletRow {
   background: string;
   /** 1 for a private repository, read through the GitHub App. */
   private: number;
-  /** JSON array of marks: awesome, scanned (src/score.ts). */
+  /** JSON array of marks: scanned (src/score.ts). */
   marks: string;
   rating_count: number;
   rating_sum: number;
@@ -666,7 +666,11 @@ export async function listGizlets(env: Env, query: ListQuery): Promise<GizletRow
   if (query.owner) where.push(`owner = ${bind(query.owner)} COLLATE NOCASE`);
   if (query.host) where.push(`repo LIKE ${bind(`${query.host}/%`)}`);
   if (query.ownerUserId) where.push(`repo IN (SELECT repo FROM hosted_gizlets WHERE owner_user_id = ${bind(query.ownerUserId)} AND deleted_at IS NULL)`);
-  if (query.mark) where.push(`EXISTS (SELECT 1 FROM json_each(gizlets.marks) WHERE value = ${bind(query.mark)})`);
+  // Keep `mark=awesome` accepted as a backwards-compatible no-op so existing clients continue
+  // receiving listed gizlets in unified `default` order without errors.
+  if (query.mark && query.mark !== "awesome") {
+    where.push(`EXISTS (SELECT 1 FROM json_each(gizlets.marks) WHERE value = ${bind(query.mark)})`);
+  }
   if (query.genres) {
     where.push(query.genres.length ? `(${query.genres.map((genre) => genreCondition(genre, bind)).join(" OR ")})` : "0");
   }
@@ -702,9 +706,8 @@ export async function exploreFacets(env: Env, query: { q?: string; picks?: boole
 }
 
 /**
- * Compatibility home & featured lists: curator `awesome` picks plus automatic sections, all of
- * listed gizlets ranked by `default` (with `new` by newest update and `popular` by downloads).
- * A device passes what it can install, and the API its channel (listChannel).
+ * Home & featured lists: listed gizlets ranked directly by `default` (with `new` by newest update
+ * and `popular` by downloads). A device passes what it can install, and the API its channel (listChannel).
  */
 export async function featured(env: Env, filter: DeviceFilter = {}, channel?: Channel) {
   const now = Date.now();
@@ -715,7 +718,7 @@ export async function featured(env: Env, filter: DeviceFilter = {}, channel?: Ch
     return env.DB.prepare(sql(listed, bind)).bind(...binds);
   };
   const [
-    { results: awesomeRows = [] } = {},
+    { results: topRows = [] } = {},
     { results: games = [] } = {},
     { results: apps = [] } = {},
     { results: rankedServices = [] } = {},
@@ -724,7 +727,7 @@ export async function featured(env: Env, filter: DeviceFilter = {}, channel?: Ch
   ] = await env.DB.batch<GizletRow>([
     statement(
       (listed, bind) =>
-        `SELECT * FROM gizlets WHERE ${listed} AND EXISTS (SELECT 1 FROM json_each(gizlets.marks) WHERE value = 'awesome') ORDER BY ${defaultOrderSql("gizlets", bind(now))} LIMIT 24`,
+        `SELECT * FROM gizlets WHERE ${listed} ORDER BY ${defaultOrderSql("gizlets", bind(now))} LIMIT 24`,
     ),
     statement(
       (listed, bind) =>
@@ -748,22 +751,14 @@ export async function featured(env: Env, filter: DeviceFilter = {}, channel?: Ch
     layout,
     gizlets: rows.map((g) => summary(env, g)),
   });
-  const fallbackHero = [...games, ...apps, ...rankedServices]
-    .sort((a, b) =>
-      defaultScore(b.flame, b.created_at, b.updated_at, now) - defaultScore(a.flame, a.created_at, a.updated_at, now)
-      || b.flame - a.flame
-      || b.updated_at - a.updated_at
-      || a.repo.localeCompare(b.repo),
-    )
-    .slice(0, 3);
-  const hero = (awesomeRows.length ? awesomeRows : fallbackHero).map((g) => summary(env, g));
+  const hero = topRows.map((g) => summary(env, g));
   const sections = [
-    section("staff-picks", "Awesome", { "zh-CN": "编辑精选", "zh-TW": "編輯精選", ja: "編集部のおすすめ" }, "row", awesomeRows),
-    section("new", "New & updated", { "zh-CN": "最新上架与更新" }, "row", recent),
-    section("games", "Games", { "zh-CN": "游戏" }, "grid", games),
-    section("apps", "Apps & tools", { "zh-CN": "应用" }, "grid", apps),
-    section("services", "Services", { "zh-CN": "服务" }, "grid", rankedServices),
-    section("popular", "Most downloaded", { "zh-CN": "下载最多" }, "row", popular),
+    section("featured", "Featured", { "zh-CN": "精选", "zh-TW": "精選", ja: "注目" }, "row", topRows),
+    section("games", "Games", { "zh-CN": "游戏", "zh-TW": "遊戲", ja: "ゲーム" }, "grid", games),
+    section("apps", "Apps & tools", { "zh-CN": "应用", "zh-TW": "應用程式與工具", ja: "アプリとツール" }, "grid", apps),
+    section("services", "Services", { "zh-CN": "服务", "zh-TW": "服務", ja: "サービス" }, "grid", rankedServices),
+    section("new", "New & updated", { "zh-CN": "最新上架与更新", "zh-TW": "最新上架與更新", ja: "新着・アップデート" }, "row", recent),
+    section("popular", "Most downloaded", { "zh-CN": "下载最多", "zh-TW": "下載最多", ja: "ダウンロード数上位" }, "row", popular),
   ].filter((s) => s.gizlets.length > 0);
   return { hero, sections };
 }

@@ -126,59 +126,42 @@ test("listGizlets defaults to default ranking, preserves explicit sort=fame, and
   db.close();
 });
 
-test("featured() is driven by awesome marks in default rank order and falls back cleanly when none exist", async () => {
+test("featured() ranks listed gizlets directly by default order and listGizlets treats mark=awesome as a compatible no-op", async () => {
   const db = migrated();
   const now = Date.now();
   const env = makeEnv(db);
 
   insertGizlet(db, { repo: "github.com/test/regular-old", name: "Regular Old", flame: 80, createdAt: now - 30 * DAY, updatedAt: now - 30 * DAY });
   insertGizlet(db, { repo: "github.com/test/regular-new", name: "Regular New", flame: 50, createdAt: now, updatedAt: now });
-
-  // Without awesome marks: hero falls back to top default-ranked gizlets, no staff-picks section.
-  const noAwesome = await featured(env);
-  assert.deepEqual(
-    noAwesome.hero.map((g) => g.repo),
-    ["github.com/test/regular-new", "github.com/test/regular-old"],
-  );
-  assert.equal(noAwesome.sections.find((s) => s.id === "staff-picks"), undefined);
-
-  // With awesome marks (one listed old high-Fame, one listed brand-new, one published non-listed):
+  insertGizlet(db, { repo: "github.com/test/classic", name: "Classic", flame: 500, createdAt: now - 45 * DAY, updatedAt: now - 45 * DAY });
   insertGizlet(db, {
-    repo: "github.com/test/aw-old",
-    name: "Awesome Old",
-    flame: 220,
-    marks: ["awesome"],
-    createdAt: now - 45 * DAY,
-    updatedAt: now - 45 * DAY,
-  });
-  insertGizlet(db, {
-    repo: "github.com/test/aw-new",
-    name: "Awesome New",
-    flame: 160,
-    marks: ["awesome"],
-    createdAt: now - 1 * DAY,
-    updatedAt: now - 1 * DAY,
-  });
-  insertGizlet(db, {
-    repo: "github.com/test/aw-unlisted",
-    name: "Awesome Published Only",
+    repo: "github.com/test/unlisted",
+    name: "Published Only",
     visibility: "published",
-    flame: 0,
-    marks: ["awesome"],
+    flame: 9999,
     createdAt: now,
     updatedAt: now,
   });
 
-  const withAwesome = await featured(env);
+  const res = await featured(env);
+  const expected = ["github.com/test/classic", "github.com/test/regular-new", "github.com/test/regular-old"];
   assert.deepEqual(
-    withAwesome.hero.map((g) => g.repo),
-    ["github.com/test/aw-new", "github.com/test/aw-old"],
+    res.hero.map((g) => g.repo),
+    expected,
   );
-  const picks = withAwesome.sections.find((s) => s.id === "staff-picks");
-  assert.ok(picks);
+  assert.equal(res.sections.find((s) => s.id === "staff-picks"), undefined);
+  const featuredSection = res.sections.find((s) => s.id === "featured");
+  assert.ok(featuredSection);
   assert.deepEqual(
-    picks.gizlets.map((g) => g.repo),
-    ["github.com/test/aw-new", "github.com/test/aw-old"],
+    featuredSection.gizlets.map((g) => g.repo),
+    expected,
+  );
+
+  // Backwards-compatible mark=awesome returns the exact same default-ranked listed gizlets.
+  const legacyAwesome = await listGizlets(env, { mark: "awesome", limit: 10, offset: 0 });
+  assert.deepEqual(
+    legacyAwesome.map((g) => g.repo),
+    expected,
   );
   db.close();
 });
@@ -288,5 +271,26 @@ test("migration 0055 migrates featured gizlets to awesome, credits the started s
     db.prepare(`SELECT count(*) AS n FROM marks WHERE repo = 'github.com/test/from-collection'`).get()?.n,
     0,
   );
+
+  // Applying 0058 removes all awesome marks, strips "awesome" from gizlets.marks (preserving "scanned"),
+  // rebalances score (ratings +5 for unrated, awesome -10), and preserves historical fame_records.
+  const m0058 = MIGRATIONS.find((f) => f.startsWith("0058_"));
+  assert.ok(m0058, "0058 migration must exist");
+  insertGizlet(db, { repo: "github.com/test/plain", name: "Plain", flame: 50, score: 35, marks: [], createdAt: now, updatedAt: now });
+  applyMigration(db, m0058);
+
+  assert.equal(db.prepare(`SELECT count(*) AS n FROM marks WHERE mark = 'awesome'`).get()?.n, 0);
+  const ovAfter = db.prepare(`SELECT marks, score, flame FROM gizlets WHERE repo = 'github.com/gizlet/overeaten'`).get() as { marks: string; score: number; flame: number };
+  assert.equal(ovAfter.marks, "[]");
+  assert.equal(ovAfter.score, 55); // 60 + 5 (unrated ratings weight) - 10 (awesome removed)
+  assert.equal(ovAfter.flame, 223); // Historical Fame preserved
+  const prAfter = db.prepare(`SELECT marks, score FROM gizlets WHERE repo = 'github.com/li3g/little-prince'`).get() as { marks: string; score: number };
+  assert.equal(prAfter.marks, '["scanned"]');
+  assert.equal(prAfter.score, 55);
+  const plainAfter = db.prepare(`SELECT marks, score FROM gizlets WHERE repo = 'github.com/test/plain'`).get() as { marks: string; score: number };
+  assert.equal(plainAfter.marks, "[]");
+  assert.equal(plainAfter.score, 40); // 35 + 5 (unrated ratings weight)
+  const keptRecord = db.prepare(`SELECT gizlet_points FROM fame_records WHERE key = 'github.com/gizlet/overeaten:awesome'`).get() as { gizlet_points: number } | undefined;
+  assert.equal(keptRecord?.gizlet_points, 100);
   db.close();
 });

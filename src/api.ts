@@ -112,7 +112,7 @@ import { AuthError, verifyActionsToken, type ActionsClaims } from "./oidc";
 import { latestOsRelease } from "./os-release";
 import { channelState, ensureGizlet, indexRelease, isDeletedGizlet, pickInstallRecovering, setVisibility } from "./registry";
 import { isRole, rolesOf, setRole } from "./roles";
-import { ADMIN_MARKS, MARKS, ratingAverage, rescore, type Mark } from "./score";
+import { MARKS, ratingAverage, rescore, type Mark } from "./score";
 import { HOSTED_HOST, hostedRef, isHostedKey, pagePath, parseRepoAddress, repoRef, type RepoRef } from "./repo";
 import { canonicalCategory, GENRES } from "./categories";
 import { CATEGORIES, CHANNELS, compareVersions, DISCOVERY_KINDS, GAME_PLATFORMS, IndexError, KINDS, storedSpec, type Category, type Channel, type GamePlatform, type Kind, type Tier } from "./schema";
@@ -414,7 +414,9 @@ api.get("/api/v1/gizlets", async (c) => {
   const { kind, target, tier } = filter;
   const channel = channelQuery(c);
   if (channel instanceof Response) return channel;
-  if (mark && !MARKS.includes(mark as Mark)) return apiError(c, 400, "bad_request", `mark must be ${MARKS.join(" or ")}`);
+  if (mark && !MARKS.includes(mark as Mark) && mark !== "awesome") {
+    return apiError(c, 400, "bad_request", `mark must be ${MARKS.join(" or ")}`);
+  }
   if (sort && !LIST_SORTS.includes(sort)) return apiError(c, 400, "bad_request", `sort must be ${LIST_SORTS.join(", ")}`);
   if (scope !== "device" && scope !== "web") return apiError(c, 400, "bad_request", "scope must be device or web");
   if (category && !CATEGORIES.includes(canonicalCategory(category) as Category)) return apiError(c, 400, "bad_request", `category must be one of ${CATEGORIES.join(", ")}`);
@@ -2154,21 +2156,6 @@ api.use("/api/v1/dev/*", async (c, next) => {
   await next();
 });
 
-async function markAwesomeDev(c: C, repo: string, on: boolean, note: string | null, actor: Actor | null): Promise<boolean> {
-  const had = Boolean(await c.env.DB.prepare("SELECT 1 FROM marks WHERE repo = ? AND mark = 'awesome'").bind(repo).first());
-  if (on) {
-    await c.env.DB.prepare("INSERT INTO marks (repo, mark, note, created_at) VALUES (?, 'awesome', ?, ?) ON CONFLICT (repo, mark) DO UPDATE SET note = coalesce(excluded.note, marks.note)")
-      .bind(repo, note, Date.now())
-      .run();
-  } else {
-    await c.env.DB.prepare("DELETE FROM marks WHERE repo = ? AND mark = 'awesome'").bind(repo).run();
-  }
-  await rescore(c.env, repo);
-  const changed = on !== had;
-  if (changed) logEvent(c.env, c.executionCtx, { action: on ? "awesome" : "unawesome", repo, actor, detail: note ? { note } : {} });
-  return changed;
-}
-
 function isCalendarDate(value: unknown): value is string {
   if (typeof value !== "string" || !/^[1-9]\d{3}-\d{2}-\d{2}$/.test(value)) return false;
   const date = new Date(`${value}T00:00:00Z`);
@@ -2430,33 +2417,6 @@ const devRole = (granted: boolean) => async (c: C) => {
 };
 api.put("/api/v1/dev/users/:user/roles/:role", devRole(true));
 api.delete("/api/v1/dev/users/:user/roles/:role", devRole(false));
-
-api.put(`${DEV_GIZLET}/marks/:mark`, async (c) => {
-  const r = ref(c);
-  if (!r || !(await getGizlet(c.env, r.key))) return apiError(c, 404, "not_found", "gizlet is not indexed");
-  const mark = c.req.param("mark") as Mark;
-  if (!ADMIN_MARKS.includes(mark)) {
-    return apiError(c, 400, "bad_request", MARKS.includes(mark) ? `${mark} follows the release scans; report one at .../releases/{tag}/scan` : `mark must be ${ADMIN_MARKS.join(" or ")}`);
-  }
-  const b = await c.req.json<{ note?: unknown }>().catch(() => ({}) as { note?: unknown });
-  const note = typeof b.note === "string" && b.note.trim() ? b.note.trim().slice(0, 500) : null;
-  await markAwesomeDev(c, r.key, true, note, null);
-  const g = (await getGizlet(c.env, r.key))!;
-  return c.json({ repo: g.repo, marks: JSON.parse(g.marks) as string[], score: g.score });
-});
-
-api.delete(`${DEV_GIZLET}/marks/:mark`, async (c) => {
-  const r = ref(c);
-  if (!r || !(await getGizlet(c.env, r.key))) return apiError(c, 404, "not_found", "gizlet is not indexed");
-  if (c.req.param("mark") === "awesome") {
-    await markAwesomeDev(c, r.key, false, null, null);
-  } else {
-    await c.env.DB.prepare("DELETE FROM marks WHERE repo = ? AND mark = ?").bind(r.key, c.req.param("mark")).run();
-    await rescore(c.env, r.key);
-  }
-  const g = (await getGizlet(c.env, r.key))!;
-  return c.json({ repo: g.repo, marks: JSON.parse(g.marks) as string[], score: g.score });
-});
 
 api.post(`${DEV_GIZLET}/releases/:tag/scan`, async (c) => {
   const r = ref(c);

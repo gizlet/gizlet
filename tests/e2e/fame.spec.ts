@@ -111,15 +111,6 @@ test("the card turns over, and its PNGs are the page's own drawing", async ({ pa
   expect(plain.headers()["cache-control"]).toBe("public, no-cache");
 });
 
-test("awesome-marked gizlet displays the awesome badge and activity history", async ({ page, problems }) => {
-  const marked = await page.request.put("/api/v1/dev/gizlets/github.com/fixture-org/hello-gizlet/marks/awesome", { data: {} });
-  expect(marked.ok()).toBe(true);
-  await page.goto("/github.com/fixture-org/hello-gizlet");
-  await ready(page, "gizlet");
-  await expect(page.locator(".gz-awesome")).toBeVisible();
-  await expect(page.locator("#history .history-awesome")).toBeVisible();
-});
-
 test("a handle changes from the Fame tab, and the old one leads to the new page", async ({ page, problems }) => {
   await githubSignIn(page, "fixture-maintainer");
   await ready(page, "account");
