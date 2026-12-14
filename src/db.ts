@@ -664,7 +664,7 @@ export async function exploreFacets(env: Env, query: { q?: string; picks?: boole
  * what it can install, and the API its channel (listChannel).
  */
 export async function featured(env: Env, filter: DeviceFilter = {}, channel?: Channel) {
-  const collections = getFeaturedCollections(env.FEATURED_JSON);
+  const collections = await loadFeaturedCollections(env);
   const repos = [...new Set(collections.flatMap((collection) => collection.repos))];
   const statement = (sql: (listed: string) => string, ...first: unknown[]) => {
     const binds = [...first];
@@ -701,6 +701,45 @@ export async function featured(env: Env, filter: DeviceFilter = {}, channel?: Ch
     section("popular", "Most downloaded", { "zh-CN": "下载最多" }, "row", popular),
   ].filter((s) => s.gizlets.length > 0);
   return { hero: hero.length ? hero : recent.slice(0, 3).map((g) => summary(env, g)), sections };
+}
+
+interface CollectionRow {
+  id: string;
+  title: string;
+  titles: string;
+  layout: string;
+  position: number;
+}
+
+interface CollectionItemRow {
+  collection_id: string;
+  repo: string;
+  position: number;
+}
+
+/** Prefer live collections stored in D1 (`collections` / `collection_items`), falling back to `FEATURED_JSON` while D1 is empty. */
+async function loadFeaturedCollections(env: Env) {
+  const [{ results: cols = [] } = {}, { results: items = [] } = {}] = await env.DB.batch<CollectionRow | CollectionItemRow>([
+    env.DB.prepare("SELECT id, title, titles, layout, position FROM collections ORDER BY position, id"),
+    env.DB.prepare("SELECT collection_id, repo, position FROM collection_items ORDER BY position, repo"),
+  ]);
+  const colRows = cols as CollectionRow[];
+  if (colRows.length > 0) {
+    const byCol = new Map<string, string[]>();
+    for (const item of items as CollectionItemRow[]) {
+      const list = byCol.get(item.collection_id) ?? [];
+      list.push(item.repo);
+      byCol.set(item.collection_id, list);
+    }
+    return colRows.map((c) => ({
+      id: c.id,
+      title: c.title,
+      titles: parse<Record<string, string>>(c.titles, {}),
+      layout: (c.layout === "hero" || c.layout === "grid" ? c.layout : "row") as "hero" | "row" | "grid",
+      repos: byCol.get(c.id) ?? [],
+    }));
+  }
+  return getFeaturedCollections(env.FEATURED_JSON);
 }
 
 function getFeaturedCollections(raw?: string) {

@@ -26,6 +26,7 @@ import { DEFAULT_LINK_MIN_LENGTH, RESERVED } from "./links.ts";
 /** The settings auth needs; a subset of the Worker's Env so scripts can build the same schema. */
 export interface AuthEnv {
   SITE_ORIGIN: string;
+  DASHBOARD_ORIGIN?: string;
   GITHUB_API: string;
   /** github.com, or the fixture server on local runs. */
   GITHUB_WEB?: string;
@@ -291,7 +292,18 @@ export function authOptions(
     basePath: "/api/v1/auth",
     secret: env.BETTER_AUTH_SECRET,
     database: pool,
-    trustedOrigins: [env.SITE_ORIGIN],
+    trustedOrigins: [
+      env.SITE_ORIGIN,
+      ...(env.DASHBOARD_ORIGIN?.trim()
+        ? (() => {
+            try {
+              return [new URL(env.DASHBOARD_ORIGIN.trim()).origin];
+            } catch {
+              return [];
+            }
+          })()
+        : []),
+    ],
     emailAndPassword: {
       enabled: true,
       minPasswordLength: 10,
