@@ -687,7 +687,12 @@ test("the home shelf keeps a single title and Fame line when switching collectio
   await expect(cart.locator(".fame")).toHaveText("50");
   for (const width of [1280, 320]) {
     await page.setViewportSize({ width, height: 800 });
-    const title = (await cart.locator(".name").boundingBox())!;
+    const name = cart.locator(".name");
+    await expect(name).toHaveCSS("text-overflow", "ellipsis");
+    await expect(name).toHaveCSS("white-space", "nowrap");
+    expect(await name.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+    await expect(cart.locator(".fame")).toHaveCSS("font-size", width === 320 ? "15px" : "18px");
+    const title = (await name.boundingBox())!;
     const fame = (await cart.locator(".fame").boundingBox())!;
     expect(title.x + title.width).toBeLessThan(fame.x);
     expect(Math.abs(title.y + title.height / 2 - fame.y - fame.height / 2)).toBeLessThan(1);
