@@ -660,6 +660,7 @@ test("a page changed in place shows its gizlets' colours without asking for a st
 });
 
 test("the home shelf keeps a single title and Fame line when switching collections", async ({ page, problems }) => {
+  const { data: catalog } = await (await page.request.get("/_data/en/explore")).json();
   // The small local catalogue normally fits in one automatic list.
   await page.route("**/_data/en/", async (route) => {
     const response = await route.fetch();
@@ -678,6 +679,8 @@ test("the home shelf keeps a single title and Fame line when switching collectio
   await page.locator("header .brand").click();
   await ready(page, "home");
   const shelf = page.locator("#gizlets");
+  const total = shelf.locator(".shelf-total");
+  await expect(total).toHaveText(`${catalog.counts.all} total`);
   await expect(shelf.locator(".shelf-picks img")).toHaveAttribute("src", /icon\.webp$/);
   await expect(shelf.locator(".cart-category, .cart-platform, .cart-version, .repo")).toHaveCount(0);
   await shelf.getByRole("tab", { selected: true }).press("ArrowRight");
@@ -687,6 +690,11 @@ test("the home shelf keeps a single title and Fame line when switching collectio
   await expect(cart.locator(".fame")).toHaveText("50");
   for (const width of [1280, 320]) {
     await page.setViewportSize({ width, height: 800 });
+    await expect(total).toHaveText(`${catalog.counts.all} total`);
+    const counter = (await total.boundingBox())!;
+    const tabs = (await shelf.getByRole("tablist").boundingBox())!;
+    expect(counter.x).toBeGreaterThanOrEqual(tabs.x + tabs.width);
+    expect(counter.x + counter.width).toBeLessThan(width);
     const name = cart.locator(".name");
     await expect(name).toHaveCSS("text-overflow", "ellipsis");
     await expect(name).toHaveCSS("white-space", "nowrap");

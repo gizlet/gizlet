@@ -85,6 +85,7 @@ export default {
     lede: "Gizlet は携帯ゲーム機を Pocket AI に変えます。gizlet はどれも Linux の携帯機、macOS、Windows で動くネイティブなプログラムやゲームで、GitHub でリリースされ、リンクからそのままインストールできます。",
     browse: "gizlet を見る",
     seeAll: "すべて見る",
+    catalogTotal: (n) => `全 ${n} 件`,
     make: "gizlet を作る",
     featured: (name) => `注目 · ${name}`,
     openLabel: "リンクから開く",

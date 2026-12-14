@@ -85,6 +85,7 @@ export default {
     lede: "Gizlet turns your handheld into a Pocket AI device. Every gizlet is one native program or game that runs on Linux handhelds, macOS and Windows, released on GitHub and installed straight from its link.",
     browse: "Browse gizlets",
     seeAll: "See all",
+    catalogTotal: (n) => `${n} total`,
     make: "Make a gizlet",
     featured: (name) => `Featured · ${name}`,
     openLabel: "Got a link?",

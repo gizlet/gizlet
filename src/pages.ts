@@ -6,7 +6,7 @@
 import { canonicalCategory, findGenre, genrePlace, GENRES, LEARNING, type Genre } from "./categories";
 import type { CardData } from "./card";
 import { listComments } from "./community";
-import { exploreFacets, featured, getGizlet, getPackages, gizletDetail, isRemoved, listGizlets, packageJson, parse, pickInstall, summary, type GizletRow, type ListSort } from "./db";
+import { exploreFacets, exploreTotal, featured, getGizlet, getPackages, gizletDetail, isRemoved, listGizlets, packageJson, parse, pickInstall, summary, type GizletRow, type ListSort } from "./db";
 import { webArtUrl } from "./device-art";
 import { developerFor, developerJson, gizletLinks, mergeLinks, type Developer } from "./developers";
 import { DMCA_EMAIL } from "./dmca";
@@ -46,7 +46,7 @@ export function card(env: Env, g: Summary) {
 }
 
 export async function homeData(env: Env, badUrl?: string) {
-  const { hero, sections: all } = await featured(env);
+  const [{ hero, sections: all }, total] = await Promise.all([featured(env), exploreTotal(env)]);
   // The automatic sections overlap; while the shelf is small, skip one that would only repeat carts.
   const shown = new Set<string>();
   const sections = all.filter((s) => {
@@ -56,6 +56,7 @@ export async function homeData(env: Env, badUrl?: string) {
   });
   return {
     star: hero[0] ? card(env, hero[0]) : null,
+    total,
     sections: sections.map((s) => ({ id: s.id, title: s.title, titles: s.titles, gizlets: s.gizlets.slice(0, 8).map((g) => card(env, g)) })),
     badUrl,
   };
