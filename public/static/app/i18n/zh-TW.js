@@ -85,6 +85,7 @@ export default {
     lede: "Gizlet 讓掌機變成口袋 AI。每個 gizlet 都是一個原生程式或遊戲，能在 Linux 掌機、macOS 和 Windows 上執行，在 GitHub 上發布，憑連結直接安裝。",
     browse: "瀏覽 gizlet",
     seeAll: "查看全部",
+    catalogTotal: (n) => `${n} 個`,
     make: "開發 gizlet",
     featured: (name) => `精選 · ${name}`,
     openLabel: "有連結？",

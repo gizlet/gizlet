@@ -635,6 +635,11 @@ export async function listGizlets(env: Env, query: ListQuery): Promise<GizletRow
   return results;
 }
 
+/** The full catalogue behind the home page's See all link, including public, uncurated gizlets. */
+export async function exploreTotal(env: Env) {
+  return (await env.DB.prepare(`SELECT COUNT(*) AS n FROM gizlets g WHERE ${webListed("g")}`).first<number>("n")) ?? 0;
+}
+
 /**
  * What Explore's sidebar counts: the kind, category and tags of every gizlet Explore shows for
  * these search words (only listed ones with `picks`), whatever kind or genre is chosen.

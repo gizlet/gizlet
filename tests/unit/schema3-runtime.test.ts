@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { checkPackage, manifestMismatches } from "../../src/check.ts";
-import { exploreFacets, featured, getGizlet, listGizlets, summary } from "../../src/db.ts";
+import { exploreFacets, exploreTotal, featured, getGizlet, listGizlets, summary } from "../../src/db.ts";
 import {
   assertIndexingAllowed,
   clearTakedown,
@@ -458,6 +458,25 @@ function seedGizlet(
      VALUES (?, ?, ?, ?, 'lite', ?, 1234, 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'obj', 1)`,
   ).run(repo, tag, `${id}-${version}-${TARGET}-lite.gzl`, TARGET, entry ?? "");
 }
+
+test("the home total counts the full Explore catalogue once per visible gizlet", async () => {
+  const db = migrated();
+  try {
+    const env = { DB: d1(db) } as never;
+    assert.equal(await exploreTotal(env), 0);
+    for (let i = 0; i < 25; i++) seedGizlet(db, { repo: `github.com/org/game${i}`, visibility: "listed", category: "game" });
+    seedGizlet(db, { repo: "gizlet.io/org/app" });
+    seedGizlet(db, { repo: "github.com/org/service", kind: "service" });
+    seedGizlet(db, { repo: "github.com/org/runtime", visibility: "listed", kind: "runtime" });
+    seedGizlet(db, { repo: "github.com/org/hidden", visibility: "listed", publish: 0 });
+    seedGizlet(db, { repo: "github.com/org/blocked", visibility: "blocked" });
+    const total = await exploreTotal(env);
+    assert.equal(total, 27);
+    assert.equal(total, (await exploreFacets(env, {})).length);
+  } finally {
+    db.close();
+  }
+});
 
 test("catalog filters before ranking by cumulative Fame, update time and repo across pages", async () => {
   const db = migrated();

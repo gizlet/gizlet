@@ -360,7 +360,11 @@ a.rig-cart:hover { transform: rotate(var(--cart-tilt)); }
 .shelf .row-head a:hover { text-decoration: underline; }
 .shelf .ph-star { color: var(--cobalt); font-size: .9em; }
 .shelf-picks:not(:last-child) { margin-bottom: clamp(30px, 4vw, 50px); }
-.shelf .tablist { margin-bottom: 24px; }
+.shelf-bar { display: flex; align-items: center; gap: 14px; margin-bottom: 24px; box-shadow: inset 0 -2px var(--line); }
+.shelf-bar .tablist { flex: 1; min-width: 0; }
+.shelf-total { flex: none; font-size: 15px; font-weight: 650; color: var(--dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.shelf-bar .shelf-total { margin: 0 0 6px auto; }
+.shelf .row-head a .shelf-total { margin-right: 8px; }
 .shelf-panel h2 { display: none; }
 @media (scripting: none) {
   .shelf .tablist { display: none; }
@@ -1964,10 +1968,15 @@ a.menu-item:hover, .menu-item.active { background: #1011140d; }
 .tablist.folder .n { min-width: 22px; padding: 1px 7px; font-size: 12.5px; text-align: center; color: var(--ink); background: var(--sun); border-radius: 999px; }
 .tablist.segmented [role="tab"] { padding: 9px 14px; font-size: 14px; color: var(--ink); background: transparent; border-radius: 8px; }
 .tablist.segmented [role="tab"][aria-selected="true"] { color: #fff; background: var(--ink); }
-.tablist.underline { gap: clamp(20px, 3vw, 36px); box-shadow: inset 0 -2px var(--line); }
+.tablist.underline { gap: clamp(20px, 3vw, 36px); }
 .tablist.underline [role="tab"] { padding: 8px 0 14px; color: var(--dim); font: 750 clamp(16px, 2vw, 21px)/1.3 var(--sans); background: none; border-radius: 0; }
 .tablist.underline [role="tab"]:hover { color: var(--ink); }
 .tablist.underline [role="tab"][aria-selected="true"] { color: var(--cobalt); box-shadow: inset 0 -4px; }
+@media (max-width: 480px) {
+  .tablist.underline { gap: 12px; }
+  .tablist.underline [role="tab"] { font-size: 15px; }
+  .shelf-total { font-size: 13px; }
+}
 .tablist.rail { display: grid; gap: 2px; overflow: visible; }
 .tablist.rail .tablist-group { display: flex; align-items: center; margin: 18px 0 4px; padding: 0 12px; font-size: 12px; font-weight: 700; color: var(--dim); }
 .tablist.rail .tablist-group:first-child { margin-top: 0; }

@@ -25,14 +25,15 @@ const ticker = (t) => {
 };
 
 /** Keep hand-picked collections on display. The automatic lists often overlap, so share one grid area. */
-function shelf(sections, t, lang) {
-  if (!sections.length) return html`<div class="row-head"><h2>${t.home.emptyTitle}</h2></div>
+function shelf({ sections, total }, t, lang) {
+  const count = total == null ? "" : html`<span class="shelf-total">${t.home.catalogTotal(new Intl.NumberFormat(lang).format(total))}</span>`;
+  if (!sections.length) return html`<div class="row-head"><h2>${t.home.emptyTitle}</h2>${count}</div>
     ${empty(ghostCart, t.home.emptyText, { action: html`<a class="btn" href="#make">${t.home.emptyButton}</a>` })}`;
 
   const automatic = (s) => Object.hasOwn(t.home.sections, s.id);
   const picks = sections.filter((s) => !automatic(s));
   const lists = sections.filter(automatic);
-  const all = html`<a href="/explore">${t.home.seeAll}${icon("arrow-right")}</a>`;
+  const all = html`<a href="/explore">${lists.length < 2 ? count : ""}${t.home.seeAll}${icon("arrow-right")}</a>`;
   const grid = (s) => html`<div class="carts cover-grid">${s.gizlets.map((g) => cart(g, t, lang, { cover: true }))}</div>`;
   const collections = picks.map((s, i) => html`<div class="shelf-picks">
     <div class="row-head"><h2>${icon("star")}${localized(s.titles, s.title, lang)}</h2>${i === 0 ? all : ""}</div>
@@ -46,7 +47,7 @@ function shelf(sections, t, lang) {
   const tabs = lists.map(({ id }) => ({ id: `shelf-tab-${id}`, panel: `shelf-${id}`, text: t.home.sections[id] }));
   return html`${collections}
     ${picks.length ? "" : html`<div class="row-head"><h2>${t.nav.explore}</h2>${all}</div>`}
-    ${tablist(t.nav.explore, tabs, { variant: "underline" })}
+    <div class="shelf-bar">${tablist(t.nav.explore, tabs, { variant: "underline" })}${count}</div>
     ${lists.map((s, i) => html`<div class="shelf-panel" role="tabpanel" id="${tabs[i].panel}" aria-labelledby="${tabs[i].id}"${i ? raw(" hidden") : ""}>
       <h2>${tabs[i].text}</h2>
       ${grid(s)}
@@ -105,7 +106,7 @@ export function render(d, { t, lang }) {
 ${ticker(t)}
 
 <section id="gizlets" class="wrap shelf">
-  ${shelf(d.sections, t, lang)}
+  ${shelf(d, t, lang)}
 </section>
 
 ${community(t)}
