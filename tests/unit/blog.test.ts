@@ -1,6 +1,21 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { CATEGORIES, isCategory, parsePostInput, postState, type PostRow } from "../../src/blog.ts";
+import {
+  CATEGORIES,
+  createPost,
+  isCategory,
+  myHelpfulPosts,
+  parsePostInput,
+  postHelpfulState,
+  postState,
+  publishPost,
+  setPostHelpful,
+  updatePost,
+  withdrawPost,
+  type PostRow,
+} from "../../src/blog.ts";
+import type { Env } from "../../src/env.ts";
+import { d1, migrated } from "./d1-sqlite.ts";
 
 test("posts: fields are trimmed and checked", () => {
   assert.deepEqual(parsePostInput({ slug: " Hello-World ", title: " Hello ", summary: " s ", body: "a\r\nb" }), { slug: "hello-world", title: "Hello", summary: "s", body: "a\nb" });
@@ -49,4 +64,61 @@ test("a post is in one of the blog's four sections, whose names no post may take
   assert.equal((parsePostInput({ slug: "map-of-the-store", title: "x", category: "news" }) as { slug: string }).slug, "map-of-the-store");
   // A longer address that only starts with a section's name is a post's.
   assert.equal((parsePostInput({ slug: "news-from-the-store", title: "x", category: "news" }) as { slug: string }).slug, "news-from-the-store");
+});
+
+test("helpful marks: one per account and post, idempotent, survives slug renames, hidden while withdrawn", async () => {
+  const sqlite = migrated();
+  try {
+    const env = { DB: d1(sqlite), SITE_ORIGIN: "https://gizlet.io" } as unknown as Env;
+    const created = await createPost(env, { slug: "helpful-guide", title: "Helpful Guide", summary: "", body: "Body", category: "users" }, "editor");
+    assert.ok("post" in created);
+    const id = created.post.id;
+
+    // Drafts cannot be marked helpful and never reveal their slug.
+    assert.equal(await postHelpfulState(env, "helpful-guide", "u1"), null);
+    assert.equal(await setPostHelpful(env, "helpful-guide", "u1", true), null);
+
+    // Publish: count starts at 0.
+    const pub = await publishPost(env, id, created.post.revision, "editor");
+    assert.ok("post" in pub);
+    assert.deepEqual(await postHelpfulState(env, "helpful-guide", "u1"), { slug: "helpful-guide", helpful: false, helpful_count: 0 });
+
+    // Mark twice: idempotent, count stays 1.
+    const first = await setPostHelpful(env, "helpful-guide", "u1", true);
+    assert.deepEqual(first, { slug: "helpful-guide", helpful: true, helpful_count: 1, changed: true });
+    const dup = await setPostHelpful(env, "helpful-guide", "u1", true);
+    assert.deepEqual(dup, { slug: "helpful-guide", helpful: true, helpful_count: 1, changed: false });
+
+    // Second user increments to 2.
+    const second = await setPostHelpful(env, "helpful-guide", "u2", true);
+    assert.deepEqual(second, { slug: "helpful-guide", helpful: true, helpful_count: 2, changed: true });
+    assert.deepEqual(await myHelpfulPosts(env, "u1"), ["helpful-guide"]);
+    assert.deepEqual(await postHelpfulState(env, "helpful-guide", "u1"), { slug: "helpful-guide", helpful: true, helpful_count: 2 });
+
+    // Renaming the post slug preserves existing marks because blog_helpful references post_id.
+    const renamed = await updatePost(env, id, pub.post.revision, { slug: "renamed-guide", title: "Helpful Guide", summary: "", body: "Body" }, "editor");
+    assert.ok("post" in renamed);
+    const repub = await publishPost(env, id, renamed.post.revision, "editor");
+    assert.ok("post" in repub);
+    assert.equal(await postHelpfulState(env, "helpful-guide", "u1"), null);
+    assert.deepEqual(await postHelpfulState(env, "renamed-guide", "u1"), { slug: "renamed-guide", helpful: true, helpful_count: 2 });
+    assert.deepEqual(await myHelpfulPosts(env, "u1"), ["renamed-guide"]);
+
+    // Withdrawing hides the post from reader endpoints and myHelpfulPosts, while preserving marks when republished.
+    await withdrawPost(env, id);
+    assert.equal(await postHelpfulState(env, "renamed-guide", "u1"), null);
+    assert.equal(await setPostHelpful(env, "renamed-guide", "u1", false), null);
+    assert.deepEqual(await myHelpfulPosts(env, "u1"), []);
+    const back = await publishPost(env, id, repub.post.revision, "editor");
+    assert.ok("post" in back);
+    assert.equal(back.post.helpful_count, 2);
+
+    // Unmarking decrements cleanly and is idempotent.
+    assert.deepEqual(await setPostHelpful(env, "renamed-guide", "u1", false), { slug: "renamed-guide", helpful: false, helpful_count: 1, changed: true });
+    assert.deepEqual(await setPostHelpful(env, "renamed-guide", "u1", false), { slug: "renamed-guide", helpful: false, helpful_count: 1, changed: false });
+    assert.deepEqual(await myHelpfulPosts(env, "u1"), []);
+    assert.deepEqual(await postHelpfulState(env, "renamed-guide", "u2"), { slug: "renamed-guide", helpful: true, helpful_count: 1 });
+  } finally {
+    sqlite.close();
+  }
 });

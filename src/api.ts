@@ -43,7 +43,10 @@ import {
   CATEGORIES as BLOG_CATEGORIES,
   RESERVED_SLUGS,
   FEATURED_MAX,
+  myHelpfulPosts,
+  postHelpfulState,
   setFeatured,
+  setPostHelpful,
   parsePostInput,
   postJson,
   publishPost,
@@ -295,6 +298,8 @@ api.get("/api/v1", (c) =>
       "PUT|DELETE /api/v1/me/ratings/github.com/{owner}/{repo}",
       "GET /api/v1/me/wants",
       "PUT|DELETE /api/v1/me/wants/{handheld}",
+      "GET /api/v1/me/blog/helpful",
+      "GET|PUT|DELETE /api/v1/me/blog/helpful/{slug}",
       "GET|PUT|DELETE /api/v1/me/input",
       "GET /api/v1/me/likes",
       "PUT|DELETE /api/v1/me/likes/github.com/{owner}/{repo}",
@@ -2099,6 +2104,40 @@ api.delete(WANT, (c) =>
   }),
 );
 
+// --- Blog helpful marks (src/blog.ts) -----------------------------------------------------------
+
+/** Published blog posts the signed-in user marked helpful, newest first: their published slugs. */
+api.get("/api/v1/me/blog/helpful", (c) => signedIn(c, async (u) => c.json({ helpful: await myHelpfulPosts(c.env, u.id) }, 200, noStore)));
+
+const BLOG_HELPFUL = "/api/v1/me/blog/helpful/:slug{[a-z0-9-]{1,80}}";
+
+/** Whether the signed-in user marked a published post helpful, and its count. */
+api.get(BLOG_HELPFUL, (c) =>
+  signedIn(c, async (u) => {
+    const state = await postHelpfulState(c.env, c.req.param("slug"), u.id);
+    return state ? c.json(state, 200, noStore) : apiError(c, 404, "not_found", "no such published post");
+  }),
+);
+
+/** Mark a published post as helpful; marking it again changes nothing. */
+api.put(BLOG_HELPFUL, (c) =>
+  signedIn(c, async (u) => {
+    const saved = await setPostHelpful(c.env, c.req.param("slug"), u.id, true);
+    return saved
+      ? c.json({ slug: saved.slug, helpful: true, helpful_count: saved.helpful_count }, 200, noStore)
+      : apiError(c, 404, "not_found", "no such published post");
+  }),
+);
+
+/** Remove a helpful mark from a published post. */
+api.delete(BLOG_HELPFUL, (c) =>
+  signedIn(c, async (u) => {
+    const saved = await setPostHelpful(c.env, c.req.param("slug"), u.id, false);
+    return saved
+      ? c.json({ slug: saved.slug, helpful: false, helpful_count: saved.helpful_count }, 200, noStore)
+      : apiError(c, 404, "not_found", "no such published post");
+  }),
+);
 /** Writes take application/json only, so another site's form cannot post one. */
 const notJson = (c: C) => !(c.req.header("content-type") ?? "").toLowerCase().startsWith("application/json");
 

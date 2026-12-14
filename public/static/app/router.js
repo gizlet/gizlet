@@ -36,7 +36,7 @@ const BEHAVIORS = {
   cloud: ["cloud"],
   controllers: ["controllers"],
   "gizlet-manage": ["gizlet-manage"],
-  post: ["blog-toc", "blog-frame", "code-copy"],
+  post: ["blog-toc", "blog-frame", "blog-helpful", "code-copy"],
 };
 /** Paths that are not pages of this site: downloads, the API, files, redirects elsewhere. */
 const NOT_PAGES = /^\/(?:assets|api|static|sdk\/|play\/|blog-frame\/|_[a-z]|status(?:$|[/?])|flash\/|blog\/feed\.xml|blog\/[a-z0-9-]+\.md$|llms\.txt$|sw\.js|favicon\.ico)/;

@@ -1,6 +1,6 @@
 // Public blog reading in the browser: sandboxed HTML posts & Markdown live blocks, code copy,
-// multilingual translations, section tabs, pinwheel map, callouts/steps/tables/cards, and phone layout.
-// Staff editing and Apps curation tests live in gizlet/gizlet-dashboard.
+// multilingual translations, section tabs, pinwheel map, callouts/steps/tables/cards, helpful
+// button with confetti, and phone layout. Staff editing & Apps curation live in gizlet-dashboard.
 import type { Page } from "@playwright/test";
 import { expect, ready, test, waitForSamples } from "./helpers";
 
@@ -342,6 +342,85 @@ test("every published post fits a phone, in every language: nothing scrolls the 
       const wide = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
       expect(wide, `${lang} ${slug}`).toBeLessThanOrEqual(0);
     }
+  }
+  expect(problems).toEqual([]);
+});
+
+test("readers mark a blog post helpful with confetti, sign-in handoff, and reduced motion", async ({ browser, baseURL, page, problems }) => {
+  const slug = `helpful-e2e-${Date.now()}`;
+  const title = `Helpful post ${Date.now()}`;
+  const id = await seedPublishedPost(page, { slug, title, category: "news", body: `${title} body` });
+
+  const readerEmail = `reader-${Date.now()}@example.com`;
+  const readerPassword = "a reader e2e password";
+  const api = await browser.newContext({ baseURL });
+  const signUp = await api.request.post("/api/v1/auth/sign-up/email", {
+    headers: { origin: baseURL! },
+    data: { email: readerEmail, password: readerPassword, name: "Helpful Reader", callbackURL: "/account" },
+  });
+  expect(signUp.ok()).toBe(true);
+  const mail = (await (await api.request.get(`/api/v1/dev/mail?to=${encodeURIComponent(readerEmail)}`)).json()) as { link: string };
+  await api.request.get(mail.link);
+  await api.close();
+
+  const readerCtx = await browser.newContext({ baseURL });
+  const reader = await readerCtx.newPage();
+  const readerProblems: string[] = [];
+  reader.on("pageerror", (e) => readerProblems.push(`script error: ${e.message}`));
+  reader.on("console", (m) => {
+    if (m.type() === "error" && /Content Security Policy|Refused to/.test(m.text())) readerProblems.push(m.text());
+  });
+  try {
+    await reader.goto(`/blog/${slug}`);
+    await ready(reader, "post");
+    const btn = reader.locator("button.helpful-btn");
+    await expect(btn).toHaveAttribute("aria-pressed", "false");
+    await expect(btn.locator(".helpful-n")).toHaveText("0");
+    await expect(reader.locator(".blog-helpful-prompt")).toHaveText("Was this post helpful?");
+
+    await reader.goto(`/blog/${slug}?helpful=1`);
+    await ready(reader, "post");
+    await expect(reader).toHaveURL(new RegExp(`/blog/${slug}$`));
+    await expect(btn).toHaveAttribute("aria-pressed", "false");
+
+    await btn.click();
+    const modal = reader.locator("#blog-helpful-signin");
+    await expect(modal).toBeVisible();
+    await modal.getByRole("link", { name: "Sign in" }).click();
+    await ready(reader, "login");
+    await reader.fill('#signin input[name="email"]', readerEmail);
+    await reader.fill('#signin input[name="password"]', readerPassword);
+    await reader.click('#signin button[type="submit"]');
+    await ready(reader, "post");
+    await expect(reader).toHaveURL(new RegExp(`/blog/${slug}#blog-helpful$`));
+    await expect(btn).toHaveAttribute("aria-pressed", "true");
+    await expect(btn.locator(".helpful-n")).toHaveText("1");
+    await expect(reader.locator(".blog-helpful-prompt")).toHaveText("Marked as helpful. Thanks for the feedback!");
+    await expect(reader.locator("canvas.confetti-burst")).toHaveCount(0, { timeout: 5000 });
+
+    await btn.click();
+    await expect(btn).toHaveAttribute("aria-pressed", "false");
+    await expect(btn.locator(".helpful-n")).toHaveText("0");
+    await expect(reader.locator(".blog-helpful-prompt")).toHaveText("Was this post helpful?");
+    await expect(reader.locator("canvas.confetti-burst")).toHaveCount(0);
+
+    await btn.click();
+    await expect(btn).toHaveAttribute("aria-pressed", "true");
+    await expect(btn.locator(".helpful-n")).toHaveText("1");
+    await expect(reader.locator("canvas.confetti-burst")).toHaveCount(1);
+    await expect(reader.locator("canvas.confetti-burst")).toHaveCount(0, { timeout: 5000 });
+
+    await reader.emulateMedia({ reducedMotion: "reduce" });
+    await btn.click();
+    await expect(btn).toHaveAttribute("aria-pressed", "false");
+    await btn.click();
+    await expect(btn).toHaveAttribute("aria-pressed", "true");
+    await expect(btn.locator(".helpful-n")).toHaveText("1");
+    await expect(reader.locator("canvas.confetti-burst")).toHaveCount(0);
+    expect(readerProblems).toEqual([]);
+  } finally {
+    await readerCtx.close();
+    await page.request.delete(`/api/v1/dev/blog/posts/${id}`);
   }
   expect(problems).toEqual([]);
 });

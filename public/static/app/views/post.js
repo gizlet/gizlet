@@ -7,7 +7,7 @@
 // /blog/<slug>.md.
 // Data: src/blog-page.ts (blogPostData), as src/site.ts sends it.
 import { html, raw } from "../html.js";
-import { day } from "../text.js";
+import { day, plural } from "../text.js";
 import { icon } from "../ui.js";
 import { frameHtml } from "../frames.js";
 import { chip, topics } from "./blog.js";
@@ -60,6 +60,21 @@ export function render(d, { t: all, lang }) {
     <p><a href="/blog/${d.category}">${chip(d.category, "small")}${section} · ${all.blog.index.count(d.count)}</a><a href="/blog/map">${all.blog.index.map}</a></p>
   </nav>`
     : "";
+  const helpfulCount = d.helpful_count ?? 0;
+  const helpful = html`<section class="blog-helpful" id="blog-helpful">
+    <div class="blog-helpful-copy">
+      <p class="blog-helpful-prompt">${t.helpfulPrompt}</p>
+      <p class="blog-helpful-status" role="status"></p>
+    </div>
+    <button type="button" class="helpful-btn" data-helpful="${d.slug}" data-count="${helpfulCount}" aria-pressed="false" title="${plural(lang, t.helpfulCount, helpfulCount)}">${icon("thumbs-up")}<span class="helpful-label">${t.helpful}</span><span class="helpful-n">${new Intl.NumberFormat(lang).format(helpfulCount)}</span></button>
+  </section>`;
+  const signIn = html`<dialog id="blog-helpful-signin" class="modal" aria-labelledby="blog-helpful-signin-title">
+    <div class="modal-body">
+      <h2 id="blog-helpful-signin-title">${t.helpfulSignInTitle}</h2>
+      <p>${t.helpfulSignInText}</p>
+      <form method="dialog" class="btns"><a class="btn sun" href="/login?next=${encodeURIComponent(`/blog/${d.slug}#blog-helpful`)}">${all.community.js.signIn}</a><button class="btn" value="cancel">${all.community.js.notNow}</button></form>
+    </div>
+  </dialog>`;
   const body = d.frame
     ? html`<div class="blog-body blog-framed">${raw(frameHtml(d.frame, d.title))}</div>`
     : html`<div class="prose blog-body" lang="${d.locale ?? lang}">${raw(d.html)}</div>`;
@@ -73,6 +88,8 @@ export function render(d, { t: all, lang }) {
   </header>
   ${contents ? toc(headings, t.toc, d.locale ?? lang) : ""}
   ${body}
+  ${helpful}
   ${keepReading}
-</article>`;
+</article>
+${signIn}`;
 }

@@ -1,5 +1,5 @@
-# Public blog reading, 4-locale rendering, sandboxed /blog-frame/:locale/:slug frames, RSS, /llms.txt,
-# and confirmation that legacy admin/editor routes moved to dashboard.gizlet.io (404 here).
+# Public blog reading, 4-locale rendering, sandboxed /blog-frame/:locale/:slug frames, helpful marks,
+# RSS, /llms.txt, and confirmation that legacy admin/editor routes moved to dashboard.gizlet.io (404 here).
 
 # Better Auth allows 3 sign-ups from one address within 10 s of the last one: wait out the window
 # earlier files leave, so this sign-up and the device simulation's after it fit in one.
@@ -106,8 +106,12 @@ HTTP 201
 [Captures]
 post_id: jsonpath "$.id"
 
-# Unpublished draft is not visible publicly.
+# Unpublished draft is not visible publicly and cannot be marked helpful.
 GET {{base}}/blog/hello-{{run}}
+HTTP 404
+
+PUT {{base}}/api/v1/me/blog/helpful/hello-{{run}}
+Authorization: Bearer {{reader}}
 HTTP 404
 
 POST {{base}}/api/v1/dev/blog/posts/{{post_id}}/publish
@@ -154,6 +158,40 @@ GET {{base}}/llms.txt
 HTTP 200
 [Asserts]
 body contains "/blog/hello-{{run}}.md"
+
+# Public readers can mark published posts helpful, list them, and unmark them.
+PUT {{base}}/api/v1/me/blog/helpful/hello-{{run}}
+Authorization: Bearer {{reader}}
+HTTP 200
+[Asserts]
+header "cache-control" == "no-store"
+jsonpath "$.slug" == "hello-{{run}}"
+jsonpath "$.helpful" == true
+jsonpath "$.helpful_count" == 1
+
+GET {{base}}/api/v1/me/blog/helpful
+Authorization: Bearer {{reader}}
+HTTP 200
+[Asserts]
+jsonpath "$.helpful" contains "hello-{{run}}"
+
+GET {{base}}/_data/en/blog/hello-{{run}}
+HTTP 200
+[Asserts]
+jsonpath "$.data.helpful_count" == 1
+
+GET {{base}}/blog/hello-{{run}}?lang=en
+HTTP 200
+[Asserts]
+xpath "string(//button[@data-helpful='hello-{{run}}']//span[@class='helpful-n'])" == "1"
+
+DELETE {{base}}/api/v1/me/blog/helpful/hello-{{run}}
+Authorization: Bearer {{reader}}
+HTTP 200
+[Asserts]
+jsonpath "$.slug" == "hello-{{run}}"
+jsonpath "$.helpful" == false
+jsonpath "$.helpful_count" == 0
 
 # Seed and publish a standalone HTML post; verify sandboxed frame isolation.
 POST {{base}}/api/v1/dev/blog/posts
@@ -214,6 +252,23 @@ HTTP 204
 
 DELETE {{base}}/api/v1/dev/users/{{reader_id}}/roles/editor
 HTTP 200
+
+# Signed-in non-staff reader can mark seeded post helpful and undo it.
+PUT {{base}}/api/v1/me/blog/helpful/handhelds
+Authorization: Bearer {{reader}}
+HTTP 200
+[Asserts]
+jsonpath "$.slug" == "handhelds"
+jsonpath "$.helpful" == true
+jsonpath "$.helpful_count" == 1
+
+DELETE {{base}}/api/v1/me/blog/helpful/handhelds
+Authorization: Bearer {{reader}}
+HTTP 200
+[Asserts]
+jsonpath "$.slug" == "handhelds"
+jsonpath "$.helpful" == false
+jsonpath "$.helpful_count" == 0
 
 # Invalid blog routes return 404.
 GET {{base}}/blog?page=0

@@ -39,6 +39,7 @@ test("0054 retires derived cleanup hints and leaves pending Fame work intact", (
 function reader(db: DatabaseSync) {
   const has = (column: string) => db.prepare("SELECT 1 FROM pragma_table_info('blog_posts') WHERE name = ?").get(column);
   if (!has("published_format")) apply(db, "0043_blog_format.sql");
+  if (!has("helpful_count")) apply(db, "0057_blog_helpful.sql");
   return { DB: { prepare: (sql: string) => ({ bind: (...values: string[]) => ({ first: async () => db.prepare(sql).get(...values) ?? null }) }) } } as never;
 }
 
@@ -323,7 +324,7 @@ test("0017_blog_languages keeps legacy published slugs, dates and original copy 
   const post = await publishedPost(env, "old-address", "ja");
   assert.deepEqual({ ...post }, {
     slug: "old-address", title: "原文", summary: "摘要", body: "正文", published_at: 2, revised_at: 2,
-    category: "uncategorized", tags: "[]", locale: "en", format: "markdown",
+    category: "uncategorized", tags: "[]", locale: "en", format: "markdown", helpful_count: 0,
   });
   assert.equal(await publishedPost(env, "next-address", "en"), null);
   assert.equal(await publishedPost(env, "never-live", "en"), null);
@@ -876,6 +877,33 @@ test("0048_gizlet_management backfills release sources and cleans up management 
     assert.equal(db.prepare("SELECT count(*) AS n FROM hosted_tags WHERE repo = 'github.com/o/gh'").get()?.n, 0);
     assert.equal(db.prepare("SELECT count(*) AS n FROM hosted_blobs WHERE repo = 'github.com/o/gh'").get()?.n, 0);
     assert.equal(db.prepare("SELECT count(*) AS n FROM links WHERE id = 'draft-link'").get()?.n, 0);
+  } finally {
+    db.close();
+  }
+});
+
+test("0057_blog_helpful adds helpful_count with default 0, enforces one mark per post and account, and cascades on delete", () => {
+  const migration = "0057_blog_helpful.sql";
+  const db = before(migration);
+  try {
+    db.exec(`
+      PRAGMA foreign_keys = ON;
+      INSERT INTO blog_posts (slug, title, published_slug, published_title, published_at, revised_at, created_by, updated_by, created_at, updated_at)
+      VALUES ('existing-post', 'Existing', 'existing-post', 'Existing', 1, 1, 'u1', 'u1', 1, 1);
+    `);
+
+    apply(db, migration);
+
+    const post = db.prepare("SELECT id, helpful_count FROM blog_posts WHERE slug = 'existing-post'").get() as { id: number; helpful_count: number };
+    assert.equal(post.helpful_count, 0);
+
+    db.prepare("INSERT INTO blog_helpful (post_id, user_id, created_at) VALUES (?, 'user-a', 10)").run(post.id);
+    assert.throws(() => db.prepare("INSERT INTO blog_helpful (post_id, user_id, created_at) VALUES (?, 'user-a', 20)").run(post.id));
+    db.prepare("INSERT INTO blog_helpful (post_id, user_id, created_at) VALUES (?, 'user-b', 20)").run(post.id);
+    assert.equal(db.prepare("SELECT count(*) AS n FROM blog_helpful WHERE post_id = ?").get(post.id)?.n, 2);
+
+    db.prepare("DELETE FROM blog_posts WHERE id = ?").run(post.id);
+    assert.equal(db.prepare("SELECT count(*) AS n FROM blog_helpful WHERE post_id = ?").get(post.id)?.n, 0);
   } finally {
     db.close();
   }

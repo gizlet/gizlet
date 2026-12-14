@@ -67,6 +67,7 @@ export interface PostRow {
   published_body: string | null;
   published_at: number | null;
   revised_at: number | null;
+  helpful_count: number;
   created_by: string;
   updated_by: string;
   published_by: string | null;
@@ -86,6 +87,7 @@ export interface PublishedPost {
   category: Category;
   tags: string;
   format: Format;
+  helpful_count: number;
 }
 
 /** Never published or withdrawn; published as drafted; or published with changes not yet published. */
@@ -294,6 +296,7 @@ export function postJson(env: Env, p: PostRow, withBody = true) {
     published_slug: p.published_slug,
     published_at: p.published_slug ? iso(p.published_at) : null,
     revised_at: iso(p.revised_at),
+    helpful_count: p.helpful_count,
     created_at: iso(p.created_at),
     updated_at: iso(p.updated_at),
   };
@@ -301,7 +304,8 @@ export function postJson(env: Env, p: PostRow, withBody = true) {
 
 const published = (withBody: boolean) => `SELECT published_slug AS slug, coalesce(t.title, published_title) AS title,
   coalesce(t.summary, published_summary) AS summary, ${withBody ? "coalesce(t.body, published_body)" : "''"} AS body,
-  coalesce(t.locale, published_source_locale) AS locale, published_category AS category, published_tags AS tags, published_format AS format, published_at, revised_at
+  coalesce(t.locale, published_source_locale) AS locale, published_category AS category, published_tags AS tags, published_format AS format,
+  p.helpful_count, published_at, revised_at
   FROM blog_posts p LEFT JOIN blog_translations t ON t.post_id = p.id AND t.translation_key = p.published_translation_key AND t.locale = ?
   WHERE published_slug IS NOT NULL`;
 
@@ -390,4 +394,50 @@ export async function publishedFront(env: Env, locale: Locale, latest: number) {
     env.DB.prepare(`${published(false)} AND NOT EXISTS (${pinned}) ORDER BY published_at DESC, p.id DESC LIMIT ?`).bind(locale, latest),
   ]);
   return { featured: featured!.results, latest: newest!.results };
+}
+
+// --- Helpful marks --------------------------------------------------------------------------------
+
+/** Published posts this user marked helpful, newest first: their published slugs. */
+export async function myHelpfulPosts(env: Env, userId: string): Promise<string[]> {
+  const { results } = await env.DB.prepare(
+    `SELECT p.published_slug AS slug FROM blog_helpful h JOIN blog_posts p ON p.id = h.post_id
+      WHERE h.user_id = ? AND p.published_slug IS NOT NULL ORDER BY h.created_at DESC LIMIT 1000`,
+  ).bind(userId).all<{ slug: string }>();
+  return results.map((r) => r.slug);
+}
+
+/** Whether a user marked a published post helpful, and its count; null when no published post has `slug`. */
+export async function postHelpfulState(env: Env, slug: string, userId: string): Promise<{ slug: string; helpful: boolean; helpful_count: number } | null> {
+  const row = await env.DB.prepare(
+    `SELECT p.published_slug AS slug, p.helpful_count, EXISTS (SELECT 1 FROM blog_helpful h WHERE h.post_id = p.id AND h.user_id = ?) AS helpful
+      FROM blog_posts p WHERE p.published_slug = ?`,
+  ).bind(userId, slug).first<{ slug: string; helpful_count: number; helpful: number }>();
+  return row ? { slug: row.slug, helpful: row.helpful === 1, helpful_count: row.helpful_count } : null;
+}
+
+/**
+ * Mark or unmark a published post as helpful; its count after, and whether this changed anything.
+ * Null when no published post has `slug`.
+ */
+export async function setPostHelpful(
+  env: Env, slug: string, userId: string, helpful: boolean,
+): Promise<{ slug: string; helpful: boolean; helpful_count: number; changed: boolean } | null> {
+  const post = await env.DB.prepare("SELECT id FROM blog_posts WHERE published_slug = ?").bind(slug).first<{ id: number }>();
+  if (!post) return null;
+  const write = helpful
+    ? env.DB.prepare(
+      "INSERT INTO blog_helpful (post_id, user_id, created_at) SELECT id, ?2, ?3 FROM blog_posts WHERE id = ?1 AND published_slug = ?4 ON CONFLICT (post_id, user_id) DO NOTHING",
+    ).bind(post.id, userId, Date.now(), slug)
+    : env.DB.prepare(
+      "DELETE FROM blog_helpful WHERE post_id = ?1 AND user_id = ?2 AND EXISTS (SELECT 1 FROM blog_posts WHERE id = ?1 AND published_slug = ?3)",
+    ).bind(post.id, userId, slug);
+  const [written, , current] = await env.DB.batch<{ published_slug: string | null; helpful_count: number }>([
+    write,
+    env.DB.prepare("UPDATE blog_posts SET helpful_count = (SELECT COUNT(*) FROM blog_helpful WHERE post_id = ?1) WHERE id = ?1").bind(post.id),
+    env.DB.prepare("SELECT published_slug, helpful_count FROM blog_posts WHERE id = ?1 AND published_slug = ?2").bind(post.id, slug),
+  ]);
+  const row = current?.results[0];
+  if (!row?.published_slug) return null;
+  return { slug: row.published_slug, helpful, helpful_count: row.helpful_count, changed: (written?.meta.changes ?? 0) > 0 };
 }
