@@ -266,5 +266,27 @@ test("migration 0055 migrates featured gizlets to awesome, credits the started s
   const already = db.prepare(`SELECT marks, score FROM gizlets WHERE repo = 'github.com/test/already-awesome'`).get() as { marks: string; score: number };
   assert.equal(already.marks, '["awesome"]');
   assert.equal(already.score, 60);
+
+  // Applying 0056 drops legacy collections/collection_items, preserves blog_featured,
+  // and keeps the remove_gizlet trigger working without referencing collection_items.
+  const m0056 = MIGRATIONS.find((f) => f.startsWith("0056_"));
+  assert.ok(m0056, "0056 migration must exist");
+  applyMigration(db, m0056);
+
+  const tablesAfter = db.prepare(`SELECT name FROM sqlite_master WHERE type = 'table'`).all().map((r) => String(r.name));
+  assert.ok(!tablesAfter.includes("collections"), "collections should be dropped");
+  assert.ok(!tablesAfter.includes("collection_items"), "collection_items should be dropped");
+  assert.ok(tablesAfter.includes("blog_featured"), "blog_featured must remain intact");
+
+  // Trigger remove_gizlet fires cleanly on INSERT INTO deleted_gizlets
+  db.prepare(`INSERT INTO deleted_gizlets (repo, purged_at) VALUES ('github.com/test/from-collection', ?)`).run(now);
+  assert.equal(
+    db.prepare(`SELECT count(*) AS n FROM gizlets WHERE repo = 'github.com/test/from-collection'`).get()?.n,
+    0,
+  );
+  assert.equal(
+    db.prepare(`SELECT count(*) AS n FROM marks WHERE repo = 'github.com/test/from-collection'`).get()?.n,
+    0,
+  );
   db.close();
 });

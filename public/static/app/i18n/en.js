@@ -565,7 +565,7 @@ export default {
       groups: { desktop: "Desktop app", website: "Website", handheld: "Handheld", start: "Start here", make: "Make", publish: "Publish", reference: "Reference" },
       posts: {
         "flash-gizlet-os-r36s": "Install the desktop app", "desktop-launcher": "Desktop Launcher manual",
-        "device-sign-in": "Device sign-in", openrouter: "AI through OpenRouter", "earn-fame": "Earn Fame", "follow-gizlet": "Stay up to date",
+        "device-sign-in": "Device sign-in", openrouter: "AI through OpenRouter", "earn-fame": "Earn Fame", "store-default-ranking": "Store default ranking", "follow-gizlet": "Stay up to date",
         handhelds: "Supported handhelds and voting", "launcher-basics": "Handheld Launcher manual",
         "your-first-gizlet-in-one-sentence": "Your first Gizlet in one sentence", "how-gizlet-works": "How Gizlet works",
         "choose-a-stack": "Choosing a stack", "handheld-game-design": "Designing for handhelds",

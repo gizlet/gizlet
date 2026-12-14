@@ -16,7 +16,7 @@ export const CATEGORY_ICONS = { news: "megaphone", users: "game-controller", dev
 export const BLOG_MAP = {
   users: [
     { group: "desktop", posts: ["flash-gizlet-os-r36s", "desktop-launcher"] },
-    { group: "website", posts: ["device-sign-in", "openrouter", "earn-fame", "follow-gizlet"] },
+    { group: "website", posts: ["device-sign-in", "openrouter", "earn-fame", "store-default-ranking", "follow-gizlet"] },
     { group: "handheld", posts: ["handhelds", "launcher-basics"] },
   ],
   developers: [

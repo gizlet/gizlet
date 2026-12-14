@@ -527,7 +527,7 @@ export default {
       groups: { desktop: "桌面程序", website: "网站", handheld: "掌机", start: "从这里开始", make: "制作", publish: "发布", reference: "参考" },
       posts: {
         "flash-gizlet-os-r36s": "安装桌面程序", "desktop-launcher": "桌面程序使用说明",
-        "device-sign-in": "设备登录", openrouter: "用 OpenRouter 接入 AI", "earn-fame": "获得 Fame", "follow-gizlet": "获取最新消息",
+        "device-sign-in": "设备登录", openrouter: "用 OpenRouter 接入 AI", "earn-fame": "获得 Fame", "store-default-ranking": "商店默认排序与精选", "follow-gizlet": "获取最新消息",
         handhelds: "支持的掌机与投票", "launcher-basics": "掌机启动器使用说明",
         "your-first-gizlet-in-one-sentence": "一句话做出第一个 Gizlet", "how-gizlet-works": "Gizlet 怎么运作",
         "choose-a-stack": "选技术栈", "handheld-game-design": "掌机游戏的玩法设计",
