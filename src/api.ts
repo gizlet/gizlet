@@ -1,7 +1,28 @@
 import { Hono, type Context } from "hono";
 import { cors } from "hono/cors";
 import { githubAccount, gizletManageAccess, lanHandheld, myDevices, myGizlets, myWants, setDeviceInfo, signInMethods, signOutDevice, type AccountUser } from "./account";
-import { browserName, COMPUTER_CLIENTS, HANDHELD_CLIENT, LAN_KEY, lanKeys, lanOrigin, NONCE, parseLan, signTicket, TICKET_SECONDS } from "./lan";
+import { browserName, COMPUTER_CLIENTS, HANDHELD_CLIENT, LAN_KEY, lanKeys, lanOrigin, NONCE, parseLan, signTicket, TICKET_SECONDS, type GatewayClientKind } from "./lan";
+import {
+  applyToGateway,
+  approveGatewayMember,
+  clearGatewayEndpoint,
+  connectToGateway,
+  createGateway,
+  deleteGateway,
+  GATEWAY_ID,
+  inviteToGateway,
+  listGatewayMembers,
+  listMyGateways,
+  MAX_GATEWAYS_PER_USER,
+  parseDirectAddrs,
+  parseEndpointId,
+  parseGatewayName,
+  parseJoinCode,
+  parseMaxDevices,
+  removeGatewayMember,
+  updateGateway,
+  upsertGatewayEndpoint,
+} from "./gateways";
 import { createAuth, DEVICE_CLIENTS, DEVICE_ID, devGithubUrl, devOutbox, linkOrigin, PUBLISH_CLIENT, PUBLISH_IDLE_MS, siteDomains } from "./auth";
 import { apiKeyAccount, apiKeyName, apiKeyScopes, apiKeyUser, createApiKey, listApiKeys, personalBearer, revokeApiKey } from "./api-keys";
 import {
@@ -210,10 +231,11 @@ const accountCors = cors({
 // A sandboxed frame's scripts (a blog post's, src/blog-frame.ts; a web game's, src/play.ts) have an
 // opaque origin, which browsers send as `Origin: null`: such a request never changes an account,
 // whatever it carries.
+const isAccountPath = (path: string) =>
+  path === "/api/v1/me" || path.startsWith("/api/v1/me/") || path === "/api/v1/gateways" || path.startsWith("/api/v1/gateways/");
 api.use("*", async (c, next) => {
   const path = new URL(c.req.url).pathname;
-  const guarded = path === "/api/v1/me" || path.startsWith("/api/v1/me/");
-  if (guarded && c.req.method !== "GET" && c.req.method !== "HEAD" && c.req.header("origin") === "null") {
+  if (isAccountPath(path) && c.req.method !== "GET" && c.req.method !== "HEAD" && c.req.header("origin") === "null") {
     return apiError(c, 403, "invalid_origin", "Requests from a sandboxed frame cannot change an account.");
   }
   await next();
@@ -221,9 +243,11 @@ api.use("*", async (c, next) => {
 api.use("/api/v1/auth/*", accountCors);
 api.use("/api/v1/me", accountCors);
 api.use("/api/v1/me/*", accountCors);
+api.use("/api/v1/gateways", accountCors);
+api.use("/api/v1/gateways/*", accountCors);
 api.use("*", async (c, next) => {
   const path = new URL(c.req.url).pathname;
-  if (path.startsWith("/api/v1/auth/") || path === "/api/v1/me" || path.startsWith("/api/v1/me/")) return next();
+  if (path.startsWith("/api/v1/auth/") || isAccountPath(path)) return next();
   return cors({ origin: "*", allowMethods: ["GET", "HEAD", "POST", "PUT", "DELETE", "OPTIONS"], maxAge: 86400 })(c, next);
 });
 api.use("*", async (c, next) => {
@@ -285,6 +309,16 @@ api.get("/api/v1", (c) =>
       "POST /api/v1/me/devices/{id}/lan-ticket",
       "POST /api/v1/me/lan/open (browser session)",
       "GET /api/v1/lan/keys",
+      "GET /api/v1/me/gateways",
+      "POST /api/v1/gateways",
+      "PATCH|DELETE /api/v1/gateways/{id}",
+      "GET /api/v1/gateways/{id}/members",
+      "POST /api/v1/gateways/apply",
+      "POST /api/v1/gateways/{id}/invite",
+      "POST /api/v1/gateways/{id}/members/{userId}/approve",
+      "DELETE /api/v1/gateways/{id}/members/{userId}",
+      "PUT|DELETE /api/v1/gateways/{id}/endpoint",
+      "POST /api/v1/gateways/{id}/connect",
       "GET /api/v1/me/cloud",
       "POST /api/v1/me/cloud/profiles",
       "GET|PATCH|DELETE /api/v1/me/cloud/profiles/{id}",
@@ -1469,6 +1503,262 @@ api.post("/api/v1/me/lan/open", (c) =>
     const client = { kind: "browser" as const, name: browserName(c.req.header("user-agent")) };
     const ticket = await signTicket(c.env.LAN_TICKET_KEY, { sub: u.id, aud: handheld.lan.key, nonce: b.n, client });
     return c.json({ url: `${origin}/lan/callback#ticket=${ticket}` }, 200, noStore);
+  }),
+);
+
+// --- Virtual LAN Gateways (src/gateways.ts) -------------------------------------------------------
+
+function gatewayClientKind(session: MeSession | null): GatewayClientKind {
+  if (session?.clientId === "gizlet-os" || session?.clientId === "gizlet-desktop" || session?.clientId === "gizlet-cli") {
+    return session.clientId;
+  }
+  return "gizlet-cli";
+}
+
+/** Browser cookie mutations must either send JSON or carry a matching same-site Origin (CSRF guard). */
+function browserCsrfBlocked(c: C): boolean {
+  if (c.req.header("authorization")) return false;
+  if (isJson(c)) return false;
+  const origin = c.req.header("origin");
+  return !origin || (origin !== linkOrigin(c.env, c.req.raw) && origin !== c.env.SITE_ORIGIN);
+}
+
+api.get("/api/v1/me/gateways", (c) =>
+  signedIn(c, async (u, pool) => c.json(await listMyGateways(pool, u.id), 200, noStore)),
+);
+
+api.post("/api/v1/gateways", (c) =>
+  signedIn(c, async (u, pool) => {
+    const b = await cloudBody<{ name?: unknown; accept_applies?: unknown; max_devices?: unknown }>(c);
+    if (!b || Array.isArray(b)) return apiError(c, 400, "bad_request", 'send application/json {"name"}');
+    const name = parseGatewayName(b.name);
+    if (!name) return apiError(c, 400, "bad_name", "gateway name must be 1 to 48 characters");
+    if (b.accept_applies !== undefined && typeof b.accept_applies !== "boolean") {
+      return apiError(c, 400, "bad_request", "accept_applies must be a boolean");
+    }
+    const maxDevices = parseMaxDevices(b.max_devices);
+    if (maxDevices === null) return apiError(c, 400, "bad_request", "max_devices must be an integer between 2 and 253");
+    const res = await createGateway(pool, u.id, { name, acceptApplies: b.accept_applies ?? true, maxDevices });
+    if ("problem" in res) {
+      return apiError(c, 409, "too_many_gateways", `you may own at most ${MAX_GATEWAYS_PER_USER} gateways`);
+    }
+    return c.json(res.gateway, 201, noStore);
+  }),
+);
+
+api.post("/api/v1/gateways/apply", (c) =>
+  signedIn(c, async (u, pool) => {
+    const b = await cloudBody<{ join_code?: unknown }>(c);
+    if (!b || Array.isArray(b)) return apiError(c, 400, "bad_request", 'send application/json {"join_code"}');
+    const joinCode = parseJoinCode(b.join_code);
+    if (!joinCode) return apiError(c, 400, "bad_join_code", "enter a valid join code");
+    const res = await applyToGateway(pool, u.id, joinCode);
+    if ("problem" in res) {
+      switch (res.problem) {
+        case "not_found": return apiError(c, 404, "not_found", "no gateway matches that join code");
+        case "kicked": return apiError(c, 403, "kicked", "you were removed from this gateway");
+        case "applies_closed": return apiError(c, 403, "applies_closed", "this gateway is not accepting join requests");
+        case "already_member": return apiError(c, 409, "already_member", "you are already a member of this gateway");
+        case "already_pending": return apiError(c, 409, "already_pending", "your join request is already pending approval");
+      }
+    }
+    return c.json(res, res.status === "pending_admin" ? 201 : 200, noStore);
+  }),
+);
+
+api.patch("/api/v1/gateways/:id", (c) =>
+  signedIn(c, async (u, pool) => {
+    const id = c.req.param("id");
+    if (!GATEWAY_ID.test(id)) return apiError(c, 404, "not_found", "no such gateway");
+    const b = await cloudBody<{ name?: unknown; accept_applies?: unknown; max_devices?: unknown; reset_join_code?: unknown }>(c);
+    if (!b || Array.isArray(b)) return apiError(c, 400, "bad_request", "send a JSON object");
+    const patch: { name?: string; acceptApplies?: boolean; maxDevices?: number; resetJoinCode?: boolean } = {};
+    if (b.name !== undefined) {
+      const name = parseGatewayName(b.name);
+      if (!name) return apiError(c, 400, "bad_name", "gateway name must be 1 to 48 characters");
+      patch.name = name;
+    }
+    if (b.accept_applies !== undefined) {
+      if (typeof b.accept_applies !== "boolean") return apiError(c, 400, "bad_request", "accept_applies must be a boolean");
+      patch.acceptApplies = b.accept_applies;
+    }
+    if (b.max_devices !== undefined) {
+      const maxDevices = parseMaxDevices(b.max_devices);
+      if (maxDevices === null) return apiError(c, 400, "bad_request", "max_devices must be an integer between 2 and 253");
+      patch.maxDevices = maxDevices;
+    }
+    if (b.reset_join_code !== undefined) {
+      if (typeof b.reset_join_code !== "boolean") return apiError(c, 400, "bad_request", "reset_join_code must be a boolean");
+      patch.resetJoinCode = b.reset_join_code;
+    }
+    const res = await updateGateway(pool, u.id, id, patch);
+    if ("problem" in res) {
+      return res.problem === "not_found"
+        ? apiError(c, 404, "not_found", "no such gateway")
+        : apiError(c, 403, "forbidden", "only a gateway admin can update it");
+    }
+    return c.json(res.gateway, 200, noStore);
+  }),
+);
+
+api.delete("/api/v1/gateways/:id", (c) =>
+  signedIn(c, async (u, pool) => {
+    const id = c.req.param("id");
+    if (!GATEWAY_ID.test(id)) return apiError(c, 404, "not_found", "no such gateway");
+    const res = await deleteGateway(pool, u.id, id);
+    if ("problem" in res) {
+      return res.problem === "not_found"
+        ? apiError(c, 404, "not_found", "no such gateway")
+        : apiError(c, 403, "forbidden", "only a gateway admin can delete it");
+    }
+    return c.body(null, 204, noStore);
+  }),
+);
+
+api.get("/api/v1/gateways/:id/members", (c) =>
+  signedIn(c, async (u, pool) => {
+    const id = c.req.param("id");
+    if (!GATEWAY_ID.test(id)) return apiError(c, 404, "not_found", "no such gateway");
+    const res = await listGatewayMembers(pool, u.id, id);
+    if ("problem" in res) {
+      return res.problem === "not_found"
+        ? apiError(c, 404, "not_found", "no such gateway")
+        : apiError(c, 403, "forbidden", "only a gateway admin can view all members");
+    }
+    return c.json(res, 200, noStore);
+  }),
+);
+
+api.post("/api/v1/gateways/:id/invite", (c) =>
+  signedIn(c, async (u, pool) => {
+    const id = c.req.param("id");
+    if (!GATEWAY_ID.test(id)) return apiError(c, 404, "not_found", "no such gateway");
+    const b = await cloudBody<{ handle?: unknown }>(c);
+    if (!b || Array.isArray(b) || typeof b.handle !== "string") {
+      return apiError(c, 400, "bad_request", 'send application/json {"handle"}');
+    }
+    const res = await inviteToGateway(c.env, pool, u.id, id, b.handle);
+    if ("problem" in res) {
+      switch (res.problem) {
+        case "not_found": return apiError(c, 404, "not_found", "no such gateway");
+        case "forbidden": return apiError(c, 403, "forbidden", "only a gateway admin can invite members");
+        case "bad_handle": return apiError(c, 400, "bad_handle", "enter a valid Gizlet handle");
+        case "user_not_found": return apiError(c, 404, "user_not_found", "no account has that handle");
+        case "self_invite": return apiError(c, 400, "self_invite", "you cannot invite yourself");
+        case "already_member": return apiError(c, 409, "already_member", "that user is already a member");
+        case "already_invited": return apiError(c, 409, "already_invited", "that user already has a pending invite");
+      }
+    }
+    return c.json(res, res.status === "pending_user" ? 201 : 200, noStore);
+  }),
+);
+
+api.post("/api/v1/gateways/:id/members/:userId/approve", (c) =>
+  signedIn(c, async (u, pool) => {
+    if (browserCsrfBlocked(c)) return apiError(c, 403, "invalid_origin", "send application/json or use this site");
+    const id = c.req.param("id");
+    if (!GATEWAY_ID.test(id)) return apiError(c, 404, "not_found", "no such gateway");
+    const targetUserId = c.req.param("userId");
+    const res = await approveGatewayMember(pool, u.id, id, targetUserId);
+    if ("problem" in res) {
+      switch (res.problem) {
+        case "not_found": return apiError(c, 404, "not_found", "no such gateway or membership");
+        case "forbidden": return apiError(c, 403, "forbidden", "you cannot approve this membership");
+        case "invalid_state": return apiError(c, 409, "invalid_state", "this membership is not waiting for approval");
+      }
+    }
+    return c.json(res, 200, noStore);
+  }),
+);
+
+api.delete("/api/v1/gateways/:id/members/:userId", (c) =>
+  signedIn(c, async (u, pool) => {
+    const id = c.req.param("id");
+    if (!GATEWAY_ID.test(id)) return apiError(c, 404, "not_found", "no such gateway");
+    const targetUserId = c.req.param("userId");
+    const res = await removeGatewayMember(pool, u.id, id, targetUserId);
+    if ("problem" in res) {
+      switch (res.problem) {
+        case "not_found": return apiError(c, 404, "not_found", "no such gateway or membership");
+        case "forbidden": return apiError(c, 403, "forbidden", "you cannot remove this member");
+        case "owner_cannot_leave": return apiError(c, 400, "owner_cannot_leave", "gateway owner cannot leave; delete the gateway instead");
+      }
+    }
+    return c.json(res, 200, noStore);
+  }),
+);
+
+api.put("/api/v1/gateways/:id/endpoint", (c) =>
+  signedIn(c, async (u, pool, session) => {
+    const id = c.req.param("id");
+    if (!GATEWAY_ID.test(id)) return apiError(c, 404, "not_found", "no such gateway");
+    const b = await cloudBody<{ endpoint_id?: unknown; direct_addrs?: unknown; takeover?: unknown }>(c);
+    if (!b || Array.isArray(b)) {
+      return apiError(c, 400, "bad_request", 'send application/json {"endpoint_id", "direct_addrs", "takeover"}');
+    }
+    const endpointId = parseEndpointId(b.endpoint_id);
+    if (!endpointId) return apiError(c, 400, "bad_endpoint_id", "endpoint_id must be 64 lowercase hex characters");
+    const directAddrs = parseDirectAddrs(b.direct_addrs);
+    if (!directAddrs) return apiError(c, 400, "bad_direct_addrs", "direct_addrs must be at most 16 valid ip:port or [ipv6]:port entries");
+    if (b.takeover !== undefined && typeof b.takeover !== "boolean") {
+      return apiError(c, 400, "bad_request", "takeover must be a boolean");
+    }
+    const res = await upsertGatewayEndpoint(pool, u.id, session?.id ?? null, id, {
+      endpointId,
+      directAddrs,
+      takeover: Boolean(b.takeover),
+    });
+    if ("problem" in res) {
+      switch (res.problem) {
+        case "not_found": return apiError(c, 404, "not_found", "no such gateway");
+        case "forbidden": return apiError(c, 403, "forbidden", "only a gateway admin can host this gateway");
+        case "host_conflict":
+          return apiError(c, 409, "host_conflict", "another host is currently online for this gateway", {
+            host_endpoint_id: res.host_endpoint_id,
+            host_seen_at: res.host_seen_at,
+          });
+      }
+    }
+    return c.json(res, 200, noStore);
+  }),
+);
+
+api.delete("/api/v1/gateways/:id/endpoint", (c) =>
+  signedIn(c, async (u, pool) => {
+    const id = c.req.param("id");
+    if (!GATEWAY_ID.test(id)) return apiError(c, 404, "not_found", "no such gateway");
+    const rawEndpoint = c.req.query("endpoint_id");
+    let endpointId: string | undefined;
+    if (rawEndpoint !== undefined) {
+      const parsed = parseEndpointId(rawEndpoint);
+      if (!parsed) return apiError(c, 400, "bad_endpoint_id", "endpoint_id must be 64 lowercase hex characters");
+      endpointId = parsed;
+    }
+    const res = await clearGatewayEndpoint(pool, u.id, id, endpointId);
+    if ("problem" in res) {
+      return res.problem === "not_found"
+        ? apiError(c, 404, "not_found", "no such gateway")
+        : apiError(c, 403, "forbidden", "only a gateway admin can stop this gateway");
+    }
+    return c.body(null, 204, noStore);
+  }),
+);
+
+api.post("/api/v1/gateways/:id/connect", (c) =>
+  signedIn(c, async (u, pool, session) => {
+    if (browserCsrfBlocked(c)) return apiError(c, 403, "invalid_origin", "send application/json or use this site");
+    const id = c.req.param("id");
+    if (!GATEWAY_ID.test(id)) return apiError(c, 404, "not_found", "no such gateway");
+    const res = await connectToGateway(c.env, pool, u, gatewayClientKind(session), id);
+    if ("problem" in res) {
+      switch (res.problem) {
+        case "unavailable": return apiError(c, 503, "unavailable", "LAN Gateway tickets are not set up on this site");
+        case "not_found": return apiError(c, 404, "not_found", "no such gateway");
+        case "forbidden": return apiError(c, 403, "forbidden", "only active gateway members can connect");
+        case "gateway_offline": return apiError(c, 409, "gateway_offline", "this gateway is currently offline");
+      }
+    }
+    return c.json(res, 200, noStore);
   }),
 );
 

@@ -45,18 +45,18 @@ HTTP 404
 GET {{base}}/blog-frame/preview
 HTTP 404
 
-# Non-staff /account has 6 tabs, no staff dashboard link, and no legacy admin tabs.
+# Non-staff /account has 7 tabs, no staff dashboard link, and no legacy admin tabs.
 GET {{base}}/account?lang=en
 Authorization: Bearer {{reader}}
 HTTP 200
 [Asserts]
-xpath "count(//*[contains(@class,'acct-tabs')]//*[@role='tab'])" == 6
+xpath "count(//*[contains(@class,'acct-tabs')]//*[@role='tab'])" == 7
 xpath "count(//*[@id='tab-blog'])" == 0
 xpath "count(//*[@id='tab-apps'])" == 0
 xpath "count(//*[@id='tab-users'])" == 0
 xpath "count(//*[@id='staff-dashboard-link'])" == 0
 
-# A staff account sees a single Staff Dashboard link to dashboard.gizlet.io, still 6 tabs (no inline admin tabs).
+# A staff account sees a single Staff Dashboard link to dashboard.gizlet.io, still 7 tabs (no inline admin tabs).
 PUT {{base}}/api/v1/dev/users/{{reader_id}}/roles/editor
 HTTP 200
 
@@ -64,7 +64,7 @@ GET {{base}}/account?lang=en
 Authorization: Bearer {{reader}}
 HTTP 200
 [Asserts]
-xpath "count(//*[contains(@class,'acct-tabs')]//*[@role='tab'])" == 6
+xpath "count(//*[contains(@class,'acct-tabs')]//*[@role='tab'])" == 7
 xpath "count(//*[@id='tab-blog'])" == 0
 xpath "count(//*[@id='tab-apps'])" == 0
 xpath "count(//*[@id='tab-users'])" == 0

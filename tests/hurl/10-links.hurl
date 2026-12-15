@@ -271,8 +271,8 @@ HTTP 200
 [Asserts]
 header "cache-control" contains "no-store"
 xpath "string(//h1)" == "Dev"
-xpath "count(//*[@role='tab'])" == 6
-xpath "count(//*[@role='tabpanel'])" == 6
+xpath "count(//*[@role='tab'])" == 7
+xpath "count(//*[@role='tabpanel'])" == 7
 xpath "string(//a[@data-repo='github.com/fixture-org/hello-gizlet']/@href)" == "/account/gizlets/github.com/fixture-org/hello-gizlet"
 xpath "string(//a[@data-repo='github.com/fixture-org/hello-gizlet']//span[contains(@class, 'cart-id')])" == "gizlet.test/hello-sushi"
 xpath "string(//*[@data-min]/@data-min)" == "6"

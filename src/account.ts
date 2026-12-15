@@ -16,6 +16,7 @@ import type { Env } from "./env";
 import { accountHistory } from "./fame";
 import { appCanManage, canManage, githubUser, UpstreamError, UserTokenRejected, userOrgs, userRepos } from "./github";
 import { ensureHandle, HANDLE_CHANGE_MS, userById } from "./handles";
+import { listMyGateways } from "./gateways";
 import { HANDHELD_CLIENT, storedLan, type Lan } from "./lan";
 import { getHosted, hostedState, repoManageState, type HostedRow } from "./hosted";
 import { adoptRepositoryId, currentLinks, minLengthOf, shortUrl } from "./links";
@@ -157,6 +158,14 @@ export async function lanHandheld(pool: Pool, userId: string, by: { id: string }
 
 /** Sign out one of the user's devices; false when it is not theirs or not a device. */
 export async function signOutDevice(pool: Pool, userId: string, sessionId: string): Promise<boolean> {
+  // Clear hosted LAN Gateway endpoints before DELETE FROM session triggers ON DELETE SET NULL.
+  await pool.query(
+    `UPDATE "lanGateway"
+        SET "hostSessionId" = NULL, "hostEndpointId" = NULL, "hostDirectAddrs" = NULL, "hostSeenAt" = NULL, "updatedAt" = now()
+      WHERE "hostSessionId" = $1
+        AND EXISTS (SELECT 1 FROM session WHERE id = $1 AND "userId" = $2 AND "clientId" IS NOT NULL)`,
+    [sessionId, userId],
+  );
   const res = await pool.query(`DELETE FROM session WHERE id = $1 AND "userId" = $2 AND "clientId" IS NOT NULL`, [sessionId, userId]);
   return (res.rowCount ?? 0) > 0;
 }
@@ -418,6 +427,7 @@ export interface AccountData {
   wants: Awaited<ReturnType<typeof myWants>>;
   devices: Awaited<ReturnType<typeof myDevices>>;
   cloud: Awaited<ReturnType<typeof cloudSummary>>;
+  gateways: Awaited<ReturnType<typeof listMyGateways>>;
   mine: Awaited<ReturnType<typeof myGizlets>>;
   roles: Role[];
   contribution: Awaited<ReturnType<typeof myContributions>>;
@@ -435,25 +445,26 @@ async function accountFame(env: Env, pool: Pool, user: AccountUser): Promise<Acc
 }
 
 export async function accountData(env: Env, pool: Pool, user: AccountUser): Promise<AccountData> {
-  const [methods, wants, devices, cloud, mine, role, contribution, openrouter, fame] = await Promise.all([
+  const [methods, wants, devices, cloud, gateways, mine, role, contribution, openrouter, fame] = await Promise.all([
     signInMethods(pool, user.id),
     myWants(env, user.id),
     myDevices(pool, user.id),
     cloudSummary(env, pool, user.id),
+    listMyGateways(pool, user.id),
     myGizlets(env, pool, user),
     rolesOf(pool, user.id),
     myContributions(env, user),
     connectionDate(pool, user.id),
     accountFame(env, pool, user),
   ]);
-  return { user, methods, wants, devices, cloud, mine, roles: role, contribution, openrouter, fame };
+  return { user, methods, wants, devices, cloud, gateways, mine, roles: role, contribution, openrouter, fame };
 }
 
 /** The account page's data (public/static/app/views/account.js), as JSON: art sized for the web, dates as strings. */
 export function accountPageData(env: Env, d: AccountData, githubEnabled: boolean) {
   const { user, mine } = d;
   return {
-    user: { name: user.name, email: user.email, emailVerified: user.emailVerified, image: user.image ?? null, x_login: user.xLogin ?? null, discord_username: user.discordUsername ?? null, createdAt: new Date(user.createdAt).toISOString() },
+    user: { id: user.id, name: user.name, email: user.email, emailVerified: user.emailVerified, image: user.image ?? null, x_login: user.xLogin ?? null, discord_username: user.discordUsername ?? null, createdAt: new Date(user.createdAt).toISOString() },
     contribution: d.contribution,
     openrouter: d.openrouter?.toISOString() ?? null,
     fame: { ...d.fame, page_url: d.fame.handle ? cardUrl(env.SITE_ORIGIN, d.fame.handle, {}) : null },
@@ -461,6 +472,7 @@ export function accountPageData(env: Env, d: AccountData, githubEnabled: boolean
     wants: d.wants,
     devices: d.devices,
     cloud: d.cloud,
+    gateways: d.gateways,
     mine: {
       github_login: mine.github_login,
       github: mine.github,

@@ -19,17 +19,17 @@ export const shows = (d) => d.mine.gizlets;
 
 export const styles = (d) => gizletStyles(shows(d));
 
-export const TABS = ["profile", "fame", "handhelds", "cloud", "gizlets", "security"];
+export const TABS = ["profile", "fame", "handhelds", "cloud", "gateways", "gizlets", "security"];
 
 /** Which group each tab sits in on the sidebar rail. */
 const GROUPS = {
-  profile: "mine", fame: "mine", handhelds: "mine", cloud: "mine",
+  profile: "mine", fame: "mine", handhelds: "mine", cloud: "mine", gateways: "mine",
   gizlets: "make",
   security: "account",
 };
 
 /** Panels that hold single-column settings groups cap at 760 px; grids fill the right column. */
-const NARROW = new Set(["profile", "fame", "security"]);
+const NARROW = new Set(["profile", "fame", "gateways", "security"]);
 
 /** The tabs an account has. */
 export const tabsOf = () => [...TABS];
@@ -136,6 +136,82 @@ ${store.profiles.length < store.max_profiles
   <div class="set-acts"><button type="submit" class="small">${t.cloudCreate}</button></div>
 </form>`))
   : html`<p class="acct-note">${t.cloudFull(store.max_profiles)}</p>`}`);
+
+  const gt = t.gateways;
+  const gwData = d.gateways ?? { gateways: [], invites: [], applications: [] };
+  const ownerLabel = (g) => (g.owner_handle ? `@${g.owner_handle}` : g.owner_name);
+  const gwInvites = gwData.invites.length
+    ? setGroup(gt.invitesTitle, { id: "gw-invites" }, html`${gwData.invites.map((inv) => setRow({
+        icon: ["globe", "sun"],
+        title: html`${inv.gateway_name} ${inv.online ? pill("ok", gt.online, "circle") : pill("wait", gt.offline, "circle")}`,
+        sub: gt.invitedBy(inv.invited_by_handle ? `@${inv.invited_by_handle}` : (inv.invited_by_name || ownerLabel(inv))),
+        end: html`<button type="button" class="small gw-accept" data-gw="${inv.gateway_id}" data-name="${inv.gateway_name}">${gt.accept}</button><button type="button" class="secondary small gw-decline" data-gw="${inv.gateway_id}" data-name="${inv.gateway_name}">${gt.decline}</button>`,
+      }))}`)
+    : "";
+  const gwApplications = gwData.applications.length
+    ? setGroup(gt.applicationsTitle, { id: "gw-applications" }, html`${gwData.applications.map((app) => setRow({
+        icon: ["globe", "grey"],
+        title: app.gateway_name,
+        sub: `${ownerLabel(app)} · ${gt.waitingAdmin}`,
+        end: html`<button type="button" class="secondary small gw-withdraw" data-gw="${app.gateway_id}" data-name="${app.gateway_name}">${gt.withdraw}</button>`,
+      }))}`)
+    : "";
+  const gwRows = gwData.gateways.length
+    ? html`${gwData.gateways.map((g) => {
+        const meta = [
+          g.role === "admin" ? gt.admin : `${gt.member} · ${ownerLabel(g)}`,
+          gt.membersCount(g.member_count),
+          g.pending_count ? gt.pendingCount(g.pending_count) : null,
+          g.join_code ? gt.joinCode(g.join_code) : null,
+        ].filter(Boolean).join(" · ");
+        const statusPill = g.online ? pill("ok", gt.online, "circle") : pill("wait", gt.offline, "circle");
+        if (g.role === "admin") {
+          return setFold({
+            id: `gw-${g.id}`,
+            icon: ["globe", g.online ? "ok" : "grey"],
+            title: html`${g.name} ${statusPill}`,
+            sub: meta,
+            button: gt.manage,
+          }, html`<div class="set-form gw-admin" data-gw="${g.id}" data-name="${g.name}" data-applies="${g.accept_applies ? "1" : "0"}">
+            <ul class="gw-members" data-gw-members="${g.id}"><li class="set-dim">${gt.loadingMembers}</li></ul>
+            <form class="set-inline gw-invite-form" data-gw="${g.id}" method="post">
+              <input name="handle" maxlength="40" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${gt.invitePlaceholder}" aria-label="${gt.invitePlaceholder}" required>
+              <button type="submit" class="small">${gt.inviteButton}</button>
+            </form>
+            <div class="set-acts">
+              <button type="button" class="secondary small gw-reset-code" data-gw="${g.id}">${gt.resetCode}</button>
+              <button type="button" class="secondary small gw-toggle-applies" data-gw="${g.id}" data-applies="${g.accept_applies ? "1" : "0"}">${g.accept_applies ? gt.toggleAppliesOn : gt.toggleAppliesOff}</button>
+              <button type="button" class="danger small gw-delete" data-gw="${g.id}" data-name="${g.name}">${gt.deleteGateway}</button>
+            </div>
+          </div>`);
+        }
+        return setRow({
+          icon: ["globe", g.online ? "ok" : "grey"],
+          title: html`${g.name} ${statusPill}`,
+          sub: meta,
+          end: html`<button type="button" class="secondary small gw-leave" data-gw="${g.id}" data-name="${g.name}">${gt.leaveGateway}</button>`,
+        });
+      })}`
+    : empty("globe", gt.empty, { id: "no-gateways" });
+  const gateways = html`${gwInvites}${gwApplications}${setGroup(gt.title, { lede: gt.lede, panel: gwData.gateways.length > 0 }, gwRows)}${setGroup("", {}, html`${setFold({
+    id: "gw-create-fold",
+    icon: ["plus", "soft"],
+    title: gt.createTitle,
+    button: gt.createButton,
+    buttonCls: "pri",
+    open: gwData.gateways.length === 0 && gwData.invites.length === 0,
+  }, html`<form id="gw-create-form" class="set-form" method="post">
+    <label class="set-field wide">${gt.createTitle}<input name="name" maxlength="48" autocomplete="off" placeholder="${gt.createPlaceholder}" required></label>
+    <div class="set-acts"><button type="submit" class="small">${gt.createButton}</button></div>
+  </form>`)}${setFold({
+    id: "gw-apply-fold",
+    icon: ["globe", "soft"],
+    title: gt.applyTitle,
+    button: gt.applyButton,
+  }, html`<form id="gw-apply-form" class="set-form" method="post">
+    <label class="set-field wide">${gt.applyTitle}<input name="join_code" maxlength="32" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="${gt.applyPlaceholder}" required></label>
+    <div class="set-acts"><button type="submit" class="small">${gt.applyButton}</button></div>
+  </form>`)}`)}`;
 
   const githubNote =
     mine.github === "relink"
@@ -298,8 +374,13 @@ ${store.profiles.length < store.max_profiles
     <div class="set-acts"><button type="button" class="link" id="deletion-cancel">${t.deletion.cancel}</button></div>`))}`;
 
   const tabs = tabsOf();
-  const counts = { handhelds: d.wants.length, cloud: store.profiles.length, gizlets: mine.gizlets.length };
-  const panels = { profile, fame, handhelds, cloud, gizlets, security };
+  const counts = {
+    handhelds: d.wants.length,
+    cloud: store.profiles.length,
+    gateways: gwData.gateways.length + gwData.invites.length,
+    gizlets: mine.gizlets.length,
+  };
+  const panels = { profile, fame, handhelds, cloud, gateways, gizlets, security };
   const staffLink = d.staff?.roles?.length && d.staff.dashboardUrl
     ? html`<a class="btn small sun acct-staff-link" id="staff-dashboard-link" href="${d.staff.dashboardUrl}${lang === "zh-CN" ? "/?lang=zh-CN" : ""}" target="_blank" rel="noopener">${t.staffDashboard} ${icon("arrow-square-out")}</a>`
     : "";
@@ -314,7 +395,7 @@ ${store.profiles.length < store.max_profiles
     ${staffLink}
   </div>
 </section>
-<div class="wrap acct" data-min="${mine.link_min_length}" data-host="${host}" data-handle="${d.fame.handle ?? ""}" data-github="${mine.github_login ?? ""}" data-github-enabled="${d.githubEnabled ? "1" : ""}">
+<div class="wrap acct" data-user-id="${user.id}" data-min="${mine.link_min_length}" data-host="${host}" data-handle="${d.fame.handle ?? ""}" data-github="${mine.github_login ?? ""}" data-github-enabled="${d.githubEnabled ? "1" : ""}">
   <div class="acct-tabs">${tablist(
     t.tabsLabel,
     // The first tab is open until behaviors/account.js opens the one the address names, so the page

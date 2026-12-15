@@ -23,6 +23,12 @@ export const COMPUTER_CLIENTS = ["gizlet-desktop", "gizlet-cli"];
 export const HANDHELD_CLIENT = "gizlet-os";
 /** How long a ticket is good for; the handheld times its nonce by its own clock. */
 export const TICKET_SECONDS = 120;
+/** How long a virtual-LAN Gateway admission ticket is good for (checked only on handshake). */
+export const GW_TICKET_SECONDS = 300;
+/** Distinct JWT typ so Wi-Fi Access tickets and Gateway tickets can never be substituted for each other. */
+export const GW_TICKET_TYP = "gizlet-gw+jwt";
+/** Client kinds that may present a Gateway admission ticket. */
+export type GatewayClientKind = "gizlet-os" | "gizlet-desktop" | "gizlet-cli";
 /** A handheld's LAN key: lowercase hex SHA-256. */
 export const LAN_KEY = /^[0-9a-f]{64}$/;
 /** A nonce the handheld gave out. */
@@ -154,6 +160,28 @@ export async function signTicket(pem: string, t: { sub: string; aud: string; non
     .setAudience(t.aud)
     .setIssuedAt()
     .setExpirationTime(`${TICKET_SECONDS}s`)
+    .setJti(crypto.randomUUID())
+    .sign(key);
+}
+
+/**
+ * A short-lived offline admission ticket for a Gizlet virtual LAN Gateway (gizlet/lan).
+ * Uses the same Ed25519 signing key as Wi-Fi Access (published at GET /api/v1/lan/keys) but is
+ * isolated by `typ: "gizlet-gw+jwt"` and `aud: "gateway:<id>"`. Carries only user-level identity
+ * (never a device ID).
+ */
+export async function signGatewayTicket(
+  pem: string,
+  t: { gatewayId: string; sub: string; handle: string; client: GatewayClientKind; rev: number },
+): Promise<string> {
+  const { key, jwk } = await signer(pem);
+  return new SignJWT({ handle: t.handle, client: t.client, rev: t.rev })
+    .setProtectedHeader({ alg: "EdDSA", kid: jwk.kid, typ: GW_TICKET_TYP })
+    .setIssuer("gizlet.io")
+    .setSubject(t.sub)
+    .setAudience(`gateway:${t.gatewayId}`)
+    .setIssuedAt()
+    .setExpirationTime(`${GW_TICKET_SECONDS}s`)
     .setJti(crypto.randomUUID())
     .sign(key);
 }
