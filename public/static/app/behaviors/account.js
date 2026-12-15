@@ -166,6 +166,174 @@ export function mount(root, signal) {
     router.navigate(`/account/cloud/${profile.id}`);
   });
 
+  // --- LAN Gateways ----------------------------------------------------------------------------------
+
+  const myUserId = acct.dataset.userId || "";
+  const gwt = t.gateways ?? {};
+
+  const gwCreateForm = root.querySelector("#gw-create-form");
+  onSubmit(gwCreateForm, async () => {
+    const name = gwCreateForm.elements.name.value.trim();
+    if (!name) return;
+    const created = await api("POST", "/api/v1/gateways", { name });
+    gwCreateForm.reset();
+    say(fmt(gwt.created, { name: created.name }));
+    await router.reload();
+  });
+
+  const gwApplyForm = root.querySelector("#gw-apply-form");
+  onSubmit(gwApplyForm, async () => {
+    const join_code = gwApplyForm.elements.join_code.value.trim();
+    if (!join_code) return;
+    const res = await api("POST", "/api/v1/gateways/apply", { join_code });
+    gwApplyForm.reset();
+    say(fmt(res.status === "active" ? gwt.joined : gwt.applied, { name: res.gateway_name }));
+    await router.reload();
+  });
+
+  for (const button of root.querySelectorAll(".gw-accept")) {
+    button.addEventListener("click", () => busy(button, async () => {
+      await api("POST", `/api/v1/gateways/${encodeURIComponent(button.dataset.gw)}/members/${encodeURIComponent(myUserId)}/approve`, {});
+      say(fmt(gwt.accepted, { name: button.dataset.name }));
+      await router.reload();
+    }), { signal });
+  }
+
+  for (const button of root.querySelectorAll(".gw-decline, .gw-withdraw")) {
+    button.addEventListener("click", () => busy(button, async () => {
+      await api("DELETE", `/api/v1/gateways/${encodeURIComponent(button.dataset.gw)}/members/${encodeURIComponent(myUserId)}`);
+      say(fmt(gwt.declined, { name: button.dataset.name }));
+      await router.reload();
+    }), { signal });
+  }
+
+  for (const button of root.querySelectorAll(".gw-leave")) {
+    button.addEventListener("click", () => busy(button, async () => {
+      if (!window.confirm(fmt(gwt.confirmLeave, { name: button.dataset.name }))) return;
+      await api("DELETE", `/api/v1/gateways/${encodeURIComponent(button.dataset.gw)}/members/${encodeURIComponent(myUserId)}`);
+      say(fmt(gwt.left, { name: button.dataset.name }));
+      await router.reload();
+    }), { signal });
+  }
+
+  async function loadGatewayMembers(gwId, listEl) {
+    try {
+      const data = await api("GET", `/api/v1/gateways/${encodeURIComponent(gwId)}/members`);
+      const statusText = (m) => {
+        if (m.role === "admin") return gwt.roleAdmin;
+        if (m.status === "pending_admin") return gwt.statusPendingAdmin;
+        if (m.status === "pending_user") return gwt.statusPendingUser;
+        if (m.status === "kicked") return gwt.statusKicked;
+        return gwt.statusActive;
+      };
+      listEl.replaceChildren(...data.members.map((m) => {
+        const who = m.handle ? `@${m.handle}` : m.name;
+        const actions = [];
+        if (m.status === "pending_admin") {
+          actions.push(
+            el("button", {
+              type: "button", class: "small", "data-gw-approve": m.user_id,
+              onclick: (e) => busy(e.currentTarget, async () => {
+                await api("POST", `/api/v1/gateways/${encodeURIComponent(gwId)}/members/${encodeURIComponent(m.user_id)}/approve`, {});
+                say(gwt.approved);
+                await loadGatewayMembers(gwId, listEl);
+              }),
+            }, gwt.approve),
+            el("button", {
+              type: "button", class: "secondary small", "data-gw-reject": m.user_id,
+              onclick: (e) => busy(e.currentTarget, async () => {
+                await api("DELETE", `/api/v1/gateways/${encodeURIComponent(gwId)}/members/${encodeURIComponent(m.user_id)}`);
+                say(gwt.removed);
+                await loadGatewayMembers(gwId, listEl);
+              }),
+            }, gwt.reject),
+          );
+        } else if (m.status === "pending_user") {
+          actions.push(el("button", {
+            type: "button", class: "secondary small",
+            onclick: (e) => busy(e.currentTarget, async () => {
+              await api("DELETE", `/api/v1/gateways/${encodeURIComponent(gwId)}/members/${encodeURIComponent(m.user_id)}`);
+              say(gwt.removed);
+              await loadGatewayMembers(gwId, listEl);
+            }),
+          }, gwt.revoke));
+        } else if (m.status === "active" && m.role !== "admin") {
+          actions.push(el("button", {
+            type: "button", class: "danger small", "data-gw-kick": m.user_id,
+            onclick: (e) => busy(e.currentTarget, async () => {
+              await api("DELETE", `/api/v1/gateways/${encodeURIComponent(gwId)}/members/${encodeURIComponent(m.user_id)}`);
+              say(gwt.kicked);
+              await loadGatewayMembers(gwId, listEl);
+            }),
+          }, gwt.kick));
+        } else if (m.status === "kicked" && m.handle) {
+          actions.push(el("button", {
+            type: "button", class: "secondary small",
+            onclick: (e) => busy(e.currentTarget, async () => {
+              await api("POST", `/api/v1/gateways/${encodeURIComponent(gwId)}/invite`, { handle: m.handle });
+              say(fmt(gwt.invited, { handle: m.handle }));
+              await loadGatewayMembers(gwId, listEl);
+            }),
+          }, gwt.reinvite));
+        }
+        return el("li", { class: "set-row plain" },
+          el("span", { class: "set-lab" }, el("b", {}, who), el("small", {}, statusText(m))),
+          actions.length ? el("span", { class: "set-ctl" }, ...actions) : null,
+        );
+      }));
+    } catch {
+      listEl.replaceChildren(el("li", { class: "set-dim" }, gwt.loadFailed));
+    }
+  }
+
+  for (const fold of root.querySelectorAll('details[id^="gw-"]')) {
+    const listEl = fold.querySelector(".gw-members");
+    if (!listEl) continue;
+    const gwId = listEl.dataset.gwMembers;
+    fold.addEventListener("toggle", () => {
+      if (fold.open) loadGatewayMembers(gwId, listEl);
+    }, { signal });
+  }
+
+  for (const form of root.querySelectorAll(".gw-invite-form")) {
+    const gwId = form.dataset.gw;
+    const listEl = form.closest(".gw-admin")?.querySelector(".gw-members");
+    onSubmit(form, async () => {
+      const handle = form.elements.handle.value.trim().replace(/^@+/, "");
+      if (!handle) return;
+      await api("POST", `/api/v1/gateways/${encodeURIComponent(gwId)}/invite`, { handle });
+      form.reset();
+      say(fmt(gwt.invited, { handle }));
+      if (listEl) await loadGatewayMembers(gwId, listEl);
+    });
+  }
+
+  for (const button of root.querySelectorAll(".gw-reset-code")) {
+    button.addEventListener("click", () => busy(button, async () => {
+      const updated = await api("PATCH", `/api/v1/gateways/${encodeURIComponent(button.dataset.gw)}`, { reset_join_code: true });
+      say(fmt(gwt.codeReset, { code: updated.join_code }));
+      await router.reload();
+    }), { signal });
+  }
+
+  for (const button of root.querySelectorAll(".gw-toggle-applies")) {
+    button.addEventListener("click", () => busy(button, async () => {
+      const next = button.dataset.applies !== "1";
+      await api("PATCH", `/api/v1/gateways/${encodeURIComponent(button.dataset.gw)}`, { accept_applies: next });
+      say(gwt.appliesUpdated);
+      await router.reload();
+    }), { signal });
+  }
+
+  for (const button of root.querySelectorAll(".gw-delete")) {
+    button.addEventListener("click", () => busy(button, async () => {
+      if (!window.confirm(fmt(gwt.confirmDelete, { name: button.dataset.name }))) return;
+      await api("DELETE", `/api/v1/gateways/${encodeURIComponent(button.dataset.gw)}`);
+      say(gwt.deleted);
+      await router.reload();
+    }), { signal });
+  }
+
   // --- GitHub ----------------------------------------------------------------------------------------
 
   for (const button of document.querySelectorAll(".link-github")) {
