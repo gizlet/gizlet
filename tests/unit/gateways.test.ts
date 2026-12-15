@@ -187,8 +187,17 @@ test("Postgres 0014_lan_gateways lifecycle: mutual consent, kick/re-invite, sing
     const invited = await inviteToGateway(env, pool, "u_owner", gw.id, "@bob");
     assert.ok(!("problem" in invited) && invited.status === "pending_user");
     assert.deepEqual(await approveGatewayMember(pool, "u_owner", gw.id, "u_bob"), { problem: "forbidden" });
-    const bobAccepted = await approveGatewayMember(pool, "u_bob", gw.id, "u_bob");
+    // Concurrent acceptances on the same gateway serialize cleanly without deadlock.
+    await pool.query(`INSERT INTO "user" (id, name, email, "emailVerified", handle) VALUES ('u_carol', 'Carol', 'carol@example.test', true, 'carol')`);
+    const invitedCarol = await inviteToGateway(env, pool, "u_owner", gw.id, "@carol");
+    assert.ok(!("problem" in invitedCarol) && invitedCarol.status === "pending_user");
+    const [bobAccepted, carolAccepted] = await Promise.all([
+      approveGatewayMember(pool, "u_bob", gw.id, "u_bob"),
+      approveGatewayMember(pool, "u_carol", gw.id, "u_carol"),
+    ]);
     assert.ok(!("problem" in bobAccepted) && bobAccepted.status === "active");
+    assert.ok(!("problem" in carolAccepted) && carolAccepted.status === "active");
+    assert.deepEqual(await removeGatewayMember(pool, "u_carol", gw.id, "u_carol"), { action: "removed", rev: 1 });
 
     // Owner kicks Alice -> rev bumps to 2, Alice cannot connect, re-apply, or self-delete kick record.
     const kicked = await removeGatewayMember(pool, "u_owner", gw.id, "u_alice");

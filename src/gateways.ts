@@ -654,7 +654,7 @@ export async function approveGatewayMember(
   | { problem: "not_found" | "forbidden" | "invalid_state" }
 > {
   return withTransaction(pool, async (client) => {
-    const gwRes = await client.query<{ id: string }>(`SELECT "id" FROM "lanGateway" WHERE "id" = $1 FOR SHARE`, [gatewayId]);
+    const gwRes = await client.query<{ id: string }>(`SELECT "id" FROM "lanGateway" WHERE "id" = $1 FOR UPDATE`, [gatewayId]);
     if (!gwRes.rows[0]) return { problem: "not_found" };
 
     const [callerRes, targetRes] = await Promise.all([
