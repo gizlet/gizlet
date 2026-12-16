@@ -46,8 +46,10 @@ export interface GeoHeader {
   v6RangeCount: number;
 }
 
+export type GeoRangeResult = Uint8Array | "stale" | null;
+
 export interface GeoRangeReader {
-  readRange(offset: number, length: number): Promise<Uint8Array | null>;
+  readRange(offset: number, length: number, expectedEtag?: string | null): Promise<GeoRangeResult>;
   headEtag?(): Promise<string | null>;
 }
 
@@ -195,6 +197,13 @@ export class GeoIpLookup {
   private missingUntil = 0;
   private lru = new Map<string, GeoLocation>();
   private locCache = new Map<number, GeoLocation>();
+  private readonly indexTtlMs: number;
+  private readonly nowFn: () => number;
+
+  constructor(opts: { indexTtlMs?: number; now?: () => number } = {}) {
+    this.indexTtlMs = opts.indexTtlMs ?? INDEX_TTL_MS;
+    this.nowFn = opts.now ?? (() => Date.now());
+  }
 
   private lruGet(key: string): GeoLocation | undefined {
     const hit = this.lru.get(key);
@@ -230,49 +239,54 @@ export class GeoIpLookup {
     this.locCache.set(offset, value);
   }
 
-  private async ensureIndex(reader: GeoRangeReader): Promise<LoadedIndex | null> {
-    const now = Date.now();
-    if (this.index && now - this.index.loadedAt < INDEX_TTL_MS) return this.index;
-    if (!this.index && now < this.missingUntil) return null;
+  private invalidateIndex(): void {
+    this.index = null;
+    this.lru.clear();
+    this.locCache.clear();
+  }
+
+  private async ensureIndex(reader: GeoRangeReader, forceReload = false): Promise<LoadedIndex | null> {
+    const now = this.nowFn();
+    if (!forceReload && this.index && now - this.index.loadedAt < this.indexTtlMs) return this.index;
+    if (!forceReload && !this.index && now < this.missingUntil) return null;
     if (this.loading) return this.loading;
 
     this.loading = (async () => {
       try {
         const etag = reader.headEtag ? await reader.headEtag().catch(() => null) : null;
-        if (this.index && etag && this.index.etag === etag) {
-          this.index.loadedAt = Date.now();
+        if (!forceReload && this.index && etag && this.index.etag === etag) {
+          this.index.loadedAt = this.nowFn();
           return this.index;
         }
-        const headBuf = await reader.readRange(0, GEOIP_HEADER_BYTES);
-        if (!headBuf) {
-          this.missingUntil = Date.now() + INDEX_RETRY_MS;
-          return this.index;
+        const headBuf = await reader.readRange(0, GEOIP_HEADER_BYTES, etag);
+        if (!headBuf || headBuf === "stale") {
+          this.missingUntil = this.nowFn() + INDEX_RETRY_MS;
+          return forceReload ? null : this.index;
         }
         const header = parseGeoHeader(headBuf);
         if (!header) {
-          this.missingUntil = Date.now() + INDEX_RETRY_MS;
+          this.missingUntil = this.nowFn() + INDEX_RETRY_MS;
           return null;
         }
         const dirLen = header.dictOffset - header.v4DirOffset;
-        const dirBuf = await reader.readRange(header.v4DirOffset, dirLen);
-        if (!dirBuf || dirBuf.byteLength < GEOIP_V4_DIR_BYTES + header.v6BucketCount * GEOIP_V6_DIR_ENTRY_BYTES) {
-          this.missingUntil = Date.now() + INDEX_RETRY_MS;
-          return this.index;
+        const dirBuf = await reader.readRange(header.v4DirOffset, dirLen, etag);
+        if (!dirBuf || dirBuf === "stale" || dirBuf.byteLength < GEOIP_V4_DIR_BYTES + header.v6BucketCount * GEOIP_V6_DIR_ENTRY_BYTES) {
+          this.missingUntil = this.nowFn() + INDEX_RETRY_MS;
+          return forceReload ? null : this.index;
         }
         const v4Dir = new DataView(dirBuf.buffer, dirBuf.byteOffset, GEOIP_V4_DIR_BYTES);
         const v6Start = header.v6DirOffset - header.v4DirOffset;
         const v6Dir = dirBuf.subarray(v6Start, v6Start + header.v6BucketCount * GEOIP_V6_DIR_ENTRY_BYTES);
-        // Clear caches if the underlying file version changed.
         if (this.index && (this.index.etag !== etag || this.index.header.builtAt !== header.builtAt)) {
           this.lru.clear();
           this.locCache.clear();
         }
-        this.index = { header, v4Dir, v6Dir, etag, loadedAt: Date.now() };
+        this.index = { header, v4Dir, v6Dir, etag, loadedAt: this.nowFn() };
         this.missingUntil = 0;
         return this.index;
       } catch {
-        this.missingUntil = Date.now() + INDEX_RETRY_MS;
-        return this.index;
+        this.missingUntil = this.nowFn() + INDEX_RETRY_MS;
+        return forceReload ? null : this.index;
       } finally {
         this.loading = null;
       }
@@ -281,19 +295,20 @@ export class GeoIpLookup {
     return this.loading;
   }
 
-  private async readLocation(reader: GeoRangeReader, idx: LoadedIndex, locOffset: number): Promise<GeoLocation> {
+  private async readLocation(reader: GeoRangeReader, idx: LoadedIndex, locOffset: number): Promise<GeoLocation | "stale"> {
     const cached = this.locGet(locOffset);
     if (cached) return cached;
     if (locOffset >= idx.header.dictByteLength) return EMPTY_GEO;
     const len = Math.min(MAX_LOC_RECORD_BYTES, idx.header.dictByteLength - locOffset);
-    const slice = await reader.readRange(idx.header.dictOffset + locOffset, len);
+    const slice = await reader.readRange(idx.header.dictOffset + locOffset, len, idx.etag);
+    if (slice === "stale") return "stale";
     if (!slice) return EMPTY_GEO;
     const loc = decodeGeoLocation(slice, 0) ?? EMPTY_GEO;
     this.locSet(locOffset, loc);
     return loc;
   }
 
-  /** Lookup IPv4 or IPv6 address using L1 LRU → optional edge cache → R2 range index. */
+  /** Lookup IPv4 or IPv6 address using versioned L1 LRU -> edge cache -> ETag-pinned R2 range reads. */
   async lookup(
     rawIp: string,
     reader: GeoRangeReader,
@@ -301,10 +316,28 @@ export class GeoIpLookup {
   ): Promise<GeoLocation> {
     const ip = normalizeIp(rawIp);
     if (!ip) return EMPTY_GEO;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const idx = await this.ensureIndex(reader, attempt > 0);
+      if (!idx) return EMPTY_GEO;
+      const ver = idx.etag ?? String(idx.header.builtAt);
+      const res = await this.lookupWithIndex(ip, idx, ver, reader, edgeCache);
+      if (res !== "stale") return res;
+      this.invalidateIndex();
+    }
+    return EMPTY_GEO;
+  }
+
+  private async lookupWithIndex(
+    ip: string,
+    idx: LoadedIndex,
+    ver: string,
+    reader: GeoRangeReader,
+    edgeCache?: { match(key: string): Promise<GeoLocation | null>; put(key: string, value: GeoLocation): Promise<void> },
+  ): Promise<GeoLocation | "stale"> {
     const v4 = parseIpv4(ip);
     if (v4 !== null) {
-      const p24Key = `v4:${v4 >>> 8}`;
-      const exactKey = `v4e:${v4}`;
+      const p24Key = `${ver}:v4:${v4 >>> 8}`;
+      const exactKey = `${ver}:v4e:${v4}`;
       const l1 = this.lruGet(exactKey) ?? this.lruGet(p24Key);
       if (l1) return l1;
 
@@ -316,8 +349,6 @@ export class GeoIpLookup {
         }
       }
 
-      const idx = await this.ensureIndex(reader);
-      if (!idx) return EMPTY_GEO;
       const hi16 = v4 >>> 16;
       const lo16 = v4 & 0xffff;
       const dirOff = hi16 * 8;
@@ -327,7 +358,8 @@ export class GeoIpLookup {
         this.lruSet(exactKey, EMPTY_GEO);
         return EMPTY_GEO;
       }
-      const bucket = await reader.readRange(idx.header.v4RangesOffset + byteOffset, count * GEOIP_V4_ENTRY_BYTES);
+      const bucket = await reader.readRange(idx.header.v4RangesOffset + byteOffset, count * GEOIP_V4_ENTRY_BYTES, idx.etag);
+      if (bucket === "stale") return "stale";
       if (!bucket) return EMPTY_GEO;
       const hit = searchV4Bucket(bucket, lo16);
       if (!hit) {
@@ -335,6 +367,7 @@ export class GeoIpLookup {
         return EMPTY_GEO;
       }
       const loc = await this.readLocation(reader, idx, hit.locOffset);
+      if (loc === "stale") return "stale";
       const covers24 = hit.startLo <= (lo16 & 0xff00) && hit.endLo >= (lo16 | 0x00ff);
       const cacheKey = covers24 ? p24Key : exactKey;
       this.lruSet(cacheKey, loc);
@@ -345,8 +378,8 @@ export class GeoIpLookup {
     const v6 = parseIpv6(ip);
     if (v6 === null) return EMPTY_GEO;
     const net64 = v6 >> 64n;
-    const p48Key = `v6:${(net64 >> 16n).toString(16)}`;
-    const exact64Key = `v6e:${net64.toString(16)}`;
+    const p48Key = `${ver}:v6:${(net64 >> 16n).toString(16)}`;
+    const exact64Key = `${ver}:v6e:${net64.toString(16)}`;
     const l1 = this.lruGet(exact64Key) ?? this.lruGet(p48Key);
     if (l1) return l1;
 
@@ -358,8 +391,6 @@ export class GeoIpLookup {
       }
     }
 
-    const idx = await this.ensureIndex(reader);
-    if (!idx) return EMPTY_GEO;
     const prefix16 = Number(net64 >> 48n);
     const lo48 = net64 & 0xffffffffffffn;
     const dirHit = searchV6Dir(idx.v6Dir, idx.header.v6BucketCount, prefix16);
@@ -367,7 +398,8 @@ export class GeoIpLookup {
       this.lruSet(exact64Key, EMPTY_GEO);
       return EMPTY_GEO;
     }
-    const bucket = await reader.readRange(idx.header.v6RangesOffset + dirHit.offset, dirHit.count * GEOIP_V6_ENTRY_BYTES);
+    const bucket = await reader.readRange(idx.header.v6RangesOffset + dirHit.offset, dirHit.count * GEOIP_V6_ENTRY_BYTES, idx.etag);
+    if (bucket === "stale") return "stale";
     if (!bucket) return EMPTY_GEO;
     const hit = searchV6Bucket(bucket, lo48);
     if (!hit) {
@@ -375,6 +407,7 @@ export class GeoIpLookup {
       return EMPTY_GEO;
     }
     const loc = await this.readLocation(reader, idx, hit.locOffset);
+    if (loc === "stale") return "stale";
     const p48Start = lo48 & 0xffffffff0000n;
     const p48End = lo48 | 0xffffn;
     const covers48 = hit.start48 <= p48Start && hit.end48 >= p48End;
@@ -387,13 +420,17 @@ export class GeoIpLookup {
 
 const sharedLookup = new GeoIpLookup();
 
-/** Build an R2-backed range reader for `_internal/geoip/v1/geo.bin`. */
+/** Build an R2-backed range reader for `_internal/geoip/v1/geo.bin` pinned to the loaded ETag. */
 export function r2GeoReader(bucket: R2Bucket): GeoRangeReader {
   return {
-    async readRange(offset: number, length: number): Promise<Uint8Array | null> {
+    async readRange(offset: number, length: number, expectedEtag?: string | null): Promise<GeoRangeResult> {
       if (length <= 0) return null;
-      const obj = await bucket.get(GEOIP_R2_KEY, { range: { offset, length } });
-      if (!obj || !("body" in obj)) return null;
+      const obj = await bucket.get(GEOIP_R2_KEY, {
+        range: { offset, length },
+        ...(expectedEtag ? { onlyIf: { etagMatches: expectedEtag } } : {}),
+      });
+      if (!obj) return null;
+      if (!("body" in obj)) return "stale";
       return new Uint8Array(await obj.arrayBuffer());
     },
     async headEtag(): Promise<string | null> {

@@ -91,3 +91,60 @@ test("GeoIpLookup gracefully degrades when R2 file is missing", async () => {
   const geo = new GeoIpLookup();
   assert.deepEqual(await geo.lookup("113.87.1.1", missing), EMPTY_GEO);
 });
+
+test("GeoIpLookup reloads on ETag mismatch mid-lookup and refreshes cached IPs after TTL expiry", async () => {
+  const v1 = await buildGeoBinary(
+    [
+      { startIp: "1.0.8.0", endIp: "1.0.8.255", country: "CN", region: "Guangdong", city: "Guangzhou" },
+      { startIp: "1.0.9.0", endIp: "1.0.9.255", country: "CN", region: "Fujian", city: "Fuzhou" },
+    ],
+    1765800000,
+  );
+  const v2 = await buildGeoBinary(
+    [
+      { startIp: "1.0.8.0", endIp: "1.0.8.255", country: "CN", region: "Guangdong", city: "Shenzhen" },
+      { startIp: "1.0.9.0", endIp: "1.0.9.255", country: "JP", region: "Tokyo", city: "Shinjuku" },
+    ],
+    1768400000,
+  );
+
+  let activeBinary = v1.binary;
+  let activeEtag = '"etag-v1"';
+  let now = 1_000_000;
+  const edgeStore = new Map<string, { country: string; region: string; city: string }>();
+  const edgeCache = {
+    async match(key: string) { return edgeStore.get(key) ?? null; },
+    async put(key: string, value: { country: string; region: string; city: string }) { edgeStore.set(key, value); },
+  };
+
+  const reader: GeoRangeReader = {
+    async readRange(offset, length, expectedEtag) {
+      if (expectedEtag && expectedEtag !== activeEtag) return "stale";
+      return activeBinary.subarray(offset, Math.min(activeBinary.byteLength, offset + length));
+    },
+    async headEtag() {
+      return activeEtag;
+    },
+  };
+
+  const geo = new GeoIpLookup({ indexTtlMs: 60_000, now: () => now });
+  assert.deepEqual(await geo.lookup("1.0.8.5", reader, edgeCache), { country: "CN", region: "Guangdong", city: "Guangzhou" });
+
+  // Replace the R2 object while the isolate still holds v1's directory (before TTL expires).
+  // A lookup for an uncached IP in a non-empty bucket triggers ETag mismatch ("stale"), reloads v2, and succeeds.
+  activeBinary = v2.binary;
+  activeEtag = '"etag-v2"';
+  assert.deepEqual(await geo.lookup("1.0.9.5", reader, edgeCache), { country: "JP", region: "Tokyo", city: "Shinjuku" });
+  // Previously cached IP now resolves to v2 because reload invalidated caches and versioned keys.
+  assert.deepEqual(await geo.lookup("1.0.8.5", reader, edgeCache), { country: "CN", region: "Guangdong", city: "Shenzhen" });
+
+  // Now simulate TTL expiry with repeated requests for the exact same cached IP.
+  const v3 = await buildGeoBinary(
+    [{ startIp: "1.0.8.0", endIp: "1.0.8.255", country: "CN", region: "Beijing", city: "Beijing" }],
+    1771000000,
+  );
+  activeBinary = v3.binary;
+  activeEtag = '"etag-v3"';
+  now += 61_000;
+  assert.deepEqual(await geo.lookup("1.0.8.5", reader, edgeCache), { country: "CN", region: "Beijing", city: "Beijing" });
+});

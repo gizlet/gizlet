@@ -53,10 +53,60 @@ const WEB_INSTALL_RE = /^\/install(?:\/([^/]+))?\/?$/;
 const WEB_GIZLET_RE = /^\/((?:github\.com|gizlet\.io)\/[^/]+\/[^/]+)\/?$/;
 const HOSTED_SHORT_RE = /^\/([a-z0-9][a-z0-9-]{0,38}\/[a-z0-9][a-z0-9._-]{0,99})\/?$/;
 
+const KNOWN_AUTH_ACTIONS = new Set([
+  "sign-in/email",
+  "sign-up/email",
+  "sign-in/social",
+  "sign-out",
+  "get-session",
+  "verify-email",
+  "send-verification-email",
+  "forget-password",
+  "request-password-reset",
+  "reset-password",
+  "change-email",
+  "change-password",
+  "device/code",
+  "device/token",
+  "device/approve",
+  "device/deny",
+  "link-social",
+  "unlink-account",
+  "list-accounts",
+  "delete-user",
+  "ok",
+  "error",
+]);
+const KNOWN_OAUTH_PROVIDERS = new Set(["github", "twitter", "discord"]);
+const KNOWN_WEB_ROOTS = new Set(["account", "controllers", "device", "developers", "dmca", "fame", "login"]);
+
+function normalizeAuthTarget(subpath: string): string {
+  const clean = subpath.replace(/^\/+|\/+$/g, "");
+  if (!clean) return "";
+  if (clean === "reset-password" || clean.startsWith("reset-password/")) return "reset-password";
+  if (clean.startsWith("callback/")) {
+    const provider = clean.slice("callback/".length).split("/")[0]?.toLowerCase() ?? "";
+    return KNOWN_OAUTH_PROVIDERS.has(provider) ? `callback/${provider}` : "callback";
+  }
+  if (KNOWN_AUTH_ACTIONS.has(clean)) return clean;
+  return "other";
+}
+
+function normalizeAccountTarget(pathname: string): string {
+  const rest = pathname.slice("/api/v1/me".length).replace(/^\/+|\/+$/g, "");
+  if (!rest) return "me";
+  const first = rest.split("/")[0]!;
+  if (["devices", "api-keys", "deletion", "input", "handle", "gizlets", "wants", "github", "openrouter", "likes", "comments", "helpful"].includes(first)) {
+    return `me/${first}`;
+  }
+  return "me/other";
+}
+
 const RESERVED_TOP = new Set([
-  "api", "assets", "blog", "blog-frame", "controllers", "create", "device", "dmca",
-  "explore", "github.com", "gizlet.io", "install", "login", "account", "play",
-  "publish", "sdk", "static", "u", "developers", "fame", "l",
+  "api", "assets", "auth", "blog", "blog-frame", "controllers", "create", "device", "dmca",
+  "explore", "github.com", "gizlet.io", "install", "login", "logout", "account", "play",
+  "publish", "register", "reset-password", "sdk", "settings", "signin", "signup", "static",
+  "u", "developers", "fame", "l", "verify-email",
 ]);
 
 /** Return null when the request is static/sub-resource noise that should not be recorded. */
@@ -98,7 +148,7 @@ export function classifyRoute(pathname: string, method: string, searchParams?: U
       return { group: "api.publish", target: "" };
     }
     if (pathname.startsWith("/api/v1/auth/")) {
-      return { group: "api.auth", target: pathname.slice("/api/v1/auth/".length).slice(0, 80) };
+      return { group: "api.auth", target: normalizeAuthTarget(pathname.slice("/api/v1/auth/".length)) };
     }
     if (pathname === "/api/v1/me/cloud" || pathname.startsWith("/api/v1/me/cloud/")) {
       return { group: "api.cloud", target: "" };
@@ -112,7 +162,7 @@ export function classifyRoute(pathname: string, method: string, searchParams?: U
       return { group: "api.lan", target: "" };
     }
     if (pathname === "/api/v1/me" || pathname.startsWith("/api/v1/me/")) {
-      return { group: "api.account", target: pathname.slice("/api/v1/".length).slice(0, 80) };
+      return { group: "api.account", target: normalizeAccountTarget(pathname) };
     }
     if (
       pathname === "/api/v1/models" ||
@@ -135,7 +185,7 @@ export function classifyRoute(pathname: string, method: string, searchParams?: U
     ) {
       return { group: "api.social", target: pathname.slice("/api/v1/".length).slice(0, 80) };
     }
-    return { group: "api.other", target: pathname.slice("/api/v1/".length).slice(0, 80) };
+    return { group: "api.other", target: "" };
   }
 
   // Asset / Download routes
@@ -157,7 +207,7 @@ export function classifyRoute(pathname: string, method: string, searchParams?: U
     if (pathname.startsWith("/assets/windows/latest/")) {
       return { group: "dl.windows", target: pathname.slice("/assets/windows/".length) };
     }
-    return { group: "dl.other", target: pathname.slice("/assets/".length).slice(0, 120) };
+    return { group: "dl.other", target: "" };
   }
 
   // Strip SPA `/_data/<lang>` prefix so client-side page navigations map to the same web.* groups.
@@ -183,7 +233,10 @@ export function classifyRoute(pathname: string, method: string, searchParams?: U
     const firstSeg = hostedShort[1]!.split("/")[0]!;
     if (!RESERVED_TOP.has(firstSeg)) return { group: "web.gizlet", target: `gizlet.io/${hostedShort[1]}` };
   }
-  return { group: "web.other", target: webPath.slice(0, 120) };
+  const topSeg = webPath.replace(/^\/+/, "").split("/")[0]?.toLowerCase() ?? "";
+  if (KNOWN_WEB_ROOTS.has(topSeg)) return { group: "web.other", target: `/${topSeg}` };
+  if (topSeg.startsWith("@")) return { group: "web.other", target: "/@handle" };
+  return { group: "web.other", target: "" };
 }
 
 const AI_AGENT_RE =

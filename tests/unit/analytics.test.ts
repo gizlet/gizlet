@@ -38,6 +38,36 @@ test("classifyRoute normalizes API, downloads, web, SPA _data, and skips static 
     target: "github.com/gizlet/overeaten",
   });
 
+  // Credential-bearing paths must NEVER leak tokens or IDs into target_key
+  assert.deepEqual(classifyRoute("/api/v1/auth/reset-password/super-secret-reset-token-xyz", "GET"), {
+    group: "api.auth",
+    target: "reset-password",
+  });
+  assert.deepEqual(classifyRoute("/api/v1/auth/callback/github", "GET"), {
+    group: "api.auth",
+    target: "callback/github",
+  });
+  assert.deepEqual(classifyRoute("/api/v1/auth/callback/unknown-token-provider", "GET"), {
+    group: "api.auth",
+    target: "callback",
+  });
+  assert.deepEqual(classifyRoute("/api/v1/auth/custom-secret/tok_12345", "POST"), {
+    group: "api.auth",
+    target: "other",
+  });
+  assert.deepEqual(classifyRoute("/api/v1/me/api-keys/key_secret_999", "DELETE"), {
+    group: "api.account",
+    target: "me/api-keys",
+  });
+  assert.deepEqual(classifyRoute("/reset-password/super-secret-token", "GET"), {
+    group: "web.other",
+    target: "",
+  });
+  assert.deepEqual(classifyRoute("/account/security/secret", "GET"), {
+    group: "web.other",
+    target: "/account",
+  });
+
   // Noise & sub-resources must be skipped
   for (const [path, method] of [
     ["/static/v-abc123/app.js", "GET"],
