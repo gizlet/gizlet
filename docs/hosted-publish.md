@@ -2,7 +2,7 @@
 
 A gizlet can reach the Store two ways. A **GitHub gizlet** (`github.com/<owner>/<repo>`) is published by its repository's GitHub Actions, as described in [gizlet-toml.md](gizlet-toml.md#channels), and also accepts direct build uploads and instant stable-pointer switching from its management page (`/account/gizlets/github.com/<owner>/<repo>`). A **hosted gizlet** (`gizlet.io/<owner>/<slug>`) needs only a Gizlet account: its developer uploads packages they built on their own computer, from gizlet.io (`/account#gizlets`), the macOS or Windows Launcher's publish console, the skill's `gizlet-publish.py`, or this API.
 
-Both kinds share the same 4-step upload protocol, channels, checks, downloads, R2 object storage, web player and install links. An uploaded build's `gizlet.toml` is read with the same rules, and each package's `manifest.json` must match it as [gizlet-toml.md](gizlet-toml.md#manifestjson) says, `background` included.
+Both kinds share the same 4-step upload protocol, channels, checks, downloads, R2 object storage, web player and install links. An uploaded build's `gizlet.toml` is read with the same rules, and each package's `manifest.json` must match it as [gizlet-toml.md](gizlet-toml.md#manifestjson) says, `background` and `permissions` included.
 
 ## Keys and addresses
 

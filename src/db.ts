@@ -78,6 +78,8 @@ export interface GizletRow {
   web_play: number;
   /** JSON array: the shown release's gizlet.toml `background` (src/registry.ts), `[]` when none. */
   background: string;
+  /** JSON array: the shown release's gizlet.toml `permissions` (src/registry.ts), `[]` when none. */
+  permissions: string;
   /** 1 for a private repository, read through the GitHub App. */
   private: number;
   /** JSON array of marks: scanned (src/score.ts). */
@@ -247,6 +249,8 @@ export function summary(env: Env, g: GizletRow) {
     tiers: parse<string[]>(g.tiers, []),
     /** What the app keeps doing in the background on Gizlet OS: `["audio"]` or `[]` (docs/gizlet-toml.md). */
     background: parse<string[]>(g.background, []),
+    /** What the app may ask of Gizlet OS once a profile grants it, such as `["apps.read"]`, or `[]` (docs/gizlet-toml.md). */
+    permissions: parse<string[]>(g.permissions, []),
     downloads: g.downloads,
     marks: parse<string[]>(g.marks, []),
     rating: { average: ratingAverage(g.rating_count, g.rating_sum), count: g.rating_count },

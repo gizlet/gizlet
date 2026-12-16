@@ -52,6 +52,24 @@ test("manifest.json: background must match gizlet.toml, missing meaning none", (
   assert.deepEqual(manifestMismatches({ ...expected, background: null }, expected), ['manifest.json has background null, gizlet.toml says []']);
 });
 
+test("manifest.json: permissions must match gizlet.toml as a set, each once, missing meaning none", () => {
+  const launcher = { ...expected, permissions: ["apps.read", "apps.launch"] };
+  assert.deepEqual(manifestMismatches({ ...expected, permissions: ["apps.read", "apps.launch"] }, launcher), []);
+  // The order grants nothing more or less.
+  assert.deepEqual(manifestMismatches({ ...expected, permissions: ["apps.launch", "apps.read"] }, launcher), []);
+  assert.deepEqual(manifestMismatches(expected, expected), []);
+  assert.deepEqual(manifestMismatches({ ...expected, permissions: [] }, expected), []);
+  assert.deepEqual(manifestMismatches(expected, { ...expected, permissions: [] }), []);
+  assert.deepEqual(manifestMismatches(expected, launcher), ['manifest.json has permissions [], gizlet.toml says ["apps.launch","apps.read"]']);
+  assert.deepEqual(manifestMismatches({ ...expected, permissions: ["apps.read"] }, launcher), ['manifest.json has permissions ["apps.read"], gizlet.toml says ["apps.launch","apps.read"]']);
+  assert.deepEqual(manifestMismatches({ ...expected, permissions: ["apps.read", "fs.external"] }, launcher), ['manifest.json has permissions ["apps.read","fs.external"], gizlet.toml says ["apps.launch","apps.read"]']);
+  // Gizlet OS refuses a manifest that names one twice, and reads only a list of strings.
+  assert.deepEqual(manifestMismatches({ ...expected, permissions: ["apps.read", "apps.launch", "apps.read"] }, launcher), ['manifest.json lists the permission "apps.read" twice']);
+  assert.deepEqual(manifestMismatches({ ...expected, permissions: "apps.read" }, { ...expected, permissions: ["apps.read"] }), ['manifest.json has permissions "apps.read", gizlet.toml says ["apps.read"]']);
+  assert.deepEqual(manifestMismatches({ ...expected, permissions: null }, expected), ["manifest.json has permissions null, gizlet.toml says []"]);
+  assert.deepEqual(manifestMismatches({ ...expected, permissions: [1] }, expected), ["manifest.json has permissions [1], gizlet.toml says []"]);
+});
+
 test("manifest.json: schema 1 (or none) is an app, schema 2 and 3 name their kind", () => {
   assert.equal(manifestKind({}), "app");
   assert.equal(manifestKind({ schema: 1 }), "app");

@@ -43,6 +43,8 @@ export const GENRES: readonly Genre[] = [
   LEARNING,
   g("utility", "app", ["utilities", "tool", "tools", "files", "system", "settings"], "Utilities", "实用工具", "實用工具", "ユーティリティ"),
   g("developer", "app", ["development", "programming", "terminal", "code", "shell"], "Developer tools", "开发者工具", "開發者工具", "開発ツール"),
+  // Home screens a profile can start in place of Gizlet OS's own (docs/gizlet-toml.md#permissions).
+  g("launcher", "app", ["launchers", "home-screen"], "Launchers", "启动器", "啟動器", "ランチャー"),
   g("network", "service", ["vpn", "networking", "proxy", "dns", "remote"], "Network & remote", "网络与远程", "網路與遠端", "ネットワーク・リモート"),
   g("sync", "service", ["backup", "cloud", "saves", "syncing"], "Sync & backup", "同步与备份", "同步與備份", "同期・バックアップ"),
   g("server", "service", ["web", "http", "media-server", "streaming"], "Servers", "服务器", "伺服器", "サーバー"),

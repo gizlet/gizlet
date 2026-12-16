@@ -18,6 +18,8 @@ icon: jsonpath "$.gizlets[0].device_icon_url"
 jsonpath "$.gizlets[0].device_icon_url" contains "/~device/icon.png"
 # What the app keeps doing in the background on Gizlet OS: ["audio"], or [] for most.
 jsonpath "$.gizlets[0].background" isCollection
+# What the app may ask of Gizlet OS once a profile grants it, or [] for most.
+jsonpath "$.gizlets[0].permissions" isCollection
 
 GET {{icon}}
 HTTP 200

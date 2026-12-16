@@ -393,6 +393,8 @@ export async function gizletData(env: Env, g: GizletRow, lang: Locale, short: st
     tags: d.tags,
     /** gizlet.toml's `background`: `["audio"]` shows the Background audio badge. */
     background: d.background,
+    /** gizlet.toml's `permissions`: the Permissions card lists each, before it is installed. */
+    permissions: d.permissions,
     why: g.visibility_reason && g.visibility_reason !== AWAITING_APPROVAL ? g.visibility_reason : null,
     controls: d.controls.slice().sort((a: Control, b: Control) => BUTTONS.indexOf(a.button) - BUTTONS.indexOf(b.button)),
     packages: d.packages.map((p) => ({

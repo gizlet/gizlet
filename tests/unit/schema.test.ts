@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { compareVersions, parseGizletToml, sameSpec, storedSpec } from "../../src/schema.ts";
+import { compareVersions, parseGizletToml, PERMISSIONS, sameSpec, storedSpec } from "../../src/schema.ts";
 
 test("SemVer precedence", () => {
   // Each version ranks above the one before it (the SemVer 2.0.0 example, plus core cases).
@@ -172,6 +172,34 @@ test("gizlet.toml: background audio, for apps only", () => {
   assert.throws(() => parseGizletToml(`kind = "service"\nbackground = []\n${minimal}`), /background is for apps/);
   assert.ok(sameSpec(JSON.stringify(none), none), "a release without background is not indexed again");
   assert.ok(!sameSpec(JSON.stringify(none), parseGizletToml(`background = ["audio"]\n${minimal}`)), "adding background is a change");
+});
+
+test("gizlet.toml: permissions, for apps only, each once", () => {
+  const all = `permissions = ${JSON.stringify([...PERMISSIONS])}\n${minimal}`;
+  assert.deepEqual(parseGizletToml(all).permissions, [...PERMISSIONS]);
+  // Kept in gizlet.toml's order.
+  assert.deepEqual(parseGizletToml(`permissions = ["status.read", "apps.read"]\n${minimal}`).permissions, ["status.read", "apps.read"]);
+  assert.deepEqual(parseGizletToml(`kind = "app"\npermissions = ["apps.launch"]\n${minimal}`).permissions, ["apps.launch"]);
+  const none = parseGizletToml(minimal);
+  assert.ok(!("permissions" in none), "left out when not declared");
+  assert.ok(!("permissions" in parseGizletToml(`permissions = []\n${minimal}`)), "an empty list declares none");
+  assert.throws(() => parseGizletToml(`permissions = ["apps.write"]\n${minimal}`), /permissions\[0\] must be one of apps\.read, apps\.launch/);
+  assert.throws(() => parseGizletToml(`permissions = ["APPS.READ"]\n${minimal}`), /permissions\[0\] must be one of/);
+  assert.throws(() => parseGizletToml(`permissions = "apps.read"\n${minimal}`), /permissions must be a list of at most 8/);
+  assert.throws(() => parseGizletToml(`permissions = [1]\n${minimal}`), /permissions\[0\] must be one of/);
+  assert.throws(() => parseGizletToml(`permissions = ["apps.read", "status.read", "apps.read"]\n${minimal}`), /permissions\[2\] "apps\.read" is listed twice/);
+  assert.throws(() => parseGizletToml(`kind = "service"\npermissions = ["apps.read"]\n${minimal}`), /permissions are for apps; a service has none/);
+  assert.throws(() => parseGizletToml(`kind = "service"\npermissions = []\n${minimal}`), /permissions are for apps/);
+  assert.ok(sameSpec(JSON.stringify(none), none), "a release without permissions is not indexed again");
+  assert.ok(!sameSpec(JSON.stringify(none), parseGizletToml(`permissions = ["apps.read"]\n${minimal}`)), "adding permissions is a change");
+});
+
+test("gizlet.toml: launcher is a subcategory of apps", () => {
+  const launcher = parseGizletToml(`category = "app"\nsubcategories = ["launcher"]\n${minimal}`);
+  assert.deepEqual(launcher.tags, ["launcher"]);
+  assert.equal(launcher.category, "app");
+  assert.deepEqual(parseGizletToml(`category = "app"\ntags = ["home-screen"]\n${minimal}`).tags, ["launcher"]);
+  assert.throws(() => parseGizletToml(`category = "game"\nsubcategories = ["launcher"]\n${minimal}`), /launcher/);
 });
 
 test("gizlet.toml: a service's settings program", () => {

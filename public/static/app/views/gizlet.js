@@ -173,6 +173,13 @@ ${d.screenshots.length
       <ul class="gz-controls">${d.controls.map((ctl) => html`<li>${glyph(ctl.button, t)}<span>${localized(ctl.actions, ctl.action, lang)}</span></li>`)}</ul>
     </section>`
       : ""}
+    ${d.permissions?.length
+      ? html`<section class="gz-card">
+      <h3>${s.permissions}</h3>
+      <ul class="gz-permissions">${d.permissions.map((p) => html`<li><span class="gz-permission">${s.permission[p] ?? p}</span><code>${p}</code></li>`)}</ul>
+      <p class="note">${s.permissionsText}</p>
+    </section>`
+      : ""}
     ${runtimeDepsCard(d, t, lang)}
     <section class="gz-card">
       <h3>${s.details}</h3>
