@@ -28,6 +28,7 @@ import { MAX_WEB_PACKAGE, WEB_TARGET } from "./check";
 export const DEFAULT_PART_SIZE = 16 * 1024 * 1024;
 const BUILD_TTL_MS = 24 * 60 * 60 * 1000;
 export const MAX_HOSTED = 20;
+export const MAX_HOSTED_ADMIN = 10_000;
 const MAX_BUILDS_PER_DAY = 50;
 const MAX_ART_BYTES = 10 * 1024 * 1024;
 const BRANCH_CACHE_MS = 60 * 1000;
@@ -275,7 +276,7 @@ export async function createHosted(
   user: AccountUser,
   handle: string,
   body: Record<string, unknown> | null,
-  opts: { pool?: Pool; allowBindGithub?: boolean } = {},
+  opts: { pool?: Pool; allowBindGithub?: boolean; maxHosted?: number } = {},
 ): Promise<HostedRow> {
   if (!mayHost(user)) throw new HostedProblem(403, "unverified", "confirm your email address, or link GitHub, X or Discord, before creating a hosted gizlet");
   const strikes = await strikeStatus(env, ownerKeyForUser(user.id));
@@ -332,6 +333,7 @@ export async function createHosted(
     .first();
   if (idTaken) throw new HostedProblem(409, "id_taken", `${id} is already another gizlet's id; change the id in gizlet.toml`);
   const now = Date.now();
+  const maxHosted = opts.maxHosted ?? MAX_HOSTED;
   const boundBy = bound ? (user.handle ?? user.githubLogin ?? user.name) : null;
   const res = await env.DB.prepare(
     `INSERT INTO hosted_gizlets (
@@ -352,7 +354,7 @@ export async function createHosted(
       REPOSITORY_ID_BASE - 1,
       version,
       now,
-      MAX_HOSTED,
+      maxHosted,
       bound?.details.id ?? null,
       bound ? `${bound.details.owner}/${bound.details.name}` : null,
       bound ? (bound.details.private ? 1 : 0) : null,
@@ -369,7 +371,7 @@ export async function createHosted(
       if (String(e).includes("UNIQUE")) throw new HostedProblem(409, "exists", `${ref.key} is already taken; choose another slug`);
       throw e;
     });
-  if (!res.meta.changes) throw new HostedProblem(409, "too_many_gizlets", `an account can have ${MAX_HOSTED} hosted gizlets; delete one first`);
+  if (!res.meta.changes) throw new HostedProblem(409, "too_many_gizlets", `an account can have ${maxHosted} hosted gizlets; delete one first`);
   const created = (await getHosted(env, ref.key))!;
   if (gizletId) {
     let claimed: Awaited<ReturnType<typeof claimLink>>;
