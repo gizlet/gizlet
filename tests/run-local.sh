@@ -45,6 +45,7 @@ pnpm exec wrangler dev --port "${DEV_PORT:-0}" --inspector-port 0 --ip 127.0.0.1
   --var "SITE_ORIGIN:$SITE" \
   --var "SITE_DOMAINS:mirror.test" \
   --var "TRUSTED_MIRROR_IPS:198.51.100.250" \
+  --var "BOOTSTRAP_ADMINS:email:bootstrap-admin@example.com" \
   --var "GITHUB_WEB:$FIXTURE" \
   --var "GITHUB_RAW:$FIXTURE" \
   --var "GITHUB_API:$FIXTURE" \

@@ -58,6 +58,7 @@
   "vars": {
     "SITE_ORIGIN": "https://gizlet.io",
     "DASHBOARD_ORIGIN": "https://dashboard.gizlet.io",
+    "BOOTSTRAP_ADMINS": "id:db4XofOCGD8kAKaW8KL3zNfAyVOa6aeK",
     "DL_ORIGIN": "https://gizlet.io/assets",
     "GITHUB_WEB": "https://github.com",
     "GITHUB_RAW": "https://raw.githubusercontent.com",

@@ -16,6 +16,8 @@ export interface Env {
   SITE_ORIGIN: string;
   /** Origin of the standalone staff dashboard (dashboard.gizlet.io) allowed for SSO redirects. */
   DASHBOARD_ORIGIN?: string;
+  /** Comma-separated bootstrap super-admins (`id:<userId>` or verified `email:<address>`), synced with gizlet-dashboard. */
+  BOOTSTRAP_ADMINS?: string;
   DL_ORIGIN: string;
   /** github.com, or a fixture server in local tests. */
   GITHUB_WEB: string;

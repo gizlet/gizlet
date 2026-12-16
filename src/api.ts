@@ -1384,7 +1384,11 @@ api.post("/api/v1/audio/transcriptions", aiRequest);
 api.get("/api/v1/me", (c) =>
   signedIn(c, async (u, pool, session) => {
     const handle = await ensureHandle(c.env, pool, { id: u.id, githubLogin: u.githubLogin ?? null, handle: u.handle ?? null });
-    const [accounts, roles, contribution] = await Promise.all([signInMethods(pool, u.id), rolesOf(pool, u.id), myContributions(c.env, u)]);
+    const [accounts, roles, contribution] = await Promise.all([
+      signInMethods(pool, u.id),
+      rolesOf(pool, { id: u.id, email: u.email, emailVerified: u.emailVerified }, c.env.BOOTSTRAP_ADMINS),
+      myContributions(c.env, u),
+    ]);
     return c.json(
       {
         user: {
@@ -2702,7 +2706,7 @@ const devRole = (granted: boolean) => async (c: C) => {
   const role = c.req.param("role");
   if (!isRole(role)) return apiError(c, 400, "bad_request", "role must be admin, editor or curator");
   return withAuth(c, async ({ pool }) => {
-    const user = await setRole(pool, c.req.param("user") ?? "", role, granted, null);
+    const user = await setRole(pool, c.req.param("user") ?? "", role, granted, null, c.env.BOOTSTRAP_ADMINS);
     if (!user) return apiError(c, 404, "not_found", "no such user");
     return c.json({ user });
   });
