@@ -1,5 +1,5 @@
 /**
- * Gizlet virtual LAN Gateways (github.com/gizlet/lan): persistent star-topology IPv4 (10.199.0.0/24)
+ * Gizlet virtual LAN Gateways (github.com/gizlet/lan): persistent star-topology IPv4 (10.199.n.0/24)
  * network registry, mutual-consent user-level membership, single-active-host direct endpoint
  * discovery, and short-lived EdDSA admission tickets (`gizlet-gw+jwt`).
  *
@@ -12,6 +12,11 @@ import type { Env } from "./env";
 import { ensureHandle, findHandle } from "./handles.ts";
 import { lanAddress, signGatewayTicket, type GatewayClientKind } from "./lan.ts";
 
+/**
+ * Returned as `subnet_v4` by the endpoint upsert for compatibility only: released gizlet-lan builds
+ * parse it as a required field. Each host picks its own subnet `10.199.n.0/24`; gizlet.io never
+ * assigns subnets or addresses.
+ */
 export const SUBNET_V4 = "10.199.0.0/24";
 export const MAX_GATEWAYS_PER_USER = 16;
 export const DEFAULT_MAX_DEVICES = 32;
@@ -25,7 +30,8 @@ export const GATEWAY_ID = /^gw_[a-z0-9]{12,40}$/;
 
 const JOIN_CODE_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
 const JOIN_CODE_INPUT = /^[A-Za-z0-9-]{4,32}$/;
-const VIRTUAL_V4_PREFIX = "10.199.0.";
+/** Every host's virtual subnet lies in `10.199.0.0/16`; such addresses are never direct paths. */
+const VIRTUAL_V4_PREFIX = "10.199.";
 
 export type GatewayMemberRole = "admin" | "member";
 export type GatewayMemberStatus = "pending_admin" | "pending_user" | "active" | "kicked";
@@ -139,8 +145,8 @@ function parsePort(raw: string): number | null {
 
 /**
  * Validate and normalize one direct socket address (`ip:port` for IPv4 or `[ip]:port` for IPv6).
- * Rejects loopback, unspecified, link-local, multicast, IPv4-mapped IPv6, and the virtual TUN
- * subnet `10.199.0.0/24` itself.
+ * Rejects loopback, unspecified, link-local, multicast, IPv4-mapped IPv6, and the virtual LAN
+ * range `10.199.0.0/16` that hosts carve their per-LAN `10.199.n.0/24` subnets from.
  */
 export function parseDirectAddr(v: unknown): string | null {
   if (typeof v !== "string") return null;
