@@ -83,14 +83,17 @@ Reads a `gizlet.toml` without storing anything, so a client need not parse TOML.
   "kind": "app",
   "hosted": "gizlet.io/idy/rocket-snail",
   "files": ["store/icon.png", "store/cover.jpg", "store/about.en.md"],
+  "assets": [
+    {"name": "audio", "mount": "assets/audio", "file": "io.gizlet.rocket-snail-assets-audio.gzla"}
+  ],
   "packages": [
-    {"target": "aarch64-unknown-linux-gnu", "tier": "lite", "entry": "bin/rocket-snail", "platform": "gizlet-os"},
+    {"target": "aarch64-unknown-linux-gnu", "tier": "lite", "entry": "bin/rocket-snail", "platform": "gizlet-os", "assets": ["audio"]},
     {"target": "x86_64-pc-windows-msvc", "tier": "full", "entry": "rocket-snail.wasm", "platform": "windows"}
   ]
 }
 ```
 
-`files` lists every repository path the file names (icon, cover, pattern, screenshots, about pages), each to upload or reuse with the build. `platform` is `gizlet-os`, `windows`, `macos` or `web`. 422 `bad_toml` with the parser's message.
+`files` lists every repository path the file names (icon, cover, pattern, screenshots, about pages), each to upload or reuse with the build. `assets` lists declared `[[assets]]` shared asset packs when present. `platform` is `gizlet-os`, `windows`, `macos` or `web`. 422 `bad_toml` with the parser's message.
 
 ### `GET /api/v1/hosted`
 
@@ -130,6 +133,9 @@ Unified management state for both hosted gizlets (`gizlet.io/*`, owner only) and
   "latest_art": [
     {"path": "store/icon.png", "url": "https://gizlet.io/assets/gizlet.io/idy/rocket-snail/v0.2.0-dev.10/icon.png", "sha256": "9f2c…", "size": 48213}
   ],
+  "latest_reusable_assets": [
+    {"name": "audio", "mount": "assets/audio", "file": "io.gizlet.rocket-snail-assets-audio.gzla", "size": 84123456, "sha256": "d1a0…"}
+  ],
   "builds": [
     {"build": 10, "tag": "v0.2.0-dev.10", "version": "0.2.0-dev.10", "channel": "dev", "status": "ready", "role": "latest",
      "is_stable": false, "is_previous_stable": false, "promotable": true,
@@ -142,13 +148,13 @@ Unified management state for both hosted gizlets (`gizlet.io/*`, owner only) and
 }
 ```
 
-`builds` is newest first and unifies uploaded builds and GitHub Releases. `role` is `pending`, `latest`, `spare`, `stable`, `previous_stable` or `failed`. Every `ready` build that is not currently `stable_tag` has `promotable: true` (including `previous_stable`, which enables one-click rollback). `latest_art` lists store art files present in the newest ready release so clients can pass `{"path": "…", "reuse": true}` without re-selecting or re-uploading unchanged icons/screenshots.
+`builds` is newest first and unifies uploaded builds and GitHub Releases. `role` is `pending`, `latest`, `spare`, `stable`, `previous_stable` or `failed`. Every `ready` build that is not currently `stable_tag` has `promotable: true` (including `previous_stable`, which enables one-click rollback). `latest_art` lists store art files and `latest_reusable_assets` lists shared `.gzla` asset packs present in the newest ready release so clients can pass `{"path": "…", "reuse": true}` or `{"name": "…", "reuse": true}` with 0 B re-upload.
 
 Clients send `X-Gizlet-Client: web | macos | windows | script` with their requests so builds record where they came from.
 
 ### Step 1 — `POST H/builds`
 
-Open a build with `gizlet.toml` and store art metadata (packages are registered in Step 2 after the client stamps the returned `version` into each `.gzl`).
+Open a build with `gizlet.toml`, store art metadata, and (for split packages) shared `.gzla` asset pack metadata (packages are registered in Step 2 after the client stamps the returned `version` and `resolved_assets` into each `.gzl`).
 
 ```json
 {
@@ -156,30 +162,38 @@ Open a build with `gizlet.toml` and store art metadata (packages are registered 
   "art": [
     {"path": "store/icon.png", "reuse": true},
     {"path": "store/cover.jpg", "size": 48213, "sha256": "9f2c…"}
+  ],
+  "assets": [
+    {"name": "audio", "reuse": true},
+    {"name": "levels", "size": 52428800, "sha256": "7b0e…"}
   ]
 }
 ```
 
-`art` must match `inspect`'s `files` exactly. Each item either provides `{path, size, sha256}` (lower-case hex) or `{path, reuse: true}` to copy the exact file from the previous ready release (fails with 422 `missing_file` if not present there). `gizlet_toml`'s `version` must be a plain release version (`X.Y.Z`, no `-`).
+`art` must match `inspect`'s `files` exactly, and `assets` (when `[[assets]]` is declared) must match `inspect`'s `assets` exactly. Each item either provides `{size, sha256}` (lower-case hex) or `{reuse: true}` to copy the exact verified blob from the latest ready release (fails with 422 `missing_file` / `missing_asset` if not present there or if an asset pack changed `mount`). `gizlet_toml`'s `version` must be a plain release version (`X.Y.Z`, no `-`).
 
 ```json
 {
   "build": 9,
   "version": "0.2.0-dev.9",
   "tag": "v0.2.0-dev.9",
-  "status": "uploading",
+  "status": "reserved",
   "part_size": 16777216,
   "upload_token": "…",
+  "resolved_assets": [
+    {"name": "audio", "mount": "assets/audio", "file": "io.gizlet.rocket-snail-assets-audio.gzla", "size": 84123456, "sha256": "d1a0…", "reused": true}
+  ],
   "missing_art": [{"sha256": "9f2c…", "size": 48213, "parts": 1}],
+  "missing_assets": [{"sha256": "7b0e…", "size": 52428800, "parts": 4}],
   "expires_at": "2026-12-08T09:30:00Z"
 }
 ```
 
-Errors: 422 `bad_toml`, `bad_version`, `id_mismatch`, `hosted_mismatch`, `missing_file`, `extra_file`, `bad_file`; 429 `too_many_builds` (50 a day); 403 `scope`, `not_owner`, `not_bound`, `forbidden`.
+Errors: 422 `bad_toml`, `bad_version`, `id_mismatch`, `hosted_mismatch`, `missing_file`, `extra_file`, `missing_asset`, `extra_asset`, `bad_file`; 429 `too_many_builds` (50 a day); 403 `scope`, `not_owner`, `not_bound`, `forbidden`.
 
 ### Step 2 — `PUT H/builds/{build}/packages`
 
-After stamping `manifest.json` (`"version": "<open.version>"`) and `CHECKSUMS` locally into each `.gzl` (zero-copy over all unchanged ZIP entries), register the final patched package SHA-256 and sizes using `Authorization: Bearer <upload_token>` (or standard publish auth):
+After stamping `manifest.json` (`"version": "<open.version>"`, plus `"schema": 4` and `"assets"` from `open.resolved_assets` for packages declaring `assets`) and `CHECKSUMS` locally into each `.gzl` (zero-copy over all unchanged ZIP entries), register the final patched package SHA-256 and sizes using `Authorization: Bearer <upload_token>` (or standard publish auth):
 
 ```json
 {
@@ -201,7 +215,7 @@ Returns `200`:
 }
 ```
 
-`missing` combines any unstored art blobs and package blobs (deduplicated by `sha256`), skipping blobs already present in R2. Errors: 422 `missing_package`, `extra_package`, `bad_file`; 409 `packages_already_registered`, `build_submitted`; 410 `build_expired`.
+`missing` combines any unstored art blobs, `.gzla` asset blobs and package blobs (deduplicated by `sha256`), skipping blobs already present in R2. Errors: 422 `missing_package`, `extra_package`, `bad_file`; 409 `packages_already_registered`, `build_submitted`; 410 `build_expired`.
 
 ### Step 3 — `PUT H/builds/{build}/blobs/{sha256}/{part}`
 
@@ -247,7 +261,7 @@ Synchronously point the gizlet's `stable` channel at any `ready` release (both `
 }
 ```
 
-No files are rewritten, copied, or re-checked. The server confirms all package blobs exist in R2, none match `infected`, and (for Schema 3 runtime dependencies) any required `runner`/`runtimes` dependency already has a `stable` release. Errors: 400 `bad_request`; 404 `not_found`; 409 `not_ready`, `source_not_mirrored`; 422 `bad_toml`, `infected`; 403 `scope` (forbidden for GitHub Actions OIDC).
+No files are rewritten, copied, or re-checked. The server confirms all package and `.gzla` asset blobs exist in R2, none match `infected`, and (for Schema 3/4 runtime dependencies) any required `runner`/`runtimes` dependency already has a `stable` release. For split-asset gizlets, promoting a build with changed `.gzla` packs immediately reclaims the previous stable's superseded `.gzla` objects from R2 (code-only updates sharing identical `.gzla` packs preserve instant rollback). Errors: 400 `bad_request`; 404 `not_found`; 409 `not_ready`, `source_not_mirrored`; 422 `bad_toml`, `infected`; 403 `scope` (forbidden for GitHub Actions OIDC).
 
 ### `PUT H/github`, `DELETE H/github`
 

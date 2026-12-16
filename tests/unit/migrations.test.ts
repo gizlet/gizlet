@@ -980,3 +980,35 @@ test("0051_explicit_stable_and_direct_blobs backfills stable pointers by version
     db.close();
   }
 });
+
+test("0059_split_assets adds packages.assets_json/split, creates release_assets, and deletes release_assets in remove_gizlet trigger", () => {
+  const migration = "0059_split_assets.sql";
+  const db = before(migration);
+  try {
+    db.exec(`
+      INSERT INTO gizlets (repo, owner, name_repo, app_id, name, repository_id, created_at, updated_at, checked_at)
+      VALUES ('github.com/o/split', 'o', 'split', 'io.gizlet.split', 'Split', 901, 1, 1, 1);
+      INSERT INTO releases (repo, tag, version, status, source, spec_json, published_at, updated_at)
+      VALUES ('github.com/o/split', 'v1.0.0', '1.0.0', 'ready', 'github', '{}', 100, 100);
+      INSERT INTO packages (repo, tag, revision, target, tier, file, entry)
+      VALUES ('github.com/o/split', 'v1.0.0', 1, 'aarch64-unknown-linux-gnu', 'lite', 'pkg.gzl', 'bin/app');
+    `);
+
+    apply(db, migration);
+
+    const existingPkg = db.prepare("SELECT assets_json, split FROM packages WHERE repo = 'github.com/o/split'").get();
+    assert.deepEqual({ ...existingPkg }, { assets_json: "[]", split: 0 });
+
+    db.exec(`
+      INSERT INTO release_assets (repo, tag, revision, name, mount, file, size, sha256, object)
+      VALUES ('github.com/o/split', 'v1.0.0', 1, 'audio', 'assets/audio', 'io.gizlet.split-asset-audio.gzla', 1024, 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'github.com/o/split/assets/aaaa.gzla');
+    `);
+    assert.equal(db.prepare("SELECT count(*) AS n FROM release_assets WHERE repo = 'github.com/o/split'").get()?.n, 1);
+
+    db.exec("INSERT INTO deleted_gizlets (repo, purged_at) VALUES ('github.com/o/split', 1)");
+    assert.equal(db.prepare("SELECT count(*) AS n FROM release_assets WHERE repo = 'github.com/o/split'").get()?.n, 0);
+    assert.equal(db.prepare("SELECT count(*) AS n FROM packages WHERE repo = 'github.com/o/split'").get()?.n, 0);
+  } finally {
+    db.close();
+  }
+});

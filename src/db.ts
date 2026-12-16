@@ -155,6 +155,22 @@ export interface PackageRow {
   object: string | null;
   /** The release revision this row belongs to. */
   revision: number;
+  /** JSON array of referenced `[[assets]].name` strings in gizlet.toml order (`"[]"` for single-package). */
+  assets_json?: string;
+  /** 1 when this package is a Schema 4 split package referencing one or more `.gzla` asset packs. */
+  split?: number;
+}
+
+export interface ReleaseAssetRow {
+  repo: string;
+  tag: string;
+  revision: number;
+  name: string;
+  file: string;
+  mount: string;
+  size: number | null;
+  sha256: string | null;
+  object: string | null;
 }
 
 export const parse = <T>(s: string | null, fallback: T): T => {
@@ -258,6 +274,10 @@ export function packageUrl(env: Env, p: Pick<PackageRow, "repo" | "tag" | "file"
   return `${dlUrl(env, p.repo, p.tag, p.file)}?sha256=${p.sha256}`;
 }
 
+export function assetDownloadUrl(env: Env, a: Pick<ReleaseAssetRow, "repo" | "tag" | "file"> & { sha256: string }): string {
+  return `${dlUrl(env, a.repo, a.tag, a.file)}?sha256=${a.sha256}`;
+}
+
 /** Match a package row against its parsed `PackageSpec` inside `spec_json`. */
 export function packageSpecOf(specJson: string | null | undefined, repo: string, file: string, target: string, tier: Tier): PackageSpec | undefined {
   if (!specJson) return undefined;
@@ -270,8 +290,27 @@ export function packageSpecOf(specJson: string | null | undefined, repo: string,
 }
 
 /** A package; `size`, `sha256` and `url` are null until it is mirrored. */
-export function packageJson(env: Env, p: PackageRow, pkgSpec?: PackageSpec) {
+export function packageJson(env: Env, p: PackageRow, pkgSpec?: PackageSpec, releaseAssets?: readonly ReleaseAssetRow[]) {
   const sha256 = p.sha256;
+  const assetNames = pkgSpec?.assets?.length ? pkgSpec.assets : parse<string[]>(p.assets_json ?? null, []);
+  let assets:
+    | { name: string; file: string; mount: string; size: number | null; sha256: string | null; url: string | null }[]
+    | undefined;
+  if (assetNames.length > 0 && releaseAssets?.length) {
+    const byName = new Map(releaseAssets.map((a) => [a.name, a]));
+    const resolved = assetNames
+      .map((name) => byName.get(name))
+      .filter((a): a is ReleaseAssetRow => Boolean(a))
+      .map((a) => ({
+        name: a.name,
+        file: a.file,
+        mount: a.mount,
+        size: a.size,
+        sha256: a.sha256,
+        url: a.sha256 ? assetDownloadUrl(env, { ...a, sha256: a.sha256 }) : null,
+      }));
+    if (resolved.length > 0) assets = resolved;
+  }
   return {
     file: p.file,
     target: p.target,
@@ -287,6 +326,7 @@ export function packageJson(env: Env, p: PackageRow, pkgSpec?: PackageSpec) {
     size: p.size,
     sha256,
     url: sha256 ? packageUrl(env, { ...p, sha256 }) : null,
+    ...(assets ? { assets } : {}),
   };
 }
 
@@ -299,10 +339,29 @@ export async function getPackages(env: Env, repo: string, tag: string): Promise<
   return results;
 }
 
+export async function getReleaseAssets(env: Env, repo: string, tag: string, revision?: number): Promise<ReleaseAssetRow[]> {
+  if (revision !== undefined) {
+    const { results } = await env.DB.prepare("SELECT * FROM release_assets WHERE repo = ? AND tag = ? AND revision = ? ORDER BY name")
+      .bind(repo, tag, revision)
+      .all<ReleaseAssetRow>();
+    return results;
+  }
+  const { results } = await env.DB.prepare(
+    `SELECT a.* FROM release_assets a
+       JOIN releases r ON r.repo = a.repo AND r.tag = a.tag AND r.revision = a.revision
+      WHERE a.repo = ? AND a.tag = ?
+      ORDER BY a.name`,
+  )
+    .bind(repo, tag)
+    .all<ReleaseAssetRow>();
+  return results;
+}
+
 export async function gizletDetail(env: Env, g: GizletRow) {
   const hosted = isHostedKey(g.repo);
-  const [packages, latestRel, channels, bound] = await Promise.all([
+  const [packages, releaseAssets, latestRel, channels, bound] = await Promise.all([
     g.latest_tag ? getPackages(env, g.repo, g.latest_tag) : [],
+    g.latest_tag ? getReleaseAssets(env, g.repo, g.latest_tag) : [],
     g.latest_tag ? env.DB.prepare("SELECT spec_json FROM releases WHERE repo = ? AND tag = ?").bind(g.repo, g.latest_tag).first<{ spec_json: string }>() : null,
     releaseChannels(env, [g.repo]),
     hosted ? env.DB.prepare("SELECT github_repo FROM hosted_gizlets WHERE repo = ?").bind(g.repo).first<{ github_repo: string | null }>() : null,
@@ -322,13 +381,13 @@ export async function gizletDetail(env: Env, g: GizletRow) {
     links: parse<Record<string, string>>(g.links, {}),
     // A private repository's files are not public on GitHub.
     readme_url: tag && !g.private && !hosted ? `${env.GITHUB_RAW}/${g.owner}/${g.name_repo}/${tag}/README.md` : null,
-    packages: packages.map((p) => packageJson(env, p, packageSpecOf(latestRel?.spec_json, g.repo, p.file, p.target, p.tier))),
+    packages: packages.map((p) => packageJson(env, p, packageSpecOf(latestRel?.spec_json, g.repo, p.file, p.target, p.tier), releaseAssets)),
     /** The other fields describe the shown release: the newest stable one, else the newest development release. */
     channels: channels.get(g.repo)!,
   };
 }
 
-export function releaseJson(env: Env, r: ReleaseRow, pkgs: PackageRow[]) {
+export function releaseJson(env: Env, r: ReleaseRow, pkgs: PackageRow[], releaseAssets?: readonly ReleaseAssetRow[]) {
   return {
     repo: r.repo,
     tag: r.tag,
@@ -340,7 +399,7 @@ export function releaseJson(env: Env, r: ReleaseRow, pkgs: PackageRow[]) {
     mirrored: r.mirrored === 1,
     scan: r.scan ? { result: r.scan, ...parse<Partial<ScanReport>>(r.scan_report, {}) } : null,
     published_at: new Date(r.published_at).toISOString(),
-    packages: pkgs.map((p) => packageJson(env, p, packageSpecOf(r.spec_json, r.repo, p.file, p.target, p.tier))),
+    packages: pkgs.map((p) => packageJson(env, p, packageSpecOf(r.spec_json, r.repo, p.file, p.target, p.tier), releaseAssets)),
   };
 }
 
@@ -406,9 +465,19 @@ export async function channelState(env: Env, repo: string, channel: Channel): Pr
 }
 
 export async function listReleases(env: Env, repo: string, limit = 50) {
-  const { results } = await env.DB.prepare("SELECT * FROM releases WHERE repo = ? ORDER BY published_at DESC LIMIT ?").bind(repo, limit).all<ReleaseRow>();
-  const { results: pkgs } = await env.DB.prepare("SELECT * FROM packages WHERE repo = ?").bind(repo).all<PackageRow>();
-  return results.map((r) => releaseJson(env, r, pkgs.filter((p) => p.tag === r.tag)));
+  const [{ results }, { results: pkgs }, { results: assets }] = await Promise.all([
+    env.DB.prepare("SELECT * FROM releases WHERE repo = ? ORDER BY published_at DESC LIMIT ?").bind(repo, limit).all<ReleaseRow>(),
+    env.DB.prepare("SELECT * FROM packages WHERE repo = ?").bind(repo).all<PackageRow>(),
+    env.DB.prepare("SELECT * FROM release_assets WHERE repo = ?").bind(repo).all<ReleaseAssetRow>(),
+  ]);
+  return results.map((r) =>
+    releaseJson(
+      env,
+      r,
+      pkgs.filter((p) => p.tag === r.tag && p.revision === r.revision),
+      assets.filter((a) => a.tag === r.tag && a.revision === r.revision),
+    ),
+  );
 }
 
 /**
@@ -489,6 +558,8 @@ export interface ListQuery {
   channel?: Channel;
   /** False leaves out hosted gizlets (DeviceFilter). */
   hosted?: boolean;
+  /** False leaves out Schema 4 split-asset packages (DeviceFilter). */
+  split?: boolean;
   /** Only gizlets with this host in their key: an owner's GitHub repositories, or a handle's hosted gizlets. */
   host?: "github.com" | "gizlet.io";
   /** Only the hosted gizlets of this account. */
@@ -612,6 +683,11 @@ export interface DeviceFilter {
    * that ask with `hosted=1`, so older handhelds and Launchers never list what they cannot install.
    */
   hosted?: boolean;
+  /**
+   * False leaves out gizlets whose compatible packages are all split-asset Schema 4 (`split = 1`):
+   * older handhelds and Launchers do not pass `split=1`, so they never list packages they cannot install.
+   */
+  split?: boolean;
 }
 
 /**
@@ -626,6 +702,7 @@ function deviceConditions(g: string, f: DeviceFilter, bind: (v: unknown) => stri
   const fits = [
     ...(f.target ? [`dp.target = ${bind(f.target)}`] : []),
     ...(f.tier === "lite" ? ["dp.tier = 'lite'"] : []),
+    ...(f.split === false ? ["dp.split = 0"] : []),
   ];
   if (fits.length) {
     const releases =

@@ -462,6 +462,7 @@ addRelease("fixture-org/v2-no-kind", "1.0.0", { manifest: { schema: 2 }, targets
 addRelease("fixture-org/v1-service-kind", "1.0.0", { manifest: { kind: "service" }, targets: handheld });
 addRelease("fixture-org/schema-3", "1.0.0", { manifest: { schema: 3, kind: "app" }, targets: handheld });
 addRelease("fixture-org/schema-4", "1.0.0", { manifest: { schema: 4, kind: "app" }, targets: handheld });
+addRelease("fixture-org/schema-5", "1.0.0", { manifest: { schema: 5, kind: "app" }, targets: handheld });
 // Schema 3 runtimes and runner-backed games (tests/hurl/25-schema3-runtime.hurl).
 addRelease("fixture-org/mesa-rt", "1.0.0", { kind: "runtime", packageFields: { rootfs: "mesa.sqfs", mount_names: ["mesa_1.0.sqfs"] }, targets: handheld });
 addRelease("fixture-org/godot-runner", "1.0.0", {

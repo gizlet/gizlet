@@ -19,6 +19,19 @@ export function newPackageKey(repo: string, tag: string, revision: number, file:
   return `${packagesPrefix(repo, tag, revision)}${crypto.randomUUID()}/${file}`;
 }
 
+/** Content-addressed R2 key for a GitHub-Release-mirrored `.gzla` shared asset pack (deduplicated per repo). */
+export function githubAssetKey(repo: string, sha256: string): string {
+  return `${repo}/assets/${sha256}.gzla`;
+}
+
+/** Temporary R2 staging key while streaming a GitHub Release `.gzla` to compute its sha256. */
+export function githubAssetTempPrefix(repo: string, tag: string, revision: number): string {
+  return `${repo}/${tag}/assets/r${revision}/`;
+}
+export function newGithubAssetTempKey(repo: string, tag: string, revision: number, file: string): string {
+  return `${githubAssetTempPrefix(repo, tag, revision)}${crypto.randomUUID()}/${file}`;
+}
+
 export async function deletePrefix(env: Env, prefix: string): Promise<void> {
   // Each pass deletes the first page; what follows moves up, so list from the start again.
   for (;;) {
@@ -36,7 +49,7 @@ export async function deletePrefix(env: Env, prefix: string): Promise<void> {
  * (`mirrorRelease`).
  */
 export async function pruneRevisions(env: Env, repo: string, tag: string, revision: number): Promise<void> {
-  for (const root of [packagesRoot(repo, tag), `${repo}/${tag}/device/`, `${repo}/${tag}/web/`]) {
+  for (const root of [packagesRoot(repo, tag), `${repo}/${tag}/assets/`, `${repo}/${tag}/device/`, `${repo}/${tag}/web/`]) {
     // List them all first: deleting while paging through a listing would skip some.
     const old: string[] = [];
     let cursor: string | undefined;
@@ -72,6 +85,8 @@ export const TAINTED_LINEAGE_CTE = `WITH RECURSIVE
   ),
   tainted(sha256) AS (
     SELECT sha256 FROM packages WHERE repo = ?1 AND tag = ?2 AND revision = ?3 AND sha256 IS NOT NULL
+    UNION
+    SELECT sha256 FROM release_assets WHERE repo = ?1 AND tag = ?2 AND revision = ?3 AND sha256 IS NOT NULL
     UNION
     SELECT source_sha256 FROM package_lineage WHERE repo = ?1 AND tag = ?2
     UNION

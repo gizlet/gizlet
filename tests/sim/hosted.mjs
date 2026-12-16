@@ -16,7 +16,7 @@
 //   BASE=http://127.0.0.1:18787 FIXTURE=http://127.0.0.1:18788 SITE=http://gizlet.test node tests/sim/hosted.mjs
 import { createHash } from "node:crypto";
 import { inflateRawSync } from "node:zlib";
-import { patchZipVersion } from "../../public/static/app/zip-patch.js";
+import { crc32, patchZipVersion } from "../../public/static/app/zip-patch.js";
 
 const BASE = process.env.BASE ?? "http://127.0.0.1:18787";
 const FIXTURE = process.env.FIXTURE ?? "http://127.0.0.1:18788";
@@ -748,6 +748,224 @@ const inspectDefaultApp = await json(
 );
 if (inspectDefaultApp.kind !== "app" || inspectDefaultApp.category !== "app" || inspectDefaultApp.platform !== "native") {
   fail(`unexpected hosted default app inspect answer: ${JSON.stringify(inspectDefaultApp)}`);
+}
+
+// 6) Schema 4 split asset packages (.gzl + .gzla): 4-step upload, 0 B reuse, ?split=1 gating, Web Player layered serving, and single-version R2 GC
+{
+  const makeStoredZip = (entries) => {
+    const locals = [];
+    const cds = [];
+    let off = 0;
+    for (const [name, content, mode = 0o100644] of entries) {
+      const nameB = Buffer.from(name, "utf8");
+      const data = Buffer.isBuffer(content) ? content : Buffer.from(content, "utf8");
+      const c = crc32(data);
+      const lfh = Buffer.alloc(30 + nameB.length);
+      lfh.writeUInt32LE(0x04034b50, 0);
+      lfh.writeUInt16LE(20, 4);
+      lfh.writeUInt32LE(c, 14);
+      lfh.writeUInt32LE(data.length, 18);
+      lfh.writeUInt32LE(data.length, 22);
+      lfh.writeUInt16LE(nameB.length, 26);
+      nameB.copy(lfh, 30);
+      locals.push(lfh, data);
+      const cd = Buffer.alloc(46 + nameB.length);
+      cd.writeUInt32LE(0x02014b50, 0);
+      cd.writeUInt16LE(0x031e, 4);
+      cd.writeUInt16LE(20, 6);
+      cd.writeUInt32LE(c, 16);
+      cd.writeUInt32LE(data.length, 20);
+      cd.writeUInt32LE(data.length, 24);
+      cd.writeUInt16LE(nameB.length, 28);
+      cd.writeUInt32LE((mode << 16) >>> 0, 38);
+      cd.writeUInt32LE(off, 42);
+      nameB.copy(cd, 46);
+      cds.push(cd);
+      off += lfh.length + data.length;
+    }
+    const dir = Buffer.concat(cds);
+    const eocd = Buffer.alloc(22);
+    eocd.writeUInt32LE(0x06054b50, 0);
+    eocd.writeUInt16LE(entries.length, 8);
+    eocd.writeUInt16LE(entries.length, 10);
+    eocd.writeUInt32LE(dir.length, 12);
+    eocd.writeUInt32LE(off, 16);
+    return Buffer.concat([...locals, dir, eocd]);
+  };
+  const makeGzlaBuf = (id, name, mount, files) => {
+    const meta = Buffer.from(`${JSON.stringify({ schema: 1, id, name, mount }, null, 2)}\n`);
+    const all = [["asset.json", meta], ...Object.entries(files).map(([k, v]) => [k, Buffer.from(v)])];
+    const cs = `${all
+      .slice()
+      .sort((a, b) => a[0].localeCompare(b[0]))
+      .map(([k, d]) => `${sha(d)}  ${k}`)
+      .join("\n")}\n`;
+    return makeStoredZip([...all, ["CHECKSUMS", cs]]);
+  };
+  const makeWebGzlBuf = (id, version, html) => {
+    const manifest = Buffer.from(
+      `${JSON.stringify({ schema: 2, kind: "app", id, name: "Split Sim", version, runtime: 1, target: "wasm32-unknown-emscripten", tier: "full", entry: "index.html" }, null, 2)}\n`,
+    );
+    const body = Buffer.from(html, "utf8");
+    const cs = `${sha(body)}  index.html\n${sha(manifest)}  manifest.json\n`;
+    return makeStoredZip([
+      ["index.html", body],
+      ["manifest.json", manifest],
+      ["CHECKSUMS", cs],
+    ]);
+  };
+
+  const spSlug = `split-${Date.now()}`;
+  const spId = `io.gizlet.split${Date.now()}`;
+  const spRepo = `gizlet.io/${OWNER.toLowerCase()}/${spSlug}`;
+  const SP = `/api/v1/gizlets/${spRepo}`;
+  await json(await call("POST", "/api/v1/hosted", { token: web, origin: SITE, body: { slug: spSlug, id: spId, name: "Split Sim" } }), 201, "creating split hosted gizlet");
+
+  const spToml = [
+    `id = "${spId}"`,
+    'name = "Split Sim"',
+    'version = "0.1.0"',
+    `hosted = "${spRepo}"`,
+    "",
+    "[[assets]]",
+    'name = "audio"',
+    'mount = "assets/audio"',
+    "",
+    "[[packages]]",
+    `target = "${OS.target}"`,
+    `tier = "${OS.tier}"`,
+    'entry = "bin/game"',
+    'assets = ["audio"]',
+    "",
+    "[[packages]]",
+    'target = "wasm32-unknown-emscripten"',
+    'tier = "full"',
+    'entry = "index.html"',
+    'assets = ["audio"]',
+  ].join("\n");
+
+  const patchSplit = async (buf, version, resolvedAssets) => {
+    const { blob } = await patchZipVersion(new Blob([buf]), version, resolvedAssets);
+    return Buffer.from(await blob.arrayBuffer());
+  };
+
+  async function uploadSplitBuild(audioBufOrReuse, salt) {
+    const open = await json(
+      await call("POST", `${SP}/builds`, {
+        token: agent,
+        body: {
+          gizlet_toml: spToml,
+          art: [],
+          assets: [
+            audioBufOrReuse === "reuse"
+              ? { name: "audio", reuse: true }
+              : { name: "audio", size: audioBufOrReuse.length, sha256: sha(audioBufOrReuse) },
+          ],
+        },
+      }),
+      201,
+      "opening split build",
+    );
+    const osRaw = await fixturePackage(OS, { id: spId, name: "Split Sim", version: "0.1.0", pad: salt });
+    const webRaw = makeWebGzlBuf(spId, "0.1.0", `<!doctype html><p>build-${salt}</p>`);
+    const osPatched = await patchSplit(osRaw, open.version, open.resolved_assets);
+    const webPatched = await patchSplit(webRaw, open.version, open.resolved_assets);
+    const reg = await json(
+      await call("PUT", `${SP}/builds/${open.build}/packages`, {
+        token: open.upload_token,
+        body: {
+          packages: [
+            { target: OS.target, tier: OS.tier, size: osPatched.length, sha256: sha(osPatched) },
+            { target: "wasm32-unknown-emscripten", tier: "full", size: webPatched.length, sha256: sha(webPatched) },
+          ],
+        },
+      }),
+      200,
+      "registering split packages",
+    );
+    const blobs = new Map([
+      [sha(osPatched), osPatched],
+      [sha(webPatched), webPatched],
+    ]);
+    if (audioBufOrReuse !== "reuse") blobs.set(sha(audioBufOrReuse), audioBufOrReuse);
+    await uploadMissing(SP, open.build, open.upload_token, reg.part_size, reg.missing, blobs);
+    const sub = await json(await call("POST", `${SP}/builds/${open.build}/submit`, { token: open.upload_token }), 202, "submitting split build");
+    await waitFor(SP, sub.tag);
+    return { open, reg, sub };
+  }
+
+  const audioV1 = makeGzlaBuf(spId, "audio", "assets/audio", { "bgm.txt": "audio-v1-payload" });
+  const sb1 = await uploadSplitBuild(audioV1, 1);
+  if (sb1.open.missing_assets.length !== 1) fail(`expected 1 missing asset on build 1: ${JSON.stringify(sb1.open)}`);
+  await json(await call("POST", `${SP}/stable`, { token: web, origin: SITE, body: { tag: sb1.sub.tag } }), 200, "setting split build 1 stable");
+
+  // Old launcher without split=1 gets 409 launcher_upgrade_required; new launcher with split=1 gets assets[].
+  await refused(await call("GET", `${SP}/install?target=${OS.target}&tier=${OS.tier}`), 409, "launcher_upgrade_required", "split install without split=1");
+  const spInstall = await json(await call("GET", `${SP}/install?target=${OS.target}&tier=${OS.tier}&split=1`), 200, "split install with split=1");
+  if (spInstall.package.assets?.length !== 1 || spInstall.package.assets[0].sha256 !== sha(audioV1)) {
+    fail(`unexpected split install assets: ${JSON.stringify(spInstall.package)}`);
+  }
+
+  // .gzla immutable Range download
+  const assetUrl = new URL(spInstall.package.assets[0].url);
+  const gzlaRange = await fetch(`${BASE}${assetUrl.pathname}${assetUrl.search}`, { headers: { range: "bytes=0-15" } });
+  if (gzlaRange.status !== 206 || !(gzlaRange.headers.get("cache-control") ?? "").includes("immutable")) {
+    fail(`unexpected gzla Range response: ${gzlaRange.status} ${gzlaRange.headers.get("cache-control")}`);
+  }
+  await gzlaRange.arrayBuffer();
+
+  // Web Player layered serving from .gzl + .gzla, blocking asset.json
+  const playHtml = await fetch(`${BASE}/play/${spRepo}/${encodeURIComponent(sb1.sub.tag)}/index.html`);
+  if (playHtml.status !== 200 || !(await playHtml.text()).includes("build-1")) fail(`unexpected /play/ index.html: ${playHtml.status}`);
+  const playAsset = await fetch(`${BASE}/play/${spRepo}/${encodeURIComponent(sb1.sub.tag)}/assets/audio/bgm.txt`);
+  if (playAsset.status !== 200 || (await playAsset.text()) !== "audio-v1-payload") fail(`unexpected /play/ gzla file: ${playAsset.status}`);
+  const playBlocked = await fetch(`${BASE}/play/${spRepo}/${encodeURIComponent(sb1.sub.tag)}/assets/audio/asset.json`);
+  await playBlocked.body?.cancel();
+  if (playBlocked.status !== 404) fail(`expected 404 for /play/ asset.json, got ${playBlocked.status}`);
+
+  // /v1/updates gating: without split: true -> launcher_upgrade_required; with split: true -> update with assets
+  const oldUpd = await json(
+    await call("POST", "/api/v1/updates", {
+      body: { target: OS.target, tier: OS.tier, installed: [{ repo: spRepo, repository_id: spInstall.repository_id, id: spId, version: "0.0.1" }] },
+    }),
+    200,
+    "updates without split: true",
+  );
+  if (oldUpd.gizlets[0].status !== "launcher_upgrade_required") fail(`expected launcher_upgrade_required: ${JSON.stringify(oldUpd)}`);
+  const newUpd = await json(
+    await call("POST", "/api/v1/updates", {
+      body: { target: OS.target, tier: OS.tier, split: true, installed: [{ repo: spRepo, repository_id: spInstall.repository_id, id: spId, version: "0.0.1" }] },
+    }),
+    200,
+    "updates with split: true",
+  );
+  if (newUpd.gizlets[0].status !== "update" || newUpd.gizlets[0].package?.assets?.[0]?.sha256 !== sha(audioV1)) {
+    fail(`expected split update with assets: ${JSON.stringify(newUpd)}`);
+  }
+
+  // Build 2: code-only update reusing audioV1 (0 B asset upload!) -> promote keeps previous_stable_tag
+  const sb2 = await uploadSplitBuild("reuse", 2);
+  if (sb2.open.missing_assets.length !== 0 || sb2.open.resolved_assets[0].reused !== true || sb2.reg.missing.length !== 2) {
+    fail(`expected 0 B asset reuse on build 2: ${JSON.stringify({ open: sb2.open, reg: sb2.reg })}`);
+  }
+  await json(await call("POST", `${SP}/stable`, { token: web, origin: SITE, body: { tag: sb2.sub.tag } }), 200, "promoting code-only split build 2");
+  const spManageCode = await json(await call("GET", `${SP}/manage`, { token: web }), 200);
+  if (spManageCode.previous_stable_tag !== sb1.sub.tag || spManageCode.latest_reusable_assets?.[0]?.sha256 !== sha(audioV1)) {
+    fail(`expected previous_stable_tag & latest_reusable_assets after code-only promote: ${JSON.stringify(spManageCode)}`);
+  }
+
+  // Build 3: new audioV2 -> promote immediately GCs old audioV1 (single-version steady state)
+  const audioV2 = makeGzlaBuf(spId, "audio", "assets/audio", { "bgm.txt": "audio-v2-payload" });
+  const sb3 = await uploadSplitBuild(audioV2, 3);
+  await json(await call("POST", `${SP}/stable`, { token: web, origin: SITE, body: { tag: sb3.sub.tag } }), 200, "promoting new-asset split build 3");
+  const spManageGc = await json(await call("GET", `${SP}/manage`, { token: web }), 200);
+  if (spManageGc.previous_stable_tag !== null || spManageGc.latest_reusable_assets?.[0]?.sha256 !== sha(audioV2)) {
+    fail(`expected single-version asset GC after asset-changing promote: ${JSON.stringify(spManageGc)}`);
+  }
+  const oldAssetGone = await fetch(`${BASE}${assetUrl.pathname}${assetUrl.search}`);
+  await oldAssetGone.body?.cancel();
+  if (oldAssetGone.status !== 404) fail(`expected 404 for GC'd old .gzla, got ${oldAssetGone.status}`);
+  log("developer", `Schema 4 split asset packages (${spRepo}) passed 4-step upload, 0 B reuse, ?split=1 gating, Web Player layering, and R2 single-version GC`);
 }
 
 console.log(`hosted simulation passed: ${step} steps`);

@@ -302,3 +302,121 @@ test("unified gizlets tab creates a gizlet, uploads files without webkitdirector
     rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test("web publish console supports Schema 4 split .gzla asset packs with 0 B auto-reuse on code-only updates", async ({ page, baseURL, problems }) => {
+  const suffix = Math.random().toString(36).slice(2, 8);
+  const email = `split-${suffix}@example.test`;
+  const handle = `sp${suffix}`;
+  const slug = `split-${suffix}`;
+  const id = `io.gizlet.sp${suffix}`;
+  await page.context().setExtraHTTPHeaders({ "cf-connecting-ip": "192.0.2.159" });
+
+  const signup = await page.request.post("/api/v1/auth/sign-up/email", {
+    headers: { origin: baseURL! },
+    data: { email, password: "split asset console test 1", name: "Split Tester", callbackURL: "/account#gizlets" },
+  });
+  expect(signup.ok()).toBe(true);
+  const mail = await (await page.request.get(`/api/v1/dev/mail?to=${encodeURIComponent(email)}`)).json();
+  await page.goto(mail.link);
+  await ready(page, "account");
+  expect((await page.request.put("/api/v1/me/handle", { headers: { origin: baseURL! }, data: { handle } })).ok()).toBe(true);
+  expect(
+    (
+      await page.request.post("/api/v1/hosted", {
+        headers: { origin: baseURL! },
+        data: { slug, id, name: "Split Console Game" },
+      })
+    ).status(),
+  ).toBe(201);
+
+  const tmp = mkdtempSync(join(tmpdir(), "gizlet-split-e2e-"));
+  try {
+    const sha = (b: Buffer) => createHash("sha256").update(b).digest("hex");
+    const makeAsset = (payload: string) => {
+      const meta = Buffer.from(JSON.stringify({ schema: 1, id, name: "audio", mount: "assets/audio" }, null, 2));
+      const data = Buffer.from(payload, "utf8");
+      const cs = Buffer.from(`${sha(meta)}  asset.json\n${sha(data)}  bgm.txt\n`);
+      return storeZip([
+        { name: "asset.json", data: meta },
+        { name: "bgm.txt", data },
+        { name: "CHECKSUMS", data: cs },
+      ]);
+    };
+    const makeCode = (version: string, salt: number) => {
+      const manifest = Buffer.from(
+        JSON.stringify({ schema: 2, kind: "app", id, name: "Split Console Game", version, runtime: 1, target: "aarch64-unknown-linux-gnu", tier: "lite", entry: "bin/game" }, null, 2),
+      );
+      const bin = aarch64Elf(salt);
+      const cs = Buffer.from(`${sha(bin)}  bin/game\n${sha(manifest)}  manifest.json\n`);
+      return storeZip([
+        { name: "manifest.json", data: manifest },
+        { name: "bin/game", data: bin, mode: 0o100755 },
+        { name: "CHECKSUMS", data: cs },
+      ]);
+    };
+    const toml = [
+      `id = "${id}"`,
+      'name = "Split Console Game"',
+      'version = "0.1.0"',
+      `hosted = "gizlet.io/${handle}/${slug}"`,
+      "",
+      "[[assets]]",
+      'name = "audio"',
+      'mount = "assets/audio"',
+      "",
+      "[[packages]]",
+      'target = "aarch64-unknown-linux-gnu"',
+      'tier = "lite"',
+      'entry = "bin/game"',
+      'assets = ["audio"]',
+    ].join("\n");
+
+    const tomlPath = join(tmp, "gizlet.toml");
+    const gzlaPath = join(tmp, `${id}-assets-audio.gzla`);
+    const gzl1Path = join(tmp, "code-v1.gzl");
+    const gzl2Path = join(tmp, "code-v2.gzl");
+    writeFileSync(tomlPath, toml);
+    writeFileSync(gzlaPath, makeAsset("shared-audio-v1"));
+    writeFileSync(gzl1Path, makeCode("0.1.0", 11));
+    writeFileSync(gzl2Path, makeCode("0.1.0", 22));
+
+    await page.goto(`/account/gizlets/gizlet.io/${handle}/${slug}`);
+    await ready(page, "gizlet-manage");
+
+    // Build #1: select gizlet.toml + .gzla + .gzl -> uploads both and passes checks.
+    const [chooser1] = await Promise.all([
+      page.waitForEvent("filechooser"),
+      page.getByRole("button", { name: /Choose files/ }).click(),
+    ]);
+    await chooser1.setFiles([tomlPath, gzlaPath, gzl1Path]);
+    await expect(page.locator(".pub-asset")).toContainText("Shared assets · audio");
+    await expect(page.locator(".pub-asset")).toContainText("assets/audio");
+    await page.getByRole("button", { name: /Upload as build #1 \(v0\.1\.0-dev\.1\)/ }).click();
+    await expect(page.locator(".pub-build .pub-role.latest")).toBeVisible({ timeout: 30_000 });
+
+    // Build #2: select ONLY gizlet.toml + new code .gzl -> .gzla auto-reuses previous release (0 B upload)!
+    const [chooser2] = await Promise.all([
+      page.waitForEvent("filechooser"),
+      page.getByRole("button", { name: /Choose files/ }).click(),
+    ]);
+    await chooser2.setFiles([tomlPath, gzl2Path]);
+    await expect(page.locator(".pub-asset")).toContainText("0 B upload");
+    await page.getByRole("button", { name: /Upload as build #2 \(v0\.1\.0-dev\.2\)/ }).click();
+    await expect(page.locator(".pub-build", { hasText: "v0.1.0-dev.2" }).locator(".pub-role.latest")).toBeVisible({ timeout: 30_000 });
+
+    // Promote build #1 then build #2 shows asset GC notice in promote dialog.
+    const b1Row = page.locator(".pub-build", { hasText: "v0.1.0-dev.1" });
+    await b1Row.getByRole("button", { name: "Set as stable" }).click();
+    await page.locator("#pub-dialog button.pub-stable").click();
+    await expect(b1Row.locator(".pub-role.stable")).toBeVisible({ timeout: 10_000 });
+
+    const b2Row = page.locator(".pub-build", { hasText: "v0.1.0-dev.2" });
+    await b2Row.getByRole("button", { name: "Set as stable" }).click();
+    await expect(page.locator("#pub-dialog")).toContainText(".gzla");
+    await page.locator("#pub-dialog button.pub-stable").click();
+    await expect(b2Row.locator(".pub-role.stable")).toBeVisible({ timeout: 10_000 });
+    expect(problems).toEqual([]);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});

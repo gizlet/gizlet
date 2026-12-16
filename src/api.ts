@@ -119,7 +119,7 @@ import {
 import { authorCheck, authorOf } from "./fame-authors";
 import { parseThresholds, TIERS } from "./fame-rules";
 import { ensureHandle, findHandle, githubVerified, setHandle, userById, type HandleProblem } from "./handles";
-import { featured, getGizlet, gizletDetail, installTags, isRemoved, LIST_SORTS, listChannel, shownReason, shownVisibility, listGizlets, listReleases, packageJson, packageSpecOf, pickInstall, releaseChannels, releaseJson, rowClassification, summary, VISIBILITIES, type Channels, type GizletRow, type ListSort, type PackageRow, type ReleaseRow, type Visibility } from "./db";
+import { featured, getGizlet, getReleaseAssets, gizletDetail, installTags, isRemoved, LIST_SORTS, listChannel, shownReason, shownVisibility, listGizlets, listReleases, packageJson, packageSpecOf, pickInstall, releaseChannels, releaseJson, rowClassification, summary, VISIBILITIES, type Channels, type GizletRow, type ListSort, type PackageRow, type ReleaseRow, type Visibility } from "./db";
 import { assertIndexingAllowed, DMCA_EMAIL, listTakedowns, ownerKeyForGithub, recordTakedown, RemovedReleaseError, RepeatInfringerError, TAKEDOWN_KINDS, type TakedownKind } from "./dmca";
 import { resolvePackageRuntimes } from "./runtimes";
 import { developerFor, developerJson } from "./developers";
@@ -431,7 +431,11 @@ api.get("/api/v1/featured", async (c) => {
   if ("error" in filter) return filter.error;
   const channel = channelQuery(c);
   if (channel instanceof Response) return channel;
-  const lists = await featured(c.env, { ...filter, hosted: c.req.query("hosted") === "1" }, listChannel(channel));
+  const lists = await featured(
+    c.env,
+    { ...filter, hosted: c.req.query("hosted") === "1", split: c.req.query("split") === "1" },
+    listChannel(channel),
+  );
   if (channel !== "dev") return c.json(lists);
   const add = await addChannels(c.env, [...lists.hero, ...lists.sections.flatMap((s) => s.gizlets)]);
   return c.json({ hero: lists.hero.map(add), sections: lists.sections.map((s) => ({ ...s, gizlets: s.gizlets.map(add) })) });
@@ -462,7 +466,23 @@ api.get("/api/v1/gizlets", async (c) => {
   const limit = Math.min(Math.max(Number.parseInt(c.req.query("limit") ?? "24", 10) || 24, 1), 100);
   const offset = Math.max(Number.parseInt(c.req.query("cursor") ?? "0", 10) || 0, 0);
   const genres = tag ? GENRES.filter((genre) => genre.tags.includes(tag)) : undefined;
-  const rows = await listGizlets(c.env, { q, kind, category, platform: platform as GamePlatform | undefined, target, tier, mark, sort, scope, genres, channel: listChannel(channel), hosted: c.req.query("hosted") === "1", limit: limit + 1, offset });
+  const rows = await listGizlets(c.env, {
+    q,
+    kind,
+    category,
+    platform: platform as GamePlatform | undefined,
+    target,
+    tier,
+    mark,
+    sort,
+    scope,
+    genres,
+    channel: listChannel(channel),
+    hosted: c.req.query("hosted") === "1",
+    split: scope !== "device" || c.req.query("split") === "1",
+    limit: limit + 1,
+    offset,
+  });
   const cards = rows.slice(0, limit).map((g) => summary(c.env, g));
   return c.json({ gizlets: channel === "dev" ? cards.map(await addChannels(c.env, cards)) : cards, next_cursor: rows.length > limit ? String(offset + limit) : null });
 });
@@ -620,10 +640,13 @@ api.get(`${GIZLET}/releases/:tag`, async (c) => {
   const tag = c.req.param("tag");
   const rel = await c.env.DB.prepare("SELECT * FROM releases WHERE repo = ? AND tag = ?").bind(r.key, tag).first<ReleaseRow>();
   if (!rel) return apiError(c, 404, "not_found", `${r.key} has no indexed release ${tag}`);
-  const { results } = await c.env.DB.prepare("SELECT * FROM packages WHERE repo = ? AND tag = ?").bind(r.key, tag).all<PackageRow>();
-  const g = await getGizlet(c.env, r.key);
+  const [{ results }, assets, g] = await Promise.all([
+    c.env.DB.prepare("SELECT * FROM packages WHERE repo = ? AND tag = ? AND revision = ?").bind(r.key, tag, rel.revision).all<PackageRow>(),
+    getReleaseAssets(c.env, r.key, tag, rel.revision),
+    getGizlet(c.env, r.key),
+  ]);
   return c.json({
-    ...releaseJson(c.env, rel, results),
+    ...releaseJson(c.env, rel, results, assets),
     visibility: g ? shownVisibility(g) : null,
     visibility_reason: g ? shownReason(g) : null,
   }, 200, noStore);
@@ -662,9 +685,16 @@ api.get(`${GIZLET}/install`, async (c) => {
     if (!on.ready) return apiError(c, 404, "not_found", `${r.gizlet.repo} has no ${channel === "stable" ? "stable release yet" : "release that passed its checks"}`);
     return apiError(c, 404, "no_compatible_package", `${r.gizlet.name} has no package for ${target} (${tier})`);
   }
+  const allowSplit = c.req.query("split") === "1";
+  if (pkg.split === 1 && !allowSplit) {
+    return apiError(c, 409, "launcher_upgrade_required", `${r.gizlet.name} uses shared asset packages (.gzla); upgrade Gizlet Launcher to install it`);
+  }
   const spec = pkg.spec_json ? storedSpec(pkg.spec_json, r.gizlet.repo) : null;
   const pkgSpec = packageSpecOf(pkg.spec_json, r.gizlet.repo, pkg.file, pkg.target, pkg.tier);
-  const closure = await resolvePackageRuntimes(c.env, r.gizlet.repo, pkgSpec, target, tier, channel);
+  const [closure, releaseAssets] = await Promise.all([
+    resolvePackageRuntimes(c.env, r.gizlet.repo, pkgSpec, target, tier, channel),
+    pkg.split === 1 ? getReleaseAssets(c.env, r.gizlet.repo, pkg.tag, pkg.revision) : Promise.resolve([]),
+  ]);
   if ("problem" in closure) return apiError(c, closure.problem.status, closure.problem.code, closure.problem.message);
   const category = pkg.kind === "app" ? rowClassification(r.gizlet).category : null;
   const tags = installTags(r.gizlet, pkg.kind, spec);
@@ -681,7 +711,7 @@ api.get(`${GIZLET}/install`, async (c) => {
       ...(pkg.kind === "app" ? { platform: spec?.platform ?? r.gizlet.platform ?? "native" } : {}),
       version: pkg.version,
       tag: pkg.tag,
-      package: packageJson(c.env, pkg, pkgSpec),
+      package: packageJson(c.env, pkg, pkgSpec, releaseAssets),
       runtimes: closure.runtimes,
     },
     200,
@@ -713,9 +743,10 @@ const MAX_UPDATES = 200;
  * runs apps and services as their own users, marks it "Needs update".
  */
 api.post("/api/v1/updates", async (c) => {
-  const body = await c.req.json<{ target?: unknown; tier?: unknown; installed?: unknown }>().catch(() => null);
+  const body = await c.req.json<{ target?: unknown; tier?: unknown; split?: unknown; installed?: unknown }>().catch(() => null);
   const target = body?.target;
   const tier = body?.tier ?? "lite";
+  const allowSplit = body?.split === true;
   if (typeof target !== "string" || !TARGET.test(target)) return apiError(c, 400, "bad_request", "target must be a target triple such as aarch64-unknown-linux-gnu");
   if (tier !== "lite" && tier !== "full") return apiError(c, 400, "bad_request", "tier must be lite or full");
   if (!Array.isArray(body?.installed) || body.installed.length > MAX_UPDATES) return apiError(c, 400, "bad_request", `installed must be a list of at most ${MAX_UPDATES} {repo, id, version}`);
@@ -776,9 +807,30 @@ api.post("/api/v1/updates", async (c) => {
     const tags = pkg ? installTags(g, pkg.kind, pkgFullSpec) : s.tags;
     const about = { name: s.name, names: s.names, category: s.category, tags, ...(s.platform ? { platform: s.platform } : {}), color: s.color, visibility: s.visibility, device_icon_url: s.device_icon_url };
     const pkgSpec = pkg ? packageSpecOf(pkg.spec_json, g.repo, pkg.file, pkg.target, pkg.tier) : undefined;
-    const closure = pkg ? await resolvePackageRuntimes(c.env, g.repo, pkgSpec, target, tier, channel) : null;
-    const update = (p: NonNullable<typeof pkg>, runtimes: NonNullable<Exclude<typeof closure, null | { problem: unknown }>>["runtimes"], extra: { downgrade?: true } = {}) =>
-      gizlets.push({ ...base, ...about, repository_id: p.repository_id, status: "update", version: p.version, tag: p.tag, kind: p.kind, package: packageJson(c.env, p, pkgSpec), runtimes, ...extra });
+    const [closure, releaseAssets] = pkg
+      ? await Promise.all([
+          resolvePackageRuntimes(c.env, g.repo, pkgSpec, target, tier, channel),
+          pkg.split === 1 && allowSplit ? getReleaseAssets(c.env, g.repo, pkg.tag, pkg.revision) : Promise.resolve([]),
+        ])
+      : [null, []];
+    const update = (p: NonNullable<typeof pkg>, runtimes: NonNullable<Exclude<typeof closure, null | { problem: unknown }>>["runtimes"], extra: { downgrade?: true } = {}) => {
+      if (p.split === 1 && !allowSplit) {
+        gizlets.push({ ...base, ...about, repository_id: p.repository_id, status: "launcher_upgrade_required", version: p.version });
+        return;
+      }
+      gizlets.push({
+        ...base,
+        ...about,
+        repository_id: p.repository_id,
+        status: "update",
+        version: p.version,
+        tag: p.tag,
+        kind: p.kind,
+        package: packageJson(c.env, p, pkgSpec, releaseAssets),
+        runtimes,
+        ...extra,
+      });
+    };
     // Explicit stable_tag comparison: exact version match is current; newer is update; when the
     // client explicitly requests channel = "stable", any older target (switch from dev or stable
     // pointer rollback) is offered as an update with downgrade: true.

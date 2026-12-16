@@ -207,9 +207,25 @@ retry-interval: 250ms
 HTTP 200
 [Asserts]
 jsonpath "$.status" == "failed"
-jsonpath "$.error" contains "only 1, 2 and 3 are supported"
+jsonpath "$.error" contains "requires non-empty assets declared in gizlet.toml"
 
 GET {{base}}/api/v1/gizlets/github.com/fixture-org/schema-4/install?target=aarch64-unknown-linux-gnu
+HTTP 404
+[Asserts]
+jsonpath "$.error.code" == "failed_checks"
+
+GET {{base}}/api/v1/gizlets/github.com/fixture-org/schema-5
+
+GET {{base}}/api/v1/gizlets/github.com/fixture-org/schema-5/releases/v1.0.0
+[Options]
+retry: 40
+retry-interval: 250ms
+HTTP 200
+[Asserts]
+jsonpath "$.status" == "failed"
+jsonpath "$.error" contains "only 1, 2, 3 and 4 are supported"
+
+GET {{base}}/api/v1/gizlets/github.com/fixture-org/schema-5/install?target=aarch64-unknown-linux-gnu
 HTTP 404
 [Asserts]
 jsonpath "$.error.code" == "failed_checks"
