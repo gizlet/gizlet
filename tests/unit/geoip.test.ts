@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { buildGeoBinary, parseCsvLine } from "../../scripts/build-geoip.ts";
-import { EMPTY_GEO, GeoIpLookup, parseGeoHeader, type GeoRangeReader } from "../../src/geoip.ts";
+import { EMPTY_GEO, GeoIpLookup, parseGeoHeader, r2GeoReader, type GeoRangeReader } from "../../src/geoip.ts";
 
 function memoryReader(binary: Uint8Array, etag = '"v1"'): GeoRangeReader & { reads: number } {
   const reader = {
@@ -147,4 +147,43 @@ test("GeoIpLookup reloads on ETag mismatch mid-lookup and refreshes cached IPs a
   activeEtag = '"etag-v3"';
   now += 61_000;
   assert.deepEqual(await geo.lookup("1.0.8.5", reader, edgeCache), { country: "CN", region: "Beijing", city: "Beijing" });
+});
+
+test("r2GeoReader passes raw unquoted etag (not quoted httpEtag) to R2 onlyIf.etagMatches", async () => {
+  const { binary } = await buildGeoBinary([
+    { startIp: "111.197.0.0", endIp: "111.197.255.255", country: "CN", region: "Beijing", city: "Beijing" },
+  ]);
+  const rawEtag = "19bbc25dd252d529953d770f645a719c";
+  const seenEtags: string[] = [];
+  const fakeBucket = {
+    async head() {
+      return { etag: rawEtag, httpEtag: `"${rawEtag}"` };
+    },
+    async get(_key: string, opts?: { range?: { offset: number; length: number }; onlyIf?: { etagMatches?: string } }) {
+      const match = opts?.onlyIf?.etagMatches;
+      if (match !== undefined) {
+        if (match.startsWith('"') || match.endsWith('"')) {
+          throw new TypeError(`Conditional ETag should not be wrapped in quotes (${match}).`);
+        }
+        seenEtags.push(match);
+        if (match !== rawEtag) return { etag: rawEtag };
+      }
+      const offset = opts?.range?.offset ?? 0;
+      const length = opts?.range?.length ?? binary.byteLength;
+      const slice = binary.subarray(offset, offset + length);
+      return {
+        etag: rawEtag,
+        body: new ReadableStream(),
+        async arrayBuffer() {
+          return slice.slice().buffer;
+        },
+      };
+    },
+  } as unknown as R2Bucket;
+
+  const geo = new GeoIpLookup();
+  const res = await geo.lookup("111.197.38.29", r2GeoReader(fakeBucket));
+  assert.deepEqual(res, { country: "CN", region: "Beijing", city: "Beijing" });
+  assert.ok(seenEtags.length >= 3);
+  assert.ok(seenEtags.every((e) => e === rawEtag));
 });

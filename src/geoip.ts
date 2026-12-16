@@ -420,14 +420,22 @@ export class GeoIpLookup {
 
 const sharedLookup = new GeoIpLookup();
 
+/** Strip weak prefix and surrounding quotes so R2 `onlyIf.etagMatches` receives a raw unquoted ETag. */
+function normalizeR2Etag(etag: string | null | undefined): string | null {
+  if (!etag) return null;
+  const cleaned = etag.trim().replace(/^W\//i, "").replace(/^"+|"+$/g, "");
+  return cleaned || null;
+}
+
 /** Build an R2-backed range reader for `_internal/geoip/v1/geo.bin` pinned to the loaded ETag. */
 export function r2GeoReader(bucket: R2Bucket): GeoRangeReader {
   return {
     async readRange(offset: number, length: number, expectedEtag?: string | null): Promise<GeoRangeResult> {
       if (length <= 0) return null;
+      const rawEtag = normalizeR2Etag(expectedEtag);
       const obj = await bucket.get(GEOIP_R2_KEY, {
         range: { offset, length },
-        ...(expectedEtag ? { onlyIf: { etagMatches: expectedEtag } } : {}),
+        ...(rawEtag ? { onlyIf: { etagMatches: rawEtag } } : {}),
       });
       if (!obj) return null;
       if (!("body" in obj)) return "stale";
@@ -435,7 +443,7 @@ export function r2GeoReader(bucket: R2Bucket): GeoRangeReader {
     },
     async headEtag(): Promise<string | null> {
       const head = await bucket.head(GEOIP_R2_KEY);
-      return head?.httpEtag ?? null;
+      return normalizeR2Etag(head?.etag ?? head?.httpEtag);
     },
   };
 }
