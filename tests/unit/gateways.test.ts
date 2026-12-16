@@ -50,11 +50,15 @@ test("gateway field validators reject invalid names, ports, virtual subnet, loop
   assert.equal(parseEndpointId("short"), null);
 
   assert.equal(parseDirectAddr("203.0.113.42:51821"), "203.0.113.42:51821");
+  assert.equal(parseDirectAddr("10.198.0.1:51821"), "10.198.0.1:51821");
+  assert.equal(parseDirectAddr("10.200.0.1:51821"), "10.200.0.1:51821");
   assert.equal(parseDirectAddr("[240E:0390::1]:51821"), "[240e:390::1]:51821");
   for (const bad of [
     "127.0.0.1:51821",
     "10.199.0.1:51821",
     "10.199.0.2:51821",
+    "10.199.1.1:51821",
+    "10.199.255.1:51822",
     "0.0.0.0:51821",
     "224.0.0.1:51821",
     "169.254.1.1:51821",

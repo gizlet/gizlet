@@ -179,6 +179,11 @@ HTTP 400
 
 PUT {{base}}/api/v1/gateways/{{gw_id}}/endpoint
 Authorization: Bearer {{owner_web}}
+{"endpoint_id": "1111111111111111111111111111111111111111111111111111111111111111", "direct_addrs": ["203.0.113.42:51822", "10.199.2.1:51822"]}
+HTTP 400
+
+PUT {{base}}/api/v1/gateways/{{gw_id}}/endpoint
+Authorization: Bearer {{owner_web}}
 {"endpoint_id": "1111111111111111111111111111111111111111111111111111111111111111", "direct_addrs": ["[240e:390::1]:51821", "203.0.113.42:51821", "192.168.1.18:51821"], "takeover": false}
 HTTP 200
 [Asserts]
