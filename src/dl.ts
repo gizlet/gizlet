@@ -2,7 +2,7 @@
 import { Hono, type Context } from "hono";
 import { withAuth } from "./api";
 import { downloadStats, downloadUser } from "./download-session";
-import { dlUrl, isRemoved, packageUrl, type ReleaseRow } from "./db";
+import { dlUrl, isBlocked, isWebHidden, packageUrl, type ReleaseRow } from "./db";
 import { deviceArt, deviceArtKey, storeDeviceArt, WEB_DIR, webArt, webArtKey } from "./device-art";
 import type { Env } from "./env";
 import { deviceIdOf, linkDevice, recordEvent } from "./fame";
@@ -218,7 +218,7 @@ dl.get(`/${KEY}`, async (c) => {
   if (!CHANNELS.includes(channel)) return c.text("channel must be stable or dev", 400);
   const g = await ensureGizlet(c.env, r, c.executionCtx);
   if (!g) return c.text(`${r.key} has no Gizlet release`, 404);
-  if (isRemoved(g.visibility)) return c.text(`${r.key} is ${g.visibility}`, 403);
+  if (isBlocked(g.visibility)) return c.text(`${r.key} is ${g.visibility}`, 403);
   const pkg = await pickInstallRecovering(c.env, g, target, tier, channel);
   if (!pkg) {
     const on = await channelState(c.env, g.repo, channel);
@@ -272,7 +272,7 @@ async function resizedArt(c: Context<App>, web: boolean) {
     c.env.DB.prepare("SELECT status, revision, spec_json, source FROM releases WHERE repo = ? AND tag = ?").bind(r.key, tag).first<Pick<ReleaseRow, "status" | "revision" | "spec_json" | "source">>(),
   ]);
   if (!g || !rel) return c.text("Not found", 404);
-  if (isRemoved(g.visibility)) return c.text(`${r.key} is ${g.visibility}`, 403);
+  if (web ? isWebHidden(g.visibility) : isBlocked(g.visibility)) return c.text(`${r.key} is ${g.visibility}`, 403);
   if (rel.status === "failed") return c.text(`${r.key} ${tag} failed its checks`, 410);
   const spec = JSON.parse(rel.spec_json) as GizletToml;
   const art = (web ? webArt(spec) : deviceArt(spec)).get(name);
@@ -303,14 +303,14 @@ async function resizedArt(c: Context<App>, web: boolean) {
   }
   if (!source && mirrored && labelled === undefined) source = (await c.env.BUCKET.get(artKey(r.key, tag, art.source)))?.body ?? null;
   if (source && (await storeDeviceArt(c.env, key, art, source))) {
-    // Taken down while the art was being made: none of it is served, and a blocked gizlet's is not kept.
+    // Blocked (or hidden from web for ~web art) while the art was being made: none is served, and a blocked gizlet's is not kept.
     const current = await c.env.DB.prepare("SELECT visibility FROM gizlets WHERE repo = ?").bind(r.key).first<{ visibility: string }>();
     if (!current) {
       await c.env.BUCKET.delete(key);
       return c.text("Not found", 404);
     }
-    if (isRemoved(current.visibility)) {
-      if (current.visibility === "blocked") await c.env.BUCKET.delete(key);
+    if (web ? isWebHidden(current.visibility) : isBlocked(current.visibility)) {
+      if (isBlocked(current.visibility)) await c.env.BUCKET.delete(key);
       return c.text(`${r.key} is ${current.visibility}`, 403);
     }
     return (await serve()) ?? c.text("Not found", 404);
@@ -348,7 +348,7 @@ dl.on(["GET", "HEAD"], `/${KEY}/:tag/:file{.+}`, async (c) => {
       .first<Pick<ReleaseRow, "status" | "spec_json" | "source"> & { sha256: string | null; object: string | null; asset_sha256: string | null; asset_object: string | null }>(),
   ]);
   if (!g || !rel) return c.text("Not found", 404);
-  if (isRemoved(g.visibility)) return c.text(`${r.key} is ${g.visibility}`, 403);
+  if (isBlocked(g.visibility)) return c.text(`${r.key} is ${g.visibility}`, 403);
   // Nothing of a failed release is served. Of the others, only files gizlet.toml names: its
   // packages and shared asset packs once checked, and its art (images and about pages: see parseSpec).
   if (rel.status === "failed") return c.text(`${r.key} ${tag} failed its checks`, 410);

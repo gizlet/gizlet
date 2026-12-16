@@ -9,7 +9,7 @@
  * frame's origin is opaque. The service worker leaves these paths alone (public/static/app/sw.js).
  */
 import { entryStream, MAX_WEB_PACKAGE, readDirectory, WEB_TARGET, type Entry } from "./check";
-import { getReleaseAssets, isRemoved, parse } from "./db";
+import { getReleaseAssets, isWebHidden, parse } from "./db";
 import type { Env } from "./env";
 import { hostedRef, repoRef } from "./repo";
 import { siteDomains } from "./auth";
@@ -168,7 +168,7 @@ export async function playFile(request: Request, env: Env): Promise<Response> {
       assets_json: string;
     }>();
   if (!row || row.private) return text(404, "Not found");
-  if (isRemoved(row.visibility)) return text(403, `${ref.key} is ${row.visibility}`);
+  if (isWebHidden(row.visibility)) return text(403, `${ref.key} is ${row.visibility}`);
   if (row.status !== "ready") return text(409, `${ref.key} ${tag} is not ready`);
   if (!row.object || !row.size) return text(404, "Not found");
   // Package metadata records are never served to the game frame.

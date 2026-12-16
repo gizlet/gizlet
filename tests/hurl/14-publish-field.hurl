@@ -192,7 +192,7 @@ HTTP 200
 jsonpath "$.gizlets[0].status" == "update"
 jsonpath "$.gizlets[0].version" == "3.0.0"
 
-# An admin's take-down still wins: no install, no update.
+# An admin's `unpublished` hides the web page too while keeping direct installs/updates working.
 POST {{base}}/api/v1/dev/gizlets/github.com/fixture-org/opt-out/visibility
 {"visibility": "unpublished", "reason": "test"}
 HTTP 200
@@ -201,12 +201,22 @@ jsonpath "$.visibility" == "unpublished"
 jsonpath "$.locked" == true
 jsonpath "$.visibility_reason" == "test"
 
-GET {{base}}/api/v1/gizlets/github.com/fixture-org/opt-out/install?target=aarch64-unknown-linux-gnu&tier=lite
+GET {{base}}/github.com/fixture-org/opt-out?lang=en
 HTTP 403
-[Asserts]
-jsonpath "$.error.code" == "unpublished"
 
-# And so does blocking.
+GET {{base}}/api/v1/gizlets/github.com/fixture-org/opt-out/install?target=aarch64-unknown-linux-gnu&tier=lite
+HTTP 200
+[Asserts]
+jsonpath "$.version" == "3.0.0"
+
+POST {{base}}/api/v1/updates
+{"target": "aarch64-unknown-linux-gnu", "tier": "lite", "installed": [{"repo": "github.com/fixture-org/opt-out", "repository_id": {{opt_out_repository_id}}, "id": "dev.fixture.optout", "version": "2.0.0"}]}
+HTTP 200
+[Asserts]
+jsonpath "$.gizlets[0].status" == "update"
+jsonpath "$.gizlets[0].version" == "3.0.0"
+
+# Blocking stops installs and updates completely.
 POST {{base}}/api/v1/dev/gizlets/github.com/fixture-org/opt-out/visibility
 {"visibility": "blocked", "reason": "test"}
 HTTP 200

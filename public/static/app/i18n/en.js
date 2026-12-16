@@ -479,7 +479,7 @@ export default {
     githubDown: "GitHub did not answer, so only the gizlets in your own repositories are shown.",
     noGizlets: "No gizlets yet. Create one here or [make one](/create).",
     status: { ready: "Checks passed", checking: "Checking", failed: "Checks failed", none: "No release" },
-    visibility: { listed: "Store pick", published: "Published", unpublished: "Taken down", opted_out: "Unpublished", blocked: "Blocked" },
+    visibility: { listed: "Store pick", published: "Published", unpublished: "Unpublished", opted_out: "Unpublished", blocked: "Blocked" },
     gizletIdText: (host, min) =>
       `Give this gizlet a Gizlet ID: ${host}/your-name opens its page. Use lowercase letters, digits and single hyphens, starting with a letter. Yours need at least ${min} characters.`,
     linksHold: "A Gizlet ID you change or remove keeps working for 30 days, and nobody else can take it meanwhile.",
@@ -960,7 +960,7 @@ export default {
       deleteWhat: "{repo}'s page, installs and updates stop, and its address is never used again.",
       deleteConfirm: "Type {slug} to confirm",
       deleted: "Deleted {repo}.",
-      visibility: { listed: "Listed in the Store", published: "Published", none: "No build yet", unpublished: "Taken down", blocked: "Blocked" },
+      visibility: { listed: "Listed in the Store", published: "Published", none: "No build yet", unpublished: "Unpublished (ID install only)", blocked: "Blocked" },
       errors: {
         handle_required: "Choose a handle in your account first.",
         unverified: "Confirm your email address, or link GitHub, X or Discord, first.",
@@ -1254,7 +1254,7 @@ export default {
     },
     removed: {
       title: "Taken down",
-      unpublished: "This gizlet was taken down and is no longer available.",
+      unpublished: "This gizlet is not available on the web.",
       blocked: "This gizlet was removed because it contained malware.",
     },
     js: {

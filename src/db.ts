@@ -8,35 +8,43 @@ import { WEB_TARGET } from "./check.ts";
 import { isHostedKey, pagePath } from "./repo.ts";
 
 /**
- * Where a gizlet is shown. `published`: its page is on the web, Explore shows it, people like it and
- * comment on it, and it installs by link. `listed`: an editor picked it for the lists handhelds
- * browse as well. `unpublished`: taken down for its content; `blocked`: removed for malware, and
- * its mirrored files deleted. Nothing of a taken-down gizlet is served, not even its page.
+ * Where a gizlet is shown and distributed:
+ * - `listed`: approved for the handheld Store lists, web Explore, web detail page, and installable by ID/link.
+ * - `published`: not in the handheld Store lists, visible on web Explore and its detail page, and installable by ID/link.
+ * - `unpublished`: hidden from every web page, storefront listing, and community surface, yet still resolvable,
+ *   downloadable, installable, updatable, and manageable as the owner's private file (e.g. grey-area or DMCA-unlisted content).
+ * - `blocked`: completely prohibited from distribution, resolution, installation, updates, and publishing,
+ *   and every mirrored file in R2 is deleted.
  */
 export type Visibility = "published" | "listed" | "unpublished" | "blocked";
 export const VISIBILITIES: readonly Visibility[] = ["published", "listed", "unpublished", "blocked"];
 
-/** Taken down: unpublished or blocked. */
-export const isRemoved = (visibility: string) => visibility === "unpublished" || visibility === "blocked";
-/** SQL: the gizlets table `g` holds a gizlet that is not taken down. */
-export const notRemoved = (g: string) => `${g}.visibility NOT IN ('unpublished', 'blocked')`;
+/** Completely prohibited from distribution, short-ID resolution, installation, updates, and management. */
+export const isBlocked = (visibility: string) => visibility === "blocked";
+/** SQL: the gizlets table `g` holds a gizlet that is not blocked. */
+export const notBlocked = (g: string) => `${g}.visibility != 'blocked'`;
+
+/** Hidden from every public web page, storefront listing, and web discovery/community surface. */
+export const isWebHidden = (visibility: string) => visibility === "unpublished" || visibility === "blocked";
+/** SQL: the gizlets table `g` holds a gizlet that may appear on public web pages and developer/Fame views. */
+export const webVisible = (g: string) => `${g}.visibility NOT IN ('unpublished', 'blocked')`;
 
 /**
  * The visibility the API reports. A gizlet whose gizlet.toml says `publish = false` is reported
- * `unpublished` whatever an admin listed, yet is still served: its page, its API answer, installs
- * and updates. An admin's `unpublished` is a take-down and is never served, so a served gizlet
- * that reads `unpublished` is always one that opted out.
+ * `unpublished` whatever an admin listed, yet keeps its page and installs and updates by link.
+ * An admin's `unpublished` hides every web page while keeping ID-based installs, updates and
+ * management; only `blocked` stops distribution altogether.
  */
 export function shownVisibility(g: Pick<GizletRow, "visibility" | "publish">): Visibility {
-  return g.publish === 0 && !isRemoved(g.visibility) ? "unpublished" : g.visibility;
+  return g.publish === 0 && !isWebHidden(g.visibility) ? "unpublished" : g.visibility;
 }
 
 /** Why a gizlet whose gizlet.toml opts out of the Store is not in the lists. */
 export const NOT_PUBLISHED = "publish = false in gizlet.toml";
 
-/** The `visibility_reason` the API reports: the opt-out, unless an admin took the gizlet down. */
+/** The `visibility_reason` the API reports: the opt-out, unless an admin hid or blocked the gizlet. */
 export function shownReason(g: Pick<GizletRow, "visibility" | "visibility_reason" | "publish">): string | null {
-  return g.publish === 0 && !isRemoved(g.visibility) ? NOT_PUBLISHED : g.visibility_reason;
+  return g.publish === 0 && !isWebHidden(g.visibility) ? NOT_PUBLISHED : g.visibility_reason;
 }
 
 export interface GizletRow {
@@ -231,7 +239,7 @@ export function summary(env: Env, g: GizletRow) {
      * Once the shown release is ready (`web_play`, src/registry.ts): the web player (/play/...) when it
      * has a web package, else the GitHub Pages game its gizlet.toml's `web_play` names.
      */
-    play_url: !g.private && g.latest_tag && g.web_play
+    play_url: !isWebHidden(g.visibility) && !g.private && g.latest_tag && g.web_play
       ? parse<string[]>(g.targets, []).includes(WEB_TARGET)
         ? `/play/${g.repo}`
         : isHostedKey(g.repo)
@@ -263,7 +271,7 @@ export function summary(env: Env, g: GizletRow) {
     visibility: shownVisibility(g),
     /** False when its gizlet.toml says `publish = false`: served, but out of every list. */
     publish: g.publish !== 0,
-    share_url: `${env.SITE_ORIGIN}${pagePath(g.repo)}`,
+    share_url: isWebHidden(g.visibility) ? null : `${env.SITE_ORIGIN}${pagePath(g.repo)}`,
     api_url: `${env.SITE_ORIGIN}/api/v1/gizlets/${g.repo}`,
     /** A hosted gizlet (docs/hosted-publish.md): published by uploading, not from GitHub. */
     hosted: isHostedKey(g.repo),
@@ -664,9 +672,9 @@ export const webListed = (g: string, channel?: Channel) =>
     : `(${g}.visibility = 'listed' OR (${g}.visibility = 'published' AND ${g}.private = 0)) AND ${g}.publish = 1 AND ${g}.kind != 'runtime' AND ${g}.latest_tag IS NOT NULL
    AND EXISTS (SELECT 1 FROM releases lr WHERE lr.repo = ${g}.repo AND lr.tag = ${g}.latest_tag AND lr.status = 'ready' AND (${g}.visibility = 'listed' OR lr.warnings = '[]'))`;
 
-/** A developer's gizlets on their page: not taken down, of a public repository, with a ready release (excluding runtimes). */
+/** A developer's gizlets on their page: web-visible, of a public repository, with a ready release (excluding runtimes). */
 const developerListed = (g: string, channel?: Channel) =>
-  `${notRemoved(g)} AND ${g}.publish = 1 AND ${g}.kind != 'runtime' AND ${g}.private = 0 AND ${g}.latest_tag IS NOT NULL AND ${readyRelease(g, channel)}`;
+  `${webVisible(g)} AND ${g}.publish = 1 AND ${g}.kind != 'runtime' AND ${g}.private = 0 AND ${g}.latest_tag IS NOT NULL AND ${readyRelease(g, channel)}`;
 
 const SCOPES = { device: publicListed, web: webListed, developer: developerListed };
 

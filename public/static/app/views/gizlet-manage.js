@@ -18,13 +18,15 @@ export function render(d, { t: all }) {
   const hosted = s.kind === "hosted";
   const currentId = s.gizlet_id ?? "";
   const shortUrl = s.short_url ?? "";
-  const visLabel = s.taken_down
-    ? (t.visibility[s.visibility] ?? s.visibility)
+  const webHidden = s.visibility === "unpublished" || s.visibility === "blocked";
+  const visLabel = s.taken_down || webHidden
+    ? (p.visibility[s.visibility] ?? t.visibility[s.visibility] ?? s.visibility)
     : s.visibility === "listed"
       ? p.visibility.listed
       : s.visibility
         ? p.visibility.published
         : p.visibility.none;
+  const visTone = s.taken_down || s.visibility === "blocked" ? "bad" : s.visibility === "unpublished" ? "warn" : s.visibility ? "ok" : "wait";
   const sourceLabel = hosted
     ? (s.github ? t.sourceHostedGithub : t.sourceHosted)
     : t.sourceGithub;
@@ -53,7 +55,7 @@ export function render(d, { t: all }) {
       <div class="link-ro">${currentId ? html`<a class="link-url" href="/${currentId}">${d.host}/${currentId}</a>` : html`<span class="note">—</span>`}<p class="note">${s.taken_down ? (s.visibility_reason ?? t.visibility[s.visibility]) : t.notManager}</p></div>
     </div>`;
 
-  const warnings = html`${s.taken_down ? html`<div class="acct-note warn"><p>${s.visibility_reason ?? t.visibility[s.visibility]}</p></div>` : ""}${d.github_state === "relink"
+  const warnings = html`${s.taken_down || s.visibility === "unpublished" ? html`<div class="acct-note warn"><p>${s.visibility_reason ?? p.visibility[s.visibility] ?? t.visibility[s.visibility]}</p></div>` : ""}${d.github_state === "relink"
     ? html`<div class="acct-note warn"><p>${t.relink}</p>${d.githubEnabled ? html`<button type="button" class="btn small link-github">${t.linkGithub}</button>` : ""}</div>`
     : d.github_state === "unavailable"
       ? html`<p class="acct-note warn">${t.githubDown}</p>`
@@ -70,11 +72,11 @@ export function render(d, { t: all }) {
         <span class="gm-pill" id="gm-type">${typeLabel}</span>
         <span class="gm-pill" id="gm-source">${sourceLabel}</span>
         <a class="gm-id-pill" id="gm-id-pill" href="/${currentId}"${currentId ? "" : raw(" hidden")}>${d.host}/${currentId}</a>
-        <span class="pill ${s.taken_down ? "bad" : s.visibility ? "ok" : "wait"}" id="pub-visibility">${visLabel}</span>
+        <span class="pill ${visTone}" id="pub-visibility">${visLabel}</span>
       </p>
     </div>
     <div class="gm-hero-acts">
-      <a class="btn small sun" id="pub-open" href="${pageOf(s.repo)}"${s.visibility && !s.taken_down ? "" : raw(" hidden")}>${icon("arrow-square-out")}${p.openPage}</a>
+      <a class="btn small sun" id="pub-open" href="${pageOf(s.repo)}"${s.visibility && !s.taken_down && !webHidden ? "" : raw(" hidden")}>${icon("arrow-square-out")}${p.openPage}</a>
     </div>
   </div>
 </section>
