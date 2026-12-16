@@ -285,11 +285,15 @@ function formatManifestAsset(a, schema) {
 
 /**
  * Produce a zero-copy Blob with `manifest.json`'s `version` set to `targetVersion` (and, when
- * `resolvedAssets` is non-empty, `schema = 4` or `5` + `manifest.assets` updated cleanly while
- * preserving Schema 5 non-hosted slot metadata) and its `CHECKSUMS` entry updated. Returns the
- * original file untouched when already up to date.
+ * `resolvedAssets` is non-empty, `schema = 4` or `5` + `manifest.assets` updated cleanly) and its
+ * `CHECKSUMS` entry updated. Returns the original file untouched when already up to date.
+ *
+ * By default `resolvedAssets` is treated as the complete authoritative slot list for the package
+ * (as returned by `POST .../builds`). Pass `{ mergeHostedOnly: true }` to explicitly merge a
+ * partial hosted-only list into an existing Schema 5 manifest while keeping `download = false`
+ * slots untouched.
  */
-export async function patchZipVersion(file, targetVersion, resolvedAssets = null) {
+export async function patchZipVersion(file, targetVersion, resolvedAssets = null, { mergeHostedOnly = false } = {}) {
   const { entries, dirOffset } = await parseZipDirectory(file);
   const manifestMatches = entries.filter((e) => e.name === MANIFEST);
   const checksumsMatches = entries.filter((e) => e.name === CHECKSUMS);
@@ -311,18 +315,23 @@ export async function patchZipVersion(file, targetVersion, resolvedAssets = null
   let targetSchema = null;
   let normalizedAssets = null;
   if (Array.isArray(resolvedAssets) && resolvedAssets.length > 0) {
-    const existingAssets = Array.isArray(manifest.assets) ? manifest.assets : null;
-    const resolvedByName = new Map(resolvedAssets.map((a) => [a.name, a]));
-    const isPartialHostedUpdate =
-      manifest.schema === 5 &&
-      existingAssets !== null &&
-      existingAssets.length > resolvedAssets.length &&
-      resolvedAssets.every((a) => a.download !== false && existingAssets.some((e) => e && e.name === a.name && e.download !== false)) &&
-      existingAssets.every((e) => e && (resolvedByName.has(e.name) || e.download === false));
-    if (isPartialHostedUpdate) {
+    if (mergeHostedOnly) {
+      const existingAssets = Array.isArray(manifest.assets) ? manifest.assets : null;
+      if (manifest.schema !== 5 || !existingAssets) {
+        throw new ZipPatchError("mergeHostedOnly requires an existing schema 5 manifest with assets");
+      }
+      const resolvedByName = new Map(resolvedAssets.map((a) => [a.name, a]));
+      for (const a of resolvedAssets) {
+        if (a.download === false) {
+          throw new ZipPatchError(`mergeHostedOnly cannot include non-hosted asset ${JSON.stringify(a.name)}`);
+        }
+        if (!existingAssets.some((e) => e && e.name === a.name && e.download !== false)) {
+          throw new ZipPatchError(`mergeHostedOnly asset ${JSON.stringify(a.name)} does not match an existing hosted slot`);
+        }
+      }
       targetSchema = 5;
       normalizedAssets = existingAssets.map((e) => {
-        const upd = resolvedByName.get(e.name);
+        const upd = e ? resolvedByName.get(e.name) : undefined;
         if (!upd) return e;
         return formatManifestAsset({ ...e, ...upd, download: true }, 5);
       });

@@ -392,13 +392,14 @@ export async function mirrorRelease(env: Env, job: MirrorJob, attempt: number): 
     const checkedByKey = new Map<string, { errors: string[]; warnings: string[]; pack: CheckedAssetPack | null }>();
     for (const a of assets) {
       if (a.download === 0) continue;
-      const cacheKey = `${a.sha256!}:${a.name}:${a.mount}`;
+      const cacheKey = `${a.sha256!}:${a.name}:${a.mount}:${a.kind}`;
       let found = checkedByKey.get(cacheKey);
       if (!found) {
         found = await checkAssetPack(env, a.object!, a.file, a.size!, {
           id: spec.id,
           name: a.name,
           mount: a.mount,
+          kind: a.kind,
           sha256: a.sha256!,
         });
         checkedByKey.set(cacheKey, found);

@@ -352,10 +352,24 @@ test("patchZipVersion stamps Schema 5 mixed hosted+local slots, preserves non-ho
   assert.equal(verOnly.manifest.version, "0.1.0-dev.2");
   assert.deepEqual(verOnly.manifest.assets, m1.assets);
 
-  // Partial hosted-only resolvedAssets updates only the hosted slot digest while preserving download=false slot & Schema 5 fields.
-  const partial = await patchZipVersion(verOnly.blob, "0.1.0-dev.3", [
+  // Authoritative replacement (default): removing a download=false slot while reusing a prior Schema 5 .gzl
+  // drops the deleted local slot and downgrades cleanly to schema 4 when only Schema 4 hosted slots remain.
+  const removedLocal = await patchZipVersion(verOnly.blob, "0.1.0-dev.3", [
     { name: "zh-patch", mount: "patches/zh", size: 8192, sha256: "b".repeat(64) },
   ]);
+  assert.equal(removedLocal.patched, true);
+  assert.equal(removedLocal.manifest.schema, 4);
+  assert.deepEqual(removedLocal.manifest.assets, [
+    { name: "zh-patch", mount: "patches/zh", size: 8192, sha256: "b".repeat(64) },
+  ]);
+
+  // Explicit opt-in mergeHostedOnly: updates only the hosted slot digest while preserving download=false slot & Schema 5 fields.
+  const partial = await patchZipVersion(
+    verOnly.blob,
+    "0.1.0-dev.4",
+    [{ name: "zh-patch", mount: "patches/zh", size: 8192, sha256: "b".repeat(64) }],
+    { mergeHostedOnly: true },
+  );
   assert.equal(partial.patched, true);
   assert.equal(partial.manifest.schema, 5);
   assert.deepEqual(partial.manifest.assets[0], m1.assets[0]);
@@ -363,4 +377,14 @@ test("patchZipVersion stamps Schema 5 mixed hosted+local slots, preserves non-ho
   assert.equal(partial.manifest.assets[1].sha256, "b".repeat(64));
   assert.equal(partial.manifest.assets[1].title, "Simplified Chinese UI Pack");
   assert.equal(partial.manifest.assets[1].required, false);
+
+  // mergeHostedOnly rejects non-hosted or unknown slot names.
+  await assert.rejects(
+    () => patchZipVersion(verOnly.blob, "0.1.0-dev.5", [{ name: "missing", mount: "x", size: 1, sha256: "c".repeat(64) }], { mergeHostedOnly: true }),
+    /does not match an existing hosted slot/,
+  );
+  await assert.rejects(
+    () => patchZipVersion(verOnly.blob, "0.1.0-dev.5", [{ name: "gamedata", mount: "", download: false }], { mergeHostedOnly: true }),
+    /cannot include non-hosted asset/,
+  );
 });

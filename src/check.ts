@@ -566,6 +566,9 @@ export function manifestMismatches(manifest: Record<string, unknown>, expected: 
           const gotKind = g.kind === undefined ? "dir" : g.kind;
           const gotDownload = g.download === undefined ? true : g.download;
           const gotRequired = g.required === undefined ? true : g.required;
+          if (expKind === "file" && expDownload) {
+            out.push(`manifest.json assets[${i}] (${exp.name}) has kind = "file" with download = true, which is not supported for .gzla directory packs`);
+          }
           if (!expDownload && (g.size !== undefined || g.sha256 !== undefined)) {
             out.push(`manifest.json assets[${i}] (${exp.name}) has download = false and must not include size or sha256`);
           }
@@ -746,13 +749,16 @@ export async function checkAssetPack(
   key: string,
   file: string,
   size: number,
-  expected: { id: string; name: string; mount: string; sha256: string },
+  expected: { id: string; name: string; mount: string; kind?: AssetKind; sha256: string },
 ): Promise<{ errors: string[]; warnings: string[]; pack: CheckedAssetPack | null }> {
   const errors: string[] = [];
   const warnings: string[] = [];
   const fail = (msg: string) => errors.push(`${file} ${msg}`);
   if (!ASSET_PACK_NAME.test(expected.name) || !isAssetMount(expected.mount)) {
     return { errors: [`${file} has an invalid expected name or mount`], warnings, pack: null };
+  }
+  if ((expected.kind ?? "dir") !== "dir") {
+    return { errors: [`${file} has kind = ${JSON.stringify(expected.kind)}, which is not supported for hosted .gzla directory packs`], warnings, pack: null };
   }
   let entries: Entry[];
   try {

@@ -265,8 +265,10 @@ test("schema 5: parseGizletToml enforces mount overlap, detect limits, O(1) chec
     assets = ${pkgAssets}
   `;
 
-  // kind="file" requires non-empty mount
-  assert.throws(() => parseGizletToml(wrap(`[[assets]]\nname = "a"\nkind = "file"\nmount = ""`)), /non-empty/);
+  // kind="file" requires non-empty mount AND download=false (hosted .gzla packs are directory archives)
+  assert.throws(() => parseGizletToml(wrap(`[[assets]]\nname = "a"\nkind = "file"\ndownload = false\nmount = ""`)), /non-empty/);
+  assert.throws(() => parseGizletToml(wrap(`[[assets]]\nname = "a"\nkind = "file"\nmount = "rom/game.gba"`)), /download = false/);
+  assert.throws(() => parseGizletToml(wrap(`[[assets]]\nname = "a"\nkind = "file"\ndownload = true\nmount = "rom/game.gba"`)), /download = false/);
 
   // Two locally mountable slots cannot have identical or ancestor/descendant mounts
   assert.throws(
@@ -318,23 +320,23 @@ test("schema 5: parseGizletToml enforces mount overlap, detect limits, O(1) chec
   assert.throws(() => parseGizletToml(wrap(`[[assets]]\nname = "a"\n[[assets.detect]]\nfiles = ["a.bin"]\nregex = ".*"`)), /not a gizlet\.toml field/);
 
   // file mode requires extensions, forbids dir-only fields, checks lowercase dot-prefixed extensions & sha256
-  assert.throws(() => parseGizletToml(wrap(`[[assets]]\nname = "a"\nkind = "file"\nmount = "rom/a.gba"\n[[assets.detect]]\nsha256 = ["${"a".repeat(64)}"]`)), /extensions/);
-  assert.throws(() => parseGizletToml(wrap(`[[assets]]\nname = "a"\nkind = "file"\nmount = "rom/a.gba"\n[[assets.detect]]\nextensions = [".GBA"]`)), /lowercase dot-prefixed/);
-  assert.throws(() => parseGizletToml(wrap(`[[assets]]\nname = "a"\nkind = "file"\nmount = "rom/a.gba"\n[[assets.detect]]\nextensions = ["gba"]`)), /lowercase dot-prefixed/);
-  assert.throws(() => parseGizletToml(wrap(`[[assets]]\nname = "a"\nkind = "file"\nmount = "rom/a.gba"\n[[assets.detect]]\nextensions = [".gba"]\nfiles = ["a.gba"]`)), /kind = "dir"/);
-  assert.throws(() => parseGizletToml(wrap(`[[assets]]\nname = "a"\nkind = "file"\nmount = "rom/a.gba"\n[[assets.detect]]\nextensions = [".gba"]\nsha256 = ["${"A".repeat(64)}"]`)), /64 lowercase hex/);
+  assert.throws(() => parseGizletToml(wrap(`[[assets]]\nname = "a"\nkind = "file"\ndownload = false\nmount = "rom/a.gba"\n[[assets.detect]]\nsha256 = ["${"a".repeat(64)}"]`)), /extensions/);
+  assert.throws(() => parseGizletToml(wrap(`[[assets]]\nname = "a"\nkind = "file"\ndownload = false\nmount = "rom/a.gba"\n[[assets.detect]]\nextensions = [".GBA"]`)), /lowercase dot-prefixed/);
+  assert.throws(() => parseGizletToml(wrap(`[[assets]]\nname = "a"\nkind = "file"\ndownload = false\nmount = "rom/a.gba"\n[[assets.detect]]\nextensions = ["gba"]`)), /lowercase dot-prefixed/);
+  assert.throws(() => parseGizletToml(wrap(`[[assets]]\nname = "a"\nkind = "file"\ndownload = false\nmount = "rom/a.gba"\n[[assets.detect]]\nextensions = [".gba"]\nfiles = ["a.gba"]`)), /kind = "dir"/);
+  assert.throws(() => parseGizletToml(wrap(`[[assets]]\nname = "a"\nkind = "file"\ndownload = false\nmount = "rom/a.gba"\n[[assets.detect]]\nextensions = [".gba"]\nsha256 = ["${"A".repeat(64)}"]`)), /64 lowercase hex/);
 
   // checks validation: dir requires file in files; file forbids check.file; bounds on all 5 primitives
   assert.throws(() => parseGizletToml(wrap(`[[assets]]\nname = "a"\n[[assets.detect]]\nfiles = ["a.bin"]\nchecks = [{ file = "other.bin", min_bytes = 1 }]`)), /files list/);
-  assert.throws(() => parseGizletToml(wrap(`[[assets]]\nname = "a"\nkind = "file"\nmount = "rom/a.gba"\n[[assets.detect]]\nextensions = [".gba"]\nchecks = [{ file = "a.gba", min_bytes = 1 }]`)), /kind = "dir"/);
-  assert.throws(() => parseGizletToml(wrap(`[[assets]]\nname = "a"\nkind = "file"\nmount = "rom/a.gba"\n[[assets.detect]]\nextensions = [".gba"]\nchecks = [{ min_bytes = 200, max_bytes = 100 }]`)), /must not exceed/);
-  assert.throws(() => parseGizletToml(wrap(`[[assets]]\nname = "a"\nkind = "file"\nmount = "rom/a.gba"\n[[assets.detect]]\nextensions = [".gba"]\nchecks = [{ offset = 1048577, equals = "AB" }]`)), /1048576/);
-  assert.throws(() => parseGizletToml(wrap(`[[assets]]\nname = "a"\nkind = "file"\nmount = "rom/a.gba"\n[[assets.detect]]\nextensions = [".gba"]\nchecks = [{ offset = 0 }]`)), /together/);
-  assert.throws(() => parseGizletToml(wrap(`[[assets]]\nname = "a"\nkind = "file"\nmount = "rom/a.gba"\n[[assets.detect]]\nextensions = [".gba"]\nchecks = [{ offset = 0, equals = "${"a".repeat(65)}" }]`)), /64 UTF-8 bytes/);
-  assert.throws(() => parseGizletToml(wrap(`[[assets]]\nname = "a"\nkind = "file"\nmount = "rom/a.gba"\n[[assets.detect]]\nextensions = [".gba"]\nchecks = [{ head_bytes = 4096 }]`)), /requires contains/);
-  assert.throws(() => parseGizletToml(wrap(`[[assets]]\nname = "a"\nkind = "file"\nmount = "rom/a.gba"\n[[assets.detect]]\nextensions = [".gba"]\nchecks = [{ contains = "ID", head_bytes = 65537 }]`)), /65536/);
-  assert.throws(() => parseGizletToml(wrap(`[[assets]]\nname = "a"\nkind = "file"\nmount = "rom/a.gba"\n[[assets.detect]]\nextensions = [".gba"]\nchecks = [{}]`)), /at least one condition/);
-  assert.throws(() => parseGizletToml(wrap(`[[assets]]\nname = "a"\nkind = "file"\nmount = "rom/a.gba"\n[[assets.detect]]\nextensions = [".gba"]\nchecks = [{ min_bytes = 1, unknown = true }]`)), /not a gizlet\.toml field/);
+  assert.throws(() => parseGizletToml(wrap(`[[assets]]\nname = "a"\nkind = "file"\ndownload = false\nmount = "rom/a.gba"\n[[assets.detect]]\nextensions = [".gba"]\nchecks = [{ file = "a.gba", min_bytes = 1 }]`)), /kind = "dir"/);
+  assert.throws(() => parseGizletToml(wrap(`[[assets]]\nname = "a"\nkind = "file"\ndownload = false\nmount = "rom/a.gba"\n[[assets.detect]]\nextensions = [".gba"]\nchecks = [{ min_bytes = 200, max_bytes = 100 }]`)), /must not exceed/);
+  assert.throws(() => parseGizletToml(wrap(`[[assets]]\nname = "a"\nkind = "file"\ndownload = false\nmount = "rom/a.gba"\n[[assets.detect]]\nextensions = [".gba"]\nchecks = [{ offset = 1048577, equals = "AB" }]`)), /1048576/);
+  assert.throws(() => parseGizletToml(wrap(`[[assets]]\nname = "a"\nkind = "file"\ndownload = false\nmount = "rom/a.gba"\n[[assets.detect]]\nextensions = [".gba"]\nchecks = [{ offset = 0 }]`)), /together/);
+  assert.throws(() => parseGizletToml(wrap(`[[assets]]\nname = "a"\nkind = "file"\ndownload = false\nmount = "rom/a.gba"\n[[assets.detect]]\nextensions = [".gba"]\nchecks = [{ offset = 0, equals = "${"a".repeat(65)}" }]`)), /64 UTF-8 bytes/);
+  assert.throws(() => parseGizletToml(wrap(`[[assets]]\nname = "a"\nkind = "file"\ndownload = false\nmount = "rom/a.gba"\n[[assets.detect]]\nextensions = [".gba"]\nchecks = [{ head_bytes = 4096 }]`)), /requires contains/);
+  assert.throws(() => parseGizletToml(wrap(`[[assets]]\nname = "a"\nkind = "file"\ndownload = false\nmount = "rom/a.gba"\n[[assets.detect]]\nextensions = [".gba"]\nchecks = [{ contains = "ID", head_bytes = 65537 }]`)), /65536/);
+  assert.throws(() => parseGizletToml(wrap(`[[assets]]\nname = "a"\nkind = "file"\ndownload = false\nmount = "rom/a.gba"\n[[assets.detect]]\nextensions = [".gba"]\nchecks = [{}]`)), /at least one condition/);
+  assert.throws(() => parseGizletToml(wrap(`[[assets]]\nname = "a"\nkind = "file"\ndownload = false\nmount = "rom/a.gba"\n[[assets.detect]]\nextensions = [".gba"]\nchecks = [{ min_bytes = 1, unknown = true }]`)), /not a gizlet\.toml field/);
 
   // All 5 primitives together in dir mode + trailing spaces preserved in equals/contains!
   const rich = parseGizletToml(
@@ -522,9 +524,40 @@ test("schema 5: checkPackage validates mixed hosted+local slots, runner local en
     id: "io.gizlet.pm-gta-sa",
     name: "zh-patch",
     mount: "patches/zh",
+    kind: "dir",
     sha256: zhPatch.sha256,
   });
   assert.deepEqual(checkedZh.errors, []);
+
+  // checkAssetPack rejects hosted kind="file" slots (hosted .gzla packs are directory archives)
+  const badHostedFilePack = await checkAssetPack(env, "zh.gzla", "io.gizlet.pm-gta-sa-assets-zh-patch.gzla", zhPatch.size, {
+    id: "io.gizlet.pm-gta-sa",
+    name: "zh-patch",
+    mount: "patches/zh",
+    kind: "file",
+    sha256: zhPatch.sha256,
+  });
+  assert.ok(badHostedFilePack.errors.some((e) => /kind = "file"/.test(e)), JSON.stringify(badHostedFilePack.errors));
+  assert.equal(badHostedFilePack.pack, null);
+
+  // checkPackage also rejects kind="file" + download=true in manifest/expected validation
+  const badHostedFilePkg = await checkPackage(env, "gtasa.gzl", "gtasa.gzl", gtasaGzl.size, {
+    id: "io.gizlet.pm-gta-sa",
+    name: "GTA SA",
+    version: "0.1.0",
+    kind: "app",
+    platform: "portmaster",
+    runtime: 1,
+    target: OS_TARGET,
+    tier: "lite",
+    runner: "github.com/gizlet/runtime-pm",
+    entry: "port.sh",
+    assets: [
+      { name: "gamedata", title: "Game Data", titles: { "zh-CN": "游戏数据" }, kind: "dir", mount: "", download: false, required: true, detect },
+      { name: "zh-patch", title: "ZH Pack", kind: "file", mount: "patches/zh", download: true, required: false, size: zhPatch.size, sha256: zhPatch.sha256 },
+    ],
+  });
+  assert.ok(badHostedFilePkg.errors.some((e) => /kind = "file" with download = true/.test(e)), JSON.stringify(badHostedFilePkg.errors));
 
   const gtasaRes = await checkPackage(env, "gtasa.gzl", "gtasa.gzl", gtasaGzl.size, {
     id: "io.gizlet.pm-gta-sa",

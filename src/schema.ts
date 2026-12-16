@@ -938,6 +938,9 @@ export function parseSpec(o: Table): GizletToml {
       if (assetKind === "file" && mount === "") {
         throw new IndexError(`${f}.mount must be a non-empty relative path when kind = "file"`);
       }
+      if (assetKind === "file" && download) {
+        throw new IndexError(`${f}: kind = "file" requires download = false (hosted .gzla packs are directory archives; use kind = "dir" for hosted files)`);
+      }
       const title = a.title === undefined ? undefined : str(a.title, `${f}.title`, 80);
       const titles = langMap(a.titles, `${f}.titles`, 80);
       const detect = a.detect === undefined ? [] : parseDetectRules(a.detect, `${f}.detect`, assetKind);

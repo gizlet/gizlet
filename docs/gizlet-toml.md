@@ -215,7 +215,7 @@ assets = ["gamedata", "zh-patch"]
 ```
 
 - Each `[[assets]]` slot has a lowercase `name` (`^[a-z0-9][a-z0-9._-]{0,31}$`) and an optional relative `mount` path (default `""`, never `.gizlet` or `.gizlet/*`; must be non-empty when `kind = "file"`).
-- `kind` defaults to `"dir"`; `"file"` targets a single file (or single-file ROM inside a `.zip`).
+- `kind` defaults to `"dir"`; `"file"` targets a single local file (or single-file ROM inside a `.zip`) and requires `download = false` (hosted `.gzla` Schema 1 packs are directory archives; to host a single file online, use `kind = "dir"` with its parent directory as `mount`).
 - `download` defaults to `true` (hosted as versionless `<id>-assets-<name>.gzla`, validated as `.gzla` Schema 1 with `asset.json` and `CHECKSUMS`, up to 2 GiB compressed; combined unpacked size across `.gzl` + mounted `.gzla` is at most 4 GiB and 20,000 entries, or 512 MiB for `wasm32-unknown-emscripten`). When `download = false`, no `.gzla` is built or uploaded (0 B R2 storage), `manifest.json` omits `size`/`sha256`, and non-empty `mount` paths must not collide with `.gzl` entries (`mount = ""` overlays cleanly at the app root). When a package sets `runner` without `payload`, `entry` may live inside a `download = false` slot's `mount`.
 - `required` defaults to `true`. Setting `required = false` marks an optional DLC slot (not downloaded automatically on install; listed on the Store page with its title and size). Apps with any `required = true` + `download = false` slot show a "Local game data required" badge and disable `/play/`.
 - `title` (<= 80 chars) and `titles` (language map, <= 80 chars each) label the slot in Launcher UIs.
