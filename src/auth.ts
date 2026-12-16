@@ -435,7 +435,7 @@ export function authOptions(
       // Cookies for gizlet.io and its subdomains; devices use bearer tokens instead.
       crossSubDomainCookies: site.hostname === "localhost" || site.hostname === "127.0.0.1" ? { enabled: false } : { enabled: true, domain: site.hostname },
       useSecureCookies: site.protocol === "https:",
-      ipAddress: { ipAddressHeaders: ["cf-connecting-ip"] },
+      ipAddress: { ipAddressHeaders: ["x-gizlet-resolved-ip", "cf-connecting-ip"] },
       database: {
         // Migrations (migrations/pg/*.sql, scripts/pg.ts) own the schema; runtime validation would
         // introspect pg_catalog on every per-request Better Auth instance.

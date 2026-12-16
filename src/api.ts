@@ -24,6 +24,7 @@ import {
   upsertGatewayEndpoint,
 } from "./gateways";
 import { createAuth, DEVICE_CLIENTS, DEVICE_ID, devGithubUrl, devOutbox, linkOrigin, PUBLISH_CLIENT, PUBLISH_IDLE_MS, siteDomains } from "./auth";
+import { resolveClient, withResolvedIp } from "./client-ip.ts";
 import { apiKeyAccount, apiKeyName, apiKeyScopes, apiKeyUser, createApiKey, listApiKeys, personalBearer, revokeApiKey } from "./api-keys";
 import {
   actionsMayUpload,
@@ -201,7 +202,8 @@ async function claimSignedInDevice(c: C, auth: ReturnType<typeof createAuth>["au
 /** The Better Auth handler, mounted under /api/v1/auth on gizlet.io. */
 export const authHandler = (c: C) =>
   withAuth(c, async ({ auth, pool }) => {
-    const res = await auth.handler(c.req.raw);
+    const resolved = resolveClient(c.req.raw, c.env);
+    const res = await auth.handler(withResolvedIp(c.req.raw, resolved.clientIp));
     if (c.req.method === "POST" && new URL(c.req.url).pathname === "/api/v1/auth/device/token") {
       await claimSignedInDevice(c, auth, pool, res).catch((e: unknown) => console.error("device claim failed", e));
     }

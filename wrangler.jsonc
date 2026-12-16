@@ -35,6 +35,9 @@
     { "binding": "BUCKET", "bucket_name": "gizlet-assets" },
     { "binding": "CLOUD", "bucket_name": "gizlet-cloud" }
   ],
+  "analytics_engine_datasets": [
+    { "binding": "HTTP_STATS", "dataset": "gizlet_http_v1" }
+  ],
   "images": { "binding": "IMAGES" },
   "browser": { "binding": "BROWSER" },
   "version_metadata": { "binding": "CF_VERSION_METADATA" },

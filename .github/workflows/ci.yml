@@ -187,6 +187,7 @@ jobs:
         env:
           SOPS_AGE_KEY: ${{ secrets.SOPS_AGE_KEY }}
           SITE_DOMAINS: ${{ vars.SITE_DOMAINS }}
+          TRUSTED_MIRROR_IPS: ${{ vars.TRUSTED_MIRROR_IPS }}
           BOOTSTRAP_ADMINS: ${{ vars.BOOTSTRAP_ADMINS }}
         run: |
           secrets="$RUNNER_TEMP/worker-secrets.json"
@@ -194,6 +195,7 @@ jobs:
           (umask 077 && sops decrypt --output-type json secrets/worker.enc.yaml > "$secrets")
           vars=()
           if [[ -n "$SITE_DOMAINS" ]]; then vars+=(--var "SITE_DOMAINS:$SITE_DOMAINS"); fi
+          if [[ -n "$TRUSTED_MIRROR_IPS" ]]; then vars+=(--var "TRUSTED_MIRROR_IPS:$TRUSTED_MIRROR_IPS"); fi
           if [[ -n "$BOOTSTRAP_ADMINS" ]]; then vars+=(--var "BOOTSTRAP_ADMINS:$BOOTSTRAP_ADMINS"); fi
           pnpm exec wrangler deploy --minify --secrets-file "$secrets" "${vars[@]}"
       # The new version can take a few seconds to answer everywhere: each request is tried again for up to 30 s.
