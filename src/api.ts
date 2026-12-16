@@ -38,6 +38,8 @@ import {
   HostedProblem,
   inspect,
   listHosted,
+  MAX_HOSTED,
+  MAX_HOSTED_ADMIN,
   openBuild,
   openRepoBuild,
   ownHosted,
@@ -1153,11 +1155,15 @@ api.get("/api/v1/hosted", (c) => hostedCall(c, "publish", async (caller) => c.js
 api.post("/api/v1/hosted", (c) =>
   hostedCall(c, "publish", async (caller) => {
     const { user, pool, via } = userOf(caller);
-    const handle = await ensureHandle(c.env, pool, { id: user.id, githubLogin: user.githubLogin ?? null, handle: user.handle ?? null });
+    const [handle, roles] = await Promise.all([
+      ensureHandle(c.env, pool, { id: user.id, githubLogin: user.githubLogin ?? null, handle: user.handle ?? null }),
+      rolesOf(pool, { id: user.id, email: user.email, emailVerified: user.emailVerified }, c.env.BOOTSTRAP_ADMINS),
+    ]);
     if (!handle) throw new HostedProblem(403, "handle_required", "choose a handle in your account first: it is the first part of your gizlets' addresses");
     const row = await createHosted(c.env, user, handle, await jsonBody(c), {
       pool,
       allowBindGithub: via === "browser" || via === "desktop",
+      maxHosted: roles.includes("admin") ? MAX_HOSTED_ADMIN : MAX_HOSTED,
     });
     return c.json(await hostedState(c.env, row), 201, noStore);
   }),

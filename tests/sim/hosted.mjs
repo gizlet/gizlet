@@ -1264,4 +1264,46 @@ if (inspectDefaultApp.kind !== "app" || inspectDefaultApp.category !== "app" || 
   log("developer", `Schema 5 asset slots (${s5Repo}, ${w5Repo}) passed hosted upload, 422 extra_asset, split=2 gating, /play/ gating, and layered DLC serving`);
 }
 
+// --- admin hosted gizlet quota -----------------------------------------------------------------
+{
+  const owned = await json(await call("GET", "/api/v1/hosted", { token: web }), 200, "listing owned hosted gizlets for quota check");
+  const existing = Array.isArray(owned.gizlets) ? owned.gizlets.length : 0;
+  for (let i = existing; i < 20; i++) {
+    await json(
+      await call("POST", "/api/v1/hosted", {
+        token: web,
+        origin: SITE,
+        body: { slug: `cap-${RUN}-${i}`, id: `io.gizlet.cap${RUN}.g${i}`, name: `Cap ${i}` },
+      }),
+      201,
+      `creating hosted gizlet #${i + 1} up to standard cap`,
+    );
+  }
+  await refused(
+    await call("POST", "/api/v1/hosted", {
+      token: web,
+      origin: SITE,
+      body: { slug: `cap-${RUN}-over`, id: `io.gizlet.cap${RUN}.over`, name: "Cap Over" },
+    }),
+    409,
+    "too_many_gizlets",
+    "non-admin exceeding 20 hosted gizlets",
+  );
+  await json(await call("PUT", `/api/v1/dev/users/${encodeURIComponent(me.user.id)}/roles/admin`), 200, "granting admin role");
+  const adminExtra = await json(
+    await call("POST", "/api/v1/hosted", {
+      token: web,
+      origin: SITE,
+      body: { slug: `cap-${RUN}-over`, id: `io.gizlet.cap${RUN}.over`, name: "Cap Over" },
+    }),
+    201,
+    "admin creating hosted gizlet past standard cap",
+  );
+  if (adminExtra.repo !== `gizlet.io/${OWNER.toLowerCase()}/cap-${RUN}-over`) {
+    fail(`unexpected admin hosted repo: ${JSON.stringify(adminExtra)}`);
+  }
+  await json(await call("DELETE", `/api/v1/dev/users/${encodeURIComponent(me.user.id)}/roles/admin`), 200, "revoking admin role");
+  log("admin", "verified standard 20-gizlet cap and lifted admin hosted quota");
+}
+
 console.log(`hosted simulation passed: ${step} steps`);
