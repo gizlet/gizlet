@@ -452,7 +452,7 @@ export async function accountData(env: Env, pool: Pool, user: AccountUser): Prom
     cloudSummary(env, pool, user.id),
     listMyGateways(pool, user.id),
     myGizlets(env, pool, user),
-    rolesOf(pool, user.id),
+    rolesOf(pool, { id: user.id, email: user.email, emailVerified: user.emailVerified }, env.BOOTSTRAP_ADMINS),
     myContributions(env, user),
     connectionDate(pool, user.id),
     accountFame(env, pool, user),
