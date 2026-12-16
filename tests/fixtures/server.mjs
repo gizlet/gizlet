@@ -255,6 +255,7 @@ function manifestJson(spec, pkg, manifest = {}) {
     ...(spec.platform !== undefined ? { platform: spec.platform } : {}),
   };
   const background = spec.background ? { background: spec.background } : {};
+  const permissions = spec.permissions ? { permissions: spec.permissions } : {};
   const own = Object.fromEntries(
     ["rootfs", "capabilities", "runner", "runtimes", "args", "payload", "mount_names"]
       .filter((k) => pkg[k] !== undefined)
@@ -270,6 +271,7 @@ function manifestJson(spec, pkg, manifest = {}) {
     ...own,
     icon: "icon.png",
     ...background,
+    ...permissions,
     ...manifest,
   };
 }
@@ -348,7 +350,7 @@ function addTag(repo, tag, assets, files, spec = null, prerelease = false) {
  * `version`, while the tag (`tag`, by default v<version>-<prerelease>), the package names and their
  * manifest.json carry the full version, and the release is a GitHub pre-release.
  */
-function addRelease(repo, version, { kind, category = kind === "service" || kind === "runtime" ? undefined : "game", platform, targets, page = true, problem, manifest, literal, extra = [], icon = true, iconPath = "store/icon.png", description = true, missing = false, subcategories, tags = kind === "runtime" ? undefined : subcategories === undefined ? ["fixture", "arcade"] : undefined, publish, prerelease, tag, background, packageFields = {}, entry } = {}) {
+function addRelease(repo, version, { kind, category = kind === "service" || kind === "runtime" ? undefined : "game", platform, targets, page = true, problem, manifest, literal, extra = [], icon = true, iconPath = "store/icon.png", description = true, missing = false, subcategories, tags = kind === "runtime" ? undefined : subcategories === undefined ? ["fixture", "arcade"] : undefined, publish, prerelease, tag, background, permissions, packageFields = {}, entry } = {}) {
   const hello = repo === "fixture-org/hello-gizlet";
   const files = new Map();
   if (icon) files.set("store/icon.png", PNG);
@@ -364,6 +366,7 @@ function addRelease(repo, version, { kind, category = kind === "service" || kind
     platform,
     publish,
     background,
+    permissions,
     description: description ? "A fixture gizlet for the tests." : undefined,
     subcategories,
     tags,
@@ -543,6 +546,11 @@ addRelease("dmca-dev/rom-4", "1.0.0", { category: "game", platform: "psp", targe
 addRelease("fixture-org/background-radio", "1.0.0", { category: "app", background: ["audio"], targets: handheld });
 addRelease("fixture-org/background-mismatch", "1.0.0", { category: "app", background: ["audio"], manifest: { background: undefined }, targets: handheld });
 addRelease("fixture-org/background-service", "1.0.0", { kind: "service", background: ["audio"], targets: handheld });
+// Permissions (tests/hurl/29-permissions.hurl): a launcher that declares them in gizlet.toml and, in
+// another order, in manifest.json; one whose manifest.json leaves one out; and a service with them.
+addRelease("fixture-org/permissions-launcher", "1.0.0", { category: "app", subcategories: ["launcher"], permissions: ["apps.read", "apps.launch", "status.read"], manifest: { permissions: ["status.read", "apps.launch", "apps.read"] }, targets: handheld });
+addRelease("fixture-org/permissions-mismatch", "1.0.0", { category: "app", permissions: ["apps.read", "fs.external"], manifest: { permissions: ["apps.read"] }, targets: handheld });
+addRelease("fixture-org/permissions-service", "1.0.0", { kind: "service", permissions: ["apps.read"], targets: handheld });
 // Apps and services that run without root (tests/hurl/24-no-root.hurl): an app with its own root
 // filesystem, a service with a network capability, and packages or gizlet.toml that break the rules.
 addRelease("fixture-org/rootfs-app", "1.0.0", { packageFields: { rootfs: "runtime.sqfs" }, targets: handheld });

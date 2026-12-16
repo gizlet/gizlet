@@ -433,6 +433,7 @@ export async function mirrorRelease(env: Env, job: MirrorJob, attempt: number): 
         entry: declared?.entry ?? (p.entry || null),
         settings: declared?.settings ?? null,
         background: spec.background ?? [],
+        permissions: spec.permissions ?? [],
         rootfs: declared?.rootfs ?? null,
         capabilities: declared?.capabilities ?? null,
         runner: declared?.runner ?? null,

@@ -50,6 +50,8 @@ export interface Expected {
   settings?: string | null;
   /** gizlet.toml's `background`; none when left out. */
   background?: readonly string[];
+  /** gizlet.toml's `permissions`; none when left out. */
+  permissions?: readonly string[];
   /** A SquashFS root filesystem inside the package, or none. */
   rootfs?: string | null;
   /** A service's kernel capabilities; none when left out or empty. */
@@ -380,7 +382,8 @@ const kindArticle = (k: Kind) => (k === "app" ? "an app" : k === "service" ? "a 
 
 /**
  * How a manifest differs from what gizlet.toml says it holds (`runtime` defaults to 1, as on the
- * device, and `background` to none). Its kind follows its schema: 1 (or none) is an app, 2/3 name it.
+ * device, and `background` and `permissions` to none). Its kind follows its schema: 1 (or none) is an
+ * app, 2/3 name it.
  */
 export function manifestMismatches(manifest: Record<string, unknown>, expected: Expected): string[] {
   const kind = manifestKind(manifest);
@@ -402,6 +405,21 @@ export function manifestMismatches(manifest: Record<string, unknown>, expected: 
   const background = manifest.background === undefined ? [] : manifest.background;
   if (JSON.stringify(background) !== JSON.stringify(expected.background ?? [])) {
     out.push(`manifest.json has background ${JSON.stringify(background)}, gizlet.toml says ${JSON.stringify(expected.background ?? [])}`);
+  }
+  // The device grants only what manifest.json declares, and refuses a list naming one twice: it must
+  // declare the permissions the page lists. A set: the order grants nothing more or less.
+  const permissions = manifest.permissions === undefined ? [] : manifest.permissions;
+  const wantPermissions = [...(expected.permissions ?? [])].sort();
+  const twice = Array.isArray(permissions) ? permissions.find((p, i) => permissions.indexOf(p) !== i) : undefined;
+  if (!Array.isArray(permissions) || permissions.some((p) => typeof p !== "string")) {
+    out.push(`manifest.json has permissions ${JSON.stringify(permissions)}, gizlet.toml says ${JSON.stringify(wantPermissions)}`);
+  } else if (twice !== undefined) {
+    out.push(`manifest.json lists the permission ${JSON.stringify(twice)} twice`);
+  } else {
+    const havePermissions = [...(permissions as string[])].sort();
+    if (JSON.stringify(havePermissions) !== JSON.stringify(wantPermissions)) {
+      out.push(`manifest.json has permissions ${JSON.stringify(havePermissions)}, gizlet.toml says ${JSON.stringify(wantPermissions)}`);
+    }
   }
   if ((manifest.platform ?? null) !== (expected.platform ?? null)) {
     out.push(`manifest.json has platform ${JSON.stringify(manifest.platform ?? null)}, gizlet.toml says ${JSON.stringify(expected.platform ?? null)}`);

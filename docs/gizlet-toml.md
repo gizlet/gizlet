@@ -82,6 +82,7 @@ entry = "bin/rocket-snail"
 | `hosted` | no | `gizlet.io/<owner>/<slug>`, in lower case: this project is a [hosted gizlet](hosted-publish.md), published by uploading it to that address rather than from GitHub. A build uploaded there must have it or leave it out; a GitHub release that has it fails to index. Its `version` is the one Gizlet keeps (the publishing tools write it back), and the uploaded value is ignored. It is not written into `manifest.json` |
 | `web_play` | no | A public app without a web package can set `true` to add **Play online** to its cartridge, opening the repository's GitHub Pages game (`https://OWNER.github.io/REPO/`) in a separate window. An app whose release has a [web package](#web-packages) gets **Play online** for the gizlet.io player instead, and needs no `web_play`. Disallowed for `service` and `runtime` |
 | `background` | no | Apps only: `["audio"]` lets the app keep playing on Gizlet OS after the player leaves it for the home screen. `audio` is the only value; a service or runtime with this field, or any other value, is an error. Copied into `manifest.json`. See [Background](#background) |
+| `permissions` | no | Apps only: what the app may ask of Gizlet OS beyond what every app may, from `apps.read`, `apps.launch`, `status.read`, `system.open`, `device.control`, `fs.external`, `saves.manage` and `packages.manage`, each listed once. A service or runtime with this field, or any other value, is an error. Copied into `manifest.json`. See [Permissions](#permissions) |
 
 Unknown keys are refused, so a misspelt field is an error rather than silently ignored.
 
@@ -95,7 +96,7 @@ Repository paths are relative to the repository root, `/`-separated, with no emp
 | --- | --- | --- |
 | `app` | A foreground program the player opens, including games and learning apps | Installed and shown on the launcher's shelf; it takes the screen while it runs |
 | `service` | A background program with no screen of its own | Never shown or started as an app. From Gizlet OS v0.4.0, `gizlet install` installs it, systemd runs it in the background, and it starts at boot unless that is turned off in Settings → Services or with `gizlet service`. Earlier releases refuse to install one. The folders and environment it gets, its update and uninstall behavior are in [Services](https://github.com/gizlet/os/blob/main/launcher/README.md#services) |
-| `runtime` | A shared runtime, interpreter, engine or emulator rootfs mounted for apps or other runtimes | Forced out of Store discovery (Explore, featured lists, search and rankings), yet installable and resolvable by exact key as a dependency of `runner` or `runtimes`. Disallows `category`, `subcategories`, `tags`, `background`, `web_play`, `settings`, `capabilities`, `runner`, `args`, `payload` and `platform` |
+| `runtime` | A shared runtime, interpreter, engine or emulator rootfs mounted for apps or other runtimes | Forced out of Store discovery (Explore, featured lists, search and rankings), yet installable and resolvable by exact key as a dependency of `runner` or `runtimes`. Disallows `category`, `subcategories`, `tags`, `background`, `permissions`, `web_play`, `settings`, `capabilities`, `runner`, `args`, `payload` and `platform` |
 
 ### Background
 
@@ -107,6 +108,30 @@ An app that plays music, radio or other audio declares `background = ["audio"]`.
 
 `audio` is the only value. Only `kind = "app"` may have the field: a service already runs in the background. The build copies it into each package's `manifest.json` as `"background": ["audio"]`. The API returns it for every gizlet (`"background": ["audio"]`, or `[]` without one), and the store page shows a **Background audio** badge. Gizlet OS releases from before background play ignore the field.
 
+### Permissions
+
+```toml
+permissions = ["apps.read", "apps.launch", "status.read", "system.open"]
+subcategories = ["launcher"]
+```
+
+An app lists what it will ask of Gizlet OS beyond what every app may. Installing grants none of them: on the handheld, each profile turns them on one by one in the app's details, a permission a new version adds starts off, and kids mode never gives `fs.external`, `saves.manage` or `packages.manage`. The app asks for what it was granted over the socket in `GIZLET_HOST_SOCK`, or with `gizlet host`; see [Custom launchers](https://github.com/gizlet/os/blob/main/launcher/README.md#custom-launchers).
+
+| Permission | Lets the app |
+| --- | --- |
+| `apps.read` | List the installed apps, with their icons and last play, and hear how the last app it started ended |
+| `apps.launch` | Hand the screen to another installed app, or bring back the one playing in the background |
+| `status.read` | Read the battery, network, Bluetooth, volume, brightness, what plays and the Store's downloads |
+| `system.open` | Open a page of the built-in Launcher: its home, Settings, the Store, profiles, power |
+| `device.control` | Set the volume and brightness, control what plays, cancel a download, sleep |
+| `fs.external` | Manage files on the TF2 card and USB drives |
+| `saves.manage` | Back up, restore and clear any app's saves in the profile, each after the player confirms |
+| `packages.manage` | Install a `.gzl` from a file and uninstall apps, each after the player confirms |
+
+An app that declares `apps.read` or `apps.launch` can be chosen as a profile's home screen, in place of Gizlet OS's own; give such an app the `launcher` subcategory. Browsing and installing from the Store need no permission: the public API at the origin `gizlet network site` prints, and `gizlet store install`, are open to every app.
+
+Only `kind = "app"` may have the field, each permission once. The build copies it into each package's `manifest.json` as the same list, and Gizlet OS refuses a package whose manifest names a permission it does not know or names one twice. The API returns it for every gizlet (`"permissions": ["apps.read", ...]`, or `[]` without one), and the store page lists them before the app is installed. Gizlet OS releases from before permissions ignore the field, so the app gets none of them there.
+
 ### Subcategories
 
 Choose zero or more IDs from the row for your gizlet. Explore shows them as tag filters below the category list. Publishing refuses unknown IDs and IDs under a different category. Omitting the field, or setting `subcategories = []`, leaves the gizlet in its main category unless legacy `tags` supply a subcategory when the field is absent.
@@ -114,7 +139,7 @@ Choose zero or more IDs from the row for your gizlet. Explore shows them as tag 
 | Main category | Subcategory IDs |
 | --- | --- |
 | `category = "game"` | `action`, `adventure`, `arcade`, `puzzle`, `platformer`, `rpg`, `racing`, `shooter`, `strategy`, `sports`, `simulation`, `casual`, `emulator` |
-| `category = "app"` (default) | `media`, `reading`, `productivity`, `learning`, `utility`, `developer` |
+| `category = "app"` (default) | `media`, `reading`, `productivity`, `learning`, `utility`, `developer`, `launcher` |
 | `kind = "service"` | `network`, `sync`, `server` |
 
 The registry defines the IDs, their translated names and the legacy tag aliases in [src/categories.ts](../src/categories.ts). For example, the old game tag `logic` maps to `puzzle`. Write `subcategories = ["puzzle"]` for new releases.
@@ -252,6 +277,8 @@ An app with `background = ["audio"]` in `gizlet.toml` has the same line in its m
 }
 ```
 
+An app with `permissions` has the same list in its manifest, such as `"permissions": ["apps.read", "apps.launch"]`.
+
 A service, schema 2:
 
 ```json
@@ -273,7 +300,7 @@ An app whose `[[packages]]` entry declares a root filesystem has `"rootfs": "run
 
 `icon` is a path inside the package (the build copies `gizlet.toml`'s icon there). The other fields have the same names and rules as in `gizlet.toml`. An app can include its `category` so the Launcher can group sideloaded packages. Store-only fields (`subcategories`, `tags`, `cover`, `screenshots`, `about`, `controls`, `license`, `publish`) are left out.
 
-The registry fails a package whose `manifest.json` is missing, is not a JSON object, has a schema or kind it cannot read (above), differs from the release's tag in `version` (the tag without its `v`, `0.4.2-dev.17` for `v0.4.2-dev.17`), or differs from `gizlet.toml` in `kind`, `id`, `name`, `platform`, `runtime`, `target`, `tier`, `entry`, `settings`, `background` (left out on either side means `[]`), `rootfs`, `capabilities` (compared as a set), `runner`, `runtimes`, `args`, `payload` or `mount_names`, one whose `entry` (when required and not runner-backed) is not an executable for its target, one without its `settings` file, and a `rootfs` or `payload` that is not a SquashFS image stored as a regular file in the package. It also fails an app whose manifest declares `capabilities`, a service whose manifest declares `rootfs`, `capabilities` outside the three allowed or listed twice. Invalid `gizlet.toml` fields, or unresolved/non-ready/non-`runtime`/cyclic dependencies on `POST /api/v1/publish` or hosted submit/promote, are refused before mirroring.
+The registry fails a package whose `manifest.json` is missing, is not a JSON object, has a schema or kind it cannot read (above), differs from the release's tag in `version` (the tag without its `v`, `0.4.2-dev.17` for `v0.4.2-dev.17`), or differs from `gizlet.toml` in `kind`, `id`, `name`, `platform`, `runtime`, `target`, `tier`, `entry`, `settings`, `background` (left out on either side means `[]`), `permissions` (compared as a set, left out meaning `[]`; the manifest must list each once), `rootfs`, `capabilities` (compared as a set), `runner`, `runtimes`, `args`, `payload` or `mount_names`, one whose `entry` (when required and not runner-backed) is not an executable for its target, one without its `settings` file, and a `rootfs` or `payload` that is not a SquashFS image stored as a regular file in the package. It also fails an app whose manifest declares `capabilities`, a service whose manifest declares `rootfs`, `capabilities` outside the three allowed or listed twice. Invalid `gizlet.toml` fields, or unresolved/non-ready/non-`runtime`/cyclic dependencies on `POST /api/v1/publish` or hosted submit/promote, are refused before mirroring.
 
 ## Users and permissions
 

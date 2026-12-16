@@ -206,6 +206,7 @@ function unreleasedHostedSummary(env: Env, h: HostedRow): ReturnType<typeof summ
     targets: [],
     tiers: [],
     background: [],
+    permissions: [],
     downloads: 0,
     marks: [],
     rating: { average: null, count: 0 },

@@ -194,6 +194,11 @@ export interface GizletToml {
    * from the home screen. Left out when none, so releases indexed before it keep the same spec.
    */
   background?: Background[];
+  /**
+   * What an app may ask of Gizlet OS beyond what every app may, each once a profile grants it, in
+   * gizlet.toml's order. Left out when none, so releases indexed before it keep the same spec.
+   */
+  permissions?: Permission[];
   /** Optional runtime platform (`native`, `portmaster`, `nes`, ...); only for `kind = "app"`. */
   platform?: GamePlatform;
 }
@@ -201,6 +206,14 @@ export interface GizletToml {
 /** What an app may declare in `background`: only `audio`. Services always run in the background. */
 export const BACKGROUNDS = ["audio"] as const;
 export type Background = (typeof BACKGROUNDS)[number];
+
+/**
+ * What an app may declare in `permissions` (docs/gizlet-toml.md#permissions): installed apps, starting
+ * them, the device's status, the built-in Launcher's pages, device controls, removable storage,
+ * every app's saves and local packages. Gizlet OS refuses a package that declares anything else.
+ */
+export const PERMISSIONS = ["apps.read", "apps.launch", "status.read", "system.open", "device.control", "fs.external", "saves.manage", "packages.manage"] as const;
+export type Permission = (typeof PERMISSIONS)[number];
 
 export const BUTTONS = ["dpad", "a", "b", "x", "y", "l", "r", "start", "select"] as const;
 export interface Control {
@@ -369,7 +382,20 @@ export function isPackagePath(s: string): boolean {
   return s.length > 0 && s.length <= 200 && !/[\\:\0]/.test(s) && s.split("/").every((p) => p !== "" && p !== "." && p !== "..");
 }
 
-const FIELDS = ["id", "name", "names", "version", "description", "descriptions", "kind", "category", "subcategories", "tags", "color", "license", "runtime", "publish", "web_play", "links", "icon", "cover", "pattern", "screenshots", "about", "controls", "assets", "packages", "hosted", "background", "platform"] as const;
+const FIELDS = ["id", "name", "names", "version", "description", "descriptions", "kind", "category", "subcategories", "tags", "color", "license", "runtime", "publish", "web_play", "links", "icon", "cover", "pattern", "screenshots", "about", "controls", "assets", "packages", "hosted", "background", "permissions", "platform"] as const;
+
+/** `permissions`: a list of PERMISSIONS, each at most once, and only for an app. Empty when left out. */
+function parsePermissions(v: unknown, kind: unknown): Permission[] {
+  if (v === undefined) return [];
+  if (kind !== "app") throw new IndexError(`permissions are for apps; a ${kind} has none`);
+  const out: Permission[] = [];
+  list(v, "permissions", PERMISSIONS.length).forEach((value, i) => {
+    if (!PERMISSIONS.includes(value as Permission)) throw new IndexError(`permissions[${i}] must be one of ${PERMISSIONS.join(", ")}`);
+    if (out.includes(value as Permission)) throw new IndexError(`permissions[${i}] ${JSON.stringify(value)} is listed twice`);
+    out.push(value as Permission);
+  });
+  return out;
+}
 
 /** `background`: a list of BACKGROUNDS, each at most once, and only for an app. Empty when left out. */
 function parseBackground(v: unknown, kind: unknown): Background[] {
@@ -465,6 +491,7 @@ export function parseSpec(o: Table): GizletToml {
   if (o.web_play && kind === "service") throw new IndexError("web_play is for apps");
   if (typeof publish !== "boolean") throw new IndexError("publish must be true or false");
   const background = parseBackground(o.background, kind);
+  const permissions = parsePermissions(o.permissions, kind);
   const about = langMap(o.about, "about", 200);
   for (const [k, p] of Object.entries(about)) {
     if (!isRepoPath(p) || !/\.md$/i.test(p)) throw new IndexError(`about.${k} must be the repository path of a .md file`);
@@ -606,6 +633,7 @@ export function parseSpec(o: Table): GizletToml {
     ...(o.web_play ? { web_play: true as const } : {}),
     ...(hosted ? { hosted } : {}),
     ...(background.length ? { background } : {}),
+    ...(permissions.length ? { permissions } : {}),
     ...(platform ? { platform } : {}),
   };
 }

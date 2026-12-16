@@ -813,6 +813,11 @@ html:has(.lightbox[open]) { overflow: hidden; }
 .gz-controls { display: grid; margin: 0; padding: 0; list-style: none; }
 .gz-controls li { display: flex; align-items: center; gap: 14px; padding: 9px 0; border-top: 1px solid var(--line); }
 .gz-controls li:first-child { border-top: 0; padding-top: 0; }
+/* gizlet.toml's permissions: what the app may ask of Gizlet OS once a profile grants it */
+.gz-permissions { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.gz-permissions li { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 10px; }
+.gz-permission { padding: 3px 10px; font-weight: 700; font-size: 14px; color: var(--ink); background: var(--sun); border-radius: 8px; }
+.gz-permissions code { font: 12px var(--mono); color: var(--dim); }
 .key { display: inline-grid; flex: none; place-items: center; min-width: 30px; height: 30px; font-weight: 800; font-size: 13px; background: #fff; border: 2px solid var(--ink); }
 .key.face { border-radius: 50%; }
 .key.face.a { color: #fff; background: var(--cobalt); border-color: var(--cobalt); }
