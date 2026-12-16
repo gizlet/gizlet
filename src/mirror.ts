@@ -688,8 +688,12 @@ export async function pruneUnreferencedAssetObjects(
     } else if (c.object.startsWith(githubPrefix)) {
       const stillUsed = await env.DB.prepare(
         `SELECT 1 FROM release_assets a
-           JOIN releases r ON r.repo = a.repo AND r.tag = a.tag AND r.revision = a.revision
-          WHERE a.repo = ?1 AND a.object = ?2 AND r.mirrored = 1 AND r.status != 'failed'
+           JOIN releases r ON r.repo = a.repo AND r.tag = a.tag
+          WHERE a.repo = ?1 AND a.object = ?2
+            AND (
+              (a.revision = r.revision AND r.mirrored = 1 AND r.status != 'failed')
+              OR (a.revision < r.revision AND r.status IN ('pending', 'mirroring', 'checking'))
+            )
           LIMIT 1`,
       )
         .bind(repo, c.object)
@@ -728,6 +732,13 @@ export async function enforceSingleVersionAssets(env: Env, repo: string): Promis
   const assetsOf = (tag: string, revision: number) => allAssets.filter((a) => a.tag === tag && a.revision === revision);
 
   const activeTags = new Set<string>([stableRel.tag]);
+  // Always protect releases that are still pending, mirroring, or checking so asset cleanup can
+  // never delete an in-flight build or its blobs before it finishes settling.
+  for (const r of rels) {
+    if (r.status === "pending" || r.status === "mirroring" || r.status === "checking") {
+      activeTags.add(r.tag);
+    }
+  }
   // Only a ready dev release strictly newer than stable_tag is allowed to hold a second .gzla copy
   // during dev/stable divergence; older spare/previous releases must not pin obsolete .gzla packs.
   const newerDev = rels
@@ -745,7 +756,7 @@ export async function enforceSingleVersionAssets(env: Env, repo: string): Promis
 
   const reclaimedAssets: { sha256: string | null; object: string | null }[] = [];
   for (const rel of rels) {
-    if (activeTags.has(rel.tag)) continue;
+    if (activeTags.has(rel.tag) || (rel.status !== "ready" && rel.status !== "failed")) continue;
     const relAssets = assetsOf(rel.tag, rel.revision);
     if (!relAssets.some((a) => a.sha256 && !activeShas.has(a.sha256))) continue;
 
@@ -755,7 +766,7 @@ export async function enforceSingleVersionAssets(env: Env, repo: string): Promis
         env.DB.prepare("UPDATE gizlets SET previous_stable_tag = NULL WHERE repo = ?1 AND previous_stable_tag = ?2").bind(repo, rel.tag),
         env.DB.prepare(
           `DELETE FROM releases
-            WHERE repo = ?1 AND tag = ?2 AND revision = ?3
+            WHERE repo = ?1 AND tag = ?2 AND revision = ?3 AND status IN ('ready', 'failed')
               AND NOT EXISTS (SELECT 1 FROM gizlets WHERE repo = ?1 AND stable_tag = ?2)`,
         ).bind(repo, rel.tag, rel.revision),
         env.DB.prepare("DELETE FROM packages WHERE repo = ?1 AND tag = ?2 AND NOT EXISTS (SELECT 1 FROM releases WHERE repo = ?1 AND tag = ?2)").bind(repo, rel.tag),
@@ -772,7 +783,7 @@ export async function enforceSingleVersionAssets(env: Env, repo: string): Promis
         env.DB.prepare("UPDATE gizlets SET previous_stable_tag = NULL WHERE repo = ?1 AND previous_stable_tag = ?2").bind(repo, rel.tag),
         env.DB.prepare(
           `UPDATE releases SET mirrored = 0
-            WHERE repo = ?1 AND tag = ?2 AND revision = ?3 AND mirrored = 1
+            WHERE repo = ?1 AND tag = ?2 AND revision = ?3 AND status IN ('ready', 'failed') AND mirrored = 1
               AND NOT EXISTS (SELECT 1 FROM gizlets WHERE repo = ?1 AND stable_tag = ?2)`,
         ).bind(repo, rel.tag, rel.revision),
       ])) as D1Result[];
@@ -802,6 +813,19 @@ async function settle(env: Env, job: MirrorJob, status: "ready" | "failed"): Pro
     );
   }
   await pruneRevisions(env, job.repo, job.tag, job.revision);
+  // Drop previous revisions' release_assets rows for this tag and reclaim any R2 asset objects
+  // that are no longer referenced by the replacement revision or any other active release.
+  const { results: supersededRevAssets } = await env.DB.prepare(
+    "SELECT sha256, object FROM release_assets WHERE repo = ? AND tag = ? AND revision < ?",
+  )
+    .bind(job.repo, job.tag, job.revision)
+    .all<{ sha256: string | null; object: string | null }>();
+  if (supersededRevAssets.length) {
+    await env.DB.prepare("DELETE FROM release_assets WHERE repo = ? AND tag = ? AND revision < ?")
+      .bind(job.repo, job.tag, job.revision)
+      .run();
+    await pruneUnreferencedAssetObjects(env, job.repo, supersededRevAssets);
+  }
   if (status === "ready") {
     const rel = await env.DB.prepare("SELECT source, version, tag, stable_checked_revision FROM releases WHERE repo = ? AND tag = ? AND revision = ?")
       .bind(job.repo, job.tag, job.revision)

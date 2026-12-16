@@ -906,13 +906,18 @@ if (inspectDefaultApp.kind !== "app" || inspectDefaultApp.category !== "app" || 
     fail(`unexpected split install assets: ${JSON.stringify(spInstall.package)}`);
   }
 
-  // .gzla immutable Range download
+  // .gzla immutable Range download (pinned ?sha256= is immutable; unpinned revalidates)
   const assetUrl = new URL(spInstall.package.assets[0].url);
   const gzlaRange = await fetch(`${BASE}${assetUrl.pathname}${assetUrl.search}`, { headers: { range: "bytes=0-15" } });
   if (gzlaRange.status !== 206 || !(gzlaRange.headers.get("cache-control") ?? "").includes("immutable")) {
     fail(`unexpected gzla Range response: ${gzlaRange.status} ${gzlaRange.headers.get("cache-control")}`);
   }
   await gzlaRange.arrayBuffer();
+  const gzlaUnpinned = await fetch(`${BASE}${assetUrl.pathname}`, { headers: { range: "bytes=0-15" } });
+  if (gzlaUnpinned.status !== 206 || (gzlaUnpinned.headers.get("cache-control") ?? "").includes("immutable")) {
+    fail(`unpinned gzla URL must revalidate: ${gzlaUnpinned.status} ${gzlaUnpinned.headers.get("cache-control")}`);
+  }
+  await gzlaUnpinned.arrayBuffer();
 
   // Web Player layered serving from .gzl + .gzla, blocking asset.json
   const playHtml = await fetch(`${BASE}/play/${spRepo}/${encodeURIComponent(sb1.sub.tag)}/index.html`);

@@ -127,7 +127,8 @@ export async function indexRelease(env: Env, ref: RepoRef, tag: string, opts: In
            scan = NULL, scan_report = NULL, repository_id = excluded.repository_id, source = excluded.source`,
       ).bind(ref.key, tag, spec.version, specJson, now, now, learned, source),
       env.DB.prepare("DELETE FROM packages WHERE repo = ? AND tag = ?").bind(ref.key, tag),
-      env.DB.prepare("DELETE FROM release_assets WHERE repo = ? AND tag = ?").bind(ref.key, tag),
+      // Keep older revisions' release_assets rows until settle() cleans revision < current, so
+      // force-republishing a tag can reclaim superseded <repo>/assets/<sha256>.gzla objects.
       // For uploaded builds, size, sha256 and direct blob object are known immediately; GitHub releases learn them during mirroring.
       ...spec.packages.map((p) => {
         const up = opts.uploadedPackages?.get(`${p.target} ${p.tier}`);

@@ -378,7 +378,7 @@ dl.on(["GET", "HEAD"], `/${KEY}/:tag/:file{.+}`, async (c) => {
     if (pinned !== undefined && pinned !== rel.asset_sha256) return c.text(`${file} has changed; its sha256 is now ${rel.asset_sha256}`, 404);
     key = rel.asset_object;
     checksum = rel.asset_sha256;
-    cacheControl = IMMUTABLE;
+    cacheControl = pinned !== undefined ? IMMUTABLE : "public, max-age=0, must-revalidate";
     edgeCache = pinned !== undefined && !g.private;
   } else if (files.art.has(file)) {
     key = artKey(r.key, tag, file);
