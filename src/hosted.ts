@@ -10,7 +10,7 @@
  */
 import type { Pool } from "pg";
 import { githubAccount, type AccountUser } from "./account";
-import { dlUrl, getGizlet, isRemoved, parse, rowClassification, shownReason, type GizletRow, type PackageRow, type ReleaseAssetRow, type ReleaseSource } from "./db";
+import { dlUrl, getGizlet, isBlocked, isWebHidden, parse, rowClassification, shownReason, type GizletRow, type PackageRow, type ReleaseAssetRow, type ReleaseSource } from "./db";
 import { assertIndexingAllowed, ownerKeyForUser, RemovedReleaseError, RepeatInfringerError, strikeStatus } from "./dmca";
 import { claimLink, currentLink, currentLinks, getLink, gizletKey, LINK_MAX, linkProblem, minLengthOf, normalizeLinkId, shortUrl, type LinkProblem } from "./links";
 import type { Env } from "./env";
@@ -152,18 +152,18 @@ export async function verifyBuildUploadToken(
     .first<BuildRow>();
   if (!row) throw new HostedProblem(401, "unauthorized", "invalid or expired upload token");
 
-  // Confirm the gizlet has not been deleted or taken down since the build was opened.
+  // Confirm the gizlet has not been deleted or blocked since the build was opened.
   if (isHostedKey(repo)) {
     const [h, g] = await Promise.all([
       env.DB.prepare("SELECT 1 FROM hosted_gizlets WHERE repo = ? AND deleted_at IS NULL").bind(repo).first(),
       env.DB.prepare("SELECT visibility FROM gizlets WHERE repo = ?").bind(repo).first<{ visibility: string }>(),
     ]);
     if (!h) throw new HostedProblem(404, "not_found", "no such hosted gizlet");
-    if (g && isRemoved(g.visibility)) throw new HostedProblem(403, g.visibility, `${repo} is ${g.visibility}`);
+    if (g && isBlocked(g.visibility)) throw new HostedProblem(403, g.visibility, `${repo} is ${g.visibility}`);
   } else {
     const g = await env.DB.prepare("SELECT visibility FROM gizlets WHERE repo = ?").bind(repo).first<{ visibility: string }>();
     if (!g) throw new HostedProblem(404, "not_found", `${repo} is not a gizlet`);
-    if (isRemoved(g.visibility)) throw new HostedProblem(403, g.visibility, `${repo} is ${g.visibility}`);
+    if (isBlocked(g.visibility)) throw new HostedProblem(403, g.visibility, `${repo} is ${g.visibility}`);
   }
 
   if (row.status === "submitted") {
@@ -411,13 +411,13 @@ export async function listHosted(env: Env, userId: string) {
     releasesOf(env, repos),
     currentLinks(env, results.map((r) => ({ repo: r.repo, repository_id: r.repository_id }))),
   ]);
-  const shown = new Map<string, { name: string; icon: string | null; latest_tag: string | null; stable_tag: string | null; previous_stable_tag: string | null; version: string | null }>();
+  const shown = new Map<string, { name: string; icon: string | null; visibility: string; latest_tag: string | null; stable_tag: string | null; previous_stable_tag: string | null; version: string | null }>();
   if (repos.length) {
     const { results: g } = await env.DB.prepare(
-      "SELECT repo, name, icon, latest_tag, stable_tag, previous_stable_tag, version FROM gizlets WHERE repo IN (SELECT value FROM json_each(?))",
+      "SELECT repo, name, icon, visibility, latest_tag, stable_tag, previous_stable_tag, version FROM gizlets WHERE repo IN (SELECT value FROM json_each(?))",
     )
       .bind(JSON.stringify(repos))
-      .all<{ repo: string; name: string; icon: string | null; latest_tag: string | null; stable_tag: string | null; previous_stable_tag: string | null; version: string | null }>();
+      .all<{ repo: string; name: string; icon: string | null; visibility: string; latest_tag: string | null; stable_tag: string | null; previous_stable_tag: string | null; version: string | null }>();
     for (const row of g) shown.set(row.repo, row);
   }
   return {
@@ -434,7 +434,7 @@ export async function listHosted(env: Env, userId: string) {
         slug: r.slug,
         id: r.app_id,
         name: g?.name ?? r.name,
-        icon_url: g?.icon && g.latest_tag ? `${env.DL_ORIGIN}/${r.repo}/${encodeURIComponent(g.latest_tag)}/${g.icon}` : null,
+        icon_url: (!g || !isBlocked(g.visibility)) && g?.icon && g.latest_tag ? `${env.DL_ORIGIN}/${r.repo}/${encodeURIComponent(g.latest_tag)}/${g.icon}` : null,
         version: g?.version ?? null,
         next_build: r.next_build,
         stable: stableTag,
@@ -446,7 +446,7 @@ export async function listHosted(env: Env, userId: string) {
         gizlet_id: id,
         short_link: id,
         short_url: id ? shortUrl(env, id) : null,
-        share_url: shareUrl(env, r.repo),
+        share_url: g && isWebHidden(g.visibility) ? null : shareUrl(env, r.repo),
       };
     }),
   };
@@ -712,7 +712,7 @@ async function buildManageState(env: Env, target: ManageTarget) {
     short_link: target.shortLink,
     gizlet_id: target.shortLink,
     short_url: target.shortLink ? shortUrl(env, target.shortLink) : null,
-    share_url: shareUrl(env, target.repo),
+    share_url: target.visibility && isWebHidden(target.visibility) ? null : shareUrl(env, target.repo),
     visibility: target.visibility,
     visibility_reason: target.visibilityReason,
     ...(target.publish !== undefined ? { publish: target.publish } : {}),
@@ -746,7 +746,7 @@ export async function hostedState(env: Env, row: HostedRow) {
       .bind(gizletKey({ repo: row.repo, repository_id: row.repository_id }), `repo:${row.repo}`)
       .first<{ id: string }>(),
   ]);
-  const takenDown = g ? isRemoved(g.visibility) : false;
+  const takenDown = g ? isBlocked(g.visibility) : false;
   const cls = g ? rowClassification(g) : null;
   const gizletKind: Kind = cls?.kind ?? "app";
   const category: Category | null = gizletKind === "app" ? ((cls?.category as Category | undefined) ?? "app") : null;
@@ -762,7 +762,7 @@ export async function hostedState(env: Env, row: HostedRow) {
     slug: row.slug,
     appId: row.app_id,
     name: g?.name ?? row.name,
-    iconUrl: g?.icon && g.latest_tag ? dlUrl(env, row.repo, g.latest_tag, g.icon) : null,
+    iconUrl: (!g || !isBlocked(g.visibility)) && g?.icon && g.latest_tag ? dlUrl(env, row.repo, g.latest_tag, g.icon) : null,
     repositoryId: row.repository_id,
     nextBuild: row.next_build,
     stableTag: g?.stable_tag ?? null,
@@ -784,7 +784,7 @@ export async function repoManageState(env: Env, g: GizletRow, canManageRepo: boo
     env.DB.prepare("SELECT next_build FROM repo_upload_state WHERE repo = ?").bind(g.repo).first<{ next_build: number }>(),
     currentLink(env, g),
   ]);
-  const takenDown = isRemoved(g.visibility);
+  const takenDown = isBlocked(g.visibility);
   const cls = rowClassification(g);
   const category: Category | null = g.kind === "app" ? (cls.category as Category) : null;
   const platform: GamePlatform | null =
@@ -799,7 +799,7 @@ export async function repoManageState(env: Env, g: GizletRow, canManageRepo: boo
     slug: g.name_repo,
     appId: g.app_id,
     name: g.name,
-    iconUrl: g.icon && g.latest_tag ? dlUrl(env, g.repo, g.latest_tag, g.icon) : null,
+    iconUrl: !isBlocked(g.visibility) && g.icon && g.latest_tag ? dlUrl(env, g.repo, g.latest_tag, g.icon) : null,
     repositoryId: g.repository_id,
     nextBuild: uploadState?.next_build ?? 1,
     stableTag: g.stable_tag ?? null,
@@ -1655,7 +1655,7 @@ export async function setStableTag(
       .bind(target.repo, tag)
       .first<{ tag: string; version: string; status: ReleaseLite["status"]; revision: number; spec_json: string }>(),
   ]);
-  if (!g || isRemoved(g.visibility)) throw new HostedProblem(404, "not_found", `${target.repo} has no ready releases`);
+  if (!g || isBlocked(g.visibility)) throw new HostedProblem(404, "not_found", `${target.repo} has no ready releases`);
   if (!rel || rel.status !== "ready") {
     throw new HostedProblem(409, "not_promotable", `${tag} is not a ready release of ${target.repo}`);
   }
@@ -1719,7 +1719,7 @@ export async function setStableTag(
           SET previous_stable_tag = CASE WHEN stable_tag IS NOT NULL AND stable_tag != ?1 THEN stable_tag ELSE previous_stable_tag END,
               stable_tag = ?1
         WHERE repo = ?2
-          AND visibility NOT IN ('unpublished', 'blocked')
+          AND visibility != 'blocked'
           AND EXISTS (SELECT 1 FROM releases r WHERE r.repo = ?2 AND r.tag = ?1 AND r.revision = ?3 AND r.status = 'ready' AND r.mirrored = 1)
           AND NOT EXISTS (
             SELECT 1 FROM packages p JOIN infected i ON i.sha256 = p.sha256
@@ -1928,7 +1928,7 @@ export async function sweepHosted(env: Env): Promise<void> {
       WHERE b.status = 'submitted' AND coalesce(b.submitted_at, b.created_at) < ?1
         AND (
           EXISTS (SELECT 1 FROM hosted_gizlets g WHERE g.repo = b.repo AND g.deleted_at IS NULL)
-          OR EXISTS (SELECT 1 FROM gizlets g WHERE g.repo = b.repo AND g.visibility NOT IN ('unpublished', 'blocked'))
+          OR EXISTS (SELECT 1 FROM gizlets g WHERE g.repo = b.repo AND g.visibility != 'blocked')
         )
         AND NOT EXISTS (SELECT 1 FROM releases r WHERE r.repo = b.repo AND r.tag = t.tag)
       LIMIT 20`,

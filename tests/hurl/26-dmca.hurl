@@ -89,6 +89,7 @@ HTTP 200
 body not contains "href=\"/github.com/dmca-dev/rom-1\""
 
 # 3. DMCA takedowns leverage unpublished/blocked, track metadata, and trigger repeat-infringer block after 3 strikes.
+# Unpublished hides every web/store surface while allowing private ID-based installs; blocked prohibits all distribution.
 POST {{base}}/api/v1/dev/gizlets/github.com/dmca-dev/rom-1/dmca
 {"visibility": "unpublished", "claimant": "Rights Org", "reference": "DMCA-2026-01", "reason": "Copyrighted ROM pack"}
 HTTP 200
@@ -98,13 +99,22 @@ jsonpath "$.contact_email" == "dmca@gizlet.io"
 jsonpath "$.repeat_infringer_count" == 1
 jsonpath "$.repeat_infringer" == false
 
-GET {{base}}/api/v1/gizlets/github.com/dmca-dev/rom-1
+GET {{base}}/github.com/dmca-dev/rom-1?lang=en
 HTTP 403
+
+GET {{base}}/explore?q=rom-1&lang=en
+HTTP 200
 [Asserts]
-jsonpath "$.error.code" == "unpublished"
+body not contains "href=\"/github.com/dmca-dev/rom-1\""
+
+GET {{base}}/api/v1/gizlets/github.com/dmca-dev/rom-1
+HTTP 200
+[Asserts]
+jsonpath "$.visibility" == "unpublished"
+jsonpath "$.share_url" == null
 
 GET {{base}}/api/v1/gizlets/github.com/dmca-dev/rom-1/install?target=aarch64-unknown-linux-gnu&tier=lite
-HTTP 403
+HTTP 200
 
 # Second DMCA strike on rom-2 via /visibility with takedown metadata.
 GET {{fixture}}/token?repo=dmca-dev/rom-2&ref=refs/tags/v1.0.0
@@ -159,6 +169,16 @@ HTTP 200
 jsonpath "$.visibility" == "blocked"
 jsonpath "$.repeat_infringer_count" == 3
 jsonpath "$.repeat_infringer" == true
+
+GET {{base}}/api/v1/gizlets/github.com/dmca-dev/rom-3
+HTTP 403
+[Asserts]
+jsonpath "$.error.code" == "blocked"
+
+GET {{base}}/api/v1/gizlets/github.com/dmca-dev/rom-3/install?target=aarch64-unknown-linux-gnu&tier=lite
+HTTP 403
+[Asserts]
+jsonpath "$.error.code" == "blocked"
 
 GET {{base}}/api/v1/dev/dmca?owner=github:dmca-dev
 HTTP 200

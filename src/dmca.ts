@@ -1,5 +1,5 @@
 /** DMCA takedown metadata, counter-notice restoration, and repeat-infringer strike enforcement. */
-import { isRemoved, type GizletRow, type Visibility } from "./db.ts";
+import { isBlocked, type GizletRow, type Visibility } from "./db.ts";
 import type { Env } from "./env";
 import { isHostedKey } from "./repo.ts";
 import { IndexError } from "./schema.ts";
@@ -11,7 +11,7 @@ export class RepeatInfringerError extends IndexError {
   }
 }
 
-/** Thrown when a gizlet is blocked or taken down under DMCA and cannot accept new releases. */
+/** Thrown when a gizlet is blocked and cannot accept new releases. */
 export class RemovedReleaseError extends IndexError {
   readonly visibility: Visibility;
   constructor(visibility: Visibility, message: string) {
@@ -133,8 +133,9 @@ export async function strikeStatus(env: Env, ownerKey: string): Promise<{ blocke
 }
 
 /**
- * Enforce that `repo` is neither blocked nor taken down under DMCA, and that its owner/account
- * is not suspended under the repeat-infringer policy.
+ * Enforce that `repo` is not blocked and that its owner/account is not suspended under
+ * the repeat-infringer policy. `unpublished` gizlets remain hidden from all web/store
+ * surfaces (with `visibility_locked = 1`) while still permitting private maintenance.
  */
 export async function assertIndexingAllowed(
   env: Env,
@@ -149,11 +150,10 @@ export async function assertIndexingAllowed(
         )
           .bind(ref.repo)
           .first<IndexingGizletCheck>();
-  if (existing && (existing.visibility === "blocked" || (existing.takedown_kind === "dmca" && isRemoved(existing.visibility)))) {
-    const verb = existing.takedown_kind === "dmca" && existing.visibility !== "blocked" ? "was taken down under DMCA" : `is ${existing.visibility}`;
+  if (existing && isBlocked(existing.visibility)) {
     throw new RemovedReleaseError(
       existing.visibility,
-      `${ref.repo} ${verb}: ${existing.visibility_reason ?? "removed by Gizlet"}`,
+      `${ref.repo} is blocked: ${existing.visibility_reason ?? "removed by Gizlet"}`,
     );
   }
   const ownerKey = opts.ownerUserId
