@@ -16,7 +16,7 @@ export const DISCOVERY_KINDS: readonly Kind[] = ["app", "service"];
 export const CATEGORIES = ["game", "app"] as const;
 export type Category = (typeof CATEGORIES)[number];
 /** Top-level runtime platform classifications for `kind = "app"` (games and apps). */
-export const GAME_PLATFORMS = ["native", "portmaster", "nes", "snes", "gb", "gba", "pce", "wswan", "psp"] as const;
+export const GAME_PLATFORMS = ["native", "portmaster", "nes", "snes", "gb", "gba", "pce", "wswan", "psp", "dc", "naomi", "atomiswave"] as const;
 export type GamePlatform = (typeof GAME_PLATFORMS)[number];
 
 export interface AssetSpec {

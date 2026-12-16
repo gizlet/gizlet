@@ -104,8 +104,8 @@ test("Explore Games and Apps platform filter bars work across all 4 locales and 
       const bar = page.locator(".explore-platforms");
       await expect(bar).toBeVisible();
       await expect(bar.getByRole("link", { name: new RegExp(`^${allLabel}`) })).toHaveAttribute("aria-current", "page");
-      await expect(bar.getByRole("link")).toHaveCount(10); // All + 9 platforms
-      for (const label of [nativeLabel, "PortMaster", "NES", "SNES", "GB", "GBA", "PCE", "WSwan", "PSP"]) {
+      await expect(bar.getByRole("link")).toHaveCount(13); // All + 12 platforms
+      for (const label of [nativeLabel, "PortMaster", "NES", "SNES", "GB", "GBA", "PCE", "WSwan", "PSP", "DC", "NAOMI", "Atomiswave"]) {
         await expect(bar).toContainText(label);
       }
     }
@@ -123,7 +123,7 @@ test("Explore Games and Apps platform filter bars work across all 4 locales and 
   await page.getByRole("navigation", { name: "Categories" }).getByRole("link", { name: /^Apps/ }).click();
   await expect(page).toHaveURL(/kind=app&category=app$/);
   await expect(bar).toBeVisible();
-  await expect(bar.getByRole("link")).toHaveCount(10);
+  await expect(bar.getByRole("link")).toHaveCount(13);
   await bar.getByRole("link", { name: /^Native/ }).click();
   await expect(page).toHaveURL(/kind=app&category=app&platform=native$/);
 
@@ -141,7 +141,7 @@ test("Explore Games and Apps platform filter bars work across all 4 locales and 
     await page.locator(".filter-toggle").click();
     const panel = page.getByRole("dialog", { name: "Filters" });
     await expect(panel.getByRole("button", { name: "PortMaster" })).toBeVisible();
-    await expect(panel.getByRole("group", { name: "Platforms" }).getByRole("button")).toHaveCount(10);
+    await expect(panel.getByRole("group", { name: "Platforms" }).getByRole("button")).toHaveCount(13);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
     await panel.locator("[data-close]").click();
     await expect(panel).toBeHidden();
