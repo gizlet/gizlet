@@ -429,7 +429,7 @@ function normalizeDetectRules(raw: unknown): unknown {
 
 function entryInLocalAsset(entry: string, assets: readonly ExpectedAsset[]): boolean {
   for (const a of assets) {
-    if (a.download !== false) continue;
+    if (a.download !== false || a.required === false) continue;
     const kind = a.kind ?? "dir";
     if (kind === "file") {
       if (a.mount !== "" && entry === a.mount) return true;
@@ -982,7 +982,8 @@ export async function checkPackage(env: Env, key: string, file: string, size: nu
 
   const checkedAssets = expected.checkedAssets ?? [];
   const localOnlyAssets = (expected.assets ?? []).filter((a) => a.download === false);
-  const assetRegularPaths = new Set<string>();
+  const optionalAssetNames = new Set((expected.assets ?? []).filter((a) => a.required === false).map((a) => a.name));
+  const requiredAssetRegularPaths = new Set<string>();
   let totalUnpacked = unpacked;
   let totalCompressed = size;
   if (checkedAssets.length > 0 || localOnlyAssets.length > 0) {
@@ -992,7 +993,9 @@ export async function checkPackage(env: Env, key: string, file: string, size: nu
       for (const a of checkedAssets) {
         totalUnpacked += a.unpacked;
         totalCompressed += a.size;
-        for (const p of a.regularPaths) assetRegularPaths.add(p);
+        if (!optionalAssetNames.has(a.name)) {
+          for (const p of a.regularPaths) requiredAssetRegularPaths.add(p);
+        }
       }
       if (totalUnpacked > MAX_UNPACKED) fail("together with its asset packs unpacks to more than 4 GiB");
     }
@@ -1114,7 +1117,7 @@ export async function checkPackage(env: Env, key: string, file: string, size: nu
         if (exe) {
           const type = exe.mode == null ? null : exe.mode & S_IFMT;
           if (type !== null && type !== 0 && type !== S_IFREG) fail(`entry ${JSON.stringify(entry.slice(0, 120))} is not a regular file`);
-        } else if (!assetRegularPaths.has(entry) && !entryInLocalAsset(entry, expected.assets ?? [])) {
+        } else if (!requiredAssetRegularPaths.has(entry) && !entryInLocalAsset(entry, expected.assets ?? [])) {
           fail(`has no entry file ${JSON.stringify(entry.slice(0, 120))}`);
         }
       }

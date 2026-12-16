@@ -665,6 +665,158 @@ test("schema 5: checkPackage validates mixed hosted+local slots, runner local en
     checkedAssets: [checkedZh.pack!],
   });
   assert.ok(wrongSchemaRes.errors.some((e) => /must use schema 5/.test(e)), JSON.stringify(wrongSchemaRes.errors));
+
+  // Optional slots (required = false), whether local OR hosted, must NOT satisfy the mandatory entry check.
+  const optLocalGzl = makeGzl(
+    {
+      schema: 5,
+      kind: "app",
+      id: "io.gizlet.opt-local-entry",
+      name: "Opt Local",
+      version: "0.1.0",
+      platform: "gba",
+      runtime: 1,
+      target: OS_TARGET,
+      tier: "lite",
+      runner: "github.com/gizlet/runtime-rag",
+      entry: "rom/aos.gba",
+      assets: [{ name: "rom", kind: "file", mount: "rom/aos.gba", download: false, required: false }],
+    },
+    {},
+  );
+  const optLocalDirGzl = makeGzl(
+    {
+      schema: 5,
+      kind: "app",
+      id: "io.gizlet.opt-local-dir",
+      name: "Opt Local Dir",
+      version: "0.1.0",
+      platform: "portmaster",
+      runtime: 1,
+      target: OS_TARGET,
+      tier: "lite",
+      runner: "github.com/gizlet/runtime-pm",
+      entry: "gamedata/run.sh",
+      assets: [{ name: "gamedata", kind: "dir", mount: "gamedata", download: false, required: false }],
+    },
+    {},
+  );
+  const optHostedPack = makeGzla(
+    { schema: 1, id: "io.gizlet.opt-hosted-entry", name: "dlc", mount: "dlc" },
+    { "run.sh": "#!/bin/sh\necho hi\n" },
+  );
+  const optHostedGzl = makeGzl(
+    {
+      schema: 5,
+      kind: "app",
+      id: "io.gizlet.opt-hosted-entry",
+      name: "Opt Hosted",
+      version: "0.1.0",
+      platform: "portmaster",
+      runtime: 1,
+      target: OS_TARGET,
+      tier: "lite",
+      runner: "github.com/gizlet/runtime-pm",
+      entry: "dlc/run.sh",
+      assets: [{ name: "dlc", kind: "dir", mount: "dlc", download: true, required: false, size: optHostedPack.size, sha256: optHostedPack.sha256 }],
+    },
+    {},
+  );
+  const reqHostedGzl = makeGzl(
+    {
+      schema: 5,
+      kind: "app",
+      id: "io.gizlet.opt-hosted-entry",
+      name: "Req Hosted",
+      version: "0.1.0",
+      platform: "portmaster",
+      runtime: 1,
+      target: OS_TARGET,
+      tier: "lite",
+      runner: "github.com/gizlet/runtime-pm",
+      entry: "dlc/run.sh",
+      assets: [{ name: "dlc", title: "Required Pack", kind: "dir", mount: "dlc", download: true, required: true, size: optHostedPack.size, sha256: optHostedPack.sha256 }],
+    },
+    {},
+  );
+  const optEnv = bucketEnv({
+    "opt-local.gzl": optLocalGzl.bytes,
+    "opt-local-dir.gzl": optLocalDirGzl.bytes,
+    "opt-hosted.gzla": optHostedPack.bytes,
+    "opt-hosted.gzl": optHostedGzl.bytes,
+    "req-hosted.gzl": reqHostedGzl.bytes,
+  });
+  const checkedOptHosted = await checkAssetPack(optEnv, "opt-hosted.gzla", "io.gizlet.opt-hosted-entry-assets-dlc.gzla", optHostedPack.size, {
+    id: "io.gizlet.opt-hosted-entry",
+    name: "dlc",
+    mount: "dlc",
+    kind: "dir",
+    sha256: optHostedPack.sha256,
+  });
+  assert.deepEqual(checkedOptHosted.errors, []);
+
+  const optLocalRes = await checkPackage(optEnv, "opt-local.gzl", "opt-local.gzl", optLocalGzl.size, {
+    id: "io.gizlet.opt-local-entry",
+    name: "Opt Local",
+    version: "0.1.0",
+    kind: "app",
+    platform: "gba",
+    runtime: 1,
+    target: OS_TARGET,
+    tier: "lite",
+    runner: "github.com/gizlet/runtime-rag",
+    entry: "rom/aos.gba",
+    assets: [{ name: "rom", kind: "file", mount: "rom/aos.gba", download: false, required: false }],
+  });
+  assert.ok(optLocalRes.errors.some((e) => /has no entry file/.test(e)), JSON.stringify(optLocalRes.errors));
+
+  const optLocalDirRes = await checkPackage(optEnv, "opt-local-dir.gzl", "opt-local-dir.gzl", optLocalDirGzl.size, {
+    id: "io.gizlet.opt-local-dir",
+    name: "Opt Local Dir",
+    version: "0.1.0",
+    kind: "app",
+    platform: "portmaster",
+    runtime: 1,
+    target: OS_TARGET,
+    tier: "lite",
+    runner: "github.com/gizlet/runtime-pm",
+    entry: "gamedata/run.sh",
+    assets: [{ name: "gamedata", kind: "dir", mount: "gamedata", download: false, required: false }],
+  });
+  assert.ok(optLocalDirRes.errors.some((e) => /has no entry file/.test(e)), JSON.stringify(optLocalDirRes.errors));
+
+  const optHostedRes = await checkPackage(optEnv, "opt-hosted.gzl", "opt-hosted.gzl", optHostedGzl.size, {
+    id: "io.gizlet.opt-hosted-entry",
+    name: "Opt Hosted",
+    version: "0.1.0",
+    kind: "app",
+    platform: "portmaster",
+    runtime: 1,
+    target: OS_TARGET,
+    tier: "lite",
+    runner: "github.com/gizlet/runtime-pm",
+    entry: "dlc/run.sh",
+    assets: [{ name: "dlc", kind: "dir", mount: "dlc", download: true, required: false, size: optHostedPack.size, sha256: optHostedPack.sha256 }],
+    checkedAssets: [checkedOptHosted.pack!],
+  });
+  assert.ok(optHostedRes.errors.some((e) => /has no entry file/.test(e)), JSON.stringify(optHostedRes.errors));
+
+  // By contrast, a required hosted slot (required = true) DOES satisfy the runner entry check.
+  const reqHostedRes = await checkPackage(optEnv, "req-hosted.gzl", "req-hosted.gzl", reqHostedGzl.size, {
+    id: "io.gizlet.opt-hosted-entry",
+    name: "Req Hosted",
+    version: "0.1.0",
+    kind: "app",
+    platform: "portmaster",
+    runtime: 1,
+    target: OS_TARGET,
+    tier: "lite",
+    runner: "github.com/gizlet/runtime-pm",
+    entry: "dlc/run.sh",
+    assets: [{ name: "dlc", title: "Required Pack", kind: "dir", mount: "dlc", download: true, required: true, size: optHostedPack.size, sha256: optHostedPack.sha256 }],
+    checkedAssets: [checkedOptHosted.pack!],
+  });
+  assert.deepEqual(reqHostedRes.errors, []);
 });
 
 test("schema 5: db maxSplit=0/1/2 gating, packageJson assets[], listAssetRules(), and TAINTED_LINEAGE_CTE NULL safety", async () => {
