@@ -10,7 +10,7 @@
  *
  * A link is bound to the GitHub repository id where it is known, so it follows a renamed repository.
  */
-import type { GizletRow } from "./db";
+import { isBlocked, type GizletRow } from "./db.ts";
 import type { Env } from "./env";
 import { isHostedKey } from "./repo.ts";
 
@@ -95,7 +95,7 @@ export async function resolveLink(env: Env, id: string): Promise<{ link: LinkRow
   const l = await getLink(env, id);
   if (!l || !live(l, Date.now())) return null;
   const g = await linkTarget(env, l);
-  if (!g || g.visibility === "unpublished" || g.visibility === "blocked") return null;
+  if (!g || isBlocked(g.visibility)) return null;
   return { link: l, gizlet: g };
 }
 

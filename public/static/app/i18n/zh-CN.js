@@ -483,7 +483,7 @@ export default {
     githubDown: "GitHub 没有响应，这里只显示你个人仓库中的 gizlet。",
     noGizlets: "还没有 gizlet。在这里新建一个，或者[做一个](/create)。",
     status: { ready: "检查通过", checking: "检查中", failed: "检查未通过", none: "尚未发布" },
-    visibility: { listed: "商店精选", published: "已发布", unpublished: "已下架", opted_out: "未发布", blocked: "已封禁" },
+    visibility: { listed: "商店精选", published: "已发布", unpublished: "已隐藏", opted_out: "未发布", blocked: "已封禁" },
     gizletIdText: (host, min) => `为这个 gizlet 设置一个 Gizlet ID：打开 ${host}/你的名字 就能直达它的页面。只能用小写字母、数字和单个连字符，以字母开头。你的 Gizlet ID 至少 ${min} 位。`,
     linksHold: "修改或删除的 Gizlet ID 会继续跳转 30 天，期间其他人不能使用。",
     linkFor: (name) => `${name} 的 Gizlet ID`,
@@ -964,7 +964,7 @@ export default {
       deleteWhat: "{repo} 的页面、安装和更新都会停止，这个地址以后不会再给任何人用。",
       deleteConfirm: "输入 {slug} 确认",
       deleted: "已删除 {repo}。",
-      visibility: { listed: "已在 Store 上架", published: "已发布，等待编辑上架", none: "还没有可安装的 build", unpublished: "已下架", blocked: "已封禁" },
+      visibility: { listed: "已在 Store 上架", published: "已发布，等待编辑上架", none: "还没有可安装的 build", unpublished: "未公开（仅支持 ID 安装）", blocked: "已封禁" },
       errors: {
         handle_required: "先在账号里选一个账号名。",
         unverified: "先验证邮箱，或者连接 GitHub、X 或 Discord。",
@@ -1258,7 +1258,7 @@ export default {
     },
     removed: {
       title: "已下架",
-      unpublished: "这个 gizlet 已被下架，无法再访问。",
+      unpublished: "这个 gizlet 不在网页端展示。",
       blocked: "这个 gizlet 含有恶意软件，已被删除。",
     },
     js: {

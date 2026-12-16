@@ -463,6 +463,40 @@ HTTP 404
 [Asserts]
 jsonpath "$.error.available" == true
 
+# An unpublished gizlet is hidden from web short-link redirects and /open,
+# yet its short ID still resolves and installs via the API.
+POST {{base}}/api/v1/dev/gizlets/github.com/fixture-org/rocket-snail/visibility
+{"visibility": "unpublished", "reason": "private file"}
+HTTP 200
+
+GET {{base}}/mae-hello
+HTTP 404
+
+GET {{base}}/open?url=gizlet.test%2Fmae-hello
+HTTP 400
+
+GET {{base}}/api/v1/links/mae-hello
+HTTP 200
+[Asserts]
+jsonpath "$.repo" == "github.com/fixture-org/rocket-snail"
+jsonpath "$.share_url" == null
+
+GET {{base}}/api/v1/resolve?url=gizlet.test%2Fmae-hello
+HTTP 200
+[Asserts]
+jsonpath "$.repo" == "github.com/fixture-org/rocket-snail"
+jsonpath "$.short_link" == "mae-hello"
+jsonpath "$.share_url" == null
+
+GET {{base}}/api/v1/gizlets/github.com/fixture-org/rocket-snail
+HTTP 200
+[Asserts]
+jsonpath "$.visibility" == "unpublished"
+jsonpath "$.share_url" == null
+
+GET {{base}}/api/v1/gizlets/github.com/fixture-org/rocket-snail/install?target=aarch64-unknown-linux-gnu&tier=lite
+HTTP 200
+
 # A blocked gizlet's links lead nowhere, and are not free either.
 POST {{base}}/api/v1/dev/gizlets/github.com/fixture-org/rocket-snail/visibility
 {"visibility": "blocked", "reason": "test"}
@@ -471,10 +505,18 @@ HTTP 200
 GET {{base}}/mae-hello
 HTTP 404
 
+GET {{base}}/api/v1/resolve?url=gizlet.test%2Fmae-hello
+HTTP 404
+
 GET {{base}}/api/v1/links/mae-hello
 HTTP 404
 [Asserts]
 jsonpath "$.error.available" == false
+
+GET {{base}}/api/v1/gizlets/github.com/fixture-org/rocket-snail/install?target=aarch64-unknown-linux-gnu&tier=lite
+HTTP 403
+[Asserts]
+jsonpath "$.error.code" == "blocked"
 
 POST {{base}}/api/v1/dev/gizlets/github.com/fixture-org/rocket-snail/visibility
 {"visibility": "auto"}

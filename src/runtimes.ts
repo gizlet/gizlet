@@ -1,5 +1,5 @@
 /** Runtime dependency validation and topological closure resolution (Schema 3). */
-import { channelState, getGizlet, isRemoved, packageUrl, pickInstall } from "./db.ts";
+import { channelState, getGizlet, isBlocked, packageUrl, pickInstall } from "./db.ts";
 import type { Env } from "./env";
 import {
   channelOf,
@@ -74,7 +74,7 @@ export async function resolvePackageRuntimes(
     if (!g) {
       return { status: 422, code: "dependency_unavailable", message: `runtime dependency ${repo} is not published on Gizlet` };
     }
-    if (isRemoved(g.visibility)) {
+    if (isBlocked(g.visibility)) {
       return { status: 422, code: "dependency_unavailable", message: `runtime dependency ${repo} is ${g.visibility}` };
     }
 

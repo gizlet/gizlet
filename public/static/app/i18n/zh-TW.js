@@ -483,7 +483,7 @@ export default {
     githubDown: "GitHub 沒有回應，這裡只顯示你個人儲存庫中的 gizlet。",
     noGizlets: "還沒有 gizlet。在這裡新建一個，或者[做一個](/create)。",
     status: { ready: "檢查通過", checking: "檢查中", failed: "檢查未通過", none: "尚未發布" },
-    visibility: { listed: "商店精選", published: "已發布", unpublished: "已下架", opted_out: "未發布", blocked: "已封鎖" },
+    visibility: { listed: "商店精選", published: "已發布", unpublished: "已隱藏", opted_out: "未發布", blocked: "已封鎖" },
     gizletIdText: (host, min) => `為這個 gizlet 設定一個 Gizlet ID：開啟 ${host}/你的名字 就能直達它的頁面。只能用小寫字母、數字和單個連字號，以字母開頭。你的 Gizlet ID 至少 ${min} 個字元。`,
     linksHold: "變更或刪除的 Gizlet ID 會繼續轉址 30 天，期間其他人不能使用。",
     linkFor: (name) => `${name} 的 Gizlet ID`,
@@ -964,7 +964,7 @@ export default {
       deleteWhat: "{repo} 的頁面、安裝和更新都會停止，這個網址以後不會再給任何人用。",
       deleteConfirm: "輸入 {slug} 確認",
       deleted: "已刪除 {repo}。",
-      visibility: { listed: "已在 Store 上架", published: "已發布，等待編輯上架", none: "還沒有可安裝的 build", unpublished: "已下架", blocked: "已封鎖" },
+      visibility: { listed: "已在 Store 上架", published: "已發布，等待編輯上架", none: "還沒有可安裝的 build", unpublished: "未公開（僅支援 ID 安裝）", blocked: "已封鎖" },
       errors: {
         handle_required: "先在帳號裡選一個帳號名。",
         unverified: "先驗證電子郵件，或者連結 GitHub、X 或 Discord。",
@@ -1258,7 +1258,7 @@ export default {
     },
     removed: {
       title: "已下架",
-      unpublished: "這個 gizlet 已被下架，無法再存取。",
+      unpublished: "這個 gizlet 不在網頁端展示。",
       blocked: "這個 gizlet 含有惡意軟體，已被刪除。",
     },
     js: {

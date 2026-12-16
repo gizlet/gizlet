@@ -517,7 +517,8 @@ HTTP 200
 jsonpath "$.visibility" == "unpublished"
 jsonpath "$.locked" == true
 
-# No page, no sheet, no API, no download, no likes or comments.
+# Unpublished: hidden from every web page, sheet, Explore, comments, history and likes,
+# while remaining installable, downloadable and updatable by direct API / ID.
 GET {{base}}/github.com/fixture-org/taken-down?lang=en
 HTTP 403
 [Asserts]
@@ -528,15 +529,28 @@ GET {{base}}/github.com/fixture-org/taken-down?view=sheet
 HTTP 403
 
 GET {{base}}/api/v1/gizlets/github.com/fixture-org/taken-down
+HTTP 200
+[Asserts]
+jsonpath "$.visibility" == "unpublished"
+jsonpath "$.share_url" == null
+
+GET {{base}}/api/v1/gizlets/github.com/fixture-org/taken-down/install?target=aarch64-unknown-linux-gnu&tier=lite
+HTTP 200
+
+GET {{base}}/assets{{taken_url}}
+HTTP 200
+[Asserts]
+header "x-checksum-sha256" == "{{taken_sha}}"
+
+GET {{base}}/api/v1/gizlets/github.com/fixture-org/taken-down/comments
 HTTP 403
 [Asserts]
 jsonpath "$.error.code" == "unpublished"
 
-GET {{base}}/api/v1/gizlets/github.com/fixture-org/taken-down/install?target=aarch64-unknown-linux-gnu&tier=lite
+GET {{base}}/api/v1/gizlets/github.com/fixture-org/taken-down/history
 HTTP 403
-
-GET {{base}}/assets{{taken_url}}
-HTTP 403
+[Asserts]
+jsonpath "$.error.code" == "unpublished"
 
 PUT {{base}}/api/v1/me/likes/github.com/fixture-org/taken-down
 Authorization: Bearer {{fan}}
@@ -555,12 +569,13 @@ HTTP 200
 [Asserts]
 body not contains "href=\"/github.com/fixture-org/taken-down\""
 
-# Devices that have it are told it was taken down.
+# Devices that have it continue checking updates cleanly.
 POST {{base}}/api/v1/updates
 {"target": "aarch64-unknown-linux-gnu", "tier": "lite", "installed": [{"repo": "github.com/fixture-org/taken-down", "repository_id": 1, "id": "dev.fixture.takendown", "version": "1.0.0"}]}
 HTTP 200
 [Asserts]
-jsonpath "$.gizlets[0].status" == "unpublished"
+jsonpath "$.gizlets[0].status" != "unpublished"
+jsonpath "$.gizlets[0].status" != "blocked"
 
 # Its files stay, so it can come back: the package is still served from R2 then.
 POST {{base}}/api/v1/dev/gizlets/github.com/fixture-org/taken-down/visibility
@@ -591,6 +606,16 @@ GET {{base}}/github.com/fixture-org/taken-down?lang=en
 HTTP 403
 [Asserts]
 body contains "contained malware"
+
+GET {{base}}/api/v1/gizlets/github.com/fixture-org/taken-down
+HTTP 403
+[Asserts]
+jsonpath "$.error.code" == "blocked"
+
+GET {{base}}/api/v1/gizlets/github.com/fixture-org/taken-down/install?target=aarch64-unknown-linux-gnu&tier=lite
+HTTP 403
+[Asserts]
+jsonpath "$.error.code" == "blocked"
 
 POST {{base}}/api/v1/updates
 {"target": "aarch64-unknown-linux-gnu", "tier": "lite", "installed": [{"repo": "github.com/fixture-org/taken-down", "repository_id": 1, "id": "dev.fixture.takendown", "version": "1.0.0"}]}

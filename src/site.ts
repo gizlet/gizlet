@@ -19,7 +19,7 @@ import { blogFeed, blogMapData, blogMarkdown, blogOverviewData, blogPostData, bl
 import { CARD_FRAMES, cardData, cardImage, cardJson, cardUrl, parseCardQuery, RenderUnavailable } from "./card";
 import { CardBusy } from "./card-image";
 import { getProfile, KEEP_REVISIONS, listRevisions, readRevision } from "./cloud";
-import { dlUrl, isRemoved } from "./db";
+import { dlUrl, isWebHidden } from "./db";
 import type { Env } from "./env";
 import { findHandheld, handheldData, installData, portProgress, wantCounts } from "./devices";
 import { findHandle } from "./handles";
@@ -143,7 +143,7 @@ site.get("/open", async (c) => {
   // A short link to a gizlet: gizlet.io/<id>.
   const short = shortLinkIn(url, siteHosts(c.env));
   const found = short ? await resolveLink(c.env, short) : null;
-  if (found) return go(c, pagePath(found.gizlet.repo));
+  if (found && !isWebHidden(found.gizlet.visibility)) return go(c, pagePath(found.gizlet.repo));
   return respond(c, "home", await homeData(c.env, url), 400);
 });
 
@@ -392,7 +392,7 @@ site.get("/play/:host{github\\.com|gizlet\\.io}/:owner/:repo", async (c) => {
   if (!r) return respond(c, "message", { kind: "notRepo" }, 404);
   const g = await ensureGizlet(c.env, r, c.executionCtx);
   if (!g) return respond(c, "message", { kind: "noIndex", key: r.key }, 404);
-  if (isRemoved(g.visibility)) return respond(c, "message", { kind: "removed", blocked: g.visibility === "blocked" }, 403);
+  if (isWebHidden(g.visibility)) return respond(c, "message", { kind: "removed", blocked: g.visibility === "blocked" }, 403);
   const pkg = g.latest_tag && !g.private
     ? await c.env.DB.prepare(
         `SELECT p.entry FROM releases r JOIN packages p ON p.repo = r.repo AND p.tag = r.tag AND p.revision = r.revision AND p.target = ?
@@ -446,8 +446,8 @@ async function gizletPage(c: Context<App>, r: RepoRef | null) {
   if (!r) return respond(c, "message", { kind: "notRepo" }, 404);
   const g = await ensureGizlet(c.env, r, c.executionCtx);
   if (!g) return respond(c, "message", { kind: "noIndex", key: r.key }, 404);
-  // A taken-down gizlet has no page: only that it was taken down, and why for a blocked one.
-  if (isRemoved(g.visibility)) return isSheet && !c.env.DATA_LANG ? c.body(null, 403) : respond(c, "message", { kind: "removed", blocked: g.visibility === "blocked" }, 403);
+  // An unpublished or blocked gizlet has no web page.
+  if (isWebHidden(g.visibility)) return isSheet && !c.env.DATA_LANG ? c.body(null, 403) : respond(c, "message", { kind: "removed", blocked: g.visibility === "blocked" }, 403);
   if (isSheet) {
     const data = await sheetData(c.env, g, c.executionCtx);
     c.header("cache-control", "private, max-age=30");
@@ -549,10 +549,10 @@ site.get("/_theme/:version/:file", (c) => {
   return c.body(themeCss(m[1]!.split("-")), 200, { "content-type": "text/css; charset=utf-8", "cache-control": "public, max-age=31536000, immutable" });
 });
 
-/** Short links (src/links.ts): gizlet.io/<id> opens the gizlet's page. Registered last, so the site's own paths win. */
+/** Short links (src/links.ts): gizlet.io/<id> opens the gizlet's page (only for web-visible gizlets). Registered last, so the site's own paths win. */
 site.get(`/:id{[A-Za-z][A-Za-z0-9-]{${LINK_MIN - 1},${LINK_MAX - 1}}}`, async (c) => {
   const r = await resolveLink(c.env, c.req.param("id").toLowerCase());
-  if (!r) return notFound(c);
+  if (!r || isWebHidden(r.gizlet.visibility)) return notFound(c);
   const { search } = new URL(c.req.url);
   return go(c, `${pagePath(r.gizlet.repo)}${search}`);
 });

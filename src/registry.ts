@@ -1,6 +1,6 @@
 /** Indexing releases into the registry, and deciding what is listed. */
 import { WEB_TARGET } from "./check";
-import { channelState, isRemoved, notRemoved, parse, pickInstall, type GizletRow, type ReleaseRow, type ReleaseSource, type Visibility } from "./db";
+import { channelState, isBlocked, notBlocked, parse, pickInstall, type GizletRow, type ReleaseRow, type ReleaseSource, type Visibility } from "./db";
 import {
   assertIndexingAllowed,
   clearTakedown,
@@ -322,9 +322,10 @@ async function updateVisibility(env: Env, repo: string, newestReady: ReleaseRow 
 }
 
 /**
- * Set by an admin: `listed` is the editorial approval, `unpublished` takes a gizlet down for its
- * content (the safety review) and `blocked` for malware, which also deletes every file of it
- * mirrored in R2. `auto` hands the visibility back to the checks, which leave it published.
+ * Set by an admin: `listed` is the editorial approval, `unpublished` hides a gizlet from every
+ * web page and storefront listing while still allowing direct ID-based installs and private
+ * management, and `blocked` bans all distribution and deletes every file of it mirrored in R2.
+ * `auto` hands the visibility back to the checks, which leave it published.
  *
  * With `keepBlocked` (curators, src/roles.ts), a blocked gizlet is left as it is, checked in the
  * statement that would change it, so an admin's block made meanwhile is never undone. The checks
@@ -396,7 +397,7 @@ export async function retryDeletedFiles(env: Env) {
  * The gizlet for a repository, indexing its latest release on first sight (installing by link
  * works for any repository with a release that Gizlet can read: public ones, and private ones
  * the GitHub App is installed on). Null when its latest release has no gizlet.toml.
- * Taken-down (unpublished or blocked) gizlets are returned too; callers refuse them.
+ * Blocked gizlets are returned too; callers refuse them.
  *
  * A known gizlet is answered from the registry at once; with `ctx`, a view also refreshes it in
  * the background, at most once per REFRESH_AFTER_SECONDS however many views come in.
@@ -404,14 +405,14 @@ export async function retryDeletedFiles(env: Env) {
 export async function ensureGizlet(env: Env, ref: RepoRef, ctx?: Waiter): Promise<GizletRow | null> {
   const g = await env.DB.prepare("SELECT * FROM gizlets WHERE repo = ?").bind(ref.key).first<GizletRow>();
   // A hosted gizlet changes only when its developer submits a build: there is nothing to look up.
-  if (isHostedKey(ref.key)) return g && (g.latest_tag || isRemoved(g.visibility)) ? g : null;
+  if (isHostedKey(ref.key)) return g && (g.latest_tag || isBlocked(g.visibility)) ? g : null;
   if (g?.latest_tag) {
-    if (ctx && !isRemoved(g.visibility) && Date.now() - g.checked_at >= refreshAfterMs(env)) {
+    if (ctx && !isBlocked(g.visibility) && Date.now() - g.checked_at >= refreshAfterMs(env)) {
       ctx.waitUntil(refreshGizlet(env, ref, refreshAfterMs(env)).catch((e: unknown) => console.error("refresh failed", ref.key, e)));
     }
     return g;
   }
-  if (g && isRemoved(g.visibility)) return g;
+  if (g && isBlocked(g.visibility)) return g;
   if (!g && await isDeletedGizlet(env, ref.key)) return null;
   // Known repository whose releases all failed: don't refetch on every visit.
   if (g && Date.now() - g.checked_at < MISS_TTL_MS) return null;
@@ -452,7 +453,7 @@ export async function ensureGizlet(env: Env, ref: RepoRef, ctx?: Waiter): Promis
  */
 export async function refreshGizlet(env: Env, ref: RepoRef, olderThanMs: number): Promise<boolean> {
   const now = Date.now();
-  const claim = await env.DB.prepare(`UPDATE gizlets SET checked_at = ? WHERE repo = ? AND checked_at <= ? AND ${notRemoved("gizlets")}`)
+  const claim = await env.DB.prepare(`UPDATE gizlets SET checked_at = ? WHERE repo = ? AND checked_at <= ? AND ${notBlocked("gizlets")}`)
     .bind(now, ref.key, now - olderThanMs)
     .run();
   if (!claim.meta.changes) return false;
@@ -517,7 +518,7 @@ async function keepMoved(env: Env, from: RepoRef, id: number, now: RepoInfo): Pr
 
 /** Cron: refresh gizlets nobody viewed recently. */
 export async function refreshStale(env: Env): Promise<void> {
-  const { results } = await env.DB.prepare(`SELECT owner, name_repo, repo FROM gizlets WHERE ${notRemoved("gizlets")} AND checked_at < ? ORDER BY checked_at LIMIT 40`)
+  const { results } = await env.DB.prepare(`SELECT owner, name_repo, repo FROM gizlets WHERE ${notBlocked("gizlets")} AND checked_at < ? ORDER BY checked_at LIMIT 40`)
     .bind(Date.now() - STALE_AFTER_MS)
     .all<{ owner: string; name_repo: string; repo: string }>();
   for (const g of results) {

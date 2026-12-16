@@ -483,7 +483,7 @@ export default {
     githubDown: "GitHub から応答がないため、個人のリポジトリにある gizlet だけを表示しています。",
     noGizlets: "まだ gizlet がありません。ここで作成するか、[作ってみる](/create)。",
     status: { ready: "チェック合格", checking: "チェック中", failed: "チェック不合格", none: "リリースなし" },
-    visibility: { listed: "ストアのおすすめ", published: "公開中", unpublished: "公開停止", opted_out: "ストア非掲載", blocked: "ブロック済み" },
+    visibility: { listed: "ストアのおすすめ", published: "公開中", unpublished: "非公開", opted_out: "ストア非掲載", blocked: "ブロック済み" },
     gizletIdText: (host, min) => `管理している gizlet に Gizlet ID を付けられます。${host}/好きな名前 でページが開きます。小文字の英字、数字、単独のハイフンが使え、英字で始めます。あなたの Gizlet ID は ${min} 文字以上です。`,
     linksHold: "変更や削除をした Gizlet ID は 30 日間そのまま使え、その間は他の人に取られません。",
     linkFor: (name) => `${name} の Gizlet ID`,
@@ -964,7 +964,7 @@ export default {
       deleteWhat: "{repo} のページ、インストール、アップデートが止まり、このアドレスは二度と使われません。",
       deleteConfirm: "確認のため {slug} と入力",
       deleted: "{repo} を削除しました。",
-      visibility: { listed: "Store に掲載中", published: "公開済み・掲載待ち", none: "インストールできるビルドはまだありません", unpublished: "公開停止", blocked: "ブロック済み" },
+      visibility: { listed: "Store に掲載中", published: "公開済み・掲載待ち", none: "インストールできるビルドはまだありません", unpublished: "非公開（ID インストールのみ）", blocked: "ブロック済み" },
       errors: {
         handle_required: "先にアカウントでハンドルを選んでください。",
         unverified: "先にメールアドレスを確認するか、GitHub、X、Discord を連携してください。",
@@ -1258,7 +1258,7 @@ export default {
     },
     removed: {
       title: "公開停止",
-      unpublished: "この gizlet は公開停止になり、利用できません。",
+      unpublished: "この gizlet は Web では公開されていません。",
       blocked: "この gizlet はマルウェアを含んでいたため削除されました。",
     },
     js: {

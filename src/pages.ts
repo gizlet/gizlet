@@ -6,7 +6,7 @@
 import { canonicalCategory, findGenre, genrePlace, GENRES, LEARNING, type Genre } from "./categories";
 import type { CardData } from "./card";
 import { listComments } from "./community";
-import { exploreFacets, exploreTotal, featured, getGizlet, getPackages, gizletDetail, isRemoved, listGizlets, packageJson, parse, pickInstall, summary, type GizletRow, type ListSort } from "./db";
+import { exploreFacets, exploreTotal, featured, getGizlet, getPackages, gizletDetail, isBlocked, listGizlets, packageJson, parse, pickInstall, summary, type GizletRow, type ListSort } from "./db";
 import { webArtUrl } from "./device-art";
 import { developerFor, developerJson, gizletLinks, mergeLinks, type Developer } from "./developers";
 import { DMCA_EMAIL } from "./dmca";
@@ -295,7 +295,7 @@ async function runtimeDepSummaries(env: Env, selfRepo: string, pkgs: Detail["pac
     const transitive = !directSet.has(item.repo);
 
     const g = await getGizlet(env, item.repo);
-    if (!g || isRemoved(g.visibility)) {
+    if (!g || isBlocked(g.visibility)) {
       out.push({
         repo: item.repo,
         name: fallbackName,

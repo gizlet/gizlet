@@ -10,7 +10,7 @@ import { cloudSummary } from "./cloud";
 import { connectionDate } from "./openrouter";
 import { rolesOf, type Role } from "./roles";
 import { myContributions } from "./contributors";
-import { getGizlet, isRemoved, shownReason, summary, type GizletRow } from "./db";
+import { getGizlet, isBlocked, shownReason, summary, type GizletRow } from "./db";
 import { findCatalogHandheld, handheldJson, portProgress } from "./devices";
 import type { Env } from "./env";
 import { accountHistory } from "./fame";
@@ -297,7 +297,7 @@ export async function myGizlets(env: Env, pool: Pool, user: AccountUser) {
       const g = indexedHosted.get(h.repo);
       const rel = latestRel.get(h.repo);
       const id = links.get(h.repo);
-      const takenDown = g ? isRemoved(g.visibility) : false;
+      const takenDown = g ? isBlocked(g.visibility) : false;
       return {
         sortAt: g ? g.updated_at : h.created_at,
         item: {
@@ -324,7 +324,7 @@ export async function myGizlets(env: Env, pool: Pool, user: AccountUser) {
       // The user's repository at this path must be the gizlet's, not another one created there since.
       // Their token does not list private repositories; managing it asks GitHub through the app.
       const manage = seen ? seen.manage && (g.repository_id == null || seen.id === g.repository_id) : own || g.private === 1;
-      const takenDown = isRemoved(g.visibility);
+      const takenDown = isBlocked(g.visibility);
       return {
         sortAt: g.updated_at,
         item: {

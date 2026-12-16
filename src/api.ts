@@ -119,7 +119,7 @@ import {
 import { authorCheck, authorOf } from "./fame-authors";
 import { parseThresholds, TIERS } from "./fame-rules";
 import { ensureHandle, findHandle, githubVerified, setHandle, userById, type HandleProblem } from "./handles";
-import { featured, getGizlet, getReleaseAssets, gizletDetail, installTags, isRemoved, listAssetRules, LIST_SORTS, listChannel, shownReason, shownVisibility, listGizlets, listReleases, packageJson, packageSpecOf, pickInstall, releaseChannels, releaseJson, rowClassification, summary, VISIBILITIES, type Channels, type GizletRow, type ListSort, type PackageRow, type ReleaseRow, type Visibility } from "./db";
+import { featured, getGizlet, getReleaseAssets, gizletDetail, installTags, isBlocked, isWebHidden, listAssetRules, LIST_SORTS, listChannel, shownReason, shownVisibility, listGizlets, listReleases, packageJson, packageSpecOf, pickInstall, releaseChannels, releaseJson, rowClassification, summary, VISIBILITIES, type Channels, type GizletRow, type ListSort, type PackageRow, type ReleaseRow, type Visibility } from "./db";
 import { assertIndexingAllowed, DMCA_EMAIL, listTakedowns, ownerKeyForGithub, recordTakedown, RemovedReleaseError, RepeatInfringerError, TAKEDOWN_KINDS, type TakedownKind } from "./dmca";
 import { resolvePackageRuntimes } from "./runtimes";
 import { developerFor, developerJson } from "./developers";
@@ -488,11 +488,15 @@ api.get("/api/v1/gizlets", async (c) => {
   return c.json({ gizlets: channel === "dev" ? cards.map(await addChannels(c.env, cards)) : cards, next_cursor: rows.length > limit ? String(offset + limit) : null });
 });
 
-/** Why a taken-down gizlet is not served: 403 `unpublished` or `blocked`. */
-const removedError = (c: C, g: GizletRow) =>
-  apiError(c, 403, g.visibility, `${g.repo} is ${g.visibility === "blocked" ? "blocked" : "taken down"}: ${g.visibility_reason ?? (g.visibility === "blocked" ? "removed by Gizlet" : "it broke the rules")}`);
+/** Why a blocked gizlet is not served: 403 `blocked`. */
+const blockedError = (c: C, g: GizletRow) =>
+  apiError(c, 403, "blocked", `${g.repo} is blocked: ${g.visibility_reason ?? "removed by Gizlet"}`);
 
-/** The gizlet named by the route, indexing it on first sight; published or listed. */
+/** Why a web-hidden gizlet is not open to web/community surfaces: 403 `unpublished` or `blocked`. */
+const webHiddenError = (c: C, g: GizletRow) =>
+  apiError(c, 403, g.visibility, `${g.repo} is ${g.visibility === "blocked" ? "blocked" : "unpublished"}: ${g.visibility_reason ?? (g.visibility === "blocked" ? "removed by Gizlet" : "hidden from the web")}`);
+
+/** The gizlet named by the route, indexing it on first sight; any non-blocked visibility (listed, published, unpublished). */
 async function gizletOr404(c: C): Promise<{ gizlet: GizletRow } | { error: Response }> {
   const r = ref(c);
   if (!r) return { error: apiError(c, 400, "bad_request", "not a GitHub repository") };
@@ -504,7 +508,7 @@ async function gizletOr404(c: C): Promise<{ gizlet: GizletRow } | { error: Respo
     if (failed) return { error: apiError(c, 404, "failed_checks", `${r.key} has no release that passed its checks; ${failed.tag}: ${failed.error ?? "failed"}`) };
     return { error: apiError(c, 404, "not_found", `${r.key} has no release with a gizlet.toml`) };
   }
-  if (isRemoved(g.visibility)) return { error: removedError(c, g) };
+  if (isBlocked(g.visibility)) return { error: blockedError(c, g) };
   return { gizlet: g };
 }
 
@@ -521,6 +525,7 @@ api.get(GIZLET, async (c) => {
 api.get(`${GIZLET}/comments`, async (c) => {
   const r = await gizletOr404(c);
   if ("error" in r) return r.error;
+  if (isWebHidden(r.gizlet.visibility)) return webHiddenError(c, r.gizlet);
   const cursor = Number.parseInt(c.req.query("cursor") ?? "", 10);
   const page = await listComments(c.env, r.gizlet.repo, Number.isSafeInteger(cursor) && cursor > 0 ? cursor : null);
   return c.json({ repo: r.gizlet.repo, count: r.gizlet.comment_count, ...page }, 200, { "cache-control": "no-store" });
@@ -543,6 +548,7 @@ api.get("/api/v1/developers/github.com/:owner", async (c) => {
 api.get(`${GIZLET}/history`, async (c) => {
   const r = await gizletOr404(c);
   if ("error" in r) return r.error;
+  if (isWebHidden(r.gizlet.visibility)) return webHiddenError(c, r.gizlet);
   return c.json(await gizletHistory(c.env, r.gizlet.repo), 200, { "cache-control": "public, max-age=60" });
 });
 
@@ -737,7 +743,7 @@ const MAX_UPDATES = 200;
  * holds another one), and only with a package whose id is the installed one: another repository
  * claiming the same id, or the repository moving to another id, never replaces an app and
  * reaches its saves. Each `status` is `update` (with the package and the `repository_id` to keep),
- * `current`, `not_found`, `unpublished` or `blocked` (taken down), `unverified` (installed without a `repository_id`: install it
+ * `current`, `not_found`, `blocked`, `unverified` (installed without a `repository_id`: install it
  * again to update it), `repository_changed`, `no_package` (nothing for this target
  * and tier any more) or `id_changed`. Stale gizlets are refreshed in the background, as views
  * refresh them.
@@ -783,7 +789,7 @@ api.post("/api/v1/updates", async (c) => {
     };
     // Only gizlets the registry knows: a device installed each from one, so nothing is indexed here.
     const known = r ? await getGizlet(c.env, r.key) : null;
-    if (known && isRemoved(known.visibility)) {
+    if (known && isBlocked(known.visibility)) {
       gizlets.push({ ...base, status: known.visibility });
       continue;
     }
@@ -792,7 +798,7 @@ api.post("/api/v1/updates", async (c) => {
       gizlets.push({ ...base, status: "not_found" });
       continue;
     }
-    if (isRemoved(g.visibility)) {
+    if (isBlocked(g.visibility)) {
       gizlets.push({ ...base, status: g.visibility });
       continue;
     }
@@ -903,8 +909,9 @@ api.get("/api/v1/resolve", async (c) => {
   const url = c.req.query("url") ?? "";
   let r = parseRepoAddress(url, siteHosts(c.env));
   const short = r ? null : shortLinkIn(url, siteHosts(c.env));
+  let found: Awaited<ReturnType<typeof resolveLink>> = null;
   if (short) {
-    const found = await resolveLink(c.env, short);
+    found = await resolveLink(c.env, short);
     if (!found) return apiError(c, 404, "not_found", `${short} leads nowhere`);
     r = { owner: found.gizlet.owner, name: found.gizlet.name_repo, key: found.gizlet.repo };
   }
@@ -914,7 +921,7 @@ api.get("/api/v1/resolve", async (c) => {
     owner: r.owner,
     name: r.name,
     api_url: `${c.env.SITE_ORIGIN}/api/v1/gizlets/${r.key}`,
-    share_url: `${c.env.SITE_ORIGIN}${pagePath(r.key)}`,
+    share_url: found && isWebHidden(found.gizlet.visibility) ? null : `${c.env.SITE_ORIGIN}${pagePath(r.key)}`,
     github_url: isHostedKey(r.key) ? null : `https://github.com/${r.owner}/${r.name}`,
     ...(short ? { short_link: short } : {}),
   });
@@ -1106,8 +1113,8 @@ async function managedGithubForUpload(c: C, caller: Extract<HostedCaller, { kind
   if (!r || isHostedKey(r.key)) throw new HostedProblem(400, "bad_request", "not a GitHub repository");
   const g = await getGizlet(c.env, r.key);
   if (!g) throw new HostedProblem(404, "not_found", `${r.key} is not a gizlet`);
-  if (isRemoved(g.visibility)) {
-    throw new HostedProblem(403, g.visibility, `${g.repo} is ${g.visibility === "blocked" ? "blocked" : "taken down"}: ${g.visibility_reason ?? (g.visibility === "blocked" ? "removed by Gizlet" : "it broke the rules")}`);
+  if (isBlocked(g.visibility)) {
+    throw new HostedProblem(403, "blocked", `${g.repo} is blocked: ${g.visibility_reason ?? "removed by Gizlet"}`);
   }
   const account = caller.user.githubLogin ? await githubAccount(caller.pool, caller.user.id) : null;
   if (!account) throw new HostedProblem(403, "github_not_linked", "link GitHub first");
@@ -2137,7 +2144,12 @@ function linkError(c: C, problem: LinkProblem, min = LINK_MIN) {
   return apiError(c, 400, code, problem === "too_short" ? `ids need at least ${min} characters` : LINK_MESSAGES[problem], { problem, min_length: min });
 }
 
-const linkJson = (c: C, id: string, g: Pick<GizletRow, "repo">) => ({ id, url: shortUrl(c.env, id), repo: g.repo, share_url: `${c.env.SITE_ORIGIN}${pagePath(g.repo)}` });
+const linkJson = (c: C, id: string, g: Pick<GizletRow, "repo"> & { visibility?: string }) => ({
+  id,
+  url: shortUrl(c.env, id),
+  repo: g.repo,
+  share_url: g.visibility && isWebHidden(g.visibility) ? null : `${c.env.SITE_ORIGIN}${pagePath(g.repo)}`,
+});
 
 /** Where a short link leads. A 404 says whether the id could be claimed (`available`). */
 api.get("/api/v1/links/:id", async (c) => {
@@ -2162,7 +2174,7 @@ const MY_LINK = `/api/v1/me/gizlets/${KEY}/link`;
  * the app installed on it. A gizlet indexed without GitHub's repository id (read from the public
  * web) takes the id GitHub just gave, so its links are bound to the repository rather than its path.
  */
-async function managedGizlet(c: C, u: MeUser, pool: AuthPool): Promise<{ gizlet: Pick<GizletRow, "repo" | "repository_id"> } | { error: Response }> {
+async function managedGizlet(c: C, u: MeUser, pool: AuthPool): Promise<{ gizlet: Pick<GizletRow, "repo" | "repository_id"> & { visibility?: string } } | { error: Response }> {
   const r = ref(c);
   if (!r) return { error: apiError(c, 400, "bad_request", "not a GitHub repository") };
   if (isHostedKey(r.key)) {
@@ -2170,12 +2182,12 @@ async function managedGizlet(c: C, u: MeUser, pool: AuthPool): Promise<{ gizlet:
     if (!hosted) return { error: apiError(c, 404, "not_found", `${r.key} is not a gizlet`) };
     if (hosted.owner_user_id !== u.id) return { error: apiError(c, 403, "forbidden", `only the owner of ${r.key} can set its Gizlet ID`) };
     const g = await getGizlet(c.env, r.key);
-    if (g && isRemoved(g.visibility)) return { error: removedError(c, g) };
+    if (g && isBlocked(g.visibility)) return { error: blockedError(c, g) };
     return { gizlet: g ?? { repo: hosted.repo, repository_id: hosted.repository_id } };
   }
   const g = await getGizlet(c.env, r.key);
   if (!g) return { error: apiError(c, 404, "not_found", `${r.key} is not a gizlet`) };
-  if (isRemoved(g.visibility)) return { error: removedError(c, g) };
+  if (isBlocked(g.visibility)) return { error: blockedError(c, g) };
   const account = u.githubLogin ? await githubAccount(pool, u.id) : null;
   if (!account) return { error: apiError(c, 403, "github_not_linked", "link GitHub first") };
   let id: number | null;
@@ -2241,13 +2253,13 @@ api.get("/api/v1/me/ratings", (c) =>
 
 const RATING = `/api/v1/me/ratings/${KEY}`;
 
-/** The gizlet a rating is for: indexed, released and not blocked. */
+/** The gizlet a rating/like/comment is for: indexed, released and visible on the web. */
 async function rateable(c: C): Promise<{ gizlet: GizletRow } | { error: Response }> {
   const r = ref(c);
   if (!r) return { error: apiError(c, 400, "bad_request", "not a GitHub repository") };
   const g = await getGizlet(c.env, r.key);
   if (!g?.latest_tag) return { error: apiError(c, 404, "not_found", `${r.key} is not a gizlet`) };
-  if (isRemoved(g.visibility)) return { error: removedError(c, g) };
+  if (isWebHidden(g.visibility)) return { error: webHiddenError(c, g) };
   return { gizlet: g };
 }
 

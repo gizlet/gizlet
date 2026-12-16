@@ -168,21 +168,22 @@ export function mount(root, signal) {
         idPill.hidden = true;
       }
     }
+    const webHidden = state.visibility === "unpublished" || state.visibility === "blocked";
     const openBtn = root.querySelector("#pub-open");
     if (openBtn) {
-      openBtn.href = new URL(state.share_url).pathname;
-      openBtn.hidden = !state.visibility || Boolean(state.taken_down);
+      if (state.share_url) openBtn.href = new URL(state.share_url).pathname;
+      openBtn.hidden = !state.visibility || !state.share_url || Boolean(state.taken_down) || webHidden;
     }
     const visEl = root.querySelector("#pub-visibility");
     if (visEl) {
-      visEl.textContent = state.taken_down
+      visEl.textContent = state.taken_down || webHidden
         ? (s.visibility[state.visibility] ?? state.visibility)
         : state.visibility === "listed"
           ? s.visibility.listed
           : state.visibility
             ? s.visibility.published
             : s.visibility.none;
-      visEl.className = `pill ${state.taken_down ? "bad" : state.visibility ? "ok" : "wait"}`;
+      visEl.className = `pill ${state.taken_down || state.visibility === "blocked" ? "bad" : state.visibility === "unpublished" ? "warn" : state.visibility ? "ok" : "wait"}`;
     }
     const srcEl = root.querySelector("#gm-source");
     if (srcEl) {
@@ -447,7 +448,7 @@ export function mount(root, signal) {
       }, b.is_previous_stable ? s.rollbackStable : s.setStable));
     }
     if (b.role === "latest" || b.role === "stable") {
-      actions.push(el("button", { type: "button", class: "secondary small", onclick: () => copy(state.short_url ?? state.share_url) }, s.copyLink));
+      actions.push(el("button", { type: "button", class: "secondary small", onclick: () => copy(state.short_url ?? state.share_url ?? state.repo) }, s.copyLink));
     }
     const src = s.sources[b.source?.kind] ?? b.source?.kind ?? "";
     const meta = `${src}${b.source?.commit ? ` · ${b.source.commit.slice(0, 7)}` : ""} · ${moment(lang, b.created_at)}`;

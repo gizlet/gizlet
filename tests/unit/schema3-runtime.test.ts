@@ -469,6 +469,7 @@ test("the home total counts the full Explore catalogue once per visible gizlet",
     seedGizlet(db, { repo: "github.com/org/service", kind: "service" });
     seedGizlet(db, { repo: "github.com/org/runtime", visibility: "listed", kind: "runtime" });
     seedGizlet(db, { repo: "github.com/org/hidden", visibility: "listed", publish: 0 });
+    seedGizlet(db, { repo: "github.com/org/unpublished", visibility: "unpublished" });
     seedGizlet(db, { repo: "github.com/org/blocked", visibility: "blocked" });
     const total = await exploreTotal(env);
     assert.equal(total, 27);
@@ -608,6 +609,16 @@ test("dependency validation, topological closure, channel fallback, and discover
     const devFallback = await resolvePackageRuntimes(env, "github.com/org/mygame", specValid.packages[0]!, TARGET, "lite", "dev");
     assert.ok("runtimes" in devFallback);
     assert.equal(devFallback.runtimes.length, 2);
+
+    // Unpublished runtime remains resolvable for direct ID installs; only blocked fails.
+    db.prepare("UPDATE gizlets SET visibility = 'unpublished' WHERE repo = 'github.com/org/mesa'").run();
+    const unpubRt = await resolvePackageRuntimes(env, "github.com/org/mygame", specValid.packages[0]!, TARGET, "lite", "stable");
+    assert.ok("runtimes" in unpubRt);
+    assert.deepEqual(unpubRt.runtimes.map((r) => r.repo), ["github.com/org/mesa", "github.com/org/godot"]);
+    db.prepare("UPDATE gizlets SET visibility = 'blocked' WHERE repo = 'github.com/org/mesa'").run();
+    const blockedRt = await resolvePackageRuntimes(env, "github.com/org/mygame", specValid.packages[0]!, TARGET, "lite", "stable");
+    assert.ok("problem" in blockedRt && blockedRt.problem.code === "dependency_unavailable");
+    db.prepare("UPDATE gizlets SET visibility = 'listed' WHERE repo = 'github.com/org/mesa'").run();
 
     // Cycle detection (self and multi-hop)
     const selfCycle = parseGizletToml(`
@@ -749,14 +760,15 @@ test("atomic concurrent DMCA takedowns and shared assertIndexingAllowed enforcem
         }),
       ),
     );
-    db.prepare("UPDATE gizlets SET visibility = 'unpublished' WHERE repo IN ('github.com/concurrent/rom1', 'github.com/concurrent/rom2', 'github.com/concurrent/rom3')").run();
+    db.prepare("UPDATE gizlets SET visibility = 'unpublished' WHERE repo IN ('github.com/concurrent/rom1', 'github.com/concurrent/rom2')").run();
+    db.prepare("UPDATE gizlets SET visibility = 'blocked' WHERE repo = 'github.com/concurrent/rom3'").run();
 
     const blockedStatus = await strikeStatus(env, ownerKeyForGithub("concurrent"));
     assert.equal(blockedStatus.strikeCount, 3);
     assert.equal(blockedStatus.blocked, true);
 
     // Other repos by the suspended owner are blocked (including unindexed repos via passive lookup),
-    // while DMCA-removed repos throw RemovedReleaseError.
+    // while blocked repos throw RemovedReleaseError directly.
     await assert.rejects(
       () => assertIndexingAllowed(env, { repo: "github.com/concurrent/rom4", owner: "concurrent" }),
       RepeatInfringerError,
@@ -766,18 +778,20 @@ test("atomic concurrent DMCA takedowns and shared assertIndexingAllowed enforcem
       RepeatInfringerError,
     );
     await assert.rejects(
-      () => assertIndexingAllowed(env, { repo: "github.com/concurrent/rom1", owner: "concurrent" }),
+      () => assertIndexingAllowed(env, { repo: "github.com/concurrent/rom3", owner: "concurrent" }),
       RemovedReleaseError,
     );
 
-    // Clearing one takedown drops strikes to 2 and unblocks rom4 / unindexed repos immediately,
-    // while rom1 remains blocked due to its active DMCA takedown.
-    const remaining = await clearTakedown(env, { repo: "github.com/concurrent/rom3", owner: "concurrent" }, "valid counter-notice");
+    // Clearing one takedown drops strikes to 2 and unblocks rom4 / unindexed repos immediately.
+    // Unpublished repos (rom1) remain private files (allowed to index while visibility stays locked unpublished),
+    // whereas blocked repos (rom3) still reject with RemovedReleaseError.
+    const remaining = await clearTakedown(env, { repo: "github.com/concurrent/rom2", owner: "concurrent" }, "valid counter-notice");
     assert.equal(remaining, 2);
     await assertIndexingAllowed(env, { repo: "github.com/concurrent/rom4", owner: "concurrent" });
     await assertIndexingAllowed(env, { repo: "github.com/concurrent/never-indexed", owner: "concurrent" });
+    await assertIndexingAllowed(env, { repo: "github.com/concurrent/rom1", owner: "concurrent" });
     await assert.rejects(
-      () => assertIndexingAllowed(env, { repo: "github.com/concurrent/rom1", owner: "concurrent" }),
+      () => assertIndexingAllowed(env, { repo: "github.com/concurrent/rom3", owner: "concurrent" }),
       RemovedReleaseError,
     );
   } finally {
