@@ -692,7 +692,7 @@ export async function pruneUnreferencedAssetObjects(
           WHERE a.repo = ?1 AND a.object = ?2
             AND (
               (a.revision = r.revision AND r.mirrored = 1 AND r.status != 'failed')
-              OR (a.revision < r.revision AND r.status IN ('pending', 'mirroring', 'checking'))
+              OR (a.revision <= r.revision AND r.status IN ('pending', 'mirroring', 'checking'))
             )
           LIMIT 1`,
       )

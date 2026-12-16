@@ -172,7 +172,7 @@ export async function playFile(request: Request, env: Env): Promise<Response> {
   if (row.status !== "ready") return text(409, `${ref.key} ${tag} is not ready`);
   if (!row.object || !row.size) return text(404, "Not found");
   // Package metadata records are never served to the game frame.
-  if (path === "manifest.json" || path === "asset.json" || path === "CHECKSUMS" || path === ".gizlet" || path.startsWith(".gizlet/")) {
+  if (path === "manifest.json" || path === "CHECKSUMS" || path === ".gizlet" || path.startsWith(".gizlet/")) {
     return text(404, "Not found");
   }
   let hitObject = row.object;
