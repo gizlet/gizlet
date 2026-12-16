@@ -149,7 +149,13 @@ export async function playFile(request: Request, env: Env): Promise<Response> {
   if (!ref) return text(404, "Not found");
   const tag = m[4]!;
   const row = await env.DB.prepare(
-    `SELECT g.visibility, g.private, r.status, r.revision, p.object, p.size, p.sha256, p.split, p.assets_json FROM gizlets g
+    `SELECT g.visibility, g.private, r.status, r.revision, p.object, p.size, p.sha256, p.split, p.assets_json,
+            EXISTS (
+              SELECT 1 FROM release_assets a
+               WHERE a.repo = r.repo AND a.tag = r.tag AND a.revision = r.revision
+                 AND a.download = 0 AND a.required = 1
+            ) AS has_local_required
+       FROM gizlets g
        JOIN releases r ON r.repo = g.repo AND r.tag = ?
        JOIN packages p ON p.repo = r.repo AND p.tag = r.tag AND p.revision = r.revision AND p.target = ?
       WHERE g.repo = ?
@@ -166,9 +172,11 @@ export async function playFile(request: Request, env: Env): Promise<Response> {
       sha256: string | null;
       split: number;
       assets_json: string;
+      has_local_required: number;
     }>();
   if (!row || row.private) return text(404, "Not found");
   if (isWebHidden(row.visibility)) return text(403, `${ref.key} is ${row.visibility}`);
+  if (row.has_local_required) return text(404, "Not found");
   if (row.status !== "ready") return text(409, `${ref.key} ${tag} is not ready`);
   if (!row.object || !row.size) return text(404, "Not found");
   // Package metadata records are never served to the game frame.
@@ -178,14 +186,14 @@ export async function playFile(request: Request, env: Env): Promise<Response> {
   let hitObject = row.object;
   let hitSha = row.sha256 ?? row.object;
   let entry = (await directory(env, row.object, row.size)).get(path);
-  if (!entry && row.split === 1) {
+  if (!entry && row.split >= 1) {
     const assetNames = parse<string[]>(row.assets_json, []);
     if (assetNames.length) {
       const assets = await getReleaseAssets(env, ref.key, tag, row.revision);
       const byName = new Map(assets.map((a) => [a.name, a]));
       for (const name of assetNames) {
         const asset = byName.get(name);
-        if (!asset?.object || !asset.size) continue;
+        if (!asset || asset.download === 0 || !asset.object || !asset.size) continue;
         let inner: string;
         if (!asset.mount) {
           inner = path;

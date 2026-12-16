@@ -15,7 +15,7 @@ import { OS_DEV_TAG, OS_FILE, OS_TAG } from "./os-release";
 import { latestMacosRelease, MACOS_FILE, MACOS_LATEST, macosKey } from "./macos-release";
 import { channelState, ensureGizlet, pickInstallRecovering } from "./registry";
 import { HOSTED_HOST, hostedRef, pagePath, repoRef } from "./repo";
-import { CHANNELS, isAssetName, isRepoPath, TARGET, type Channel, type GizletToml, type Tier } from "./schema";
+import { CHANNELS, isAssetName, isRepoPath, parseSplitQuery, TARGET, type Channel, type GizletToml, type Tier } from "./schema";
 
 type App = { Bindings: Env };
 export const dl = new Hono<App>();
@@ -227,8 +227,15 @@ dl.get(`/${KEY}`, async (c) => {
     if (!on.ready) return c.text(`${r.key} has no ${channel === "stable" ? "stable " : ""}Gizlet release`, 404);
     return c.text(`${g.name} has no package for ${target} (${tier})`, 404);
   }
-  if (pkg.split === 1 && c.req.query("split") !== "1") {
-    return c.text(`${g.name} uses shared asset packages (.gzla); upgrade Gizlet Launcher or pass split=1`, 409);
+  const maxSplit = parseSplitQuery(c.req.query("split"));
+  const pkgSplit = pkg.split ?? 0;
+  if (pkgSplit > maxSplit) {
+    return c.text(
+      pkgSplit >= 2
+        ? `${g.name} requires Gizlet Schema 5 asset slot support; upgrade Gizlet Launcher or pass split=2`
+        : `${g.name} uses shared asset packages (.gzla); upgrade Gizlet Launcher or pass split=1`,
+      409,
+    );
   }
   return c.redirect(packageUrl(c.env, pkg), 302);
 });
@@ -341,7 +348,7 @@ dl.on(["GET", "HEAD"], `/${KEY}/:tag/:file{.+}`, async (c) => {
     c.env.DB.prepare(
       `SELECT r.status, r.spec_json, r.source, p.sha256, p.object, a.sha256 AS asset_sha256, a.object AS asset_object FROM releases r
          LEFT JOIN packages p ON p.repo = r.repo AND p.tag = r.tag AND p.revision = r.revision AND p.file = ?1
-         LEFT JOIN release_assets a ON a.repo = r.repo AND a.tag = r.tag AND a.revision = r.revision AND a.file = ?1
+         LEFT JOIN release_assets a ON a.repo = r.repo AND a.tag = r.tag AND a.revision = r.revision AND a.download = 1 AND a.file = ?1
         WHERE r.repo = ?2 AND r.tag = ?3`,
     )
       .bind(file, r.key, tag)

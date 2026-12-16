@@ -2,7 +2,7 @@ import type { Env } from "./env";
 import { LEARNING, type Genre } from "./categories.ts";
 import { appCategoryCondition, genreCondition, tagSql } from "./catalog-filters.ts";
 import { deviceArtUrl } from "./device-art.ts";
-import { compareVersions, stableVersionSql, storedClassification, storedSpec, tierRunsOn, type Channel, type Control, type GamePlatform, type GizletToml, type Kind, type PackageSpec, type Tier } from "./schema.ts";
+import { compareVersions, stableVersionSql, storedClassification, storedSpec, tierRunsOn, type AssetKind, type Channel, type Control, type DetectRule, type GamePlatform, type GizletToml, type Kind, type PackageSpec, type SplitLevel, type Tier } from "./schema.ts";
 import { ratingAverage } from "./score.ts";
 import { WEB_TARGET } from "./check.ts";
 import { isHostedKey, pagePath } from "./repo.ts";
@@ -167,7 +167,7 @@ export interface PackageRow {
   revision: number;
   /** JSON array of referenced `[[assets]].name` strings in gizlet.toml order (`"[]"` for single-package). */
   assets_json?: string;
-  /** 1 when this package is a Schema 4 split package referencing one or more `.gzla` asset packs. */
+  /** Split capability level: 0 = single package (Schema 1-3), 1 = Schema 4 split .gzla, 2 = Schema 5 asset slots. */
   split?: number;
 }
 
@@ -181,6 +181,27 @@ export interface ReleaseAssetRow {
   size: number | null;
   sha256: string | null;
   object: string | null;
+  kind?: AssetKind;
+  download?: number;
+  required?: number;
+  title?: string | null;
+  titles_json?: string | null;
+  detect_json?: string | null;
+}
+
+export interface PackageAssetJson {
+  name: string;
+  title?: string;
+  titles?: Record<string, string>;
+  kind: AssetKind;
+  mount: string;
+  download: boolean;
+  required: boolean;
+  detect?: DetectRule[];
+  file?: string;
+  size?: number | null;
+  sha256?: string | null;
+  url?: string | null;
 }
 
 export const parse = <T>(s: string | null, fallback: T): T => {
@@ -305,22 +326,37 @@ export function packageSpecOf(specJson: string | null | undefined, repo: string,
 export function packageJson(env: Env, p: PackageRow, pkgSpec?: PackageSpec, releaseAssets?: readonly ReleaseAssetRow[]) {
   const sha256 = p.sha256;
   const assetNames = pkgSpec?.assets?.length ? pkgSpec.assets : parse<string[]>(p.assets_json ?? null, []);
-  let assets:
-    | { name: string; file: string; mount: string; size: number | null; sha256: string | null; url: string | null }[]
-    | undefined;
+  let assets: PackageAssetJson[] | undefined;
   if (assetNames.length > 0 && releaseAssets?.length) {
     const byName = new Map(releaseAssets.map((a) => [a.name, a]));
     const resolved = assetNames
       .map((name) => byName.get(name))
       .filter((a): a is ReleaseAssetRow => Boolean(a))
-      .map((a) => ({
-        name: a.name,
-        file: a.file,
-        mount: a.mount,
-        size: a.size,
-        sha256: a.sha256,
-        url: a.sha256 ? assetDownloadUrl(env, { ...a, sha256: a.sha256 }) : null,
-      }));
+      .map((a): PackageAssetJson => {
+        const download = a.download !== 0;
+        const required = a.required !== 0;
+        const kind: AssetKind = a.kind === "file" ? "file" : "dir";
+        const titles = parse<Record<string, string>>(a.titles_json ?? null, {});
+        const detect = parse<DetectRule[]>(a.detect_json ?? null, []);
+        return {
+          name: a.name,
+          ...(a.title ? { title: a.title } : {}),
+          ...(Object.keys(titles).length ? { titles } : {}),
+          kind,
+          mount: a.mount,
+          download,
+          required,
+          ...(detect.length ? { detect } : {}),
+          ...(download
+            ? {
+                file: a.file,
+                size: a.size,
+                sha256: a.sha256,
+                url: a.sha256 ? assetDownloadUrl(env, { ...a, sha256: a.sha256 }) : null,
+              }
+            : {}),
+        };
+      });
     if (resolved.length > 0) assets = resolved;
   }
   return {
@@ -570,8 +606,8 @@ export interface ListQuery {
   channel?: Channel;
   /** False leaves out hosted gizlets (DeviceFilter). */
   hosted?: boolean;
-  /** False leaves out Schema 4 split-asset packages (DeviceFilter). */
-  split?: boolean;
+  /** Maximum `packages.split` capability level supported by the client (`0 | 1 | 2`); undefined leaves unfiltered. */
+  maxSplit?: SplitLevel;
   /** Only gizlets with this host in their key: an owner's GitHub repositories, or a handle's hosted gizlets. */
   host?: "github.com" | "gizlet.io";
   /** Only the hosted gizlets of this account. */
@@ -696,10 +732,13 @@ export interface DeviceFilter {
    */
   hosted?: boolean;
   /**
-   * False leaves out gizlets whose compatible packages are all split-asset Schema 4 (`split = 1`):
-   * older handhelds and Launchers do not pass `split=1`, so they never list packages they cannot install.
+   * Maximum `packages.split` capability level the client supports:
+   *   0 = single package (Schema 1-3)
+   *   1 = Schema 4 required hosted split `.gzla`
+   *   2 = Schema 5 asset slots / DLC / local unhosted / detect
+   * Undefined leaves packages unfiltered (used by web/Explore/developer views).
    */
-  split?: boolean;
+  maxSplit?: SplitLevel;
 }
 
 /**
@@ -714,7 +753,7 @@ function deviceConditions(g: string, f: DeviceFilter, bind: (v: unknown) => stri
   const fits = [
     ...(f.target ? [`dp.target = ${bind(f.target)}`] : []),
     ...(f.tier === "lite" ? ["dp.tier = 'lite'"] : []),
-    ...(f.split === false ? ["dp.split = 0"] : []),
+    ...(f.maxSplit !== undefined ? [`dp.split <= ${bind(f.maxSplit)}`] : []),
   ];
   if (fits.length) {
     const releases =
@@ -850,4 +889,74 @@ export async function featured(env: Env, filter: DeviceFilter = {}, channel?: Ch
     section("popular", "Most downloaded", { "zh-CN": "下载最多", "zh-TW": "下載最多", ja: "ダウンロード数上位" }, "row", popular),
   ].filter((s) => s.gizlets.length > 0);
   return { hero, sections };
+}
+
+export interface AssetRuleEntry {
+  repo: string;
+  id: string;
+  name: string;
+  names: Record<string, string>;
+  asset: string;
+  kind: AssetKind;
+  mount: string;
+  required: boolean;
+  download: boolean;
+  detect: DetectRule[];
+}
+
+/**
+ * Aggregated declarative local-asset detection rules across all curated (`listed`, `publish = 1`,
+ * non-runtime) gizlets with a ready release (preferring `stable_tag`, falling back to `latest_tag`).
+ * Powers `GET /api/v1/asset-rules.json`.
+ */
+export async function listAssetRules(env: Env): Promise<{ entries: AssetRuleEntry[]; maxUpdatedAt: number }> {
+  const { results } = await env.DB.prepare(
+    `SELECT g.repo, g.app_id, g.name, g.names,
+            r.updated_at AS release_updated_at,
+            a.name AS asset, a.kind, a.mount, a.required, a.download, a.detect_json
+       FROM gizlets g
+       JOIN releases r ON r.repo = g.repo AND r.status = 'ready'
+        AND r.tag = coalesce(
+          (SELECT sr.tag FROM releases sr WHERE sr.repo = g.repo AND sr.tag = g.stable_tag AND sr.status = 'ready'),
+          (SELECT lr.tag FROM releases lr WHERE lr.repo = g.repo AND lr.tag = g.latest_tag AND lr.status = 'ready')
+        )
+       JOIN release_assets a ON a.repo = r.repo AND a.tag = r.tag AND a.revision = r.revision
+      WHERE g.visibility = 'listed'
+        AND g.publish = 1
+        AND g.kind != 'runtime'
+        AND a.detect_json IS NOT NULL
+      ORDER BY g.repo ASC, a.name ASC`,
+  ).all<{
+    repo: string;
+    app_id: string;
+    name: string;
+    names: string;
+    release_updated_at: number;
+    asset: string;
+    kind: AssetKind;
+    mount: string;
+    required: number;
+    download: number;
+    detect_json: string;
+  }>();
+  let maxUpdatedAt = 0;
+  const entries: AssetRuleEntry[] = [];
+  for (const row of results) {
+    const detect = parse<DetectRule[]>(row.detect_json, []);
+    if (!detect.length) continue;
+    if (row.release_updated_at > maxUpdatedAt) maxUpdatedAt = row.release_updated_at;
+    entries.push({
+      repo: row.repo,
+      id: row.app_id,
+      name: row.name,
+      names: parse<Record<string, string>>(row.names, {}),
+      asset: row.asset,
+      kind: row.kind === "file" ? "file" : "dir",
+      mount: row.mount,
+      required: row.required !== 0,
+      download: row.download !== 0,
+      detect,
+    });
+  }
+  return { entries, maxUpdatedAt };
 }

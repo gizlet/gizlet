@@ -139,7 +139,7 @@ export function render(d, { t, lang }) {
       ${devRow(d, t)}
       <div class="gz-social">${likeButton(t, lang, d.repo, name, d.likes, true)}${commentsLink(t, lang, d, "#comments")}</div>
       ${ratingStars(t, lang, d.repo, name, d.rating)}
-      <p class="gz-facts">${platform ? html`<a class="gz-platform" href="/explore?kind=app&category=${d.category ?? "app"}&platform=${d.platform}">${platform}</a>` : ""}${d.kind === "runtime" ? html`<span class="gz-platform">${t.home.category.runtime}</span>` : ""}${d.background?.includes("audio") ? html`<span class="gz-background">${s.backgroundAudio}</span>` : ""}${shortShown ? html`<a class="gz-short" href="/${d.short}">${shortShown}</a>` : ""}${d.version ? html`<span>${s.version(d.version)}</span>` : ""}${d.license ? html`<span>${d.license}</span>` : ""}<span>${updated}</span></p>
+      <p class="gz-facts">${platform ? html`<a class="gz-platform" href="/explore?kind=app&category=${d.category ?? "app"}&platform=${d.platform}">${platform}</a>` : ""}${d.kind === "runtime" ? html`<span class="gz-platform">${t.home.category.runtime}</span>` : ""}${d.requires_local_assets ? html`<span class="gz-local-assets">${s.localAssetsRequired}</span>` : ""}${d.background?.includes("audio") ? html`<span class="gz-background">${s.backgroundAudio}</span>` : ""}${shortShown ? html`<a class="gz-short" href="/${d.short}">${shortShown}</a>` : ""}${d.version ? html`<span>${s.version(d.version)}</span>` : ""}${d.license ? html`<span>${d.license}</span>` : ""}<span>${updated}</span></p>
     </div>
     <div class="rig gz-rig">
       <span class="cart rig-cart ${shell(d)}${patternClasses(d)}" aria-hidden="true"><span class="grip"></span><span class="label">${art(d)}</span></span>
@@ -178,6 +178,17 @@ ${d.screenshots.length
       <h3>${s.permissions}</h3>
       <ul class="gz-permissions">${d.permissions.map((p) => html`<li><span class="gz-permission">${s.permission[p] ?? p}</span><code>${p}</code></li>`)}</ul>
       <p class="note">${s.permissionsText}</p>
+    </section>`
+      : ""}
+    ${d.optional_assets?.length
+      ? html`<section class="gz-card gz-dlc-card">
+      <h3>${s.optionalAssets}</h3>
+      <ul class="gz-dlcs">${d.optional_assets.map((a) => {
+        const label = localized(a.titles ?? {}, a.title ?? a.name, lang);
+        const meta = a.download ? (a.size ? size(a.size) : "") : s.localAssetOnly;
+        return html`<li><span class="gz-dlc-title">${label}</span>${meta ? html`<small>${meta}</small>` : ""}</li>`;
+      })}</ul>
+      <p class="note">${s.optionalAssetsText}</p>
     </section>`
       : ""}
     ${runtimeDepsCard(d, t, lang)}

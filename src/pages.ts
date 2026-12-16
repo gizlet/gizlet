@@ -197,11 +197,29 @@ function hostedDeveloper(env: Env, g: GizletRow): Developer & { href: string } {
   };
 }
 
+/** Unique asset slots across a gizlet's shown release packages, in declaration order. */
+function uniqueReleaseAssets(packages: Detail["packages"]) {
+  const seen = new Set<string>();
+  const out = [];
+  for (const p of packages) {
+    for (const a of p.assets ?? []) {
+      if (seen.has(a.name)) continue;
+      seen.add(a.name);
+      out.push(a);
+    }
+  }
+  return out;
+}
+
 /** What a gizlet's page and its sheet both show. */
 function gizletBasics(env: Env, g: GizletRow, d: Detail) {
   const tag = d.tag;
+  const allAssets = uniqueReleaseAssets(d.packages);
+  const requiresLocalAssets = allAssets.some((a) => !a.download && a.required);
   return {
     ...card(env, d),
+    play_url: requiresLocalAssets ? null : d.play_url,
+    requires_local_assets: requiresLocalAssets,
     description: d.description,
     descriptions: d.descriptions,
     github_url: d.github_url,
@@ -378,6 +396,17 @@ export async function gizletData(env: Env, g: GizletRow, lang: Locale, short: st
     dev ? getPackages(env, g.repo, dev.tag) : Promise.resolve([]),
     runtimeDepSummaries(env, g.repo, primaryPkgs, channel),
   ]);
+  const allAssets = uniqueReleaseAssets(d.packages);
+  const optionalAssets = allAssets
+    .filter((a) => !a.required)
+    .map((a) => ({
+      name: a.name,
+      title: a.title ?? null,
+      titles: a.titles ?? {},
+      kind: a.kind,
+      download: a.download,
+      size: a.download ? (a.size ?? null) : null,
+    }));
   const mountNames = d.kind === "runtime" ? [...new Set(primaryPkgs.flatMap((p) => p.mount_names ?? []))] : [];
   const runner = primaryPkgs.find((p) => p.runner)?.runner ?? null;
   const args = primaryPkgs.find((p) => p.args?.length)?.args ?? [];
@@ -395,6 +424,7 @@ export async function gizletData(env: Env, g: GizletRow, lang: Locale, short: st
     background: d.background,
     /** gizlet.toml's `permissions`: the Permissions card lists each, before it is installed. */
     permissions: d.permissions,
+    optional_assets: optionalAssets,
     why: g.visibility_reason && g.visibility_reason !== AWAITING_APPROVAL ? g.visibility_reason : null,
     controls: d.controls.slice().sort((a: Control, b: Control) => BUTTONS.indexOf(a.button) - BUTTONS.indexOf(b.button)),
     packages: d.packages.map((p) => ({

@@ -170,7 +170,7 @@ Open a build with `gizlet.toml`, store art metadata, and (for split packages) sh
 }
 ```
 
-`art` must match `inspect`'s `files` exactly, and `assets` (when `[[assets]]` is declared) must match `inspect`'s `assets` exactly. Each item either provides `{size, sha256}` (lower-case hex) or `{reuse: true}` to copy the exact verified blob from the latest ready release (fails with 422 `missing_file` / `missing_asset` if not present there or if an asset pack changed `mount`). `gizlet_toml`'s `version` must be a plain release version (`X.Y.Z`, no `-`).
+`art` must match `inspect`'s `files` exactly, and `assets` (when any `[[assets]]` slot has `download = true`) must match the `download = true` slots from `inspect`'s `assets` exactly. Slots with `download = false` must NOT be sent in `assets` (sending one returns 422 `extra_asset`), require 0 B upload, and appear in `resolved_assets` without `file`/`size`/`sha256`. Each hosted item either provides `{size, sha256}` (lower-case hex) or `{reuse: true}` to copy the exact verified blob from the latest ready release (fails with 422 `missing_file` / `missing_asset` if not present there or if an asset pack changed `mount` or `kind`). `gizlet_toml`'s `version` must be a plain release version (`X.Y.Z`, no `-`).
 
 ```json
 {
@@ -193,7 +193,7 @@ Errors: 422 `bad_toml`, `bad_version`, `id_mismatch`, `hosted_mismatch`, `missin
 
 ### Step 2 — `PUT H/builds/{build}/packages`
 
-After stamping `manifest.json` (`"version": "<open.version>"`, plus `"schema": 4` and `"assets"` from `open.resolved_assets` for packages declaring `assets`) and `CHECKSUMS` locally into each `.gzl` (zero-copy over all unchanged ZIP entries), register the final patched package SHA-256 and sizes using `Authorization: Bearer <upload_token>` (or standard publish auth):
+After stamping `manifest.json` (`"version": "<open.version>"`, plus `"schema": 4` or `5` and `"assets"` from `open.resolved_assets` for packages declaring `assets`) and `CHECKSUMS` locally into each `.gzl` (zero-copy over all unchanged ZIP entries), register the final patched package SHA-256 and sizes using `Authorization: Bearer <upload_token>` (or standard publish auth):
 
 ```json
 {

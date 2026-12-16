@@ -444,16 +444,16 @@ test("schema 4: db device split=1 gating, packageJson assets[], and r2 lineage/p
 
     const env = { DB: d1(db), SITE_URL: "https://gizlet.io", DL_ORIGIN: "https://gizlet.io/assets" } as unknown as Env;
 
-    // Without split: hidden from device discovery & featured
-    const hidden = await listGizlets(env, { target: OS_TARGET, tier: "lite", split: false, limit: 20, offset: 0 });
+    // Without split (maxSplit=0): hidden from device discovery & featured
+    const hidden = await listGizlets(env, { target: OS_TARGET, tier: "lite", maxSplit: 0, limit: 20, offset: 0 });
     assert.equal(hidden.some((i) => i.repo === repo), false);
-    const featHidden = await featured(env, { target: OS_TARGET, tier: "lite", split: false });
+    const featHidden = await featured(env, { target: OS_TARGET, tier: "lite", maxSplit: 0 });
     assert.equal(featHidden.hero.some((i) => i.repo === repo), false);
 
-    // With split: visible in device discovery & featured
-    const shown = await listGizlets(env, { target: OS_TARGET, tier: "lite", split: true, limit: 20, offset: 0 });
+    // With split=1 (maxSplit=1): visible in device discovery & featured
+    const shown = await listGizlets(env, { target: OS_TARGET, tier: "lite", maxSplit: 1, limit: 20, offset: 0 });
     assert.equal(shown.some((i) => i.repo === repo), true);
-    const featShown = await featured(env, { target: OS_TARGET, tier: "lite", split: true });
+    const featShown = await featured(env, { target: OS_TARGET, tier: "lite", maxSplit: 1 });
     assert.equal(featShown.hero.some((i) => i.repo === repo), true);
 
     // packageJson attaches immutable ?sha256= URL for each mounted .gzla
@@ -468,7 +468,10 @@ test("schema 4: db device split=1 gating, packageJson assets[], and r2 lineage/p
     assert.deepEqual(pj.assets, [
       {
         name: "audio",
+        kind: "dir",
         mount: "assets/audio",
+        download: true,
+        required: true,
         file: assetFilename,
         size: 65536,
         sha256: assetSha,

@@ -245,23 +245,55 @@ export async function readAssetMeta(file) {
   }
 }
 
-function sameResolvedAssets(current, expected) {
-  if (!Array.isArray(current) || current.length !== expected.length) return false;
-  for (let i = 0; i < expected.length; i++) {
-    const a = current[i];
-    const b = expected[i];
-    if (!a || typeof a !== "object") return false;
-    if (a.name !== b.name || a.mount !== b.mount || a.sha256 !== b.sha256 || a.size !== b.size) return false;
+function canonicalJson(v) {
+  if (Array.isArray(v)) return `[${v.map(canonicalJson).join(",")}]`;
+  if (v && typeof v === "object") {
+    const keys = Object.keys(v).filter((k) => v[k] !== undefined).sort();
+    return `{${keys.map((k) => `${JSON.stringify(k)}:${canonicalJson(v[k])}`).join(",")}}`;
   }
-  return true;
+  return JSON.stringify(v);
+}
+
+function isSchema5Asset(a) {
+  return (
+    (a.kind ?? "dir") !== "dir" ||
+    a.download === false ||
+    a.required === false ||
+    Boolean(a.title) ||
+    Boolean(a.titles && Object.keys(a.titles).length > 0) ||
+    Boolean(a.detect && a.detect.length > 0)
+  );
+}
+
+function formatManifestAsset(a, schema) {
+  if (schema === 4) {
+    return { name: a.name, mount: a.mount ?? "", sha256: a.sha256, size: a.size };
+  }
+  const download = a.download !== false;
+  return {
+    name: a.name,
+    ...(a.title ? { title: a.title } : {}),
+    ...(a.titles && Object.keys(a.titles).length ? { titles: a.titles } : {}),
+    kind: a.kind ?? "dir",
+    mount: a.mount ?? "",
+    download,
+    required: a.required !== false,
+    ...(a.detect?.length ? { detect: a.detect } : {}),
+    ...(download ? { size: a.size, sha256: a.sha256 } : {}),
+  };
 }
 
 /**
  * Produce a zero-copy Blob with `manifest.json`'s `version` set to `targetVersion` (and, when
- * `resolvedAssets` is non-empty, `schema = 4` + `manifest.assets` updated to those exact digests)
- * and its `CHECKSUMS` entry updated. Returns the original file untouched when already up to date.
+ * `resolvedAssets` is non-empty, `schema = 4` or `5` + `manifest.assets` updated cleanly) and its
+ * `CHECKSUMS` entry updated. Returns the original file untouched when already up to date.
+ *
+ * By default `resolvedAssets` is treated as the complete authoritative slot list for the package
+ * (as returned by `POST .../builds`). Pass `{ mergeHostedOnly: true }` to explicitly merge a
+ * partial hosted-only list into an existing Schema 5 manifest while keeping `download = false`
+ * slots untouched.
  */
-export async function patchZipVersion(file, targetVersion, resolvedAssets = null) {
+export async function patchZipVersion(file, targetVersion, resolvedAssets = null, { mergeHostedOnly = false } = {}) {
   const { entries, dirOffset } = await parseZipDirectory(file);
   const manifestMatches = entries.filter((e) => e.name === MANIFEST);
   const checksumsMatches = entries.filter((e) => e.name === CHECKSUMS);
@@ -280,14 +312,41 @@ export async function patchZipVersion(file, targetVersion, resolvedAssets = null
     throw new ZipPatchError("has a manifest.json that is not a JSON object");
   }
 
-  const normalizedAssets =
-    Array.isArray(resolvedAssets) && resolvedAssets.length > 0
-      ? resolvedAssets.map((a) => ({ name: a.name, mount: a.mount, sha256: a.sha256, size: a.size }))
-      : null;
+  let targetSchema = null;
+  let normalizedAssets = null;
+  if (Array.isArray(resolvedAssets) && resolvedAssets.length > 0) {
+    if (mergeHostedOnly) {
+      const existingAssets = Array.isArray(manifest.assets) ? manifest.assets : null;
+      if (manifest.schema !== 5 || !existingAssets) {
+        throw new ZipPatchError("mergeHostedOnly requires an existing schema 5 manifest with assets");
+      }
+      const resolvedByName = new Map(resolvedAssets.map((a) => [a.name, a]));
+      for (const a of resolvedAssets) {
+        if (a.download === false) {
+          throw new ZipPatchError(`mergeHostedOnly cannot include non-hosted asset ${JSON.stringify(a.name)}`);
+        }
+        if (!existingAssets.some((e) => e && e.name === a.name && e.download !== false)) {
+          throw new ZipPatchError(`mergeHostedOnly asset ${JSON.stringify(a.name)} does not match an existing hosted slot`);
+        }
+      }
+      targetSchema = 5;
+      normalizedAssets = existingAssets.map((e) => {
+        const upd = e ? resolvedByName.get(e.name) : undefined;
+        if (!upd) return e;
+        return formatManifestAsset({ ...e, ...upd, download: true }, 5);
+      });
+    } else {
+      targetSchema = resolvedAssets.some(isSchema5Asset) ? 5 : 4;
+      normalizedAssets = resolvedAssets.map((a) => formatManifestAsset(a, targetSchema));
+    }
+  }
 
   const assetsUpToDate =
     !normalizedAssets ||
-    (manifest.schema === 4 && typeof manifest.kind === "string" && manifest.kind.length > 0 && sameResolvedAssets(manifest.assets, normalizedAssets));
+    (manifest.schema === targetSchema &&
+      typeof manifest.kind === "string" &&
+      manifest.kind.length > 0 &&
+      canonicalJson(manifest.assets) === canonicalJson(normalizedAssets));
 
   if (manifest.version === targetVersion && assetsUpToDate) {
     return { blob: file, manifest, patched: false };
@@ -295,7 +354,7 @@ export async function patchZipVersion(file, targetVersion, resolvedAssets = null
 
   manifest.version = targetVersion;
   if (normalizedAssets) {
-    manifest.schema = 4;
+    manifest.schema = targetSchema;
     if (!manifest.kind) manifest.kind = "app";
     manifest.assets = normalizedAssets;
   }

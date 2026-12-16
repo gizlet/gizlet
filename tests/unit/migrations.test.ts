@@ -1012,3 +1012,53 @@ test("0059_split_assets adds packages.assets_json/split, creates release_assets,
     db.close();
   }
 });
+
+test("0061_asset_slots_v5 adds Schema 5 columns to release_assets with Schema 4 defaults and partial detect index", () => {
+  const migration = "0061_asset_slots_v5.sql";
+  const db = before(migration);
+  try {
+    db.exec(`
+      INSERT INTO gizlets (repo, owner, name_repo, app_id, name, repository_id, created_at, updated_at, checked_at)
+      VALUES ('github.com/o/s5', 'o', 's5', 'io.gizlet.s5', 'S5', 902, 1, 1, 1);
+      INSERT INTO releases (repo, tag, version, status, source, spec_json, published_at, updated_at)
+      VALUES ('github.com/o/s5', 'v1.0.0', '1.0.0', 'ready', 'github', '{}', 100, 100);
+      INSERT INTO release_assets (repo, tag, revision, name, mount, file, size, sha256, object)
+      VALUES ('github.com/o/s5', 'v1.0.0', 1, 'audio', 'assets/audio', 'io.gizlet.s5-assets-audio.gzla', 1024, 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'github.com/o/s5/assets/aaaa.gzla');
+    `);
+
+    apply(db, migration);
+
+    const existing = db
+      .prepare("SELECT kind, download, required, title, titles_json, detect_json FROM release_assets WHERE repo = 'github.com/o/s5' AND name = 'audio'")
+      .get();
+    assert.deepEqual({ ...existing }, { kind: "dir", download: 1, required: 1, title: null, titles_json: null, detect_json: null });
+
+    // Local unhosted slot with detect_json and NULL size/sha256/object
+    db.exec(`
+      INSERT INTO release_assets (repo, tag, revision, name, mount, file, size, sha256, object, kind, download, required, title, titles_json, detect_json)
+      VALUES ('github.com/o/s5', 'v1.0.0', 1, 'rom', 'rom/game.gba', '', NULL, NULL, NULL, 'file', 0, 1, 'GBA ROM', '{"zh-CN":"GBA 游戏 ROM"}', '[{"extensions":[".gba"]}]');
+    `);
+    const localRow = db
+      .prepare("SELECT kind, download, required, file, size, sha256, object, title, titles_json, detect_json FROM release_assets WHERE repo = 'github.com/o/s5' AND name = 'rom'")
+      .get();
+    assert.deepEqual(
+      { ...localRow },
+      {
+        kind: "file",
+        download: 0,
+        required: 1,
+        file: "",
+        size: null,
+        sha256: null,
+        object: null,
+        title: "GBA ROM",
+        titles_json: '{"zh-CN":"GBA 游戏 ROM"}',
+        detect_json: '[{"extensions":[".gba"]}]',
+      },
+    );
+    const idx = db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_release_assets_detect'").get();
+    assert.equal(idx?.name, "idx_release_assets_detect");
+  } finally {
+    db.close();
+  }
+});

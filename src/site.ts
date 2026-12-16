@@ -396,7 +396,13 @@ site.get("/play/:host{github\\.com|gizlet\\.io}/:owner/:repo", async (c) => {
   const pkg = g.latest_tag && !g.private
     ? await c.env.DB.prepare(
         `SELECT p.entry FROM releases r JOIN packages p ON p.repo = r.repo AND p.tag = r.tag AND p.revision = r.revision AND p.target = ?
-          WHERE r.repo = ? AND r.tag = ? AND r.status = 'ready' AND p.object IS NOT NULL ORDER BY p.tier = 'full' DESC LIMIT 1`,
+          WHERE r.repo = ? AND r.tag = ? AND r.status = 'ready' AND p.object IS NOT NULL
+            AND NOT EXISTS (
+              SELECT 1 FROM release_assets a
+               WHERE a.repo = r.repo AND a.tag = r.tag AND a.revision = r.revision
+                 AND a.download = 0 AND a.required = 1
+            )
+          ORDER BY p.tier = 'full' DESC LIMIT 1`,
       ).bind(WEB_TARGET, g.repo, g.latest_tag).first<{ entry: string }>()
     : null;
   if (!pkg) return respond(c, "message", { kind: "noWeb" }, 404);

@@ -283,3 +283,108 @@ test("readAssetMeta reads asset.json from .gzla and patchZipVersion stamps schem
   assert.equal(third.patched, true);
   assert.deepEqual(third.manifest.assets, nextAssets);
 });
+
+test("patchZipVersion stamps Schema 5 mixed hosted+local slots, preserves non-hosted slots on partial updates and version-only patches", async () => {
+  const detect = [{ dirs: ["gtasa", "gtasa_zh"], files: ["libGTASA.so", "CINFO.BIN"] }];
+  const fullResolved = [
+    {
+      name: "gamedata",
+      title: "GTA: San Andreas Data",
+      titles: { "zh-CN": "圣安地列斯游戏数据" },
+      kind: "dir",
+      mount: "",
+      download: false,
+      required: true,
+      detect,
+    },
+    {
+      name: "zh-patch",
+      title: "Simplified Chinese UI Pack",
+      titles: { "zh-CN": "简体中文界面扩展包" },
+      kind: "dir",
+      mount: "patches/zh",
+      download: true,
+      required: false,
+      size: 4096,
+      sha256: "a".repeat(64),
+      file: "io.gizlet.sample-assets-zh-patch.gzla",
+      reused: false,
+    },
+  ];
+  const raw = makeGizletZip("0.1.0");
+  const { blob: s5Blob, manifest: m1, patched } = await patchZipVersion(new Blob([raw]), "0.1.0-dev.1", fullResolved);
+  assert.equal(patched, true);
+  assert.equal(m1.schema, 5);
+  assert.equal(m1.version, "0.1.0-dev.1");
+  assert.deepEqual(m1.assets, [
+    {
+      name: "gamedata",
+      title: "GTA: San Andreas Data",
+      titles: { "zh-CN": "圣安地列斯游戏数据" },
+      kind: "dir",
+      mount: "",
+      download: false,
+      required: true,
+      detect,
+    },
+    {
+      name: "zh-patch",
+      title: "Simplified Chinese UI Pack",
+      titles: { "zh-CN": "简体中文界面扩展包" },
+      kind: "dir",
+      mount: "patches/zh",
+      download: true,
+      required: false,
+      size: 4096,
+      sha256: "a".repeat(64),
+    },
+  ]);
+
+  // Identical call is a zero-copy no-op.
+  const noop = await patchZipVersion(s5Blob, "0.1.0-dev.1", fullResolved);
+  assert.equal(noop.patched, false);
+  assert.equal(noop.blob, s5Blob);
+
+  // Version-only patch (resolvedAssets = null) preserves Schema 5 + non-hosted slot untouched.
+  const verOnly = await patchZipVersion(s5Blob, "0.1.0-dev.2");
+  assert.equal(verOnly.patched, true);
+  assert.equal(verOnly.manifest.schema, 5);
+  assert.equal(verOnly.manifest.version, "0.1.0-dev.2");
+  assert.deepEqual(verOnly.manifest.assets, m1.assets);
+
+  // Authoritative replacement (default): removing a download=false slot while reusing a prior Schema 5 .gzl
+  // drops the deleted local slot and downgrades cleanly to schema 4 when only Schema 4 hosted slots remain.
+  const removedLocal = await patchZipVersion(verOnly.blob, "0.1.0-dev.3", [
+    { name: "zh-patch", mount: "patches/zh", size: 8192, sha256: "b".repeat(64) },
+  ]);
+  assert.equal(removedLocal.patched, true);
+  assert.equal(removedLocal.manifest.schema, 4);
+  assert.deepEqual(removedLocal.manifest.assets, [
+    { name: "zh-patch", mount: "patches/zh", size: 8192, sha256: "b".repeat(64) },
+  ]);
+
+  // Explicit opt-in mergeHostedOnly: updates only the hosted slot digest while preserving download=false slot & Schema 5 fields.
+  const partial = await patchZipVersion(
+    verOnly.blob,
+    "0.1.0-dev.4",
+    [{ name: "zh-patch", mount: "patches/zh", size: 8192, sha256: "b".repeat(64) }],
+    { mergeHostedOnly: true },
+  );
+  assert.equal(partial.patched, true);
+  assert.equal(partial.manifest.schema, 5);
+  assert.deepEqual(partial.manifest.assets[0], m1.assets[0]);
+  assert.equal(partial.manifest.assets[1].size, 8192);
+  assert.equal(partial.manifest.assets[1].sha256, "b".repeat(64));
+  assert.equal(partial.manifest.assets[1].title, "Simplified Chinese UI Pack");
+  assert.equal(partial.manifest.assets[1].required, false);
+
+  // mergeHostedOnly rejects non-hosted or unknown slot names.
+  await assert.rejects(
+    () => patchZipVersion(verOnly.blob, "0.1.0-dev.5", [{ name: "missing", mount: "x", size: 1, sha256: "c".repeat(64) }], { mergeHostedOnly: true }),
+    /does not match an existing hosted slot/,
+  );
+  await assert.rejects(
+    () => patchZipVersion(verOnly.blob, "0.1.0-dev.5", [{ name: "gamedata", mount: "", download: false }], { mergeHostedOnly: true }),
+    /cannot include non-hosted asset/,
+  );
+});

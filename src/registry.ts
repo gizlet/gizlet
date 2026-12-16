@@ -19,7 +19,7 @@ import { queueMirror } from "./mirror";
 import { deletePrefix } from "./r2";
 import { isHostedKey, repoRef, type RepoRef } from "./repo";
 import { validateSpecDependencies } from "./runtimes";
-import { channelOf, compareVersions, IndexError, sameSpec, storedSpec, tagVersion, tierRunsOn, withVersion, type Channel, type GizletToml, type Tier } from "./schema";
+import { channelOf, compareVersions, IndexError, packageSplitLevel, sameSpec, storedSpec, tagVersion, tierRunsOn, withVersion, type Channel, type GizletToml, type Tier } from "./schema";
 import { releasesSnapshot, releasesSnapshotSql } from "./release-snapshot";
 import { rescore } from "./score";
 
@@ -133,16 +133,38 @@ export async function indexRelease(env: Env, ref: RepoRef, tag: string, opts: In
       ...spec.packages.map((p) => {
         const up = opts.uploadedPackages?.get(`${p.target} ${p.tier}`);
         const assetsJson = JSON.stringify(p.assets ?? []);
-        const split = (p.assets?.length ?? 0) > 0 ? 1 : 0;
+        const split = packageSplitLevel(spec, p);
         return env.DB.prepare(
           "INSERT INTO packages (repo, tag, file, target, tier, entry, size, sha256, object, revision, assets_json, split) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, (SELECT revision FROM releases WHERE repo = ?1 AND tag = ?2), ?10, ?11)",
         ).bind(ref.key, tag, p.file, p.target, p.tier, p.entry ?? "", up?.size ?? null, up?.sha256 ?? null, up?.object ?? null, assetsJson, split);
       }),
       ...(spec.assets ?? []).map((a) => {
-        const up = opts.uploadedAssets?.get(a.name);
+        const hosted = a.download !== false;
+        const up = hosted ? opts.uploadedAssets?.get(a.name) : undefined;
         return env.DB.prepare(
-          "INSERT INTO release_assets (repo, tag, revision, name, file, mount, size, sha256, object) VALUES (?1, ?2, (SELECT revision FROM releases WHERE repo = ?1 AND tag = ?2), ?3, ?4, ?5, ?6, ?7, ?8)",
-        ).bind(ref.key, tag, a.name, a.file, a.mount, up?.size ?? null, up?.sha256 ?? null, up?.object ?? null);
+          `INSERT INTO release_assets (
+             repo, tag, revision, name, file, mount, size, sha256, object,
+             kind, download, required, title, titles_json, detect_json
+           ) VALUES (
+             ?1, ?2, (SELECT revision FROM releases WHERE repo = ?1 AND tag = ?2),
+             ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14
+           )`,
+        ).bind(
+          ref.key,
+          tag,
+          a.name,
+          hosted ? a.file : "",
+          a.mount,
+          up?.size ?? null,
+          up?.sha256 ?? null,
+          up?.object ?? null,
+          a.kind ?? "dir",
+          hosted ? 1 : 0,
+          a.required === false ? 0 : 1,
+          a.title ?? null,
+          a.titles && Object.keys(a.titles).length ? JSON.stringify(a.titles) : null,
+          a.detect?.length ? JSON.stringify(a.detect) : null,
+        );
       }),
     );
   }
@@ -220,6 +242,7 @@ async function copyLatest(env: Env, repo: string): Promise<{ written: boolean; n
     const publish = idx.publish !== false && optedIn(newest!);
     const targets = [...new Set(idx.packages.map((p) => p.target))].sort();
     const tiers = [...new Set(idx.packages.map((p) => p.tier))].sort();
+    const requiresLocalAssets = (idx.assets ?? []).some((a) => a.download === false && a.required !== false);
     written = await env.DB.prepare(
       `UPDATE gizlets SET app_id = ?, name = ?, names = ?, description = ?, descriptions = ?, kind = ?, category = ?, platform = ?, tags = ?, color = ?, license = ?, links = ?,
          icon = ?, cover = ?, pattern = ?, screenshots = ?, about = ?, controls = ?, targets = ?, tiers = ?, version = ?, publish = ?, web_play = ?, background = ?, permissions = ?,
@@ -249,8 +272,9 @@ async function copyLatest(env: Env, repo: string): Promise<{ written: boolean; n
         JSON.stringify(tiers),
         latest.version,
         publish ? 1 : 0,
-        // Playable online: the shown release is ready, with a web package or a GitHub Pages game.
-        latest.status === "ready" && (idx.web_play || targets.includes(WEB_TARGET)) ? 1 : 0,
+        // Playable online: the shown release is ready, has no required local-only asset slot,
+        // and ships a web package or a GitHub Pages game.
+        latest.status === "ready" && !requiresLocalAssets && (idx.web_play || targets.includes(WEB_TARGET)) ? 1 : 0,
         JSON.stringify(idx.background ?? []),
         JSON.stringify(idx.kind === "app" ? (idx.permissions ?? []) : []),
         latest.tag,

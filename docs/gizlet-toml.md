@@ -77,7 +77,7 @@ entry = "bin/rocket-snail"
 | `[links]` | no | The gizlet's site and accounts, shown on its page before the website and social accounts of its developer's GitHub profile: `website`, `x`, `bluesky`, `mastodon`, `youtube`, `twitch`, `discord`, `bilibili`, `weibo`, `xiaohongshu`, `itch`, `steam`, `patreon`, `kofi`, `afdian`. Each is an `https://` URL of at most 300 characters; except for `website` and `mastodon`, it must be on that service's own domain (`x` on x.com or twitter.com, `discord` on discord.gg or discord.com, ...) |
 | `[about]` | no | Per language tag, the repository path of a Markdown file: the long description on the store page |
 | `[[controls]]` | no | Up to 12: `button` (`dpad`, `a`, `b`, `x`, `y`, `l`, `r`, `start`, `select`), `action` (at most 60 characters) and `actions` per language |
-| `[[assets]]` | no | Up to 8 shared asset packs (`.gzla`) mounted across one or more `[[packages]]` entries: `{ name, mount? }`. Disallowed for `kind = "runtime"`. Every declared pack must be referenced by at least one package. See [Shared asset packs](#shared-asset-packs) |
+| `[[assets]]` | no | Up to 8 asset slots mounted across one or more `[[packages]]` entries: `{ name, mount?, kind?, download?, required?, title?, titles?, detect? }`. Disallowed for `kind = "runtime"`. Every declared slot must be referenced by at least one package. See [Asset slots and optional DLC](#shared-asset-packs) |
 | `[[packages]]` | yes | 1 to 32 packages, below |
 | `hosted` | no | `gizlet.io/<owner>/<slug>`, in lower case: this project is a [hosted gizlet](hosted-publish.md), published by uploading it to that address rather than from GitHub. A build uploaded there must have it or leave it out; a GitHub release that has it fails to index. Its `version` is the one Gizlet keeps (the publishing tools write it back), and the uploaded value is ignored. It is not written into `manifest.json` |
 | `web_play` | no | A public app without a web package can set `true` to add **Play online** to its cartridge, opening the repository's GitHub Pages game (`https://OWNER.github.io/REPO/`) in a separate window. An app whose release has a [web package](#web-packages) gets **Play online** for the gizlet.io player instead, and needs no `web_play`. Disallowed for `service` and `runtime` |
@@ -170,7 +170,7 @@ entry = "bin/rocket-snail"
 | `args` | Apps with `runner` only: list of up to 32 string arguments passed to the runner |
 | `payload` | Apps with `runner` only: canonical relative path inside the `.gzl` to a SquashFS payload (`hsqs` magic, regular file) holding the game assets and `entry` |
 | `mount_names` | Runtimes only: list of up to 16 single-segment filenames (no `/` or `..`, e.g. `["frt_3.5.2.squashfs"]`) for mounting the runtime SquashFS image |
-| `assets` | Apps and services: deduplicated list of shared `[[assets]]` pack names mounted into this package. Packages declaring `assets` must use `schema = 4` in `manifest.json` |
+| `assets` | Apps and services: deduplicated list of `[[assets]]` slot names mounted into this package. Uses `schema = 4` when all referenced slots are hosted required directories with no Schema 5 metadata, and automatically upgrades to `schema = 5` otherwise |
 
 Each `target` and `tier` pair appears once. Its package is the release asset named
 
@@ -182,29 +182,46 @@ for example `io.gizlet.rocket-snail-0.1.0-aarch64-unknown-linux-gnu-lite.gzl`, a
 
 ### Shared asset packs
 
-Large cross-platform assets (textures, audio, levels, models) can be packaged once as versionless `.gzla` archives instead of duplicated inside every platform's `.gzl`:
+Large cross-platform assets (textures, audio, levels, models), optional DLC packs, and local user-supplied game data / ROMs are declared under `[[assets]]` (up to 8 slots per gizlet):
 
 ```toml
 [[assets]]
-name = "audio"
-mount = "assets/audio"
+name = "gamedata"
+title = "Game Data"
+titles = { zh-CN = "游戏数据" }
+mount = ""
+kind = "dir"
+download = false
+required = true
+
+[[assets.detect]]
+dirs = ["gtasa", "gtasa_zh"]
+files = ["libGTASA.so", "CINFO.BIN"]
 
 [[assets]]
-name = "levels"
-mount = "assets/levels"
+name = "zh-patch"
+title = "Chinese UI Pack"
+titles = { zh-CN = "简体中文界面扩展包" }
+mount = "patches/zh"
+download = true
+required = false
 
 [[packages]]
 target = "aarch64-unknown-linux-gnu"
 tier = "lite"
-entry = "bin/rocket-snail"
-assets = ["audio", "levels"]
+runner = "github.com/gizlet/runtime-pm"
+entry = "port.sh"
+assets = ["gamedata", "zh-patch"]
 ```
 
-- Each `[[assets]]` pack has a lowercase `name` (`^[a-z0-9][a-z0-9._-]{0,31}$`) and an optional relative `mount` directory (default `""`, never `.gizlet` or `.gizlet/*`). Path collisions (including file/directory ancestor collisions) between `.gzl` and mounted `.gzla` packs are rejected at entry level.
-- Its release asset filename is `<id>-assets-<name>.gzla` (versionless).
-- Inside the `.gzla` ZIP sit `asset.json` (`{"schema": 1, "id": "<app-id>", "name": "<name>", "mount": "<mount>"}`, forbidding `version`, `target` and `tier`) and a root `CHECKSUMS` covering `asset.json` and every regular file inside the pack (`manifest.json` and `.gizlet/` are forbidden).
-- Each `.gzla` may be up to 2 GiB compressed; combined unpacked size across `.gzl` + all mounted `.gzla` is at most 4 GiB and 20,000 entries (512 MiB combined compressed and unpacked for `wasm32-unknown-emscripten`), with no file or directory path collisions between `.gzl` and mounted `<mount>/...` trees.
-- Clients that understand split asset packages send `split=1` on Store list/install endpoints and `"split": true` on `POST /api/v1/updates`; older launchers without `split` receive `409 launcher_upgrade_required` on `/install` and `status: "launcher_upgrade_required"` on `/updates`.
+- Each `[[assets]]` slot has a lowercase `name` (`^[a-z0-9][a-z0-9._-]{0,31}$`) and an optional relative `mount` path (default `""`, never `.gizlet` or `.gizlet/*`; must be non-empty when `kind = "file"`).
+- `kind` defaults to `"dir"`; `"file"` targets a single local file (or single-file ROM inside a `.zip`) and requires `download = false` (hosted `.gzla` Schema 1 packs are directory archives; to host a single file online, use `kind = "dir"` with its parent directory as `mount`).
+- `download` defaults to `true` (hosted as versionless `<id>-assets-<name>.gzla`, validated as `.gzla` Schema 1 with `asset.json` and `CHECKSUMS`, up to 2 GiB compressed; combined unpacked size across `.gzl` + mounted `.gzla` is at most 4 GiB and 20,000 entries, or 512 MiB for `wasm32-unknown-emscripten`). When `download = false`, no `.gzla` is built or uploaded (0 B R2 storage), `manifest.json` omits `size`/`sha256`, and non-empty `mount` paths must not collide with `.gzl` entries (`mount = ""` overlays cleanly at the app root). When a package sets `runner` without `payload`, `entry` may live inside a required (`required = true`) `download = false` slot's `mount` or a required hosted `.gzla` pack.
+- `required` defaults to `true`. Setting `required = false` marks an optional DLC slot (not downloaded automatically on install; listed on the Store page with its title and size). Apps with any `required = true` + `download = false` slot show a "Local game data required" badge and disable `/play/`.
+- `title` (<= 80 chars) and `titles` (language map, <= 80 chars each) label the slot in Launcher UIs.
+- `[[assets.detect]]` (up to 4 declarative rules) lets Launchers discover local directories or files (including `.zip` ROMs) without running code. In `dir` mode, `files` (1–16 normalized relative paths) is required, with optional `dirs` (<= 8 single-segment names), `exclude` (<= 8), `root`, `steam_app_id`, and `checks` (<= 4, each naming a `file` from `files`). In `file` mode, `extensions` (1–8 lowercase dot-prefixed strings) is required, with optional `sha256` (<= 16 lowercase 64-hex digests) and `checks` (<= 4, no `file`). Each check specifies one or more O(1) primitives: `min_bytes`/`max_bytes`, `offset` (0–1 MiB) + `equals` (string or 1–16 strings, each <= 64 UTF-8 bytes), `contains` (<= 64 UTF-8 bytes) + optional `head_bytes` (1–65536, default 4096), `zip_entries` (1–8 paths), or `head_sha256` (1–16 digests). Within one package, locally mountable slots (`download = false` or declaring `detect`) must have non-overlapping `mount` paths.
+- Listed gizlets' `detect` rules are aggregated at `GET /api/v1/asset-rules.json` (with strong `ETag` and `Cache-Control: public, max-age=300`).
+- **Minimal schema & client gating**: packages referencing only pure Schema 4 slots (`download = true`, `required = true`, `kind = "dir"`, no `title`/`titles`/`detect`) stay `schema = 4` (`packages.split = 1`); packages using any Schema 5 feature automatically upgrade to `schema = 5` (`packages.split = 2`). Clients pass `split=1` (Schema 4) or `split=2` (Schema 5) on Store list/install endpoints and `"split": 1 | true | 2` on `POST /api/v1/updates`; older clients receive `409 launcher_upgrade_required` on `/install` and `status: "launcher_upgrade_required"` on `/updates`.
 
 ### Web packages
 
@@ -236,9 +253,10 @@ The build writes it at the root of each `.gzl`, beside `CHECKSUMS` (the SHA-256 
 | `1`, or left out | Not needed; if present, it must be `app` | An app. Every package built before schema 2 is one, and stays valid |
 | `2` | Required: `app` or `service` | The kind it names |
 | `3` | Required: `app`, `service`, or `runtime` | Schema 3 format supporting `kind = "runtime"`, `platform`, `runner`, `runtimes`, `args`, `payload` and `mount_names` |
-| `4` | Required: `app` or `service` (disallowed for `runtime`) | Split asset packages: adds required non-empty `assets: [{ name, mount, sha256, size }]` referencing the mounted `.gzla` packs |
+| `4` | Required: `app` or `service` (disallowed for `runtime`) | Split asset packages: adds required non-empty `assets: [{ name, mount, sha256, size }]` referencing the mounted hosted `.gzla` packs |
+| `5` | Required: `app` or `service` (disallowed for `runtime`) | Schema 5 asset slots: extends `assets[]` with `kind`, `download`, `required`, `title`, `titles`, and `detect` (`download = false` slots omit `size` and `sha256`) |
 
-A build writes schema 1 or 3 for an app (schema 2 with `"kind": "app"` is equally valid), schema 2 or 3 for a service, **must write schema 3** for a `runtime`, and **must write schema 4** when the package declares `assets`. Readers refuse any other schema, a schema 2/3/4 manifest without `kind`, a schema 4 `runtime`, a schema 4 manifest without `assets`, and a schema 1 manifest whose `kind` is not `app`. The kind must match `gizlet.toml`'s, and all declared schema 3/4 fields (`platform`, `runner`, `runtimes`, `args`, `payload`, `mount_names`, `assets`) must match `gizlet.toml` and the release's `.gzla` digests.
+A build writes schema 1 or 3 for an app (schema 2 with `"kind": "app"` is equally valid), schema 2 or 3 for a service, **must write schema 3** for a `runtime`, **must write schema 4** when the package references only Schema 4 hosted `assets`, and **must write schema 5** when any referenced `[[assets]]` slot uses Schema 5 fields (`kind = "file"`, `download = false`, `required = false`, `title`, `titles`, or `detect`). Readers refuse any other schema, a schema 2/3/4/5 manifest without `kind`, a schema 4/5 `runtime`, a schema 4/5 manifest without `assets`, and a schema 1 manifest whose `kind` is not `app`. The kind must match `gizlet.toml`'s, and all declared schema 3/4/5 fields (`platform`, `runner`, `runtimes`, `args`, `payload`, `mount_names`, `assets`) must match `gizlet.toml` and the release's `.gzla` digests.
 
 An app, schema 1:
 
