@@ -315,12 +315,19 @@ export function mount(root, signal) {
     }
 
     const assetRows = (draft.assets ?? []).map((a) => {
+      if (!a.download) {
+        return el("div", { class: "pub-pkg pub-asset pub-local" },
+          el("span", { class: "pub-local-dot", "aria-hidden": "true" }),
+          el("b", {}, `${s.assetPack} · ${a.name}`),
+          el("code", {}, a.mount || "/"),
+          el("span", { class: "pub-slot-end" }, el("small", {}, s.localAssetSlot)));
+      }
       const ok = Boolean(a.file);
       const reused = !ok && a.reuse;
       return el("div", { class: `pub-pkg pub-asset${ok || reused ? "" : " missing"}` },
         el("span", { class: ok ? "pub-ok" : reused ? "pub-reuse" : "pub-miss", "aria-hidden": "true" }),
         el("b", {}, `${s.assetPack} · ${a.name}`),
-        el("code", {}, a.mount || "/"),
+        el("code", {}, a.required === false ? `${a.mount || "/"} · ${s.optionalDlcTag}` : (a.mount || "/")),
         el("span", { class: "pub-slot-end" },
           ok
             ? el("small", {}, fileSize(lang, a.file.size))
@@ -377,7 +384,7 @@ export function mount(root, signal) {
           }, ok || reused ? s.replaceFile : s.chooseArt)));
     });
 
-    const missingAssets = (draft.assets ?? []).filter((a) => !a.file && !a.reuse);
+    const missingAssets = (draft.assets ?? []).filter((a) => a.download && !a.file && !a.reuse);
     const missingPkgs = draft.packages.filter((p) => !p.file);
     const missingArt = draft.art.filter((a) => !a.file && !a.reuse);
     const problems = [
@@ -387,7 +394,7 @@ export function mount(root, signal) {
       ...missingArt.map((a) => fmt(s.missingArt, { path: a.path })),
     ];
     const total = [
-      ...(draft.assets ?? []).filter((a) => !a.reuse && a.file).map((a) => a.file.size),
+      ...(draft.assets ?? []).filter((a) => a.download && !a.reuse && a.file).map((a) => a.file.size),
       ...draft.art.filter((a) => a.file).map((a) => a.file.size),
       ...draft.packages.filter((p) => p.file).map((p) => p.file.size),
     ].reduce((a, b) => a + b, 0);
@@ -533,10 +540,25 @@ export function mount(root, signal) {
       const prevArt = new Map((draft?.art ?? []).filter((a) => a.file).map((a) => [a.path, a.file]));
 
       const assets = (inspected.assets ?? []).map((a) => {
-        const existingFile = prevAssets.get(a.name) ?? null;
-        const candidate = latestAssetsByName.get(a.name) ?? null;
-        const prev = candidate && candidate.mount === a.mount ? candidate : null;
-        return { name: a.name, mount: a.mount, fileName: a.file, file: existingFile, reuse: !existingFile && Boolean(prev), prev };
+        const download = a.download !== false;
+        const kind = a.kind ?? "dir";
+        const existingFile = download ? (prevAssets.get(a.name) ?? null) : null;
+        const candidate = download ? (latestAssetsByName.get(a.name) ?? null) : null;
+        const prev = candidate && candidate.mount === a.mount && (candidate.kind ?? "dir") === kind ? candidate : null;
+        return {
+          name: a.name,
+          mount: a.mount,
+          kind,
+          download,
+          required: a.required !== false,
+          title: a.title ?? null,
+          titles: a.titles ?? null,
+          detect: a.detect ?? null,
+          fileName: a.file ?? null,
+          file: existingFile,
+          reuse: download && !existingFile && Boolean(prev),
+          prev,
+        };
       });
       const packages = inspected.packages.map((p) => ({
         ...p,
@@ -575,7 +597,9 @@ export function mount(root, signal) {
           if (meta.id !== state.id) continue;
           const slot = (draft.assets ?? []).find((a) => a.name === meta.name);
           if (slot) {
-            if (meta.mount !== slot.mount) {
+            if (!slot.download) {
+              say(fmt(s.localAssetNotUploaded, { name: slot.name }));
+            } else if (meta.mount !== slot.mount) {
               say(fmt(s.wrongAssetSlot, { got: `${meta.name} (${meta.mount || "/"})`, want: `${slot.name} (${slot.mount || "/"})` }));
             } else {
               slot.file = file;
@@ -651,7 +675,8 @@ export function mount(root, signal) {
   async function uploadBuild() {
     const p = draft;
     const allAssets = p.assets ?? [];
-    const newAssets = allAssets.filter((a) => !a.reuse && a.file);
+    const hostedAssets = allAssets.filter((a) => a.download);
+    const newAssets = hostedAssets.filter((a) => !a.reuse && a.file);
     const newArt = p.art.filter((a) => !a.reuse && a.file);
     const totalRaw = [
       ...newArt.map((a) => a.file.size),
@@ -701,9 +726,9 @@ export function mount(root, signal) {
       uploading.label = s.opening;
       renderUpload();
       const artPayload = p.art.map((a) => (a.reuse ? { path: a.path, reuse: true } : { path: a.path, size: a.file.size, sha256: artHashes.get(a.path) }));
-      const assetsPayload = allAssets.map((a) => (a.reuse ? { name: a.name, reuse: true } : { name: a.name, size: a.file.size, sha256: assetHashes.get(a.name) }));
+      const assetsPayload = hostedAssets.map((a) => (a.reuse ? { name: a.name, reuse: true } : { name: a.name, size: a.file.size, sha256: assetHashes.get(a.name) }));
       const openBody = { gizlet_toml: p.toml, art: artPayload };
-      if (allAssets.length) openBody.assets = assetsPayload;
+      if (hostedAssets.length) openBody.assets = assetsPayload;
       const open = await api("POST", `${H}/builds`, openBody);
       const tokenHeader = { authorization: `Bearer ${open.upload_token}` };
       const resolvedByName = new Map((open.resolved_assets ?? []).map((a) => [a.name, a]));

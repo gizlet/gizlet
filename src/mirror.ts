@@ -37,7 +37,7 @@ export function contentType(file: string): string {
 /** What gizlet.toml names: its packages, shared asset packs (release assets) and store art (repository paths). Nothing else is served. */
 export function indexedFiles(spec: GizletToml): { packages: Set<string>; assets: Set<string>; art: Set<string> } {
   const packages = new Set(spec.packages.map((p) => p.file));
-  const assets = new Set((spec.assets ?? []).map((a) => a.file));
+  const assets = new Set((spec.assets ?? []).filter((a) => a.download !== false && a.file).map((a) => a.file));
   const art = [spec.icon, spec.cover, spec.pattern, ...spec.screenshots, ...Object.values(spec.about)].filter((f): f is string => !!f);
   return { packages, assets, art: new Set(art) };
 }
@@ -105,7 +105,7 @@ const INFECTED_PACKAGES = `SELECT 1 FROM packages p JOIN infected i ON i.sha256 
   WHERE p.repo = releases.repo AND p.tag = releases.tag AND p.revision = releases.revision
   UNION ALL
   SELECT 1 FROM release_assets a JOIN infected i ON i.sha256 = a.sha256
-  WHERE a.repo = releases.repo AND a.tag = releases.tag AND a.revision = releases.revision
+  WHERE a.repo = releases.repo AND a.tag = releases.tag AND a.revision = releases.revision AND a.sha256 IS NOT NULL
   UNION ALL
   SELECT 1 FROM package_lineage l JOIN infected i ON i.sha256 = l.source_sha256
   WHERE l.repo = releases.repo AND l.tag = releases.tag`;
@@ -134,7 +134,7 @@ async function infectedError(env: Env, job: MirrorJob): Promise<string | null> {
         WHERE p.repo = ?1 AND p.tag = ?2 AND p.revision = ?3
        UNION ALL
        SELECT i.error FROM release_assets a JOIN infected i ON i.sha256 = a.sha256
-        WHERE a.repo = ?1 AND a.tag = ?2 AND a.revision = ?3
+        WHERE a.repo = ?1 AND a.tag = ?2 AND a.revision = ?3 AND a.sha256 IS NOT NULL
        UNION ALL
        SELECT i.error FROM package_lineage l JOIN infected i ON i.sha256 = l.source_sha256
         WHERE l.repo = ?1 AND l.tag = ?2
@@ -239,8 +239,9 @@ export async function mirrorRelease(env: Env, job: MirrorJob, attempt: number): 
     const devices = [...deviceArt(spec)];
 
     if (uploaded) {
-      // Zero-copy fast path: packages and .gzla assets stay at hosted/<repo>/blobs/<sha256> and are checked read-only by range.
+      // Zero-copy fast path: packages and hosted .gzla assets stay at hosted/<repo>/blobs/<sha256> and are checked read-only by range.
       for (const a of assets) {
+        if (a.download === 0) continue;
         if (!a.object || !a.sha256 || !a.size) throw new Rejected(`${a.file} was never uploaded whole`);
         await verifyUploadedBlob(env, job.repo, a.sha256, a.size, a.object, a.file);
         const bad = await infectedError(env, job);
@@ -275,6 +276,7 @@ export async function mirrorRelease(env: Env, job: MirrorJob, attempt: number): 
       const first = await checkRepository(env, src, ref, rel.repository_id, job.tag);
       let reused = false;
       for (const a of assets) {
+        if (a.download === 0) continue;
         if (a.object && a.sha256 && a.size && (await env.BUCKET.head(a.object))?.size === a.size) {
           reused = true;
           continue;
@@ -386,8 +388,10 @@ export async function mirrorRelease(env: Env, job: MirrorJob, attempt: number): 
     const errors: string[] = [];
     const checkedAssetByName = new Map<string, CheckedAssetPack>();
     const assetRowByName = new Map(assets.map((a) => [a.name, a]));
+    const specAssetByName = new Map((spec.assets ?? []).map((a) => [a.name, a]));
     const checkedByKey = new Map<string, { errors: string[]; warnings: string[]; pack: CheckedAssetPack | null }>();
     for (const a of assets) {
+      if (a.download === 0) continue;
       const cacheKey = `${a.sha256!}:${a.name}:${a.mount}`;
       let found = checkedByKey.get(cacheKey);
       if (!found) {
@@ -411,14 +415,44 @@ export async function mirrorRelease(env: Env, job: MirrorJob, attempt: number): 
       const expectedAssets: ExpectedAsset[] = [];
       const checkedAssets: CheckedAssetPack[] = [];
       for (const name of declaredAssetNames) {
+        const declaredAsset = specAssetByName.get(name);
         const row = assetRowByName.get(name);
-        const pack = checkedAssetByName.get(name);
-        if (!row?.size || !row.sha256 || !pack) {
+        if (!declaredAsset || !row) {
           errors.push(`${p.file} references missing asset pack ${JSON.stringify(name)}`);
           continue;
         }
-        expectedAssets.push({ name: row.name, mount: row.mount, size: row.size, sha256: row.sha256 });
-        checkedAssets.push(pack);
+        const hosted = declaredAsset.download !== false;
+        if (hosted) {
+          const pack = checkedAssetByName.get(name);
+          if (!row.size || !row.sha256 || !pack) {
+            errors.push(`${p.file} references missing asset pack ${JSON.stringify(name)}`);
+            continue;
+          }
+          expectedAssets.push({
+            name: declaredAsset.name,
+            mount: declaredAsset.mount,
+            ...(declaredAsset.kind !== undefined ? { kind: declaredAsset.kind } : {}),
+            ...(declaredAsset.download !== undefined ? { download: declaredAsset.download } : {}),
+            ...(declaredAsset.required !== undefined ? { required: declaredAsset.required } : {}),
+            ...(declaredAsset.title !== undefined ? { title: declaredAsset.title } : {}),
+            ...(declaredAsset.titles !== undefined ? { titles: declaredAsset.titles } : {}),
+            ...(declaredAsset.detect !== undefined ? { detect: declaredAsset.detect } : {}),
+            size: row.size,
+            sha256: row.sha256,
+          });
+          checkedAssets.push(pack);
+        } else {
+          expectedAssets.push({
+            name: declaredAsset.name,
+            mount: declaredAsset.mount,
+            ...(declaredAsset.kind !== undefined ? { kind: declaredAsset.kind } : {}),
+            download: false,
+            ...(declaredAsset.required !== undefined ? { required: declaredAsset.required } : {}),
+            ...(declaredAsset.title !== undefined ? { title: declaredAsset.title } : {}),
+            ...(declaredAsset.titles !== undefined ? { titles: declaredAsset.titles } : {}),
+            ...(declaredAsset.detect !== undefined ? { detect: declaredAsset.detect } : {}),
+          });
+        }
       }
       if (errors.length) continue;
       const found = await checkPackage(env, p.object!, p.file, p.size!, {
@@ -533,7 +567,7 @@ export async function reportInfected(env: Env, job: MirrorJob, report: string, e
         AND (
           (r.repo = ?1 AND r.tag = ?2 AND r.revision = ?3)
           OR EXISTS (SELECT 1 FROM packages p WHERE p.repo = r.repo AND p.tag = r.tag AND p.revision = r.revision AND p.sha256 IN (SELECT value FROM json_each(?4)))
-          OR EXISTS (SELECT 1 FROM release_assets a WHERE a.repo = r.repo AND a.tag = r.tag AND a.revision = r.revision AND a.sha256 IN (SELECT value FROM json_each(?4)))
+          OR EXISTS (SELECT 1 FROM release_assets a WHERE a.repo = r.repo AND a.tag = r.tag AND a.revision = r.revision AND a.sha256 IS NOT NULL AND a.sha256 IN (SELECT value FROM json_each(?4)))
           OR EXISTS (SELECT 1 FROM package_lineage l WHERE l.repo = r.repo AND l.tag = r.tag AND l.source_sha256 IN (SELECT value FROM json_each(?4)))
         )`,
   )
@@ -722,7 +756,7 @@ export async function enforceSingleVersionAssets(env: Env, repo: string): Promis
     env.DB.prepare("SELECT tag, version, revision, status, source, mirrored, published_at FROM releases WHERE repo = ?")
       .bind(repo)
       .all<Pick<ReleaseRow, "tag" | "version" | "revision" | "status" | "source" | "mirrored" | "published_at">>(),
-    env.DB.prepare("SELECT tag, revision, sha256, object FROM release_assets WHERE repo = ?")
+    env.DB.prepare("SELECT tag, revision, sha256, object FROM release_assets WHERE repo = ? AND object IS NOT NULL")
       .bind(repo)
       .all<Pick<ReleaseAssetRow, "tag" | "revision" | "sha256" | "object">>(),
   ]);
@@ -802,7 +836,7 @@ export async function enforceSingleVersionAssets(env: Env, repo: string): Promis
 async function settle(env: Env, job: MirrorJob, status: "ready" | "failed"): Promise<void> {
   if (status === "failed") {
     // Only deletes GitHub-mirrored package/temp copies under <repo>/<tag>/; never touches hosted/<repo>/blobs/.
-    const { results: failedAssets } = await env.DB.prepare("SELECT sha256, object FROM release_assets WHERE repo = ? AND tag = ? AND revision = ?")
+    const { results: failedAssets } = await env.DB.prepare("SELECT sha256, object FROM release_assets WHERE repo = ? AND tag = ? AND revision = ? AND object IS NOT NULL")
       .bind(job.repo, job.tag, job.revision)
       .all<{ sha256: string | null; object: string | null }>();
     await deletePrefix(env, packagesPrefix(job.repo, job.tag, job.revision));
@@ -817,7 +851,7 @@ async function settle(env: Env, job: MirrorJob, status: "ready" | "failed"): Pro
   // Drop previous revisions' release_assets rows for this tag and reclaim any R2 asset objects
   // that are no longer referenced by the replacement revision or any other active release.
   const { results: supersededRevAssets } = await env.DB.prepare(
-    "SELECT sha256, object FROM release_assets WHERE repo = ? AND tag = ? AND revision < ?",
+    "SELECT sha256, object FROM release_assets WHERE repo = ? AND tag = ? AND revision < ? AND object IS NOT NULL",
   )
     .bind(job.repo, job.tag, job.revision)
     .all<{ sha256: string | null; object: string | null }>();
@@ -826,6 +860,10 @@ async function settle(env: Env, job: MirrorJob, status: "ready" | "failed"): Pro
       .bind(job.repo, job.tag, job.revision)
       .run();
     await pruneUnreferencedAssetObjects(env, job.repo, supersededRevAssets);
+  } else {
+    await env.DB.prepare("DELETE FROM release_assets WHERE repo = ? AND tag = ? AND revision < ?")
+      .bind(job.repo, job.tag, job.revision)
+      .run();
   }
   if (status === "ready") {
     const rel = await env.DB.prepare("SELECT source, version, tag, stable_checked_revision FROM releases WHERE repo = ? AND tag = ? AND revision = ?")
@@ -862,7 +900,7 @@ export async function removeSupersededDev(env: Env, repo: string): Promise<void>
     env.DB.prepare("SELECT tag, version, revision, status, source, published_at FROM releases WHERE repo = ?")
       .bind(repo)
       .all<Pick<ReleaseRow, "tag" | "version" | "revision" | "status" | "source" | "published_at">>(),
-    env.DB.prepare("SELECT tag, revision, sha256, object FROM release_assets WHERE repo = ?")
+    env.DB.prepare("SELECT tag, revision, sha256, object FROM release_assets WHERE repo = ? AND object IS NOT NULL")
       .bind(repo)
       .all<Pick<ReleaseAssetRow, "tag" | "revision" | "sha256" | "object">>(),
   ]);
@@ -941,7 +979,7 @@ export async function pruneMirrors(env: Env, repo: string): Promise<void> {
       .bind(repo)
       .first<{ stable_tag: string | null; previous_stable_tag: string | null }>(),
     env.DB.prepare("SELECT * FROM releases WHERE repo = ? AND status = 'ready' AND mirrored = 1").bind(repo).all<ReleaseRow>(),
-    env.DB.prepare("SELECT tag, revision, sha256, object FROM release_assets WHERE repo = ?")
+    env.DB.prepare("SELECT tag, revision, sha256, object FROM release_assets WHERE repo = ? AND object IS NOT NULL")
       .bind(repo)
       .all<Pick<ReleaseAssetRow, "tag" | "revision" | "sha256" | "object">>(),
   ]);

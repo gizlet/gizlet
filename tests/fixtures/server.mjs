@@ -466,6 +466,218 @@ addRelease("fixture-org/v1-service-kind", "1.0.0", { manifest: { kind: "service"
 addRelease("fixture-org/schema-3", "1.0.0", { manifest: { schema: 3, kind: "app" }, targets: handheld });
 addRelease("fixture-org/schema-4", "1.0.0", { manifest: { schema: 4, kind: "app" }, targets: handheld });
 addRelease("fixture-org/schema-5", "1.0.0", { manifest: { schema: 5, kind: "app" }, targets: handheld });
+addRelease("fixture-org/schema-6", "1.0.0", { manifest: { schema: 6, kind: "app" }, targets: handheld });
+// Schema 5 asset slots: PortMaster shell + local gamedata + optional hosted DLC, and pure empty-shell GBA ROM (tests/hurl/30-schema5-asset-slots.hurl).
+{
+  const makeGzla = (id, name, mount, entries) => {
+    const meta = Buffer.from(`${JSON.stringify({ schema: 1, id, name, mount }, null, 2)}\n`);
+    const files = [
+      { name: "asset.json", data: meta, mode: 0o100644, deflate: true },
+      ...entries.map(([n, d]) => ({ name: n, data: Buffer.from(d), mode: 0o100644, deflate: true })),
+    ];
+    const sums = files.map((e) => `${sha(e.data)}  ${e.name}`).join("\n");
+    return zip([...files, { name: "CHECKSUMS", data: Buffer.from(`${sums}\n`), mode: 0o100644 }]);
+  };
+  const makeShellGzl = (manifest, extraEntries = []) => {
+    const files = [
+      { name: "manifest.json", data: Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`), mode: 0o100644, deflate: true },
+      { name: "icon.png", data: PNG, mode: 0o100644 },
+      ...extraEntries,
+    ];
+    const sums = files.filter((e) => !e.name.endsWith("/")).map((e) => `${sha(e.data)}  ${e.name}`).join("\n");
+    return zip([...files, { name: "CHECKSUMS", data: Buffer.from(`${sums}\n`), mode: 0o100644 }]);
+  };
+
+  // 1) fixture-org/pm-gta-fixture: local gamedata (download=false, mount="") + optional hosted zh-patch (.gzla)
+  const pmId = "dev.fixture.pmgtafixture";
+  const zhPatchBuf = makeGzla(pmId, "zh-patch", "patches/zh", [["font.txd", "zh-font-payload"]]);
+  const pmDetect = [{ dirs: ["gtasa_zh"], files: ["libGTASA.so", "CINFO.BIN"], checks: [{ file: "CINFO.BIN", min_bytes: 64 }] }];
+  const pmToml = [
+    `id = "${pmId}"`,
+    'name = "PM GTA Fixture"',
+    'version = "1.0.0"',
+    'kind = "app"',
+    'category = "game"',
+    'platform = "portmaster"',
+    'description = "Schema 5 PortMaster shell fixture."',
+    'color = "#2fa37a"',
+    'icon = "store/icon.png"',
+    'cover = "store/cover.png"',
+    'screenshots = ["store/screenshot-1.png"]',
+    "",
+    "[names]",
+    '"zh-CN" = "圣安地列斯壳子"',
+    "",
+    "[descriptions]",
+    '"zh-CN" = "Schema 5 PortMaster 样板。"',
+    "",
+    "[[assets]]",
+    'name = "gamedata"',
+    'title = "GTA Data"',
+    'titles = { "zh-CN" = "圣安地列斯游戏数据" }',
+    'mount = ""',
+    'kind = "dir"',
+    "download = false",
+    "required = true",
+    "",
+    "[[assets.detect]]",
+    'dirs = ["gtasa_zh"]',
+    'files = ["libGTASA.so", "CINFO.BIN"]',
+    'checks = [{ file = "CINFO.BIN", min_bytes = 64 }]',
+    "",
+    "[[assets]]",
+    'name = "zh-patch"',
+    'title = "Chinese Patch"',
+    'titles = { "zh-CN" = "中文补丁" }',
+    'mount = "patches/zh"',
+    'kind = "dir"',
+    "download = true",
+    "required = false",
+    "",
+    "[[packages]]",
+    'target = "aarch64-unknown-linux-gnu"',
+    'tier = "lite"',
+    'entry = "port.sh"',
+    'runner = "github.com/fixture-org/godot-runner"',
+    'assets = ["gamedata", "zh-patch"]',
+    "",
+  ].join("\n");
+  const pmManifest = {
+    schema: 5,
+    kind: "app",
+    id: pmId,
+    name: "PM GTA Fixture",
+    names: { "zh-CN": "圣安地列斯壳子" },
+    version: "1.0.0",
+    description: "Schema 5 PortMaster shell fixture.",
+    descriptions: { "zh-CN": "Schema 5 PortMaster 样板。" },
+    platform: "portmaster",
+    color: "#2fa37a",
+    runtime: 1,
+    target: "aarch64-unknown-linux-gnu",
+    tier: "lite",
+    entry: "port.sh",
+    runner: "github.com/fixture-org/godot-runner",
+    icon: "icon.png",
+    assets: [
+      {
+        name: "gamedata",
+        title: "GTA Data",
+        titles: { "zh-CN": "圣安地列斯游戏数据" },
+        kind: "dir",
+        mount: "",
+        download: false,
+        required: true,
+        detect: pmDetect,
+      },
+      {
+        name: "zh-patch",
+        title: "Chinese Patch",
+        titles: { "zh-CN": "中文补丁" },
+        kind: "dir",
+        mount: "patches/zh",
+        download: true,
+        required: false,
+        size: zhPatchBuf.length,
+        sha256: sha(zhPatchBuf),
+      },
+    ],
+  };
+  const pmGzl = makeShellGzl(pmManifest, [{ name: "port.sh", data: Buffer.from("#!/bin/sh\necho gtasa\n"), mode: 0o100755, deflate: true }]);
+  const pmFiles = new Map([
+    ["gizlet.toml", Buffer.from(pmToml)],
+    ["store/icon.png", PNG],
+    ["store/cover.png", PNG],
+    ["store/screenshot-1.png", PNG],
+  ]);
+  // Note: NO .gzla for gamedata (download = false); only code .gzl + hosted zh-patch .gzla!
+  const pmAssets = new Map([
+    [`${pmId}-1.0.0-aarch64-unknown-linux-gnu-lite.gzl`, pmGzl],
+    [`${pmId}-assets-zh-patch.gzla`, zhPatchBuf],
+  ]);
+  addTag("fixture-org/pm-gta-fixture", "v1.0.0", pmAssets, pmFiles, parseToml(pmToml));
+
+  // 2) fixture-org/rom-gba-fixture: pure empty-shell ROM cartridge (no entry in .gzl, zero .gzla)
+  const romId = "dev.fixture.romgbafixture";
+  const romDetect = [{ extensions: [".gba"], checks: [{ offset: 160, equals: ["CASTLEVANIA2"] }, { offset: 172, equals: ["A2CE", "A2CJ"] }] }];
+  const romToml = [
+    `id = "${romId}"`,
+    'name = "Aria of Sorrow Shell"',
+    'version = "1.0.0"',
+    'kind = "app"',
+    'category = "game"',
+    'platform = "gba"',
+    'description = "Schema 5 empty-shell GBA ROM fixture."',
+    'color = "#2fa37a"',
+    'icon = "store/icon.png"',
+    'cover = "store/cover.png"',
+    'screenshots = ["store/screenshot-1.png"]',
+    "",
+    "[names]",
+    '"zh-CN" = "晓月圆舞曲空壳"',
+    "",
+    "[descriptions]",
+    '"zh-CN" = "Schema 5 GBA 空壳样板。"',
+    "",
+    "[[assets]]",
+    'name = "rom"',
+    'title = "GBA ROM"',
+    'mount = "rom/game.gba"',
+    'kind = "file"',
+    "download = false",
+    "required = true",
+    "",
+    "[[assets.detect]]",
+    'extensions = [".gba"]',
+    'checks = [{ offset = 160, equals = ["CASTLEVANIA2"] }, { offset = 172, equals = ["A2CE", "A2CJ"] }]',
+    "",
+    "[[packages]]",
+    'target = "aarch64-unknown-linux-gnu"',
+    'tier = "lite"',
+    'entry = "rom/game.gba"',
+    'runner = "github.com/fixture-org/godot-runner"',
+    'assets = ["rom"]',
+    "",
+  ].join("\n");
+  const romManifest = {
+    schema: 5,
+    kind: "app",
+    id: romId,
+    name: "Aria of Sorrow Shell",
+    names: { "zh-CN": "晓月圆舞曲空壳" },
+    version: "1.0.0",
+    description: "Schema 5 empty-shell GBA ROM fixture.",
+    descriptions: { "zh-CN": "Schema 5 GBA 空壳样板。" },
+    platform: "gba",
+    color: "#2fa37a",
+    runtime: 1,
+    target: "aarch64-unknown-linux-gnu",
+    tier: "lite",
+    entry: "rom/game.gba",
+    runner: "github.com/fixture-org/godot-runner",
+    icon: "icon.png",
+    assets: [
+      {
+        name: "rom",
+        title: "GBA ROM",
+        kind: "file",
+        mount: "rom/game.gba",
+        download: false,
+        required: true,
+        detect: romDetect,
+      },
+    ],
+  };
+  const romGzl = makeShellGzl(romManifest);
+  const romFiles = new Map([
+    ["gizlet.toml", Buffer.from(romToml)],
+    ["store/icon.png", PNG],
+    ["store/cover.png", PNG],
+    ["store/screenshot-1.png", PNG],
+  ]);
+  const romAssets = new Map([[`${romId}-1.0.0-aarch64-unknown-linux-gnu-lite.gzl`, romGzl]]);
+  addTag("fixture-org/rom-gba-fixture", "v1.0.0", romAssets, romFiles, parseToml(romToml));
+}
 // Schema 3 runtimes and runner-backed games (tests/hurl/25-schema3-runtime.hurl).
 addRelease("fixture-org/mesa-rt", "1.0.0", { kind: "runtime", packageFields: { rootfs: "mesa.sqfs", mount_names: ["mesa_1.0.sqfs"] }, targets: handheld });
 addRelease("fixture-org/godot-runner", "1.0.0", {

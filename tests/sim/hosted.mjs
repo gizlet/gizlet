@@ -971,6 +971,297 @@ if (inspectDefaultApp.kind !== "app" || inspectDefaultApp.category !== "app" || 
   await oldAssetGone.body?.cancel();
   if (oldAssetGone.status !== 404) fail(`expected 404 for GC'd old .gzla, got ${oldAssetGone.status}`);
   log("developer", `Schema 4 split asset packages (${spRepo}) passed 4-step upload, 0 B reuse, ?split=1 gating, Web Player layering, and R2 single-version GC`);
+
+  // 7) Schema 5 asset slots: local download=false slot + optional hosted DLC, 422 extra_asset,
+  //    split=1 -> 409 / split=2 -> 200, /play/ block for required local slots, and layered /play/ for split=2 hosted DLC
+  const s5Slug = `s5-${Date.now()}`;
+  const s5Id = `io.gizlet.s5${Date.now()}`;
+  const s5Repo = `gizlet.io/${OWNER.toLowerCase()}/${s5Slug}`;
+  const S5 = `/api/v1/gizlets/${s5Repo}`;
+  await json(await call("POST", "/api/v1/hosted", { token: web, origin: SITE, body: { slug: s5Slug, id: s5Id, name: "Schema5 Hosted" } }), 201, "creating Schema 5 hosted gizlet");
+
+  const s5Toml = [
+    `id = "${s5Id}"`,
+    'name = "Schema5 Hosted"',
+    'version = "0.1.0"',
+    `hosted = "${s5Repo}"`,
+    "",
+    "[[assets]]",
+    'name = "gamedata"',
+    'title = "Game Data"',
+    'titles = { "zh-CN" = "游戏数据" }',
+    'mount = ""',
+    'kind = "dir"',
+    "download = false",
+    "required = true",
+    "",
+    "[[assets.detect]]",
+    'dirs = ["s5data"]',
+    'files = ["data.pak"]',
+    'checks = [{ file = "data.pak", min_bytes = 128 }]',
+    "",
+    "[[assets]]",
+    'name = "zh-patch"',
+    'title = "Chinese Patch"',
+    'titles = { "zh-CN" = "中文补丁" }',
+    'mount = "patches/zh"',
+    'kind = "dir"',
+    "download = true",
+    "required = false",
+    "",
+    "[[packages]]",
+    `target = "${OS.target}"`,
+    `tier = "${OS.tier}"`,
+    'entry = "bin/game"',
+    'assets = ["gamedata", "zh-patch"]',
+    "",
+    "[[packages]]",
+    'target = "wasm32-unknown-emscripten"',
+    'tier = "full"',
+    'entry = "index.html"',
+    'assets = ["gamedata", "zh-patch"]',
+  ].join("\n");
+
+  const s5Inspect = await json(
+    await call("POST", "/api/v1/hosted/inspect", { token: web, origin: SITE, body: { gizlet_toml: s5Toml } }),
+    200,
+    "inspecting Schema 5 gizlet.toml",
+  );
+  if (
+    s5Inspect.assets?.length !== 2 ||
+    s5Inspect.assets[0].download !== false ||
+    "file" in s5Inspect.assets[0] ||
+    s5Inspect.assets[1].download !== true ||
+    s5Inspect.assets[1].required !== false ||
+    s5Inspect.packages?.[0]?.schema !== 5
+  ) {
+    fail(`unexpected Schema 5 inspect answer: ${JSON.stringify(s5Inspect)}`);
+  }
+
+  const dlcV1 = makeGzlaBuf(s5Id, "zh-patch", "patches/zh", { "text.txt": "zh-dlc-v1" });
+  // Passing a download = false slot in assets[] MUST be rejected (422 extra_asset).
+  await refused(
+    await call("POST", `${S5}/builds`, {
+      token: agent,
+      body: {
+        gizlet_toml: s5Toml,
+        art: [],
+        assets: [
+          { name: "gamedata", size: dlcV1.length, sha256: sha(dlcV1) },
+          { name: "zh-patch", size: dlcV1.length, sha256: sha(dlcV1) },
+        ],
+      },
+    }),
+    422,
+    "extra_asset",
+    "uploading download=false slot",
+  );
+  // Omitting a download = true slot MUST be rejected (422 missing_asset).
+  await refused(
+    await call("POST", `${S5}/builds`, {
+      token: agent,
+      body: { gizlet_toml: s5Toml, art: [], assets: [] },
+    }),
+    422,
+    "missing_asset",
+    "omitting hosted DLC slot",
+  );
+
+  // Build #1: pass only download = true slot (zh-patch); gamedata (download = false) is auto-resolved with 0 B upload.
+  const s5Open1 = await json(
+    await call("POST", `${S5}/builds`, {
+      token: agent,
+      body: {
+        gizlet_toml: s5Toml,
+        art: [],
+        assets: [{ name: "zh-patch", size: dlcV1.length, sha256: sha(dlcV1) }],
+      },
+    }),
+    201,
+    "opening Schema 5 build 1",
+  );
+  if (
+    s5Open1.missing_assets.length !== 1 ||
+    s5Open1.missing_assets[0].sha256 !== sha(dlcV1) ||
+    s5Open1.resolved_assets.length !== 2 ||
+    s5Open1.resolved_assets[0].download !== false ||
+    "sha256" in s5Open1.resolved_assets[0] ||
+    s5Open1.resolved_assets[1].sha256 !== sha(dlcV1)
+  ) {
+    fail(`unexpected Schema 5 open build answer: ${JSON.stringify(s5Open1)}`);
+  }
+  const s5Os1 = await patchSplit(await fixturePackage(OS, { id: s5Id, name: "Schema5 Hosted", version: "0.1.0", pad: 101 }), s5Open1.version, s5Open1.resolved_assets);
+  const s5Web1Raw = (() => {
+    const manifest = Buffer.from(
+      `${JSON.stringify({ schema: 2, kind: "app", id: s5Id, name: "Schema5 Hosted", version: "0.1.0", runtime: 1, target: "wasm32-unknown-emscripten", tier: "full", entry: "index.html" }, null, 2)}\n`,
+    );
+    const body = Buffer.from("<!doctype html><p>s5-web</p>", "utf8");
+    const cs = `${sha(body)}  index.html\n${sha(manifest)}  manifest.json\n`;
+    return makeStoredZip([["index.html", body], ["manifest.json", manifest], ["CHECKSUMS", cs]]);
+  })();
+  const s5Web1 = await patchSplit(s5Web1Raw, s5Open1.version, s5Open1.resolved_assets);
+  const s5Reg1 = await json(
+    await call("PUT", `${S5}/builds/${s5Open1.build}/packages`, {
+      token: s5Open1.upload_token,
+      body: {
+        packages: [
+          { target: OS.target, tier: OS.tier, size: s5Os1.length, sha256: sha(s5Os1) },
+          { target: "wasm32-unknown-emscripten", tier: "full", size: s5Web1.length, sha256: sha(s5Web1) },
+        ],
+      },
+    }),
+    200,
+    "registering Schema 5 build 1 packages",
+  );
+  await uploadMissing(
+    S5,
+    s5Open1.build,
+    s5Open1.upload_token,
+    s5Reg1.part_size,
+    s5Reg1.missing,
+    new Map([
+      [sha(s5Os1), s5Os1],
+      [sha(s5Web1), s5Web1],
+      [sha(dlcV1), dlcV1],
+    ]),
+  );
+  const s5Sub1 = await json(await call("POST", `${S5}/builds/${s5Open1.build}/submit`, { token: s5Open1.upload_token }), 202, "submitting Schema 5 build 1");
+  await waitFor(S5, s5Sub1.tag);
+  await json(await call("POST", `${S5}/stable`, { token: web, origin: SITE, body: { tag: s5Sub1.tag } }), 200, "promoting Schema 5 build 1 to stable");
+
+  // split omitted or split=1 -> 409 launcher_upgrade_required; split=2 -> 200 with full Schema 5 assets[]
+  await refused(await call("GET", `${S5}/install?target=${OS.target}&tier=${OS.tier}`), 409, "launcher_upgrade_required", "Schema 5 install without split");
+  await refused(await call("GET", `${S5}/install?target=${OS.target}&tier=${OS.tier}&split=1`), 409, "launcher_upgrade_required", "Schema 5 install with split=1");
+  const s5Install = await json(await call("GET", `${S5}/install?target=${OS.target}&tier=${OS.tier}&split=2`), 200, "Schema 5 install with split=2");
+  if (
+    s5Install.package.assets?.length !== 2 ||
+    s5Install.package.assets[0].download !== false ||
+    "url" in s5Install.package.assets[0] ||
+    "sha256" in s5Install.package.assets[0] ||
+    s5Install.package.assets[1].download !== true ||
+    s5Install.package.assets[1].required !== false ||
+    s5Install.package.assets[1].sha256 !== sha(dlcV1)
+  ) {
+    fail(`unexpected Schema 5 install assets: ${JSON.stringify(s5Install.package)}`);
+  }
+
+  // Direct /assets/<repo> redirect gating: split=1 -> 409, split=2 -> 302
+  const dlSplit1 = await fetch(`${BASE}/assets/${s5Repo}?target=${OS.target}&tier=${OS.tier}&split=1`, { redirect: "manual" });
+  await dlSplit1.body?.cancel();
+  if (dlSplit1.status !== 409) fail(`expected 409 for Schema 5 /assets/?split=1, got ${dlSplit1.status}`);
+  const dlSplit2 = await fetch(`${BASE}/assets/${s5Repo}?target=${OS.target}&tier=${OS.tier}&split=2`, { redirect: "manual" });
+  await dlSplit2.body?.cancel();
+  if (dlSplit2.status !== 302) fail(`expected 302 for Schema 5 /assets/?split=2, got ${dlSplit2.status}`);
+
+  // /play/ MUST be blocked for apps with required && download=false (both page and asset file)
+  const blockedPlayPage = await fetch(`${BASE}/play/${s5Repo}`);
+  await blockedPlayPage.body?.cancel();
+  if (blockedPlayPage.status !== 404) fail(`expected 404 for /play/${s5Repo} with required local slot, got ${blockedPlayPage.status}`);
+  const blockedPlayFile = await fetch(`${BASE}/play/${s5Repo}/${encodeURIComponent(s5Sub1.tag)}/index.html`);
+  await blockedPlayFile.body?.cancel();
+  if (blockedPlayFile.status !== 404) fail(`expected 404 for /play/.../index.html with required local slot, got ${blockedPlayFile.status}`);
+
+  // Store HTML page shows local-data badge, hides gz-play, and lists optional DLC
+  const s5HtmlRes = await fetch(`${BASE}/${s5Repo}?lang=en`);
+  const s5Html = await s5HtmlRes.text();
+  if (s5HtmlRes.status !== 200 || !s5Html.includes("Local game data required") || !s5Html.includes("Chinese Patch") || s5Html.includes("gz-play")) {
+    fail(`unexpected Schema 5 store HTML: status=${s5HtmlRes.status}`);
+  }
+
+  // /updates gating: split: true / split: 1 -> launcher_upgrade_required; split: 2 -> update
+  const s5Upd1 = await json(
+    await call("POST", "/api/v1/updates", {
+      body: { target: OS.target, tier: OS.tier, split: 1, installed: [{ repo: s5Repo, repository_id: s5Install.repository_id, id: s5Id, version: "0.0.1" }] },
+    }),
+    200,
+    "Schema 5 updates with split: 1",
+  );
+  if (s5Upd1.gizlets[0].status !== "launcher_upgrade_required") fail(`expected launcher_upgrade_required for split: 1: ${JSON.stringify(s5Upd1)}`);
+  const s5Upd2 = await json(
+    await call("POST", "/api/v1/updates", {
+      body: { target: OS.target, tier: OS.tier, split: 2, installed: [{ repo: s5Repo, repository_id: s5Install.repository_id, id: s5Id, version: "0.0.1" }] },
+    }),
+    200,
+    "Schema 5 updates with split: 2",
+  );
+  if (s5Upd2.gizlets[0].status !== "update" || s5Upd2.gizlets[0].package?.assets?.length !== 2) {
+    fail(`expected Schema 5 update for split: 2: ${JSON.stringify(s5Upd2)}`);
+  }
+
+  // Build #2: reuse zh-patch (0 B) while keeping gamedata (download=false)
+  const s5Open2 = await json(
+    await call("POST", `${S5}/builds`, {
+      token: agent,
+      body: { gizlet_toml: s5Toml, art: [], assets: [{ name: "zh-patch", reuse: true }] },
+    }),
+    201,
+    "opening Schema 5 build 2 with DLC reuse",
+  );
+  if (s5Open2.missing_assets.length !== 0 || s5Open2.resolved_assets[1].reused !== true) {
+    fail(`expected 0 B DLC reuse on Schema 5 build 2: ${JSON.stringify(s5Open2)}`);
+  }
+
+  // Schema 5 web app with ONLY optional hosted DLC (no required local slots) MUST serve layered /play/ files!
+  const w5Slug = `w5-${Date.now()}`;
+  const w5Id = `io.gizlet.w5${Date.now()}`;
+  const w5Repo = `gizlet.io/${OWNER.toLowerCase()}/${w5Slug}`;
+  const W5 = `/api/v1/gizlets/${w5Repo}`;
+  await json(await call("POST", "/api/v1/hosted", { token: web, origin: SITE, body: { slug: w5Slug, id: w5Id, name: "Web DLC Hosted" } }), 201, "creating Schema 5 web DLC gizlet");
+  const w5Toml = [
+    `id = "${w5Id}"`,
+    'name = "Web DLC Hosted"',
+    'version = "0.1.0"',
+    `hosted = "${w5Repo}"`,
+    "",
+    "[[assets]]",
+    'name = "bonus"',
+    'title = "Bonus Pack"',
+    'mount = "dlc/bonus"',
+    'kind = "dir"',
+    "download = true",
+    "required = false",
+    "",
+    "[[packages]]",
+    'target = "wasm32-unknown-emscripten"',
+    'tier = "full"',
+    'entry = "index.html"',
+    'assets = ["bonus"]',
+  ].join("\n");
+  const bonusGzla = makeGzlaBuf(w5Id, "bonus", "dlc/bonus", { "hello.txt": "schema5-web-dlc-ok" });
+  const w5Open = await json(
+    await call("POST", `${W5}/builds`, {
+      token: agent,
+      body: { gizlet_toml: w5Toml, art: [], assets: [{ name: "bonus", size: bonusGzla.length, sha256: sha(bonusGzla) }] },
+    }),
+    201,
+    "opening Schema 5 web DLC build",
+  );
+  const w5Raw = (() => {
+    const manifest = Buffer.from(
+      `${JSON.stringify({ schema: 2, kind: "app", id: w5Id, name: "Web DLC Hosted", version: "0.1.0", runtime: 1, target: "wasm32-unknown-emscripten", tier: "full", entry: "index.html" }, null, 2)}\n`,
+    );
+    const body = Buffer.from("<!doctype html><p>w5-layered</p>", "utf8");
+    const cs = `${sha(body)}  index.html\n${sha(manifest)}  manifest.json\n`;
+    return makeStoredZip([["index.html", body], ["manifest.json", manifest], ["CHECKSUMS", cs]]);
+  })();
+  const w5Patched = await patchSplit(w5Raw, w5Open.version, w5Open.resolved_assets);
+  const w5Reg = await json(
+    await call("PUT", `${W5}/builds/${w5Open.build}/packages`, {
+      token: w5Open.upload_token,
+      body: { packages: [{ target: "wasm32-unknown-emscripten", tier: "full", size: w5Patched.length, sha256: sha(w5Patched) }] },
+    }),
+    200,
+    "registering Schema 5 web DLC package",
+  );
+  await uploadMissing(W5, w5Open.build, w5Open.upload_token, w5Reg.part_size, w5Reg.missing, new Map([[sha(w5Patched), w5Patched], [sha(bonusGzla), bonusGzla]]));
+  const w5Sub = await json(await call("POST", `${W5}/builds/${w5Open.build}/submit`, { token: w5Open.upload_token }), 202, "submitting Schema 5 web DLC");
+  await waitFor(W5, w5Sub.tag);
+  await json(await call("POST", `${W5}/stable`, { token: web, origin: SITE, body: { tag: w5Sub.tag } }), 200, "promoting Schema 5 web DLC");
+  const w5PlayFile = await fetch(`${BASE}/play/${w5Repo}/${encodeURIComponent(w5Sub.tag)}/dlc/bonus/hello.txt`);
+  if (w5PlayFile.status !== 200 || (await w5PlayFile.text()) !== "schema5-web-dlc-ok") {
+    fail(`expected 200 layered /play/ file for split=2 hosted DLC, got ${w5PlayFile.status}`);
+  }
+  log("developer", `Schema 5 asset slots (${s5Repo}, ${w5Repo}) passed hosted upload, 422 extra_asset, split=2 gating, /play/ gating, and layered DLC serving`);
 }
 
 console.log(`hosted simulation passed: ${step} steps`);

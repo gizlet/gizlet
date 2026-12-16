@@ -21,7 +21,7 @@ import { deleteGizlet, indexRelease, refreshLatest } from "./registry";
 import { artKey, deletePrefix } from "./r2";
 import { hostedRef, isHostedKey, pagePath, repoRef, slugOk, type RepoRef } from "./repo";
 import { validateSpecDependencies } from "./runtimes";
-import { compareVersions, IndexError, MAX_PACKAGE_BYTES, MAX_TOML_BYTES, parseGizletToml, platformOf, storedSpec, type Category, type GamePlatform, type GizletToml, type Kind, type Platform, type Tier } from "./schema";
+import { compareVersions, IndexError, MAX_PACKAGE_BYTES, MAX_TOML_BYTES, packageAssetsSchema, parseGizletToml, platformOf, storedSpec, type AssetKind, type Category, type DetectRule, type GamePlatform, type GizletToml, type Kind, type Platform, type Tier } from "./schema";
 import { MAX_WEB_PACKAGE, WEB_TARGET } from "./check";
 
 /** Every part of a blob except its last is 16 MiB (over R2's 5 MiB minimum, <20s on slow links). */
@@ -236,20 +236,33 @@ export function inspect(text: unknown) {
     platform: spec.kind === "app" ? (spec.platform ?? "native") : null,
     hosted: spec.hosted ?? null,
     files: artPaths(spec),
-    assets: (spec.assets ?? []).map((a) => ({ name: a.name, mount: a.mount, file: a.file })),
-    packages: spec.packages.map((p) => ({
-      target: p.target,
-      tier: p.tier,
-      entry: p.entry ?? null,
-      platform: platformOf(p.target),
-      ...(p.rootfs ? { rootfs: p.rootfs } : {}),
-      ...(p.runner ? { runner: p.runner } : {}),
-      ...(p.runtimes?.length ? { runtimes: p.runtimes } : {}),
-      ...(p.args?.length ? { args: p.args } : {}),
-      ...(p.payload ? { payload: p.payload } : {}),
-      ...(p.mount_names?.length ? { mount_names: p.mount_names } : {}),
-      ...(p.assets?.length ? { assets: p.assets } : {}),
+    assets: (spec.assets ?? []).map((a) => ({
+      name: a.name,
+      mount: a.mount,
+      kind: a.kind ?? "dir",
+      download: a.download ?? true,
+      required: a.required ?? true,
+      ...(a.title ? { title: a.title } : {}),
+      ...(a.titles && Object.keys(a.titles).length ? { titles: a.titles } : {}),
+      ...(a.detect?.length ? { detect: a.detect } : {}),
+      ...(a.download === false ? {} : { file: a.file }),
     })),
+    packages: spec.packages.map((p) => {
+      const schema = packageAssetsSchema(spec, p);
+      return {
+        target: p.target,
+        tier: p.tier,
+        entry: p.entry ?? null,
+        platform: platformOf(p.target),
+        ...(p.rootfs ? { rootfs: p.rootfs } : {}),
+        ...(p.runner ? { runner: p.runner } : {}),
+        ...(p.runtimes?.length ? { runtimes: p.runtimes } : {}),
+        ...(p.args?.length ? { args: p.args } : {}),
+        ...(p.payload ? { payload: p.payload } : {}),
+        ...(p.mount_names?.length ? { mount_names: p.mount_names } : {}),
+        ...(p.assets?.length ? { assets: p.assets, ...(schema ? { schema } : {}) } : {}),
+      };
+    }),
   };
 }
 
@@ -484,31 +497,32 @@ async function latestReusableAssets(
   env: Env,
   repo: string,
   latestReady: { tag: string; revision: number; spec_json: string } | undefined,
-): Promise<{ name: string; mount: string; file: string; size: number; sha256: string }[]> {
+): Promise<{ name: string; mount: string; kind: AssetKind; file: string; size: number; sha256: string }[]> {
   if (!latestReady) return [];
   let declaredOrder: string[];
   try {
-    declaredOrder = (storedSpec(latestReady.spec_json, repo).assets ?? []).map((a) => a.name);
+    declaredOrder = (storedSpec(latestReady.spec_json, repo).assets ?? []).filter((a) => a.download !== false).map((a) => a.name);
   } catch {
     return [];
   }
   if (!declaredOrder.length) return [];
   const { results } = await env.DB.prepare(
-    `SELECT a.name, a.mount, a.file, a.size, a.sha256, a.object
+    `SELECT a.name, a.mount, a.kind, a.file, a.size, a.sha256, a.object
        FROM release_assets a
       WHERE a.repo = ?1 AND a.tag = ?2 AND a.revision = ?3
+        AND a.download = 1
         AND a.size IS NOT NULL AND a.sha256 IS NOT NULL AND a.object IS NOT NULL
         AND NOT EXISTS (SELECT 1 FROM infected i WHERE i.sha256 = a.sha256)`,
   )
     .bind(repo, latestReady.tag, latestReady.revision)
-    .all<{ name: string; mount: string; file: string; size: number; sha256: string; object: string }>();
+    .all<{ name: string; mount: string; kind: AssetKind; file: string; size: number; sha256: string; object: string }>();
   if (!results.length) return [];
   const byName = new Map(results.map((r) => [r.name, r]));
   const ordered = declaredOrder.map((n) => byName.get(n)).filter((x): x is NonNullable<typeof x> => Boolean(x));
   const checks = await Promise.all(
     ordered.map(async (a) => {
       const head = await env.BUCKET.head(a.object);
-      return head && head.size === a.size ? { name: a.name, mount: a.mount, file: a.file, size: a.size, sha256: a.sha256 } : null;
+      return head && head.size === a.size ? { name: a.name, mount: a.mount, kind: a.kind ?? "dir", file: a.file, size: a.size, sha256: a.sha256 } : null;
     }),
   );
   return checks.filter((x): x is NonNullable<typeof x> => x !== null);
@@ -632,7 +646,7 @@ async function buildManageState(env: Env, target: ManageTarget) {
     const promotable = status === "ready" && !isStable && inR2 && target.canManage && !target.takenDown;
     let hasAssets = false;
     try {
-      hasAssets = Boolean(storedSpec(r.spec_json, target.repo).assets?.length);
+      hasAssets = Boolean(storedSpec(r.spec_json, target.repo).assets?.some((a) => a.download !== false));
     } catch {
       hasAssets = false;
     }
@@ -928,9 +942,15 @@ async function resolveArtInputs(env: Env, repo: string, spec: GizletToml, body: 
   return out;
 }
 
-interface ResolvedAsset {
+interface ResolvedHostedAsset {
   name: string;
   mount: string;
+  kind: AssetKind;
+  download: true;
+  required: boolean;
+  title?: string;
+  titles?: Record<string, string>;
+  detect?: DetectRule[];
   file: string;
   sha256: string;
   size: number;
@@ -938,27 +958,45 @@ interface ResolvedAsset {
   verifiedReady: boolean;
 }
 
+interface ResolvedLocalAsset {
+  name: string;
+  mount: string;
+  kind: AssetKind;
+  download: false;
+  required: boolean;
+  title?: string;
+  titles?: Record<string, string>;
+  detect?: DetectRule[];
+}
+
+type ResolvedAsset = ResolvedHostedAsset | ResolvedLocalAsset;
+
 async function resolveAssetInputs(env: Env, repo: string, spec: GizletToml, body: Record<string, unknown> | null): Promise<ResolvedAsset[]> {
   const expectedAssets = spec.assets ?? [];
-  const rawAssets = body?.assets === undefined && expectedAssets.length === 0 ? [] : body?.assets;
-  if (rawAssets === undefined && expectedAssets.length > 0) {
+  const hostedAssets = expectedAssets.filter((a) => a.download !== false);
+  const localAssetNames = new Set(expectedAssets.filter((a) => a.download === false).map((a) => a.name));
+  const rawAssets = body?.assets === undefined && hostedAssets.length === 0 ? [] : body?.assets;
+  if (rawAssets === undefined && hostedAssets.length > 0) {
     throw new HostedProblem(
       422,
       "missing_asset",
-      `gizlet.toml declares [[assets]] (${expectedAssets.map((a) => a.name).join(", ")}); upload or reuse them in Stage 1`,
-      { assets: expectedAssets.map((a) => a.name) },
+      `gizlet.toml declares [[assets]] (${hostedAssets.map((a) => a.name).join(", ")}); upload or reuse them in Stage 1`,
+      { assets: hostedAssets.map((a) => a.name) },
     );
   }
   const webAssetNames = new Set(spec.packages.filter((p) => p.target === WEB_TARGET).flatMap((p) => p.assets ?? []));
   const parsed = wantedList(rawAssets, "assets", (o, i) => {
     if (typeof o.name !== "string" || !o.name) throw new HostedProblem(422, "bad_file", `assets[${i}].name must be an asset pack name`);
+    if (localAssetNames.has(o.name)) {
+      throw new HostedProblem(422, "extra_asset", `asset slot ${o.name} has download = false and must not be uploaded`, { assets: [o.name] });
+    }
     if (o.reuse === true) return { name: o.name, reuse: true as const };
     const max = webAssetNames.has(o.name) ? MAX_WEB_PACKAGE : MAX_PACKAGE_BYTES;
     return { name: o.name, reuse: false as const, ...sizeAndSum(o, `assets[${i}] (${o.name})`, max) };
   });
 
-  const expectedByName = new Map(expectedAssets.map((a) => [a.name, a]));
-  const missingNames = expectedAssets.filter((a) => !parsed.some((p) => p.name === a.name)).map((a) => a.name);
+  const hostedByName = new Map(hostedAssets.map((a) => [a.name, a]));
+  const missingNames = hostedAssets.filter((a) => !parsed.some((p) => p.name === a.name)).map((a) => a.name);
   if (missingNames.length) {
     throw new HostedProblem(
       422,
@@ -967,7 +1005,7 @@ async function resolveAssetInputs(env: Env, repo: string, spec: GizletToml, body
       { assets: missingNames },
     );
   }
-  const extraNames = parsed.filter((p) => !expectedByName.has(p.name)).map((p) => p.name);
+  const extraNames = parsed.filter((p) => !hostedByName.has(p.name)).map((p) => p.name);
   if (extraNames.length || new Set(parsed.map((p) => p.name)).size !== parsed.length) {
     throw new HostedProblem(
       422,
@@ -995,11 +1033,24 @@ async function resolveAssetInputs(env: Env, repo: string, spec: GizletToml, body
   const parsedByName = new Map(parsed.map((p) => [p.name, p]));
   const out: ResolvedAsset[] = [];
   for (const declared of expectedAssets) {
+    const base = {
+      name: declared.name,
+      mount: declared.mount,
+      kind: declared.kind ?? ("dir" as AssetKind),
+      required: declared.required !== false,
+      ...(declared.title ? { title: declared.title } : {}),
+      ...(declared.titles && Object.keys(declared.titles).length ? { titles: declared.titles } : {}),
+      ...(declared.detect?.length ? { detect: declared.detect } : {}),
+    };
+    if (declared.download === false) {
+      out.push({ ...base, download: false });
+      continue;
+    }
     const item = parsedByName.get(declared.name)!;
     if (!item.reuse) {
       out.push({
-        name: declared.name,
-        mount: declared.mount,
+        ...base,
+        download: true,
         file: declared.file,
         sha256: item.sha256,
         size: item.size,
@@ -1009,20 +1060,24 @@ async function resolveAssetInputs(env: Env, repo: string, spec: GizletToml, body
       continue;
     }
     const prev = await env.DB.prepare(
-      `SELECT a.mount, a.size, a.sha256, a.object
+      `SELECT a.mount, a.kind, a.size, a.sha256, a.object
          FROM release_assets a
         WHERE a.repo = ?1 AND a.tag = ?2 AND a.revision = ?3 AND a.name = ?4
+          AND a.download = 1
           AND a.size IS NOT NULL AND a.sha256 IS NOT NULL AND a.object IS NOT NULL
           AND NOT EXISTS (SELECT 1 FROM infected i WHERE i.sha256 = a.sha256)`,
     )
       .bind(repo, latestReady!.tag, latestReady!.revision, declared.name)
-      .first<{ mount: string; size: number; sha256: string; object: string }>();
-    if (!prev || prev.mount !== declared.mount) {
+      .first<{ mount: string; kind: AssetKind; size: number; sha256: string; object: string }>();
+    const prevKind = prev?.kind ?? "dir";
+    if (!prev || prev.mount !== declared.mount || prevKind !== base.kind) {
       throw new HostedProblem(
         422,
         "missing_asset",
         prev
-          ? `asset pack ${declared.name} changed mount from ${JSON.stringify(prev.mount)} to ${JSON.stringify(declared.mount)}; upload a new .gzla`
+          ? prev.mount !== declared.mount
+            ? `asset pack ${declared.name} changed mount from ${JSON.stringify(prev.mount)} to ${JSON.stringify(declared.mount)}; upload a new .gzla`
+            : `asset pack ${declared.name} changed kind from ${JSON.stringify(prevKind)} to ${JSON.stringify(base.kind)}; upload a new .gzla`
           : `asset pack ${declared.name} is not available in the latest ready release (${latestReady!.tag}); upload it with this build`,
         { assets: [declared.name] },
       );
@@ -1051,8 +1106,8 @@ async function resolveAssetInputs(env: Env, repo: string, spec: GizletToml, body
       });
     }
     out.push({
-      name: declared.name,
-      mount: declared.mount,
+      ...base,
+      download: true,
       file: declared.file,
       sha256: prev.sha256,
       size: prev.size,
@@ -1128,15 +1183,16 @@ async function reserveBuild(
     resolveArtInputs(env, target.repo, spec, body),
     resolveAssetInputs(env, target.repo, spec, body),
   ]);
+  const hostedAssets = assets.filter((a): a is ResolvedHostedAsset => a.download);
   const stage1Blobs = new Map<string, { size: number; verifiedReady: boolean }>();
-  for (const item of [...art, ...assets]) {
+  for (const item of [...art, ...hostedAssets]) {
     const prev = stage1Blobs.get(item.sha256);
     if (prev && prev.size !== item.size) throw new HostedProblem(422, "bad_file", `two files share sha256 ${item.sha256} but not their size`);
     stage1Blobs.set(item.sha256, { size: item.size, verifiedReady: Boolean(prev?.verifiedReady || item.verifiedReady) });
   }
   const shas = [...stage1Blobs.keys()];
   const artShas = [...new Set(art.map((a) => a.sha256))];
-  const assetShas = [...new Set(assets.map((a) => a.sha256))];
+  const assetShas = [...new Set(hostedAssets.map((a) => a.sha256))];
   const stored = shas.length
     ? (
         await env.DB.prepare("SELECT sha256, size, complete FROM hosted_blobs WHERE repo = ? AND sha256 IN (SELECT value FROM json_each(?))")
@@ -1169,7 +1225,7 @@ async function reserveBuild(
     ...art.map((a) =>
       env.DB.prepare("INSERT INTO hosted_build_files (repo, build, kind, path, sha256, size) VALUES (?, ?, 'art', ?, ?, ?)").bind(target.repo, build, a.path, a.sha256, a.size),
     ),
-    ...assets.map((a) =>
+    ...hostedAssets.map((a) =>
       env.DB.prepare("INSERT INTO hosted_build_files (repo, build, kind, path, sha256, size) VALUES (?, ?, 'asset', ?, ?, ?)").bind(target.repo, build, a.name, a.sha256, a.size),
     ),
     ...shas.map((sha) => {
@@ -1197,14 +1253,33 @@ async function reserveBuild(
     status: "reserved" as const,
     part_size: size,
     upload_token: uploadToken,
-    resolved_assets: assets.map((a) => ({
-      name: a.name,
-      mount: a.mount,
-      file: a.file,
-      size: a.size,
-      sha256: a.sha256,
-      reused: a.reused,
-    })),
+    resolved_assets: assets.map((a) =>
+      a.download
+        ? {
+            name: a.name,
+            mount: a.mount,
+            kind: a.kind,
+            download: true as const,
+            required: a.required,
+            ...(a.title ? { title: a.title } : {}),
+            ...(a.titles ? { titles: a.titles } : {}),
+            ...(a.detect ? { detect: a.detect } : {}),
+            file: a.file,
+            size: a.size,
+            sha256: a.sha256,
+            reused: a.reused,
+          }
+        : {
+            name: a.name,
+            mount: a.mount,
+            kind: a.kind,
+            download: false as const,
+            required: a.required,
+            ...(a.title ? { title: a.title } : {}),
+            ...(a.titles ? { titles: a.titles } : {}),
+            ...(a.detect ? { detect: a.detect } : {}),
+          },
+    ),
     missing_art: artShas.filter((s) => !complete.has(s)).map((sha) => ({ sha256: sha, size: stage1Blobs.get(sha)!.size, parts: parts(stage1Blobs.get(sha)!.size) })),
     missing_assets: assetShas.filter((s) => !complete.has(s)).map((sha) => ({ sha256: sha, size: stage1Blobs.get(sha)!.size, parts: parts(stage1Blobs.get(sha)!.size) })),
     expires_at: iso(now + BUILD_TTL_MS),
@@ -1664,17 +1739,18 @@ export async function setStableTag(
     env.DB.prepare("SELECT target, tier, object, size, sha256 FROM packages WHERE repo = ? AND tag = ? AND revision = ?")
       .bind(target.repo, tag, rel.revision)
       .all<Pick<PackageRow, "target" | "tier" | "object" | "size" | "sha256">>(),
-    env.DB.prepare("SELECT name, object, size, sha256 FROM release_assets WHERE repo = ? AND tag = ? AND revision = ?")
+    env.DB.prepare("SELECT name, download, object, size, sha256 FROM release_assets WHERE repo = ? AND tag = ? AND revision = ?")
       .bind(target.repo, tag, rel.revision)
-      .all<Pick<ReleaseAssetRow, "name" | "object" | "size" | "sha256">>(),
+      .all<Pick<ReleaseAssetRow, "name" | "download" | "object" | "size" | "sha256">>(),
   ]);
+  const hostedAssets = assets.filter((a) => a.download !== 0);
   if (!pkgs.length || pkgs.some((p) => !p.object || !p.size || !p.sha256)) {
     throw new HostedProblem(409, "source_not_mirrored", `${tag} does not have all packages in storage`);
   }
-  if (assets.some((a) => !a.object || !a.size || !a.sha256)) {
+  if (hostedAssets.some((a) => !a.object || !a.size || !a.sha256)) {
     throw new HostedProblem(409, "source_not_mirrored", `${tag} does not have all asset packs in storage`);
   }
-  const shas = [...new Set([...pkgs.map((p) => p.sha256!), ...assets.map((a) => a.sha256!)])];
+  const shas = [...new Set([...pkgs.map((p) => p.sha256!), ...hostedAssets.map((a) => a.sha256!)])];
   const infected = await env.DB.prepare(
     `SELECT error FROM (
        SELECT error FROM infected WHERE sha256 IN (SELECT value FROM json_each(?1))
@@ -1693,7 +1769,7 @@ export async function setStableTag(
       throw new HostedProblem(409, "source_not_mirrored", `${tag} packages are no longer in storage; upload a fresh build first`);
     }
   }
-  for (const a of assets) {
+  for (const a of hostedAssets) {
     const head = await env.BUCKET.head(a.object!);
     if (!head || head.size !== a.size) {
       throw new HostedProblem(409, "source_not_mirrored", `${tag} asset packs are no longer in storage; upload a fresh build first`);
@@ -1727,7 +1803,7 @@ export async function setStableTag(
           )
           AND NOT EXISTS (
             SELECT 1 FROM release_assets a JOIN infected i ON i.sha256 = a.sha256
-             WHERE a.repo = ?2 AND a.tag = ?1 AND a.revision = ?3
+             WHERE a.repo = ?2 AND a.tag = ?1 AND a.revision = ?3 AND a.sha256 IS NOT NULL
           )
           AND NOT EXISTS (
             SELECT 1 FROM package_lineage l JOIN infected i ON i.sha256 = l.source_sha256
@@ -1973,7 +2049,7 @@ export async function sweepHosted(env: Env): Promise<void> {
         )
         AND NOT EXISTS (
           SELECT 1 FROM release_assets a
-           WHERE a.repo = b.repo AND a.object = b.object
+           WHERE a.repo = b.repo AND a.object IS NOT NULL AND a.object = b.object
         )
       LIMIT 100`,
   )

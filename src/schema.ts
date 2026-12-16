@@ -19,13 +19,127 @@ export type Category = (typeof CATEGORIES)[number];
 export const GAME_PLATFORMS = ["native", "portmaster", "nes", "snes", "gb", "gba", "pce", "wswan", "psp", "dc", "naomi", "atomiswave"] as const;
 export type GamePlatform = (typeof GAME_PLATFORMS)[number];
 
+export type AssetKind = "dir" | "file";
+export const ASSET_KINDS: readonly AssetKind[] = ["dir", "file"];
+
+export interface DetectCheck {
+  /** Required in `dir` mode (must appear in the rule's `files`); forbidden in `file` mode. */
+  file?: string;
+  min_bytes?: number;
+  max_bytes?: number;
+  offset?: number;
+  equals?: string | string[];
+  contains?: string;
+  head_bytes?: number;
+  zip_entries?: string[];
+  head_sha256?: string[];
+}
+
+export interface DetectRule {
+  /** `dir` mode only: Steam AppID for desktop library lookup. */
+  steam_app_id?: number;
+  /** `dir` mode only: candidate directory names (case-insensitive single segments). */
+  dirs?: string[];
+  /** `dir` mode required: 1..16 normalized relative paths that must all exist as non-empty regular files. */
+  files?: string[];
+  /** `dir` mode only: normalized relative paths whose presence excludes the directory. */
+  exclude?: string[];
+  /** `dir` mode only: normalized relative subpath mounted instead of the matched directory root. */
+  root?: string;
+  /** `file` mode required: 1..8 lowercase dot-prefixed file extensions (e.g. `.gba`, `.iso`). */
+  extensions?: string[];
+  /** `file` mode only: 64-hex lowercase SHA-256 whitelist (for small files <= 64 MiB). */
+  sha256?: string[];
+  /** Optional O(1) read-only verification checks (<= 4). */
+  checks?: DetectCheck[];
+}
+
 export interface AssetSpec {
-  /** Shared asset pack identifier (`^[a-z0-9][a-z0-9._-]{0,31}$`), unique within gizlet.toml. */
+  /** Shared asset slot identifier (`^[a-z0-9][a-z0-9._-]{0,31}$`), unique within gizlet.toml. */
   name: string;
-  /** Relative POSIX mount path under the app root (`""` mounts at the app root). */
+  /** Relative POSIX mount path under the app root (`""` mounts at the app root; non-empty for `kind = "file"`). */
   mount: string;
-  /** The release asset archive: `<id>-assets-<name>.gzla`. */
+  /** The release asset archive `<id>-assets-<name>.gzla` for hosted (`download !== false`) slots, or `""` for local-only (`download = false`) slots. */
   file: string;
+  /** Slot resource kind (`"dir"` default, or `"file"`). Omitted when `"dir"` to keep Schema 4 specs unchanged. */
+  kind?: AssetKind;
+  /** Whether hosted as `.gzla` (`true` default) or local-only (`false`). Omitted when `true`. */
+  download?: boolean;
+  /** Whether required to launch (`true` default) or optional DLC (`false`). Omitted when `true`. */
+  required?: boolean;
+  /** Display title in Launcher asset slot lists (max 80 chars). */
+  title?: string;
+  /** Localized display titles keyed by language tag (max 80 chars each). */
+  titles?: Record<string, string>;
+  /** Up to 4 declarative local detection rules (`[[assets.detect]]`). */
+  detect?: DetectRule[];
+}
+
+/**
+ * Split capability level stored in `packages.split`:
+ *   0 = single package (Schema 1-3)
+ *   1 = required hosted split `.gzla` packs (Schema 4)
+ *   2 = Schema 5 asset slots (optional DLC, local unhosted, file kind, title/titles, or detect rules)
+ */
+export type SplitLevel = 0 | 1 | 2;
+
+/** Whether an `[[assets]]` slot uses any Schema 5 feature beyond Schema 4 defaults. */
+export function assetUsesSchema5(
+  a: Pick<AssetSpec, "kind" | "download" | "required" | "title" | "titles" | "detect">,
+): boolean {
+  return (
+    (a.kind ?? "dir") !== "dir" ||
+    (a.download ?? true) !== true ||
+    (a.required ?? true) !== true ||
+    Boolean(a.title) ||
+    Boolean(a.titles && Object.keys(a.titles).length > 0) ||
+    Boolean(a.detect && a.detect.length > 0)
+  );
+}
+
+/** Whether a slot can be locally mounted at runtime (`download = false` or declares `[[assets.detect]]`). */
+export function isLocalMountableAsset(a: Pick<AssetSpec, "download" | "detect">): boolean {
+  return a.download === false || Boolean(a.detect && a.detect.length > 0);
+}
+
+/** Whether two normalized mount paths are identical or ancestor/descendant of each other (case/NFC-folded). */
+export function mountsOverlap(a: string, b: string): boolean {
+  const la = a.normalize("NFC").toLowerCase();
+  const lb = b.normalize("NFC").toLowerCase();
+  if (la === lb || la === "" || lb === "") return true;
+  return la.startsWith(`${lb}/`) || lb.startsWith(`${la}/`);
+}
+
+/** Compute `packages.split` (0, 1, or 2) from the assets referenced by `pkg`. */
+export function packageSplitLevel(spec: Pick<GizletToml, "assets">, pkg: Pick<PackageSpec, "assets">): SplitLevel {
+  const names = pkg.assets ?? [];
+  if (!names.length) return 0;
+  const byName = new Map((spec.assets ?? []).map((a) => [a.name, a]));
+  for (const name of names) {
+    const a = byName.get(name);
+    if (a && assetUsesSchema5(a)) return 2;
+  }
+  return 1;
+}
+
+/** Minimum compatible manifest.json schema (4 or 5) for a package with `assets`, or null when it references none. */
+export function packageAssetsSchema(spec: Pick<GizletToml, "assets">, pkg: Pick<PackageSpec, "assets">): 4 | 5 | null {
+  const level = packageSplitLevel(spec, pkg);
+  return level === 2 ? 5 : level === 1 ? 4 : null;
+}
+
+/** Parse `?split=` query parameter into capability level (`"2"` -> 2, `"1"` -> 1, omitted/other -> 0). */
+export function parseSplitQuery(value: string | undefined | null): SplitLevel {
+  if (value === "2") return 2;
+  if (value === "1") return 1;
+  return 0;
+}
+
+/** Parse JSON body `split` field into capability level (`2` -> 2, `true` or `1` -> 1, omitted/other -> 0). */
+export function parseSplitBody(value: unknown): SplitLevel {
+  if (value === 2) return 2;
+  if (value === true || value === 1) return 1;
+  return 0;
 }
 
 export interface PackageSpec {
@@ -292,6 +406,284 @@ export function isAssetMount(s: string): boolean {
   return first !== ".gizlet";
 }
 
+export const MAX_DETECT_RULES = 4;
+const MAX_DETECT_DIRS = 8;
+const MAX_DETECT_FILES = 16;
+const MAX_DETECT_EXCLUDE = 8;
+const MAX_DETECT_EXTENSIONS = 8;
+const MAX_DETECT_SHA256 = 16;
+const MAX_DETECT_CHECKS = 4;
+const MAX_DETECT_OFFSET = 1024 * 1024;
+const MAX_DETECT_LITERAL_BYTES = 64;
+const MAX_DETECT_EQUALS_ITEMS = 16;
+const MAX_DETECT_HEAD_BYTES = 65536;
+const MAX_DETECT_ZIP_ENTRIES = 8;
+const SHA256_LOWER = /^[0-9a-f]{64}$/;
+const DETECT_EXT = /^\.[a-z0-9][a-z0-9._+-]{0,15}$/;
+const UTF8_ENC = new TextEncoder();
+
+/** Normalized relative POSIX path for `[[assets.detect]]` (`files`, `exclude`, `root`, `zip_entries`). */
+export function isDetectPath(s: unknown): s is string {
+  return typeof s === "string" && isPackagePath(s) && !/[\u0000-\u001f\u007f]/.test(s);
+}
+
+/** Single-segment directory name for `[[assets.detect]].dirs` (spaces allowed, e.g. "GTA San Andreas"). */
+function isDetectDirName(s: unknown): s is string {
+  return (
+    typeof s === "string" &&
+    s.length > 0 &&
+    s.length <= 200 &&
+    s.trim().length > 0 &&
+    !/[/\\:\u0000-\u001f\u007f]/.test(s) &&
+    s !== "." &&
+    s !== ".."
+  );
+}
+
+function isDetectExtension(s: unknown): s is string {
+  return typeof s === "string" && DETECT_EXT.test(s) && !s.includes("..") && !s.endsWith(".");
+}
+
+function detectLiteral(v: unknown, field: string): string {
+  if (typeof v !== "string" || v.length === 0 || UTF8_ENC.encode(v).length > MAX_DETECT_LITERAL_BYTES) {
+    throw new IndexError(`${field} must be a non-empty string of at most ${MAX_DETECT_LITERAL_BYTES} UTF-8 bytes`);
+  }
+  return v;
+}
+
+function parseDetectCheck(raw: unknown, field: string, kind: AssetKind, ruleFiles: readonly string[]): DetectCheck {
+  if (!isTable(raw)) throw new IndexError(`${field} must be a table`);
+  if (kind === "file" && raw.file !== undefined) {
+    throw new IndexError(`${field}.file is only allowed when kind = "dir"`);
+  }
+  only(
+    raw,
+    field,
+    kind === "dir"
+      ? ["file", "min_bytes", "max_bytes", "offset", "equals", "contains", "head_bytes", "zip_entries", "head_sha256"]
+      : ["min_bytes", "max_bytes", "offset", "equals", "contains", "head_bytes", "zip_entries", "head_sha256"],
+  );
+
+  const out: DetectCheck = {};
+  if (kind === "dir") {
+    if (typeof raw.file !== "string" || !isDetectPath(raw.file)) {
+      throw new IndexError(`${field}.file must be a canonical relative path listed in files`);
+    }
+    if (!ruleFiles.includes(raw.file)) {
+      throw new IndexError(`${field}.file ${JSON.stringify(raw.file)} must appear in the rule's files list`);
+    }
+    out.file = raw.file;
+  }
+
+  let hasCondition = false;
+  if (raw.min_bytes !== undefined) {
+    if (typeof raw.min_bytes !== "number" || !Number.isSafeInteger(raw.min_bytes) || raw.min_bytes < 0) {
+      throw new IndexError(`${field}.min_bytes must be a non-negative integer`);
+    }
+    out.min_bytes = raw.min_bytes;
+    hasCondition = true;
+  }
+  if (raw.max_bytes !== undefined) {
+    if (typeof raw.max_bytes !== "number" || !Number.isSafeInteger(raw.max_bytes) || raw.max_bytes < 0) {
+      throw new IndexError(`${field}.max_bytes must be a non-negative integer`);
+    }
+    out.max_bytes = raw.max_bytes;
+    hasCondition = true;
+  }
+  if (out.min_bytes !== undefined && out.max_bytes !== undefined && out.min_bytes > out.max_bytes) {
+    throw new IndexError(`${field}.min_bytes (${out.min_bytes}) must not exceed max_bytes (${out.max_bytes})`);
+  }
+
+  if (raw.offset !== undefined || raw.equals !== undefined) {
+    if (raw.offset === undefined || raw.equals === undefined) {
+      throw new IndexError(`${field}: offset and equals must be specified together`);
+    }
+    if (typeof raw.offset !== "number" || !Number.isSafeInteger(raw.offset) || raw.offset < 0 || raw.offset > MAX_DETECT_OFFSET) {
+      throw new IndexError(`${field}.offset must be an integer between 0 and ${MAX_DETECT_OFFSET}`);
+    }
+    out.offset = raw.offset;
+    if (typeof raw.equals === "string") {
+      out.equals = detectLiteral(raw.equals, `${field}.equals`);
+    } else if (Array.isArray(raw.equals) && raw.equals.length >= 1 && raw.equals.length <= MAX_DETECT_EQUALS_ITEMS) {
+      const seen = new Set<string>();
+      out.equals = raw.equals.map((item, j) => {
+        const s = detectLiteral(item, `${field}.equals[${j}]`);
+        if (seen.has(s)) throw new IndexError(`${field}.equals lists ${JSON.stringify(s)} twice`);
+        seen.add(s);
+        return s;
+      });
+    } else {
+      throw new IndexError(`${field}.equals must be a non-empty string or a list of 1 to ${MAX_DETECT_EQUALS_ITEMS} strings`);
+    }
+    hasCondition = true;
+  }
+
+  if (raw.head_bytes !== undefined && raw.contains === undefined) {
+    throw new IndexError(`${field}.head_bytes requires contains`);
+  }
+  if (raw.contains !== undefined) {
+    out.contains = detectLiteral(raw.contains, `${field}.contains`);
+    if (raw.head_bytes !== undefined) {
+      if (typeof raw.head_bytes !== "number" || !Number.isSafeInteger(raw.head_bytes) || raw.head_bytes < 1 || raw.head_bytes > MAX_DETECT_HEAD_BYTES) {
+        throw new IndexError(`${field}.head_bytes must be an integer between 1 and ${MAX_DETECT_HEAD_BYTES}`);
+      }
+      out.head_bytes = raw.head_bytes;
+    }
+    hasCondition = true;
+  }
+
+  if (raw.zip_entries !== undefined) {
+    if (!Array.isArray(raw.zip_entries) || raw.zip_entries.length < 1 || raw.zip_entries.length > MAX_DETECT_ZIP_ENTRIES) {
+      throw new IndexError(`${field}.zip_entries must be a list of 1 to ${MAX_DETECT_ZIP_ENTRIES} canonical relative paths`);
+    }
+    const seen = new Set<string>();
+    out.zip_entries = raw.zip_entries.map((item, j) => {
+      if (!isDetectPath(item)) throw new IndexError(`${field}.zip_entries[${j}] ${JSON.stringify(item)} is not a canonical relative path`);
+      if (seen.has(item)) throw new IndexError(`${field}.zip_entries lists ${JSON.stringify(item)} twice`);
+      seen.add(item);
+      return item;
+    });
+    hasCondition = true;
+  }
+
+  if (raw.head_sha256 !== undefined) {
+    if (!Array.isArray(raw.head_sha256) || raw.head_sha256.length < 1 || raw.head_sha256.length > MAX_DETECT_SHA256) {
+      throw new IndexError(`${field}.head_sha256 must be a list of 1 to ${MAX_DETECT_SHA256} lowercase SHA-256 hex digests`);
+    }
+    const seen = new Set<string>();
+    out.head_sha256 = raw.head_sha256.map((item, j) => {
+      if (typeof item !== "string" || !SHA256_LOWER.test(item)) {
+        throw new IndexError(`${field}.head_sha256[${j}] must be 64 lowercase hex characters`);
+      }
+      if (seen.has(item)) throw new IndexError(`${field}.head_sha256 lists ${item} twice`);
+      seen.add(item);
+      return item;
+    });
+    hasCondition = true;
+  }
+
+  if (!hasCondition) {
+    throw new IndexError(`${field} must specify at least one condition (min_bytes/max_bytes, offset+equals, contains, zip_entries, or head_sha256)`);
+  }
+  return out;
+}
+
+function parseDetectRules(raw: unknown, field: string, kind: AssetKind): DetectRule[] {
+  const items = list(raw, field, MAX_DETECT_RULES);
+  return items.map((entry, i): DetectRule => {
+    const rf = `${field}[${i}]`;
+    if (!isTable(entry)) throw new IndexError(`${rf} must be a table`);
+
+    if (kind === "dir") {
+      for (const bad of ["extensions", "sha256"] as const) {
+        if (entry[bad] !== undefined) throw new IndexError(`${rf}.${bad} is only allowed when kind = "file"`);
+      }
+      only(entry, rf, ["steam_app_id", "dirs", "files", "exclude", "root", "checks"]);
+
+      if (!Array.isArray(entry.files) || entry.files.length < 1 || entry.files.length > MAX_DETECT_FILES) {
+        throw new IndexError(`${rf}.files must be a list of 1 to ${MAX_DETECT_FILES} canonical relative paths`);
+      }
+      const seenFiles = new Set<string>();
+      const files = entry.files.map((item, j) => {
+        if (!isDetectPath(item)) throw new IndexError(`${rf}.files[${j}] ${JSON.stringify(item)} is not a canonical relative path`);
+        if (seenFiles.has(item)) throw new IndexError(`${rf}.files lists ${JSON.stringify(item)} twice`);
+        seenFiles.add(item);
+        return item;
+      });
+
+      const rule: DetectRule = { files };
+
+      if (entry.steam_app_id !== undefined) {
+        if (typeof entry.steam_app_id !== "number" || !Number.isSafeInteger(entry.steam_app_id) || entry.steam_app_id < 1) {
+          throw new IndexError(`${rf}.steam_app_id must be a positive integer`);
+        }
+        rule.steam_app_id = entry.steam_app_id;
+      }
+
+      if (entry.dirs !== undefined) {
+        const rawDirs = list(entry.dirs, `${rf}.dirs`, MAX_DETECT_DIRS);
+        const seenDirs = new Set<string>();
+        const dirs = rawDirs.map((item, j) => {
+          if (!isDetectDirName(item)) throw new IndexError(`${rf}.dirs[${j}] ${JSON.stringify(item)} must be a single-segment directory name`);
+          if (seenDirs.has(item)) throw new IndexError(`${rf}.dirs lists ${JSON.stringify(item)} twice`);
+          seenDirs.add(item);
+          return item;
+        });
+        if (dirs.length) rule.dirs = dirs;
+      }
+
+      if (entry.exclude !== undefined) {
+        const rawExclude = list(entry.exclude, `${rf}.exclude`, MAX_DETECT_EXCLUDE);
+        const seenExclude = new Set<string>();
+        const exclude = rawExclude.map((item, j) => {
+          if (!isDetectPath(item)) throw new IndexError(`${rf}.exclude[${j}] ${JSON.stringify(item)} is not a canonical relative path`);
+          if (seenExclude.has(item)) throw new IndexError(`${rf}.exclude lists ${JSON.stringify(item)} twice`);
+          seenExclude.add(item);
+          return item;
+        });
+        if (exclude.length) rule.exclude = exclude;
+      }
+
+      if (entry.root !== undefined) {
+        if (typeof entry.root !== "string" || (entry.root !== "" && !isDetectPath(entry.root))) {
+          throw new IndexError(`${rf}.root ${JSON.stringify(entry.root)} must be empty or a canonical relative path`);
+        }
+        if (entry.root !== "") rule.root = entry.root;
+      }
+
+      if (entry.checks !== undefined) {
+        const rawChecks = list(entry.checks, `${rf}.checks`, MAX_DETECT_CHECKS);
+        const checks = rawChecks.map((c, j) => parseDetectCheck(c, `${rf}.checks[${j}]`, "dir", files));
+        if (checks.length) rule.checks = checks;
+      }
+
+      return rule;
+    }
+
+    for (const bad of ["steam_app_id", "dirs", "files", "exclude", "root"] as const) {
+      if (entry[bad] !== undefined) throw new IndexError(`${rf}.${bad} is only allowed when kind = "dir"`);
+    }
+    only(entry, rf, ["extensions", "sha256", "checks"]);
+
+    if (!Array.isArray(entry.extensions) || entry.extensions.length < 1 || entry.extensions.length > MAX_DETECT_EXTENSIONS) {
+      throw new IndexError(`${rf}.extensions must be a list of 1 to ${MAX_DETECT_EXTENSIONS} lowercase dot-prefixed extensions`);
+    }
+    const seenExt = new Set<string>();
+    const extensions = entry.extensions.map((item, j) => {
+      if (!isDetectExtension(item)) {
+        throw new IndexError(`${rf}.extensions[${j}] ${JSON.stringify(item)} must be a lowercase dot-prefixed extension such as ".gba"`);
+      }
+      if (seenExt.has(item)) throw new IndexError(`${rf}.extensions lists ${JSON.stringify(item)} twice`);
+      seenExt.add(item);
+      return item;
+    });
+
+    const rule: DetectRule = { extensions };
+
+    if (entry.sha256 !== undefined) {
+      const rawSha = list(entry.sha256, `${rf}.sha256`, MAX_DETECT_SHA256);
+      const seenSha = new Set<string>();
+      const sha256 = rawSha.map((item, j) => {
+        if (typeof item !== "string" || !SHA256_LOWER.test(item)) {
+          throw new IndexError(`${rf}.sha256[${j}] must be 64 lowercase hex characters`);
+        }
+        if (seenSha.has(item)) throw new IndexError(`${rf}.sha256 lists ${item} twice`);
+        seenSha.add(item);
+        return item;
+      });
+      if (sha256.length) rule.sha256 = sha256;
+    }
+
+    if (entry.checks !== undefined) {
+      const rawChecks = list(entry.checks, `${rf}.checks`, MAX_DETECT_CHECKS);
+      const checks = rawChecks.map((c, j) => parseDetectCheck(c, `${rf}.checks[${j}]`, "file", []));
+      if (checks.length) rule.checks = checks;
+    }
+
+    return rule;
+  });
+}
+
 type Table = Record<string, unknown>;
 const isTable = (v: unknown): v is Table => typeof v === "object" && v !== null && !Array.isArray(v) && !(v instanceof Date);
 
@@ -512,13 +904,30 @@ export function parseSpec(o: Table): GizletToml {
     assets = rawAssets.map((a, i): AssetSpec => {
       const f = `assets[${i}]`;
       if (!isTable(a)) throw new IndexError(`${f} must be a table`);
-      only(a, f, ["name", "mount"]);
+      only(a, f, ["name", "mount", "kind", "download", "required", "title", "titles", "detect"]);
       const name = str(a.name, `${f}.name`, 32);
       if (!ASSET_PACK_NAME.test(name)) {
         throw new IndexError(`${f}.name ${JSON.stringify(name)} must match ^[a-z0-9][a-z0-9._-]{0,31}$`);
       }
       if (seenAssets.has(name)) throw new IndexError(`${f}.name ${JSON.stringify(name)} is listed twice`);
       seenAssets.add(name);
+      let assetKind: AssetKind = "dir";
+      if (a.kind !== undefined) {
+        if (!ASSET_KINDS.includes(a.kind as AssetKind)) {
+          throw new IndexError(`${f}.kind must be ${ASSET_KINDS.join(" or ")}`);
+        }
+        assetKind = a.kind as AssetKind;
+      }
+      let download = true;
+      if (a.download !== undefined) {
+        if (typeof a.download !== "boolean") throw new IndexError(`${f}.download must be true or false`);
+        download = a.download;
+      }
+      let required = true;
+      if (a.required !== undefined) {
+        if (typeof a.required !== "boolean") throw new IndexError(`${f}.required must be true or false`);
+        required = a.required;
+      }
       let mount = "";
       if (a.mount !== undefined) {
         if (typeof a.mount !== "string" || !isAssetMount(a.mount)) {
@@ -526,12 +935,32 @@ export function parseSpec(o: Table): GizletToml {
         }
         mount = a.mount;
       }
-      const file = assetFile(id, name);
-      if (!isAssetName(file)) throw new IndexError(`${f}: the asset pack name ${file} is too long`);
-      return { name, mount, file };
+      if (assetKind === "file" && mount === "") {
+        throw new IndexError(`${f}.mount must be a non-empty relative path when kind = "file"`);
+      }
+      const title = a.title === undefined ? undefined : str(a.title, `${f}.title`, 80);
+      const titles = langMap(a.titles, `${f}.titles`, 80);
+      const detect = a.detect === undefined ? [] : parseDetectRules(a.detect, `${f}.detect`, assetKind);
+      let file = "";
+      if (download) {
+        file = assetFile(id, name);
+        if (!isAssetName(file)) throw new IndexError(`${f}: the asset pack name ${file} is too long`);
+      }
+      // Omit Schema 5 fields when at Schema 4 defaults so Schema 4 specs stay identical.
+      return {
+        name,
+        mount,
+        file,
+        ...(assetKind !== "dir" ? { kind: assetKind } : {}),
+        ...(!download ? { download: false } : {}),
+        ...(!required ? { required: false } : {}),
+        ...(title !== undefined ? { title } : {}),
+        ...(Object.keys(titles).length ? { titles } : {}),
+        ...(detect.length ? { detect } : {}),
+      };
     });
   }
-  const declaredAssetNames = new Set(assets.map((a) => a.name));
+  const declaredAssetByName = new Map(assets.map((a) => [a.name, a]));
   const referencedAssets = new Set<string>();
 
   const pkgs = list(o.packages, "packages", 32);
@@ -567,13 +996,29 @@ export function parseSpec(o: Table): GizletToml {
       const resolvedRefs: string[] = [];
       for (const [j, item] of rawRefs.entries()) {
         const refName = str(item, `${f}.assets[${j}]`, 32);
-        if (!declaredAssetNames.has(refName)) {
+        if (!declaredAssetByName.has(refName)) {
           throw new IndexError(`${f}.assets[${j}] ${JSON.stringify(refName)} is not declared in [[assets]]`);
         }
         if (seenRefs.has(refName)) throw new IndexError(`${f}.assets lists ${JSON.stringify(refName)} twice`);
         seenRefs.add(refName);
         referencedAssets.add(refName);
         resolvedRefs.push(refName);
+      }
+      // Locally mountable slots (download = false or declaring detect) in the same package cannot
+      // share identical or ancestor/descendant mount paths.
+      const localMountable = resolvedRefs
+        .map((n) => declaredAssetByName.get(n)!)
+        .filter((a) => isLocalMountableAsset(a));
+      for (let aIdx = 0; aIdx < localMountable.length; aIdx++) {
+        for (let bIdx = aIdx + 1; bIdx < localMountable.length; bIdx++) {
+          const a = localMountable[aIdx]!;
+          const b = localMountable[bIdx]!;
+          if (mountsOverlap(a.mount, b.mount)) {
+            throw new IndexError(
+              `${f}.assets: locally mountable slots ${JSON.stringify(a.name)} (mount ${JSON.stringify(a.mount)}) and ${JSON.stringify(b.name)} (mount ${JSON.stringify(b.mount)}) have overlapping mount paths`,
+            );
+          }
+        }
       }
       if (resolvedRefs.length) pkgAssets = resolvedRefs;
     }

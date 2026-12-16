@@ -119,7 +119,7 @@ import {
 import { authorCheck, authorOf } from "./fame-authors";
 import { parseThresholds, TIERS } from "./fame-rules";
 import { ensureHandle, findHandle, githubVerified, setHandle, userById, type HandleProblem } from "./handles";
-import { featured, getGizlet, getReleaseAssets, gizletDetail, installTags, isRemoved, LIST_SORTS, listChannel, shownReason, shownVisibility, listGizlets, listReleases, packageJson, packageSpecOf, pickInstall, releaseChannels, releaseJson, rowClassification, summary, VISIBILITIES, type Channels, type GizletRow, type ListSort, type PackageRow, type ReleaseRow, type Visibility } from "./db";
+import { featured, getGizlet, getReleaseAssets, gizletDetail, installTags, isRemoved, listAssetRules, LIST_SORTS, listChannel, shownReason, shownVisibility, listGizlets, listReleases, packageJson, packageSpecOf, pickInstall, releaseChannels, releaseJson, rowClassification, summary, VISIBILITIES, type Channels, type GizletRow, type ListSort, type PackageRow, type ReleaseRow, type Visibility } from "./db";
 import { assertIndexingAllowed, DMCA_EMAIL, listTakedowns, ownerKeyForGithub, recordTakedown, RemovedReleaseError, RepeatInfringerError, TAKEDOWN_KINDS, type TakedownKind } from "./dmca";
 import { resolvePackageRuntimes } from "./runtimes";
 import { developerFor, developerJson } from "./developers";
@@ -137,7 +137,7 @@ import { isRole, rolesOf, setRole } from "./roles";
 import { MARKS, ratingAverage, rescore, type Mark } from "./score";
 import { HOSTED_HOST, hostedRef, isHostedKey, pagePath, parseRepoAddress, repoRef, type RepoRef } from "./repo";
 import { canonicalCategory, GENRES } from "./categories";
-import { CATEGORIES, CHANNELS, compareVersions, DISCOVERY_KINDS, GAME_PLATFORMS, IndexError, KINDS, storedSpec, type Category, type Channel, type GamePlatform, type Kind, type Tier } from "./schema";
+import { CATEGORIES, CHANNELS, compareVersions, DISCOVERY_KINDS, GAME_PLATFORMS, IndexError, KINDS, parseSplitBody, parseSplitQuery, storedSpec, type Category, type Channel, type GamePlatform, type Kind, type Tier } from "./schema";
 
 export const VERSION = "2.5.0";
 
@@ -276,8 +276,9 @@ api.get("/api/v1", (c) =>
       "GET /api/v1/gizlets/github.com/{owner}/{repo}",
       "GET /api/v1/gizlets/github.com/{owner}/{repo}/releases",
       "GET /api/v1/gizlets/github.com/{owner}/{repo}/releases/{tag}",
-      "GET /api/v1/gizlets/github.com/{owner}/{repo}/install?target=&tier=&channel=",
+      "GET /api/v1/gizlets/github.com/{owner}/{repo}/install?target=&tier=&channel=&split=",
       "POST /api/v1/updates",
+      "GET /api/v1/asset-rules.json",
       "GET /api/v1/resolve?url=",
       "GET /api/v1/links/{id}",
       "GET /api/v1/handhelds?status=&q=&page=",
@@ -433,7 +434,7 @@ api.get("/api/v1/featured", async (c) => {
   if (channel instanceof Response) return channel;
   const lists = await featured(
     c.env,
-    { ...filter, hosted: c.req.query("hosted") === "1", split: c.req.query("split") === "1" },
+    { ...filter, hosted: c.req.query("hosted") === "1", maxSplit: parseSplitQuery(c.req.query("split")) },
     listChannel(channel),
   );
   if (channel !== "dev") return c.json(lists);
@@ -479,7 +480,7 @@ api.get("/api/v1/gizlets", async (c) => {
     genres,
     channel: listChannel(channel),
     hosted: c.req.query("hosted") === "1",
-    split: scope !== "device" || c.req.query("split") === "1",
+    maxSplit: scope === "device" ? parseSplitQuery(c.req.query("split")) : undefined,
     limit: limit + 1,
     offset,
   });
@@ -685,15 +686,23 @@ api.get(`${GIZLET}/install`, async (c) => {
     if (!on.ready) return apiError(c, 404, "not_found", `${r.gizlet.repo} has no ${channel === "stable" ? "stable release yet" : "release that passed its checks"}`);
     return apiError(c, 404, "no_compatible_package", `${r.gizlet.name} has no package for ${target} (${tier})`);
   }
-  const allowSplit = c.req.query("split") === "1";
-  if (pkg.split === 1 && !allowSplit) {
-    return apiError(c, 409, "launcher_upgrade_required", `${r.gizlet.name} uses shared asset packages (.gzla); upgrade Gizlet Launcher to install it`);
+  const maxSplit = parseSplitQuery(c.req.query("split"));
+  const pkgSplit = pkg.split ?? 0;
+  if (pkgSplit > maxSplit) {
+    return apiError(
+      c,
+      409,
+      "launcher_upgrade_required",
+      pkgSplit >= 2
+        ? `${r.gizlet.name} requires Gizlet Schema 5 asset slot support; upgrade Gizlet Launcher to install it`
+        : `${r.gizlet.name} uses shared asset packages (.gzla); upgrade Gizlet Launcher to install it`,
+    );
   }
   const spec = pkg.spec_json ? storedSpec(pkg.spec_json, r.gizlet.repo) : null;
   const pkgSpec = packageSpecOf(pkg.spec_json, r.gizlet.repo, pkg.file, pkg.target, pkg.tier);
   const [closure, releaseAssets] = await Promise.all([
     resolvePackageRuntimes(c.env, r.gizlet.repo, pkgSpec, target, tier, channel),
-    pkg.split === 1 ? getReleaseAssets(c.env, r.gizlet.repo, pkg.tag, pkg.revision) : Promise.resolve([]),
+    pkgSplit >= 1 ? getReleaseAssets(c.env, r.gizlet.repo, pkg.tag, pkg.revision) : Promise.resolve([]),
   ]);
   if ("problem" in closure) return apiError(c, closure.problem.status, closure.problem.code, closure.problem.message);
   const category = pkg.kind === "app" ? rowClassification(r.gizlet).category : null;
@@ -746,7 +755,7 @@ api.post("/api/v1/updates", async (c) => {
   const body = await c.req.json<{ target?: unknown; tier?: unknown; split?: unknown; installed?: unknown }>().catch(() => null);
   const target = body?.target;
   const tier = body?.tier ?? "lite";
-  const allowSplit = body?.split === true;
+  const maxSplit = parseSplitBody(body?.split);
   if (typeof target !== "string" || !TARGET.test(target)) return apiError(c, 400, "bad_request", "target must be a target triple such as aarch64-unknown-linux-gnu");
   if (tier !== "lite" && tier !== "full") return apiError(c, 400, "bad_request", "tier must be lite or full");
   if (!Array.isArray(body?.installed) || body.installed.length > MAX_UPDATES) return apiError(c, 400, "bad_request", `installed must be a list of at most ${MAX_UPDATES} {repo, id, version}`);
@@ -807,14 +816,15 @@ api.post("/api/v1/updates", async (c) => {
     const tags = pkg ? installTags(g, pkg.kind, pkgFullSpec) : s.tags;
     const about = { name: s.name, names: s.names, category: s.category, tags, ...(s.platform ? { platform: s.platform } : {}), color: s.color, visibility: s.visibility, device_icon_url: s.device_icon_url };
     const pkgSpec = pkg ? packageSpecOf(pkg.spec_json, g.repo, pkg.file, pkg.target, pkg.tier) : undefined;
+    const pkgSplit = pkg?.split ?? 0;
     const [closure, releaseAssets] = pkg
       ? await Promise.all([
           resolvePackageRuntimes(c.env, g.repo, pkgSpec, target, tier, channel),
-          pkg.split === 1 && allowSplit ? getReleaseAssets(c.env, g.repo, pkg.tag, pkg.revision) : Promise.resolve([]),
+          pkgSplit >= 1 && pkgSplit <= maxSplit ? getReleaseAssets(c.env, g.repo, pkg.tag, pkg.revision) : Promise.resolve([]),
         ])
       : [null, []];
     const update = (p: NonNullable<typeof pkg>, runtimes: NonNullable<Exclude<typeof closure, null | { problem: unknown }>>["runtimes"], extra: { downgrade?: true } = {}) => {
-      if (p.split === 1 && !allowSplit) {
+      if ((p.split ?? 0) > maxSplit) {
         gizlets.push({ ...base, ...about, repository_id: p.repository_id, status: "launcher_upgrade_required", version: p.version });
         return;
       }
@@ -853,6 +863,36 @@ api.post("/api/v1/updates", async (c) => {
     }
   }
   return c.json({ gizlets }, 200, { "cache-control": "no-store" });
+});
+
+/**
+ * Aggregated local-asset detection rules across all listed gizlets with a ready release
+ * (preferring `stable_tag`). Strong ETag is computed over the deterministic entries list so
+ * Launchers can refresh incrementally with `If-None-Match` -> `304 Not Modified`.
+ */
+api.get("/api/v1/asset-rules.json", async (c) => {
+  const { entries, maxUpdatedAt } = await listAssetRules(c.env);
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(entries)));
+  const etag = `"${[...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("")}"`;
+  const cacheControl = "public, max-age=300";
+  const inm = c.req.header("if-none-match");
+  if (
+    inm &&
+    (inm.trim() === "*" ||
+      inm
+        .split(",")
+        .map((s) => s.trim())
+        .some((tag) => tag === etag || tag === `W/${etag}`))
+  ) {
+    return new Response(null, { status: 304, headers: { etag, "cache-control": cacheControl } });
+  }
+  const generatedAt = new Date(maxUpdatedAt || Date.now()).toISOString();
+  const body = JSON.stringify({ schema: 1, generated_at: generatedAt, entries });
+  return c.body(body, 200, {
+    "content-type": "application/json; charset=utf-8",
+    etag,
+    "cache-control": cacheControl,
+  });
 });
 
 /** The hosts short links are on: the site's, and its mirrors' (SITE_DOMAINS). */
