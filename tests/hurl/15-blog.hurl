@@ -282,3 +282,33 @@ HTTP 404
 
 GET {{base}}/_data/en/blog/hello-{{run}}
 HTTP 404
+
+# A verified user matched by BOOTSTRAP_ADMINS receives admin role and Staff Dashboard link with zero staffRole rows.
+POST {{base}}/api/v1/auth/sign-up/email
+Origin: {{site}}
+{"email": "Bootstrap-Admin@Example.com", "password": "correct horse battery staple", "name": "Bootstrap Admin"}
+HTTP 200
+
+GET {{base}}/api/v1/dev/mail?to=bootstrap-admin@example.com
+HTTP 200
+[Captures]
+boot_verify_token: jsonpath "$.link" regex "token=([^&]+)"
+
+GET {{base}}/api/v1/auth/verify-email?token={{boot_verify_token}}&callbackURL=%2Faccount
+HTTP 302
+[Captures]
+boot_admin: header "set-auth-token"
+
+GET {{base}}/api/v1/me
+Authorization: Bearer {{boot_admin}}
+HTTP 200
+[Asserts]
+jsonpath "$.user.roles" count == 1
+jsonpath "$.user.roles[0]" == "admin"
+
+GET {{base}}/account?lang=en
+Authorization: Bearer {{boot_admin}}
+HTTP 200
+[Asserts]
+xpath "string(//a[@id='staff-dashboard-link']/@href)" == "https://dashboard.gizlet.io"
+
