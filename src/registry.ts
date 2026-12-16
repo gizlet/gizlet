@@ -54,6 +54,8 @@ export interface IndexOptions {
   source?: ReleaseSource;
   /** Direct R2 blob references for uploaded packages (keyed by `${target} ${tier}`), avoiding copy. */
   uploadedPackages?: ReadonlyMap<string, { object: string; size: number; sha256: string }>;
+  /** Direct R2 blob references for uploaded `.gzla` asset packs (keyed by `asset.name`), avoiding copy. */
+  uploadedAssets?: ReadonlyMap<string, { object: string; size: number; sha256: string }>;
   /** Enforce that all `runner`/`runtimes` dependencies are ready, valid runtimes and acyclic. */
   validateDependencies?: boolean;
 }
@@ -125,12 +127,22 @@ export async function indexRelease(env: Env, ref: RepoRef, tag: string, opts: In
            scan = NULL, scan_report = NULL, repository_id = excluded.repository_id, source = excluded.source`,
       ).bind(ref.key, tag, spec.version, specJson, now, now, learned, source),
       env.DB.prepare("DELETE FROM packages WHERE repo = ? AND tag = ?").bind(ref.key, tag),
+      // Keep older revisions' release_assets rows until settle() cleans revision < current, so
+      // force-republishing a tag can reclaim superseded <repo>/assets/<sha256>.gzla objects.
       // For uploaded builds, size, sha256 and direct blob object are known immediately; GitHub releases learn them during mirroring.
       ...spec.packages.map((p) => {
         const up = opts.uploadedPackages?.get(`${p.target} ${p.tier}`);
+        const assetsJson = JSON.stringify(p.assets ?? []);
+        const split = (p.assets?.length ?? 0) > 0 ? 1 : 0;
         return env.DB.prepare(
-          "INSERT INTO packages (repo, tag, file, target, tier, entry, size, sha256, object, revision) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, (SELECT revision FROM releases WHERE repo = ?1 AND tag = ?2))",
-        ).bind(ref.key, tag, p.file, p.target, p.tier, p.entry ?? "", up?.size ?? null, up?.sha256 ?? null, up?.object ?? null);
+          "INSERT INTO packages (repo, tag, file, target, tier, entry, size, sha256, object, revision, assets_json, split) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, (SELECT revision FROM releases WHERE repo = ?1 AND tag = ?2), ?10, ?11)",
+        ).bind(ref.key, tag, p.file, p.target, p.tier, p.entry ?? "", up?.size ?? null, up?.sha256 ?? null, up?.object ?? null, assetsJson, split);
+      }),
+      ...(spec.assets ?? []).map((a) => {
+        const up = opts.uploadedAssets?.get(a.name);
+        return env.DB.prepare(
+          "INSERT INTO release_assets (repo, tag, revision, name, file, mount, size, sha256, object) VALUES (?1, ?2, (SELECT revision FROM releases WHERE repo = ?1 AND tag = ?2), ?3, ?4, ?5, ?6, ?7, ?8)",
+        ).bind(ref.key, tag, a.name, a.file, a.mount, up?.size ?? null, up?.sha256 ?? null, up?.object ?? null);
       }),
     );
   }

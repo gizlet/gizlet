@@ -8,7 +8,7 @@ import { router } from "../nav.js";
 import { caller, el, say } from "../client.js";
 import { moment } from "../text.js";
 import { pageOf } from "../ui.js";
-import { patchZipVersion, readManifest } from "../zip-patch.js";
+import { patchZipVersion, readAssetMeta, readManifest } from "../zip-patch.js";
 
 const HOSTED = "/api/v1/hosted";
 const POLL_MS = 3000;
@@ -120,7 +120,7 @@ export function mount(root, signal) {
   const H = `/api/v1/gizlets/${state.repo}`;
   const isHosted = () => state.kind === "hosted";
   let tab = ["builds", "github", "settings"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "builds";
-  let draft = null; // { toml, version, problems, packages: [{target, tier, platform, file}], art: [{path, file, reuse, prevUrl}] }
+  let draft = null; // { toml, version, problems, assets: [{name, mount, fileName, file, reuse, prev}], packages: [{target, tier, platform, assets, file}], art: [{path, file, reuse, prevUrl}] }
   let uploading = null;
   let slotCallback = null;
   let poll = 0;
@@ -314,6 +314,31 @@ export function mount(root, signal) {
       return el("div", { class: "pub-upload" }, zone, el("p", { class: "pub-narrow note" }, s.desktopOnly));
     }
 
+    const assetRows = (draft.assets ?? []).map((a) => {
+      const ok = Boolean(a.file);
+      const reused = !ok && a.reuse;
+      return el("div", { class: `pub-pkg pub-asset${ok || reused ? "" : " missing"}` },
+        el("span", { class: ok ? "pub-ok" : reused ? "pub-reuse" : "pub-miss", "aria-hidden": "true" }),
+        el("b", {}, `${s.assetPack} · ${a.name}`),
+        el("code", {}, a.mount || "/"),
+        el("span", { class: "pub-slot-end" },
+          ok
+            ? el("small", {}, fileSize(lang, a.file.size))
+            : reused
+              ? el("small", {}, fmt(s.reusedAsset, { size: fileSize(lang, a.prev.size) }))
+              : el("small", {}, s.notFound),
+          ok && a.prev
+            ? el("button", { type: "button", class: "link", onclick: () => { a.file = null; a.reuse = true; renderBuilds(); } }, s.usePrev)
+            : null,
+          el("button", {
+            type: "button",
+            class: "link",
+            onclick: () => pickForSlot(".gzla,application/zip,application/vnd.gizlet.assets+zip", async (file) => {
+              await assignAssetFile(file, a);
+            }),
+          }, ok || reused ? s.replaceFile : s.chooseAsset)));
+    });
+
     const pkgRows = PLATFORMS.flatMap((platform) => draft.packages.filter((p) => p.platform === platform).map((p) =>
       el("div", { class: `pub-pkg${p.file ? "" : " missing"}` },
         el("span", { class: p.file ? "pub-ok" : "pub-miss", "aria-hidden": "true" }),
@@ -352,14 +377,17 @@ export function mount(root, signal) {
           }, ok || reused ? s.replaceFile : s.chooseArt)));
     });
 
+    const missingAssets = (draft.assets ?? []).filter((a) => !a.file && !a.reuse);
     const missingPkgs = draft.packages.filter((p) => !p.file);
     const missingArt = draft.art.filter((a) => !a.file && !a.reuse);
     const problems = [
       ...draft.problems,
+      ...missingAssets.map((a) => fmt(s.missingAsset, { name: a.name, mount: a.mount || "/" })),
       ...(missingPkgs.length ? [fmt(s.missingPackage, { list: missingPkgs.map((p) => `${p.target} (${p.tier})`).join(", ") })] : []),
       ...missingArt.map((a) => fmt(s.missingArt, { path: a.path })),
     ];
     const total = [
+      ...(draft.assets ?? []).filter((a) => !a.reuse && a.file).map((a) => a.file.size),
       ...draft.art.filter((a) => a.file).map((a) => a.file.size),
       ...draft.packages.filter((p) => p.file).map((p) => p.file.size),
     ].reduce((a, b) => a + b, 0);
@@ -376,10 +404,12 @@ export function mount(root, signal) {
     const box = el("div", { class: "pub-upload" },
       el("p", { class: "pub-src" },
         el("span", {}, `gizlet.toml ✓ · v${draft.version}`),
+        (draft.assets?.length ?? 0) > 0 ? el("span", {}, fmt(s.assetCount, { n: draft.assets.length })) : null,
         el("span", {}, fmt(s.artCount, { n: draft.art.length })),
         el("button", { type: "button", class: "link", onclick: () => chooseFiles() }, s.addFiles),
         el("button", { type: "button", class: "link", onclick: () => { draft = null; renderBuilds(); } }, s.clear)),
       draftMeta.length ? el("p", { class: "gm-draft-s3 note" }, draftMeta.join(" · ")) : null,
+      ...assetRows,
       ...pkgRows,
       ...artRows,
       ...problems.map((p) => el("p", { class: "pub-problem" }, p)),
@@ -459,6 +489,21 @@ export function mount(root, signal) {
     }
   }
 
+  async function assignAssetFile(file, slot) {
+    try {
+      const meta = await readAssetMeta(file);
+      if (meta.id !== state.id) return say(fmt(s.idMismatch, { id: meta.id, name: state.name, mine: state.id }));
+      if (meta.name !== slot.name || meta.mount !== slot.mount) {
+        return say(fmt(s.wrongAssetSlot, { got: `${meta.name} (${meta.mount || "/"})`, want: `${slot.name} (${slot.mount || "/"})` }));
+      }
+      slot.file = file;
+      slot.reuse = false;
+      renderBuilds();
+    } catch {
+      say(fmt(s.badAsset, { path: file.name }));
+    }
+  }
+
   async function ingestFiles(files) {
     const tomlFile = files.find((f) => f.name.toLowerCase() === "gizlet.toml");
     const others = files.filter((f) => f !== tomlFile);
@@ -482,9 +527,17 @@ export function mount(root, signal) {
       if (!PLAIN_VERSION.test(inspected.version)) problems.push(s.errors.bad_version);
 
       const latestArtByPath = new Map((state.latest_art ?? []).map((a) => [a.path, a.url]));
+      const latestAssetsByName = new Map((state.latest_reusable_assets ?? []).map((a) => [a.name, a]));
+      const prevAssets = new Map((draft?.assets ?? []).filter((a) => a.file).map((a) => [a.name, a.file]));
       const prevPkgs = new Map((draft?.packages ?? []).filter((p) => p.file).map((p) => [`${p.target} ${p.tier}`, p.file]));
       const prevArt = new Map((draft?.art ?? []).filter((a) => a.file).map((a) => [a.path, a.file]));
 
+      const assets = (inspected.assets ?? []).map((a) => {
+        const existingFile = prevAssets.get(a.name) ?? null;
+        const candidate = latestAssetsByName.get(a.name) ?? null;
+        const prev = candidate && candidate.mount === a.mount ? candidate : null;
+        return { name: a.name, mount: a.mount, fileName: a.file, file: existingFile, reuse: !existingFile && Boolean(prev), prev };
+      });
       const packages = inspected.packages.map((p) => ({
         ...p,
         file: prevPkgs.get(`${p.target} ${p.tier}`) ?? null,
@@ -501,12 +554,14 @@ export function mount(root, signal) {
         category: inspected.category ?? null,
         platform: inspected.platform ?? null,
         problems,
+        assets,
         packages,
         art,
       };
     }
 
-    // Match dropped/selected .gzl packages by manifest.json (target + tier) and store files by basename.
+    // Match dropped/selected .gzla assets by asset.json (name + mount), .gzl packages by manifest.json,
+    // and store files by basename.
     const artBaseCount = new Map();
     for (const a of draft.art) {
       const base = a.path.split("/").at(-1).toLowerCase();
@@ -514,6 +569,24 @@ export function mount(root, signal) {
     }
 
     for (const file of others) {
+      if (/\.gzla$/i.test(file.name)) {
+        try {
+          const meta = await readAssetMeta(file);
+          if (meta.id !== state.id) continue;
+          const slot = (draft.assets ?? []).find((a) => a.name === meta.name);
+          if (slot) {
+            if (meta.mount !== slot.mount) {
+              say(fmt(s.wrongAssetSlot, { got: `${meta.name} (${meta.mount || "/"})`, want: `${slot.name} (${slot.mount || "/"})` }));
+            } else {
+              slot.file = file;
+              slot.reuse = false;
+            }
+          }
+        } catch {
+          say(fmt(s.badAsset, { path: file.name }));
+        }
+        continue;
+      }
       if (/\.gzl$/i.test(file.name)) {
         try {
           const m = await readManifest(file);
@@ -577,21 +650,31 @@ export function mount(root, signal) {
 
   async function uploadBuild() {
     const p = draft;
+    const allAssets = p.assets ?? [];
+    const newAssets = allAssets.filter((a) => !a.reuse && a.file);
     const newArt = p.art.filter((a) => !a.reuse && a.file);
-    const totalRaw = [...newArt.map((a) => a.file.size), ...p.packages.map((k) => k.file.size)].reduce((n, b) => n + b, 0);
+    const totalRaw = [
+      ...newArt.map((a) => a.file.size),
+      ...newAssets.map((a) => a.file.size),
+      ...p.packages.map((k) => k.file.size),
+    ].reduce((n, b) => n + b, 0);
     uploading = {
       label: s.opening,
-      rows: p.packages.map((k) => ({ key: `${k.target} ${k.tier}`, name: s.platforms[k.platform], done: 0 })),
+      rows: [
+        ...newAssets.map((a) => ({ key: `asset:${a.name}`, name: `${s.assetPack} · ${a.name}`, done: 0 })),
+        ...p.packages.map((k) => ({ key: `${k.target} ${k.tier}`, name: s.platforms[k.platform], done: 0 })),
+      ],
     };
     renderBuilds();
 
     try {
-      // Stage 1: Hash new store art files and reserve build #N + upload_token (single auth call).
+      // Stage 1: Hash new store art & shared asset packs and reserve build #N + upload_token.
       let hashedBytes = 0;
-      const artTotal = newArt.reduce((n, a) => n + a.file.size, 0);
+      const stage1Total = newArt.reduce((n, a) => n + a.file.size, 0) + newAssets.reduce((n, a) => n + a.file.size, 0);
       const artHashes = new Map();
+      const assetHashes = new Map();
       const blobsBySha = new Map();
-      if (artTotal > 0) {
+      if (stage1Total > 0) {
         uploading.label = s.reading;
         renderUpload();
         for (const a of newArt) {
@@ -603,20 +686,35 @@ export function mount(root, signal) {
           artHashes.set(a.path, sum);
           blobsBySha.set(sum, { blob: a.file, row: null });
         }
+        for (const a of newAssets) {
+          const row = uploading.rows.find((r) => r.key === `asset:${a.name}`);
+          const sum = await sha256(a.file, (n) => {
+            hashedBytes += n;
+            uploading.label = fmt(s.readingPct, { pct: Math.min(100, Math.round((hashedBytes / Math.max(1, totalRaw)) * 100)) });
+            renderUpload();
+          });
+          assetHashes.set(a.name, sum);
+          blobsBySha.set(sum, { blob: a.file, row });
+        }
       }
 
       uploading.label = s.opening;
       renderUpload();
       const artPayload = p.art.map((a) => (a.reuse ? { path: a.path, reuse: true } : { path: a.path, size: a.file.size, sha256: artHashes.get(a.path) }));
-      const open = await api("POST", `${H}/builds`, { gizlet_toml: p.toml, art: artPayload });
+      const assetsPayload = allAssets.map((a) => (a.reuse ? { name: a.name, reuse: true } : { name: a.name, size: a.file.size, sha256: assetHashes.get(a.name) }));
+      const openBody = { gizlet_toml: p.toml, art: artPayload };
+      if (allAssets.length) openBody.assets = assetsPayload;
+      const open = await api("POST", `${H}/builds`, openBody);
       const tokenHeader = { authorization: `Bearer ${open.upload_token}` };
+      const resolvedByName = new Map((open.resolved_assets ?? []).map((a) => [a.name, a]));
 
-      // Stage 2: Client-side zero-copy ZIP version patch + SHA-256 of final patched packages.
+      // Stage 2: Client-side zero-copy ZIP version + Schema 4 assets patch + SHA-256 of patched packages.
       uploading.label = fmt(s.patching, { version: open.version });
       renderUpload();
       const patchedPkgs = [];
       for (const k of p.packages) {
-        const { blob } = await patchZipVersion(k.file, open.version);
+        const pkgAssets = (k.assets ?? []).map((name) => resolvedByName.get(name)).filter(Boolean);
+        const { blob } = await patchZipVersion(k.file, open.version, pkgAssets.length ? pkgAssets : null);
         const row = uploading.rows.find((r) => r.key === `${k.target} ${k.tier}`);
         const sum = await sha256(blob, (n) => {
           hashedBytes += n;
@@ -697,6 +795,11 @@ export function mount(root, signal) {
         if (failed) throw failed;
       };
 
+      for (const a of newAssets) {
+        const sum = assetHashes.get(a.name);
+        const row = uploading.rows.find((r) => r.key === `asset:${a.name}`);
+        if (sum && row && !registered.missing.some((m) => m.sha256 === sum)) row.done = 1;
+      }
       for (const k of patchedPkgs) {
         if (!registered.missing.some((m) => m.sha256 === k.sha256) && k.row) k.row.done = 1;
       }
@@ -748,12 +851,14 @@ export function mount(root, signal) {
         go.disabled = false;
       }
     });
+    const hasSharedAssets = Boolean(b.has_assets || state.latest_reusable_assets?.length);
     openModal(fmt(isRollback ? s.rollbackTitle : s.setStableTitle, { tag: b.tag }), [
       el("p", {}, fmt(isRollback ? s.rollbackText : s.setStableText, { tag: b.tag })),
       el("ul", {},
         el("li", {}, s.promoteDevices),
         el("li", {}, s.setStableInstant),
-        state.stable_tag ? el("li", {}, fmt(s.setStablePrevious, { prev: state.stable_tag })) : null),
+        state.stable_tag ? el("li", {}, fmt(s.setStablePrevious, { prev: state.stable_tag })) : null,
+        hasSharedAssets && state.stable_tag ? el("li", {}, s.setStableAssetGc) : null),
     ], [go]);
   }
 

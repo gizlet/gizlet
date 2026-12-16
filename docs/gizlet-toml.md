@@ -77,6 +77,7 @@ entry = "bin/rocket-snail"
 | `[links]` | no | The gizlet's site and accounts, shown on its page before the website and social accounts of its developer's GitHub profile: `website`, `x`, `bluesky`, `mastodon`, `youtube`, `twitch`, `discord`, `bilibili`, `weibo`, `xiaohongshu`, `itch`, `steam`, `patreon`, `kofi`, `afdian`. Each is an `https://` URL of at most 300 characters; except for `website` and `mastodon`, it must be on that service's own domain (`x` on x.com or twitter.com, `discord` on discord.gg or discord.com, ...) |
 | `[about]` | no | Per language tag, the repository path of a Markdown file: the long description on the store page |
 | `[[controls]]` | no | Up to 12: `button` (`dpad`, `a`, `b`, `x`, `y`, `l`, `r`, `start`, `select`), `action` (at most 60 characters) and `actions` per language |
+| `[[assets]]` | no | Up to 8 shared asset packs (`.gzla`) mounted across one or more `[[packages]]` entries: `{ name, mount? }`. Disallowed for `kind = "runtime"`. Every declared pack must be referenced by at least one package. See [Shared asset packs](#shared-asset-packs) |
 | `[[packages]]` | yes | 1 to 32 packages, below |
 | `hosted` | no | `gizlet.io/<owner>/<slug>`, in lower case: this project is a [hosted gizlet](hosted-publish.md), published by uploading it to that address rather than from GitHub. A build uploaded there must have it or leave it out; a GitHub release that has it fails to index. Its `version` is the one Gizlet keeps (the publishing tools write it back), and the uploaded value is ignored. It is not written into `manifest.json` |
 | `web_play` | no | A public app without a web package can set `true` to add **Play online** to its cartridge, opening the repository's GitHub Pages game (`https://OWNER.github.io/REPO/`) in a separate window. An app whose release has a [web package](#web-packages) gets **Play online** for the gizlet.io player instead, and needs no `web_play`. Disallowed for `service` and `runtime` |
@@ -144,6 +145,7 @@ entry = "bin/rocket-snail"
 | `args` | Apps with `runner` only: list of up to 32 string arguments passed to the runner |
 | `payload` | Apps with `runner` only: canonical relative path inside the `.gzl` to a SquashFS payload (`hsqs` magic, regular file) holding the game assets and `entry` |
 | `mount_names` | Runtimes only: list of up to 16 single-segment filenames (no `/` or `..`, e.g. `["frt_3.5.2.squashfs"]`) for mounting the runtime SquashFS image |
+| `assets` | Apps and services: deduplicated list of shared `[[assets]]` pack names mounted into this package. Packages declaring `assets` must use `schema = 4` in `manifest.json` |
 
 Each `target` and `tier` pair appears once. Its package is the release asset named
 
@@ -152,6 +154,32 @@ Each `target` and `tier` pair appears once. Its package is the release asset nam
 ```
 
 for example `io.gizlet.rocket-snail-0.1.0-aarch64-unknown-linux-gnu-lite.gzl`, and for the development release tagged `v0.1.0-dev.12`, `io.gizlet.rocket-snail-0.1.0-dev.12-aarch64-unknown-linux-gnu-lite.gzl`: `<version>` is the release's version, from its tag. The registry finds packages by that name, so it needs no GitHub API. It learns their size and sha256 while it mirrors them; a release becomes installable once every package is mirrored and checked.
+
+### Shared asset packs
+
+Large cross-platform assets (textures, audio, levels, models) can be packaged once as versionless `.gzla` archives instead of duplicated inside every platform's `.gzl`:
+
+```toml
+[[assets]]
+name = "audio"
+mount = "assets/audio"
+
+[[assets]]
+name = "levels"
+mount = "assets/levels"
+
+[[packages]]
+target = "aarch64-unknown-linux-gnu"
+tier = "lite"
+entry = "bin/rocket-snail"
+assets = ["audio", "levels"]
+```
+
+- Each `[[assets]]` pack has a lowercase `name` (`^[a-z0-9][a-z0-9._-]{0,31}$`) and an optional relative `mount` directory (default `""`, never `.gizlet` or `.gizlet/*`). Path collisions (including file/directory ancestor collisions) between `.gzl` and mounted `.gzla` packs are rejected at entry level.
+- Its release asset filename is `<id>-assets-<name>.gzla` (versionless).
+- Inside the `.gzla` ZIP sit `asset.json` (`{"schema": 1, "id": "<app-id>", "name": "<name>", "mount": "<mount>"}`, forbidding `version`, `target` and `tier`) and a root `CHECKSUMS` covering `asset.json` and every regular file inside the pack (`manifest.json` and `.gizlet/` are forbidden).
+- Each `.gzla` may be up to 2 GiB compressed; combined unpacked size across `.gzl` + all mounted `.gzla` is at most 4 GiB and 20,000 entries (512 MiB combined compressed and unpacked for `wasm32-unknown-emscripten`), with no file or directory path collisions between `.gzl` and mounted `<mount>/...` trees.
+- Clients that understand split asset packages send `split=1` on Store list/install endpoints and `"split": true` on `POST /api/v1/updates`; older launchers without `split` receive `409 launcher_upgrade_required` on `/install` and `status: "launcher_upgrade_required"` on `/updates`.
 
 ### Web packages
 
@@ -183,8 +211,9 @@ The build writes it at the root of each `.gzl`, beside `CHECKSUMS` (the SHA-256 
 | `1`, or left out | Not needed; if present, it must be `app` | An app. Every package built before schema 2 is one, and stays valid |
 | `2` | Required: `app` or `service` | The kind it names |
 | `3` | Required: `app`, `service`, or `runtime` | Schema 3 format supporting `kind = "runtime"`, `platform`, `runner`, `runtimes`, `args`, `payload` and `mount_names` |
+| `4` | Required: `app` or `service` (disallowed for `runtime`) | Split asset packages: adds required non-empty `assets: [{ name, mount, sha256, size }]` referencing the mounted `.gzla` packs |
 
-A build writes schema 1 or 3 for an app (schema 2 with `"kind": "app"` is equally valid), schema 2 or 3 for a service, and **must write schema 3** for a `runtime`. Readers refuse any other schema, a schema 2/3 manifest without `kind`, and a schema 1 manifest whose `kind` is not `app`. The kind must match `gizlet.toml`'s, and all declared schema 3 fields (`platform`, `runner`, `runtimes`, `args`, `payload`, `mount_names`) must match `gizlet.toml`.
+A build writes schema 1 or 3 for an app (schema 2 with `"kind": "app"` is equally valid), schema 2 or 3 for a service, **must write schema 3** for a `runtime`, and **must write schema 4** when the package declares `assets`. Readers refuse any other schema, a schema 2/3/4 manifest without `kind`, a schema 4 `runtime`, a schema 4 manifest without `assets`, and a schema 1 manifest whose `kind` is not `app`. The kind must match `gizlet.toml`'s, and all declared schema 3/4 fields (`platform`, `runner`, `runtimes`, `args`, `payload`, `mount_names`, `assets`) must match `gizlet.toml` and the release's `.gzla` digests.
 
 An app, schema 1:
 

@@ -4,11 +4,32 @@
  * served, not even by link. Warnings keep the gizlet out of search and featured lists.
  */
 import type { Env } from "./env";
-import { KINDS, privilegeProblem, schema3PackageProblem, type GamePlatform, type Kind } from "./schema.ts";
+import { ASSET_PACK_NAME, isAssetMount, KINDS, privilegeProblem, schema3PackageProblem, type GamePlatform, type Kind } from "./schema.ts";
 
 export interface Findings {
   errors: string[];
   warnings: string[];
+}
+
+export interface ExpectedAsset {
+  name: string;
+  mount: string;
+  size: number;
+  sha256: string;
+}
+
+export interface CheckedAssetPack {
+  file: string;
+  name: string;
+  mount: string;
+  size: number;
+  sha256: string;
+  entries: number;
+  unpacked: number;
+  /** Mounted entries (excluding asset.json and CHECKSUMS): landingName(mountedPath) -> { path, isDir }. */
+  mounted: Map<string, { path: string; isDir: boolean }>;
+  /** Exact mounted regular file paths for runner entry resolution. */
+  regularPaths: Set<string>;
 }
 
 /** What gizlet.toml and the release's tag say the package's manifest.json holds. */
@@ -43,6 +64,10 @@ export interface Expected {
   payload?: string | null;
   /** Runtime mount filenames, or none. */
   mount_names?: readonly string[] | null;
+  /** Expected shared asset packs (Schema 4), in gizlet.toml order. */
+  assets?: readonly ExpectedAsset[] | null;
+  /** Verified asset pack summaries for cross-pack disjointness and combined limit checks. */
+  checkedAssets?: readonly CheckedAssetPack[] | null;
 }
 const EXPECTED_KEYS = ["id", "name", "version", "runtime", "target", "tier"] as const;
 
@@ -53,6 +78,7 @@ const MAX_ENTRIES = 20_000;
 const MAX_UNPACKED = 4 * 1024 ** 3;
 const MAX_DIRECTORY_BYTES = 8 * 1024 * 1024;
 const MAX_MANIFEST_BYTES = 64 * 1024;
+const MAX_CHECKSUMS_BYTES = 4 * 1024 * 1024;
 
 const S_IFMT = 0o170000;
 const S_IFREG = 0o100000;
@@ -342,7 +368,12 @@ export function manifestKind(manifest: Record<string, unknown>): Kind | { proble
     if (!KINDS.includes(manifest.kind as Kind)) return { problem: `manifest.json has kind ${JSON.stringify(manifest.kind)}, not app, service or runtime` };
     return manifest.kind as Kind;
   }
-  return { problem: `manifest.json has schema ${JSON.stringify(schema)}; only 1, 2 and 3 are supported` };
+  if (schema === 4) {
+    if (manifest.kind === undefined) return { problem: "manifest.json schema 4 must name its kind (app or service)" };
+    if (manifest.kind !== "app" && manifest.kind !== "service") return { problem: `manifest.json schema 4 has kind ${JSON.stringify(manifest.kind)}, not app or service` };
+    return manifest.kind as Kind;
+  }
+  return { problem: `manifest.json has schema ${JSON.stringify(schema)}; only 1, 2, 3 and 4 are supported` };
 }
 
 const kindArticle = (k: Kind) => (k === "app" ? "an app" : k === "service" ? "a service" : "a runtime");
@@ -410,6 +441,46 @@ export function manifestMismatches(manifest: Record<string, unknown>, expected: 
     const haveMounts = Array.isArray(manifest.mount_names) ? [...new Set(manifest.mount_names)] : (manifest.mount_names ?? []);
     if (JSON.stringify(haveMounts) !== JSON.stringify(expected.mount_names ?? [])) {
       out.push(`manifest.json has mount_names ${JSON.stringify(haveMounts)}, gizlet.toml says ${JSON.stringify(expected.mount_names ?? [])}`);
+    }
+  }
+  const schema = manifest.schema ?? 1;
+  const wantAssets = expected.assets ?? [];
+  if (wantAssets.length > 0) {
+    if (schema !== 4) {
+      out.push(`manifest.json has schema ${JSON.stringify(schema)}, but packages with [[assets]] must use schema 4`);
+    }
+    if (!Array.isArray(manifest.assets)) {
+      out.push("manifest.json schema 4 must list assets matching gizlet.toml");
+    } else if (manifest.assets.length !== wantAssets.length) {
+      out.push(`manifest.json lists ${manifest.assets.length} assets, gizlet.toml says ${wantAssets.length}`);
+    } else {
+      for (let i = 0; i < wantAssets.length; i++) {
+        const exp = wantAssets[i]!;
+        const got = manifest.assets[i];
+        if (typeof got !== "object" || got === null || Array.isArray(got)) {
+          out.push(`manifest.json assets[${i}] must be an object`);
+          continue;
+        }
+        const g = got as Record<string, unknown>;
+        for (const k of Object.keys(g)) {
+          if (!["name", "mount", "size", "sha256"].includes(k)) {
+            out.push(`manifest.json assets[${i}] has unexpected field ${JSON.stringify(k)}`);
+          }
+        }
+        const gotMount = g.mount === undefined ? "" : g.mount;
+        if (g.name !== exp.name || gotMount !== exp.mount || g.size !== exp.size || g.sha256 !== exp.sha256) {
+          out.push(
+            `manifest.json assets[${i}] (${JSON.stringify({ name: g.name ?? null, mount: gotMount, size: g.size ?? null, sha256: g.sha256 ?? null })}) does not match expected ${JSON.stringify(exp)}`,
+          );
+        }
+      }
+    }
+  } else {
+    if (schema === 4) {
+      out.push("manifest.json has schema 4, which requires non-empty assets declared in gizlet.toml");
+    }
+    if (manifest.assets !== undefined && (!Array.isArray(manifest.assets) || manifest.assets.length > 0)) {
+      out.push("manifest.json lists assets, but gizlet.toml declares none for this package");
     }
   }
   return out;
@@ -531,6 +602,206 @@ export function executableProblem(target: string, head: Uint8Array): string | nu
   return null;
 }
 
+/** Add all strict ancestor prefixes (`a`, `a/b` for `a/b/c`) of `landed` to `ancestors`. */
+function addAncestors(landed: string, ancestors: Set<string>): void {
+  let slash = landed.indexOf("/");
+  while (slash > 0) {
+    ancestors.add(landed.slice(0, slash));
+    slash = landed.indexOf("/", slash + 1);
+  }
+}
+
+/** Check whether any strict ancestor prefix of `landed` is already occupied by a non-directory entry. */
+function ancestorFileCollision(landed: string, occupied: Map<string, { path: string; isDir: boolean; from: string }>): { path: string; from: string } | null {
+  let slash = landed.indexOf("/");
+  while (slash > 0) {
+    const prefix = landed.slice(0, slash);
+    const hit = occupied.get(prefix);
+    if (hit && !hit.isDir) return hit;
+    slash = landed.indexOf("/", slash + 1);
+  }
+  return null;
+}
+
+const CHECKSUM_LINE = /^([0-9a-f]{64})  (.+?)\r?$/;
+
+/** Validate one mirrored `.gzla` shared asset pack (ZIP security, asset.json, CHECKSUMS, mounted paths). */
+export async function checkAssetPack(
+  env: Env,
+  key: string,
+  file: string,
+  size: number,
+  expected: { id: string; name: string; mount: string; sha256: string },
+): Promise<{ errors: string[]; warnings: string[]; pack: CheckedAssetPack | null }> {
+  const errors: string[] = [];
+  const warnings: string[] = [];
+  const fail = (msg: string) => errors.push(`${file} ${msg}`);
+  if (!ASSET_PACK_NAME.test(expected.name) || !isAssetMount(expected.mount)) {
+    return { errors: [`${file} has an invalid expected name or mount`], warnings, pack: null };
+  }
+  let entries: Entry[];
+  try {
+    entries = await readDirectory(env, key, size);
+  } catch (e) {
+    if (e instanceof Bad) return { errors: [`${file} ${e.message}`], warnings, pack: null };
+    throw e;
+  }
+  const names = new Map<string, Entry>();
+  const landed = new Map<string, string>();
+  const regularEntries = new Set<string>();
+  let unpacked = 0;
+  for (const e of entries) {
+    const shown = JSON.stringify(e.name.slice(0, 120));
+    const problem = pathProblem(e.name);
+    if (problem) fail(`has an unsafe path ${shown}: it ${problem}`);
+    const land = landingName(e.name);
+    const other = landed.get(land);
+    if (other !== undefined) fail(other === e.name ? `lists ${shown} twice` : `has ${shown} and ${JSON.stringify(other.slice(0, 120))}, which extract to the same place`);
+    landed.set(land, e.name);
+    names.set(e.name, e);
+    if (land === "manifest.json" || land.endsWith("/manifest.json")) {
+      fail(`contains forbidden manifest.json at ${shown}`);
+    }
+    if (land === ".gizlet" || land.startsWith(".gizlet/")) {
+      fail(`writes to reserved .gizlet/ directory at ${shown}`);
+    }
+    if (e.flags & 1) fail(`has an encrypted file ${shown}`);
+    if (e.method !== 0 && e.method !== 8) fail(`uses compression method ${e.method} for ${shown}; only stored and deflate are allowed`);
+    if (e.size === 0xffffffff || e.compressed === 0xffffffff) fail("uses ZIP64, which is not supported");
+    unpacked += e.size;
+    if (e.mode !== null) {
+      const type = e.mode & S_IFMT;
+      if (type === S_IFLNK) fail(`has a symbolic link ${shown}`);
+      const special = SPECIAL.get(type);
+      if (special) fail(`has ${special} ${shown}`);
+      if (e.mode & 0o6000) fail(`has a setuid or setgid file ${shown}`);
+    }
+    if (!e.name.endsWith("/")) regularEntries.add(e.name);
+  }
+  if (unpacked > MAX_UNPACKED) fail("unpacks to more than 4 GiB");
+  if (errors.length) return { errors, warnings, pack: null };
+  try {
+    await checkLocalHeaders(env, key, size, entries);
+  } catch (e) {
+    if (e instanceof Bad) return { errors: [`${file} ${e.message}`], warnings, pack: null };
+    throw e;
+  }
+
+  // Validate root asset.json (schema 1, strictly no version/target/tier).
+  const assetJsonEntry = names.get("asset.json");
+  if (!assetJsonEntry || assetJsonEntry.name.endsWith("/")) return { errors: [`${file} has no asset.json`], warnings, pack: null };
+  if (assetJsonEntry.size > MAX_MANIFEST_BYTES) return { errors: [`${file} has an asset.json larger than 64 KiB`], warnings, pack: null };
+  let doc: Record<string, unknown>;
+  try {
+    const raw = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(await readHead(env, key, assetJsonEntry, MAX_MANIFEST_BYTES));
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) throw new Bad("has an asset.json that is not a JSON object");
+    doc = parsed as Record<string, unknown>;
+  } catch (e) {
+    if (e instanceof Bad) return { errors: [`${file} ${e.message}`], warnings, pack: null };
+    return { errors: [`${file} has an asset.json that is not valid JSON`], warnings, pack: null };
+  }
+  for (const forbidden of ["version", "target", "tier"]) {
+    if (forbidden in doc) fail(`asset.json must not contain ${forbidden}`);
+  }
+  for (const k of Object.keys(doc)) {
+    if (!["schema", "id", "name", "mount", "version", "target", "tier"].includes(k)) {
+      fail(`asset.json has unexpected field ${JSON.stringify(k)}`);
+    }
+  }
+  if (doc.schema !== 1) fail(`asset.json has schema ${JSON.stringify(doc.schema ?? null)}; only 1 is supported`);
+  if (doc.id !== expected.id) fail(`asset.json has id ${JSON.stringify(doc.id ?? null)}, gizlet.toml says ${JSON.stringify(expected.id)}`);
+  if (doc.name !== expected.name) fail(`asset.json has name ${JSON.stringify(doc.name ?? null)}, gizlet.toml says ${JSON.stringify(expected.name)}`);
+  const docMount = doc.mount === undefined ? "" : doc.mount;
+  if (typeof docMount !== "string" || docMount !== expected.mount) {
+    fail(`asset.json has mount ${JSON.stringify(docMount)}, gizlet.toml says ${JSON.stringify(expected.mount)}`);
+  }
+
+  // Validate root CHECKSUMS format and exact coverage of every regular entry except CHECKSUMS.
+  const checksumsEntry = names.get("CHECKSUMS");
+  if (!checksumsEntry || checksumsEntry.name.endsWith("/")) {
+    fail("has no CHECKSUMS");
+  } else if (checksumsEntry.size > MAX_CHECKSUMS_BYTES) {
+    fail("has a CHECKSUMS larger than 4 MiB");
+  } else {
+    try {
+      const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(await readHead(env, key, checksumsEntry, MAX_CHECKSUMS_BYTES));
+      const seen = new Set<string>();
+      for (const rawLine of text.split("\n")) {
+        if (!rawLine || rawLine === "\r") continue;
+        const m = CHECKSUM_LINE.exec(rawLine);
+        if (!m) {
+          fail("has a malformed CHECKSUMS line");
+          break;
+        }
+        const path = m[2]!;
+        if (seen.has(path)) {
+          fail(`CHECKSUMS lists ${JSON.stringify(path.slice(0, 120))} twice`);
+          break;
+        }
+        seen.add(path);
+      }
+      if (!errors.length) {
+        const expectedFiles = new Set(regularEntries);
+        expectedFiles.delete("CHECKSUMS");
+        for (const p of expectedFiles) {
+          if (!seen.has(p)) {
+            fail(`CHECKSUMS is missing ${JSON.stringify(p.slice(0, 120))}`);
+            break;
+          }
+        }
+        for (const p of seen) {
+          if (!expectedFiles.has(p)) {
+            fail(`CHECKSUMS lists missing file ${JSON.stringify(p.slice(0, 120))}`);
+            break;
+          }
+        }
+      }
+    } catch (e) {
+      if (e instanceof Bad) fail(e.message);
+      else fail("has a CHECKSUMS that is not valid UTF-8");
+    }
+  }
+
+  if (errors.length) return { errors, warnings, pack: null };
+
+  const mounted = new Map<string, { path: string; isDir: boolean }>();
+  const regularPaths = new Set<string>();
+  const prefix = expected.mount ? `${expected.mount}/` : "";
+  for (const e of entries) {
+    if (e.name === "asset.json" || e.name === "CHECKSUMS") continue;
+    const mountedPath = `${prefix}${e.name}`;
+    const land = landingName(mountedPath);
+    if (land === ".gizlet" || land.startsWith(".gizlet/") || land === "manifest.json") {
+      fail(`mounts onto reserved path ${JSON.stringify(mountedPath.slice(0, 120))}`);
+      continue;
+    }
+    const isDir = e.name.endsWith("/");
+    mounted.set(land, { path: mountedPath, isDir });
+    if (!isDir) {
+      const type = e.mode == null ? null : e.mode & S_IFMT;
+      if (type === null || type === 0 || type === S_IFREG) regularPaths.add(mountedPath);
+    }
+  }
+  if (errors.length) return { errors, warnings, pack: null };
+
+  return {
+    errors,
+    warnings,
+    pack: {
+      file,
+      name: expected.name,
+      mount: expected.mount,
+      size,
+      sha256: expected.sha256,
+      entries: entries.length,
+      unpacked,
+      mounted,
+      regularPaths,
+    },
+  };
+}
+
 /** Check one mirrored package. Findings name the package file. */
 export async function checkPackage(env: Env, key: string, file: string, size: number, expected: Expected): Promise<Findings> {
   const errors: string[] = [];
@@ -587,6 +858,51 @@ export async function checkPackage(env: Env, key: string, file: string, size: nu
   }
   for (const m of manifestMismatches(manifest, expected)) fail(m);
   if (errors.length) return { errors, warnings };
+
+  const checkedAssets = expected.checkedAssets ?? [];
+  const assetRegularPaths = new Set<string>();
+  let totalUnpacked = unpacked;
+  let totalCompressed = size;
+  if (checkedAssets.length > 0) {
+    const totalEntries = entries.length + checkedAssets.reduce((n, a) => n + a.entries, 0);
+    if (totalEntries > MAX_ENTRIES) fail(`together with its asset packs has more than ${MAX_ENTRIES} files`);
+    for (const a of checkedAssets) {
+      totalUnpacked += a.unpacked;
+      totalCompressed += a.size;
+      for (const p of a.regularPaths) assetRegularPaths.add(p);
+    }
+    if (totalUnpacked > MAX_UNPACKED) fail("together with its asset packs unpacks to more than 4 GiB");
+
+    const occupied = new Map<string, { path: string; isDir: boolean; from: string }>();
+    const occupiedAncestors = new Set<string>();
+    for (const e of entries) {
+      const land = landingName(e.name);
+      occupied.set(land, { path: e.name, isDir: e.name.endsWith("/"), from: file });
+      addAncestors(land, occupiedAncestors);
+    }
+    for (const a of checkedAssets) {
+      for (const [land, item] of a.mounted) {
+        const hit = occupied.get(land);
+        if (hit && (!hit.isDir || !item.isDir)) {
+          fail(`path ${JSON.stringify(item.path.slice(0, 120))} from ${a.file} collides with ${hit.from}`);
+          continue;
+        }
+        const ancestorHit = ancestorFileCollision(land, occupied);
+        if (ancestorHit) {
+          fail(`path ${JSON.stringify(item.path.slice(0, 120))} from ${a.file} collides with file ${JSON.stringify(ancestorHit.path.slice(0, 120))} from ${ancestorHit.from}`);
+          continue;
+        }
+        if (!item.isDir && occupiedAncestors.has(land)) {
+          fail(`file ${JSON.stringify(item.path.slice(0, 120))} from ${a.file} collides with a directory at the same path`);
+          continue;
+        }
+        if (!hit || !item.isDir) occupied.set(land, { path: item.path, isDir: item.isDir, from: a.file });
+        addAncestors(land, occupiedAncestors);
+      }
+    }
+  }
+  if (errors.length) return { errors, warnings };
+
   const checkSquashFs = async (path: string, field: "rootfs" | "payload") => {
     const shown = JSON.stringify(path.slice(0, 120));
     const image = names.get(path);
@@ -614,12 +930,10 @@ export async function checkPackage(env: Env, key: string, file: string, size: nu
     if (!entry || !/\.html?$/i.test(entry)) fail(`entry ${JSON.stringify((entry ?? "").slice(0, 120))} is not an HTML page, which a ${WEB_TARGET} package starts from`);
     const exe = entry ? names.get(entry) : undefined;
     if (!exe) fail(`has no entry file ${JSON.stringify((entry ?? "").slice(0, 120))}`);
-    if (size > MAX_WEB_PACKAGE) fail("is larger than 512 MiB, the limit for a web package");
+    if (totalCompressed > MAX_WEB_PACKAGE) fail("is larger than 512 MiB, the limit for a web package");
     // The player serves files as they unpack (src/play.ts), and no more than this: a package that
     // passes must play.
-    let unpacked = 0;
-    for (const e of names.values()) unpacked += e.size;
-    if (unpacked > MAX_WEB_PACKAGE) fail("unpacks to more than 512 MiB, the limit for a web package");
+    if (totalUnpacked > MAX_WEB_PACKAGE) fail("unpacks to more than 512 MiB, the limit for a web package");
     return { errors, warnings };
   }
   if (expected.kind === "runtime") {
@@ -641,9 +955,12 @@ export async function checkPackage(env: Env, key: string, file: string, size: nu
       if (!entry) fail('has no entry file ""');
       else {
         const exe = names.get(entry);
-        const type = exe?.mode == null ? null : exe.mode & S_IFMT;
-        if (!exe) fail(`has no entry file ${JSON.stringify(entry.slice(0, 120))}`);
-        else if (type !== null && type !== 0 && type !== S_IFREG) fail(`entry ${JSON.stringify(entry.slice(0, 120))} is not a regular file`);
+        if (exe) {
+          const type = exe.mode == null ? null : exe.mode & S_IFMT;
+          if (type !== null && type !== 0 && type !== S_IFREG) fail(`entry ${JSON.stringify(entry.slice(0, 120))} is not a regular file`);
+        } else if (!assetRegularPaths.has(entry)) {
+          fail(`has no entry file ${JSON.stringify(entry.slice(0, 120))}`);
+        }
       }
     }
   } else {

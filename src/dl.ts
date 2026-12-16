@@ -227,6 +227,9 @@ dl.get(`/${KEY}`, async (c) => {
     if (!on.ready) return c.text(`${r.key} has no ${channel === "stable" ? "stable " : ""}Gizlet release`, 404);
     return c.text(`${g.name} has no package for ${target} (${tier})`, 404);
   }
+  if (pkg.split === 1 && c.req.query("split") !== "1") {
+    return c.text(`${g.name} uses shared asset packages (.gzla); upgrade Gizlet Launcher or pass split=1`, 409);
+  }
   return c.redirect(packageUrl(c.env, pkg), 302);
 });
 
@@ -336,23 +339,26 @@ dl.on(["GET", "HEAD"], `/${KEY}/:tag/:file{.+}`, async (c) => {
       .bind(r.key)
       .first<{ owner: string; name_repo: string; visibility: string; private: number }>(),
     c.env.DB.prepare(
-      `SELECT r.status, r.spec_json, r.source, p.sha256, p.object FROM releases r
-         LEFT JOIN packages p ON p.repo = r.repo AND p.tag = r.tag AND p.revision = r.revision AND p.file = ?
-        WHERE r.repo = ? AND r.tag = ?`,
+      `SELECT r.status, r.spec_json, r.source, p.sha256, p.object, a.sha256 AS asset_sha256, a.object AS asset_object FROM releases r
+         LEFT JOIN packages p ON p.repo = r.repo AND p.tag = r.tag AND p.revision = r.revision AND p.file = ?1
+         LEFT JOIN release_assets a ON a.repo = r.repo AND a.tag = r.tag AND a.revision = r.revision AND a.file = ?1
+        WHERE r.repo = ?2 AND r.tag = ?3`,
     )
       .bind(file, r.key, tag)
-      .first<Pick<ReleaseRow, "status" | "spec_json" | "source"> & { sha256: string | null; object: string | null }>(),
+      .first<Pick<ReleaseRow, "status" | "spec_json" | "source"> & { sha256: string | null; object: string | null; asset_sha256: string | null; asset_object: string | null }>(),
   ]);
   if (!g || !rel) return c.text("Not found", 404);
   if (isRemoved(g.visibility)) return c.text(`${r.key} is ${g.visibility}`, 403);
   // Nothing of a failed release is served. Of the others, only files gizlet.toml names: its
-  // packages once checked, and its art (images and about pages: see parseSpec).
+  // packages and shared asset packs once checked, and its art (images and about pages: see parseSpec).
   if (rel.status === "failed") return c.text(`${r.key} ${tag} failed its checks`, 410);
   const files = indexedFiles(JSON.parse(rel.spec_json) as GizletToml);
   const isPackage = files.packages.has(file) && isAssetName(file);
+  const isAssetPack = !isPackage && files.assets.has(file) && isAssetName(file);
   let key: string;
   let cacheControl: string;
   let edgeCache = false;
+  let checksum: string | null = null;
   if (isPackage) {
     // Packages are served only once their release has passed its checks.
     if (rel.status !== "ready") return c.text(`${r.key} ${tag} is still being checked`, 409);
@@ -361,7 +367,18 @@ dl.on(["GET", "HEAD"], `/${KEY}/:tag/:file{.+}`, async (c) => {
     // A URL for bytes this tag no longer has: the client should ask the API again.
     if (pinned !== undefined && pinned !== rel.sha256) return c.text(`${file} has changed; its sha256 is now ${rel.sha256}`, 404);
     key = rel.object;
+    checksum = rel.sha256;
     cacheControl = "public, max-age=0, must-revalidate";
+    edgeCache = pinned !== undefined && !g.private;
+  } else if (isAssetPack) {
+    // Shared asset packs are served immutable once checked, and never double-count downloads/Fame.
+    if (rel.status !== "ready") return c.text(`${r.key} ${tag} is still being checked`, 409);
+    if (!rel.asset_sha256 || !rel.asset_object) return c.text("Not found", 404);
+    const pinned = c.req.query("sha256");
+    if (pinned !== undefined && pinned !== rel.asset_sha256) return c.text(`${file} has changed; its sha256 is now ${rel.asset_sha256}`, 404);
+    key = rel.asset_object;
+    checksum = rel.asset_sha256;
+    cacheControl = pinned !== undefined ? IMMUTABLE : "public, max-age=0, must-revalidate";
     edgeCache = pinned !== undefined && !g.private;
   } else if (files.art.has(file)) {
     key = artKey(r.key, tag, file);
@@ -375,7 +392,7 @@ dl.on(["GET", "HEAD"], `/${KEY}/:tag/:file{.+}`, async (c) => {
       c.executionCtx.waitUntil(logDownload(c, r.key, tag, file).catch((e: unknown) => console.error("download event failed", r.key, e)));
     }
   };
-  const res = await fromR2(c, key, file, cacheControl, isPackage ? rel.sha256 : null, countDownload, edgeCache);
+  const res = await fromR2(c, key, file, cacheControl, checksum, isAssetPack ? () => {} : countDownload, edgeCache);
   if (res) return res;
   // Hosted and manually uploaded releases are only ever in R2.
   if (r.key.startsWith(`${HOSTED_HOST}/`) || rel.source === "uploaded") return c.text("Not found", 404);
@@ -384,7 +401,7 @@ dl.on(["GET", "HEAD"], `/${KEY}/:tag/:file{.+}`, async (c) => {
   // no public URL, so the GitHub App asks for a short-lived one, which is never cached; when
   // GitHub hands over the bytes instead, they are passed on.
   const ref = { owner: g.owner, name: g.name_repo, key: r.key };
-  if (!isPackage) {
+  if (!isPackage && !isAssetPack) {
     // Art of a pruned release: the repository file at the tag, never cached for a private one.
     if (!g.private) return c.redirect(rawUrl(c.env, g.owner, g.name_repo, tag, file), 302);
     const got = await (await reader(c.env, ref)).file(tag, file);
@@ -402,7 +419,7 @@ dl.on(["GET", "HEAD"], `/${KEY}/:tag/:file{.+}`, async (c) => {
   if (g.private) {
     const got = await (await reader(c.env, ref)).download(tag, file, c.req.header("range"));
     if (!got) return c.text("Not found", 404);
-    countDownload();
+    if (!isAssetPack) countDownload();
     if ("url" in got) {
       c.header("cache-control", "no-store");
       return c.redirect(got.url, 302);
@@ -420,7 +437,7 @@ dl.on(["GET", "HEAD"], `/${KEY}/:tag/:file{.+}`, async (c) => {
     }
     return new Response(got.response.body, { status, headers });
   }
-  countDownload();
+  if (!isAssetPack) countDownload();
   return c.redirect(assetUrl(c.env, g.owner, g.name_repo, tag, file), 302);
 });
 

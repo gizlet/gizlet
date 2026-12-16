@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { deflateRawSync } from "node:zlib";
 import { checkPackage, entryStream, readDirectory, WEB_TARGET } from "../../src/check.ts";
 import { bucketEnv } from "./zip-fixture.ts";
-import { crc32, patchZipVersion, readManifest } from "../../public/static/app/zip-patch.js";
+import { crc32, patchZipVersion, readAssetMeta, readManifest } from "../../public/static/app/zip-patch.js";
 
 const enc = new TextEncoder();
 const sha256Hex = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
@@ -243,4 +243,43 @@ test("patchZipVersion rejects non-ZIP and missing-CHECKSUMS archives", async () 
 
   const noChecksums = makeZip([{ name: "manifest.json", data: enc.encode('{"version":"0.1.0"}') }]);
   await assert.rejects(() => patchZipVersion(new Blob([noChecksums]), "0.1.0-dev.1"), /CHECKSUMS/);
+});
+
+test("readAssetMeta reads asset.json from .gzla and patchZipVersion stamps schema 4 + resolvedAssets in one zero-copy pass", async () => {
+  const assetMeta = { schema: 1, id: "io.gizlet.sample", name: "audio", mount: "assets/audio" };
+  const assetMetaBytes = enc.encode(`${JSON.stringify(assetMeta, null, 2)}\n`);
+  const audioData = enc.encode("RIFFWAVE");
+  const assetChecksums = enc.encode(
+    `${sha256Hex(assetMetaBytes)}  asset.json\n${sha256Hex(audioData)}  bgm.wav\n`,
+  );
+  const gzla = makeZip([
+    { name: "asset.json", data: assetMetaBytes, method: 8 },
+    { name: "bgm.wav", data: audioData, method: 0 },
+    { name: "CHECKSUMS", data: assetChecksums, method: 0 },
+  ]);
+  const parsed = await readAssetMeta(new Blob([gzla]));
+  assert.deepEqual(parsed, assetMeta);
+
+  const badGzla = makeZip([{ name: "asset.json", data: enc.encode('{"schema":2,"id":"x","name":"a","mount":"b"}') }]);
+  await assert.rejects(() => readAssetMeta(new Blob([badGzla])), /invalid asset\.json/);
+
+  const resolvedAssets = [{ name: "audio", mount: "assets/audio", sha256: sha256Hex(gzla), size: gzla.length }];
+  const raw = makeGizletZip("0.2.0");
+  const { blob: patchedBlob, manifest, patched } = await patchZipVersion(new Blob([raw]), "0.2.0-dev.9", resolvedAssets);
+  assert.equal(patched, true);
+  assert.equal(manifest.schema, 4);
+  assert.equal(manifest.kind, "app");
+  assert.equal(manifest.version, "0.2.0-dev.9");
+  assert.deepEqual(manifest.assets, resolvedAssets);
+
+  // Calling again with identical targetVersion and resolvedAssets is a zero-copy no-op.
+  const second = await patchZipVersion(patchedBlob, "0.2.0-dev.9", resolvedAssets);
+  assert.equal(second.patched, false);
+  assert.equal(second.blob, patchedBlob);
+
+  // Updating resolvedAssets digest even with the same version triggers a patch.
+  const nextAssets = [{ name: "audio", mount: "assets/audio", sha256: "f".repeat(64), size: 999 }];
+  const third = await patchZipVersion(patchedBlob, "0.2.0-dev.9", nextAssets);
+  assert.equal(third.patched, true);
+  assert.deepEqual(third.manifest.assets, nextAssets);
 });

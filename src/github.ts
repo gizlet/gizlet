@@ -57,6 +57,11 @@ export interface RepoInfo {
 
 export type Download = { url: string } | { response: Response };
 
+export interface ReleaseAssetMeta {
+  size?: number;
+  sha256?: string;
+}
+
 /** One repository's releases, read through the app or the public web. */
 export interface Reader {
   /** GitHub through the app or the public web. */
@@ -65,6 +70,8 @@ export interface Reader {
   latestTag(): Promise<string | null>;
   /** A release asset; 404 when the release or asset is missing. */
   asset(tag: string, file: string): Promise<Response>;
+  /** Optional metadata (size, sha256 digest) reported by the GitHub Release API for deduplication. */
+  assetMeta?(tag: string, file: string): Promise<ReleaseAssetMeta | null>;
   /** A repository file at a tag (gizlet.toml, art); 404 when it is missing. */
   file(tag: string, path: string): Promise<Response>;
   /**
@@ -151,12 +158,18 @@ class WebReader implements Reader {
 
 interface ReleaseJson {
   tag_name: string;
-  assets: { id: number; name: string }[];
+  assets: { id: number; name: string; size?: number; digest?: string | null }[];
+}
+
+interface AssetEntry {
+  id: number;
+  size?: number;
+  sha256?: string;
 }
 
 class AppReader implements Reader {
   readonly via = "app";
-  private releases = new Map<string, Promise<Map<string, number> | null>>();
+  private releases = new Map<string, Promise<Map<string, AssetEntry> | null>>();
   /** Set once the installation turns out not to reach the repository; the web is used from then on. */
   private fallback: Reader | null = null;
 
@@ -221,7 +234,7 @@ class AppReader implements Reader {
     return rel.tag_name;
   }
 
-  private release(tag: string): Promise<Map<string, number> | null> {
+  private release(tag: string): Promise<Map<string, AssetEntry> | null> {
     let p = this.releases.get(tag);
     if (!p) {
       p = (async () => {
@@ -249,8 +262,9 @@ class AppReader implements Reader {
   private async fetchAsset(tag: string, file: string, range?: string): Promise<Download | null | undefined> {
     const assets = await this.release(tag);
     if (!assets) return undefined;
-    const id = assets.get(file);
-    if (id === undefined) return null;
+    const entry = assets.get(file);
+    if (entry === undefined) return null;
+    const id = entry.id;
     // A redirect to a signed URL on another host, which refuses our Authorization header, is
     // followed separately, without it. One within the API (a renamed or transferred repository:
     // /repositories/<id>/releases/assets/<id>) is followed here, with the same headers.
@@ -278,6 +292,14 @@ class AppReader implements Reader {
     if (got === undefined) return this.web.asset(tag, file);
     if (got === null) return new Response("Not Found", { status: 404 });
     return "response" in got ? got.response : ghFetch(got.url);
+  }
+
+  async assetMeta(tag: string, file: string): Promise<ReleaseAssetMeta | null> {
+    if (this.fallback) return null;
+    const assets = await this.release(tag).catch(() => null);
+    const entry = assets?.get(file);
+    if (!entry) return null;
+    return { ...(entry.size !== undefined ? { size: entry.size } : {}), ...(entry.sha256 ? { sha256: entry.sha256 } : {}) };
   }
 
   async file(tag: string, path: string): Promise<Response> {
@@ -313,8 +335,22 @@ class AppReader implements Reader {
   }
 }
 
-function assetIds(rel: ReleaseJson): Map<string, number> {
-  return new Map(rel.assets.map((a) => [a.name, a.id]));
+const DIGEST_SHA256 = /^sha256:([0-9a-f]{64})$/i;
+
+function assetIds(rel: ReleaseJson): Map<string, AssetEntry> {
+  return new Map(
+    rel.assets.map((a) => {
+      const m = typeof a.digest === "string" ? DIGEST_SHA256.exec(a.digest) : null;
+      return [
+        a.name,
+        {
+          id: a.id,
+          ...(typeof a.size === "number" && Number.isSafeInteger(a.size) && a.size > 0 ? { size: a.size } : {}),
+          ...(m ? { sha256: m[1]!.toLowerCase() } : {}),
+        },
+      ];
+    }),
+  );
 }
 
 // --- As a signed-in user ------------------------------------------------------------------------

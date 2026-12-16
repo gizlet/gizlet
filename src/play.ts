@@ -9,7 +9,7 @@
  * frame's origin is opaque. The service worker leaves these paths alone (public/static/app/sw.js).
  */
 import { entryStream, MAX_WEB_PACKAGE, readDirectory, WEB_TARGET, type Entry } from "./check";
-import { isRemoved } from "./db";
+import { getReleaseAssets, isRemoved, parse } from "./db";
 import type { Env } from "./env";
 import { hostedRef, repoRef } from "./repo";
 import { siteDomains } from "./auth";
@@ -149,24 +149,68 @@ export async function playFile(request: Request, env: Env): Promise<Response> {
   if (!ref) return text(404, "Not found");
   const tag = m[4]!;
   const row = await env.DB.prepare(
-    `SELECT g.visibility, g.private, r.status, p.object, p.size, p.sha256 FROM gizlets g
+    `SELECT g.visibility, g.private, r.status, r.revision, p.object, p.size, p.sha256, p.split, p.assets_json FROM gizlets g
        JOIN releases r ON r.repo = g.repo AND r.tag = ?
        JOIN packages p ON p.repo = r.repo AND p.tag = r.tag AND p.revision = r.revision AND p.target = ?
       WHERE g.repo = ?
       ORDER BY p.tier = 'full' DESC LIMIT 1`,
   )
     .bind(tag, WEB_TARGET, ref.key)
-    .first<{ visibility: string; private: number; status: string; object: string | null; size: number | null; sha256: string | null }>();
+    .first<{
+      visibility: string;
+      private: number;
+      status: string;
+      revision: number;
+      object: string | null;
+      size: number | null;
+      sha256: string | null;
+      split: number;
+      assets_json: string;
+    }>();
   if (!row || row.private) return text(404, "Not found");
   if (isRemoved(row.visibility)) return text(403, `${ref.key} is ${row.visibility}`);
   if (row.status !== "ready") return text(409, `${ref.key} ${tag} is not ready`);
   if (!row.object || !row.size) return text(404, "Not found");
-  const entry = (await directory(env, row.object, row.size)).get(path);
-  // The package's own records are not part of the game.
-  if (!entry || path === "manifest.json" || path === "CHECKSUMS") return text(404, "Not found");
+  // Package metadata records are never served to the game frame.
+  if (path === "manifest.json" || path === "CHECKSUMS" || path === ".gizlet" || path.startsWith(".gizlet/")) {
+    return text(404, "Not found");
+  }
+  let hitObject = row.object;
+  let hitSha = row.sha256 ?? row.object;
+  let entry = (await directory(env, row.object, row.size)).get(path);
+  if (!entry && row.split === 1) {
+    const assetNames = parse<string[]>(row.assets_json, []);
+    if (assetNames.length) {
+      const assets = await getReleaseAssets(env, ref.key, tag, row.revision);
+      const byName = new Map(assets.map((a) => [a.name, a]));
+      for (const name of assetNames) {
+        const asset = byName.get(name);
+        if (!asset?.object || !asset.size) continue;
+        let inner: string;
+        if (!asset.mount) {
+          inner = path;
+        } else if (path.startsWith(`${asset.mount}/`)) {
+          inner = path.slice(asset.mount.length + 1);
+        } else {
+          continue;
+        }
+        if (!inner || inner === "manifest.json" || inner === "asset.json" || inner === "CHECKSUMS" || inner === ".gizlet" || inner.startsWith(".gizlet/")) {
+          continue;
+        }
+        const found = (await directory(env, asset.object, asset.size)).get(inner);
+        if (found) {
+          entry = found;
+          hitObject = asset.object;
+          hitSha = asset.sha256 ?? asset.object;
+          break;
+        }
+      }
+    }
+  }
+  if (!entry) return text(404, "Not found");
   // No file of a web package is larger than the package may be (src/check.ts entryStream holds it to this).
   if (entry.size > MAX_WEB_PACKAGE) return text(404, "Not found");
-  const etag = `"${row.sha256 ?? row.object}-${entry.offset}"`;
+  const etag = `"${hitSha}-${entry.offset}"`;
   const type = webContentType(path);
   const out = headers({
     "content-type": type,
@@ -181,5 +225,5 @@ export async function playFile(request: Request, env: Env): Promise<Response> {
   Object.assign(out, { "content-security-policy": pageCsp(browserOrigin(request, env)) });
   if (request.headers.get("if-none-match") === etag) return new Response(null, { status: 304, headers: out });
   if (request.method === "HEAD") return new Response(null, { headers: out });
-  return new Response(await entryStream(env, row.object, entry), { headers: out });
+  return new Response(await entryStream(env, hitObject, entry), { headers: out });
 }

@@ -19,10 +19,19 @@ export type Category = (typeof CATEGORIES)[number];
 export const GAME_PLATFORMS = ["native", "portmaster", "nes", "snes", "gb", "gba", "pce", "wswan", "psp"] as const;
 export type GamePlatform = (typeof GAME_PLATFORMS)[number];
 
+export interface AssetSpec {
+  /** Shared asset pack identifier (`^[a-z0-9][a-z0-9._-]{0,31}$`), unique within gizlet.toml. */
+  name: string;
+  /** Relative POSIX mount path under the app root (`""` mounts at the app root). */
+  mount: string;
+  /** The release asset archive: `<id>-assets-<name>.gzla`. */
+  file: string;
+}
+
 export interface PackageSpec {
   target: string;
   tier: Tier;
-  /** The executable's path inside the package (or inside `rootfs`/`payload`); optional for `runtime`. */
+  /** The executable's path inside the package (or inside `rootfs`/`payload`, or a mounted `.gzla` when using `runner`); optional for `runtime`. */
   entry?: string;
   /** A service's settings program inside the package, which the launcher's page for it runs; only when declared. */
   settings?: string;
@@ -40,6 +49,8 @@ export interface PackageSpec {
   payload?: string;
   /** Single-segment mount filenames for a `runtime` SquashFS rootfs (e.g. `frt_3.5.2.squashfs`). */
   mount_names?: string[];
+  /** Shared asset pack names referenced from top-level `[[assets]]`, in declared order (Schema 4). */
+  assets?: string[];
   /** The release asset: `<id>-<version>-<target>-<tier>.gzl`. */
   file: string;
 }
@@ -170,6 +181,8 @@ export interface GizletToml {
   /** Long description per language: repository paths of Markdown files. */
   about: Record<string, string>;
   controls: Control[];
+  /** Optional shared asset packs (`[[assets]]`), referenced by one or more `[[packages]]` entries. */
+  assets?: AssetSpec[];
   packages: PackageSpec[];
   /** `publish = false` in gizlet.toml keeps the gizlet out of store discovery; absent means true. */
   publish?: false;
@@ -248,6 +261,23 @@ export function isRepoPath(s: string): boolean {
 
 /** The release asset holding a package. */
 export const packageFile = (id: string, version: string, target: string, tier: Tier) => `${id}-${version}-${target}-${tier}.gzl`;
+/** Maximum number of `[[assets]]` packs a gizlet.toml may declare. */
+export const MAX_ASSETS = 8;
+/** Valid `[[assets]].name`: lower-case ASCII letters, digits, `.`, `_`, `-`, 1–32 chars. */
+export const ASSET_PACK_NAME = /^[a-z0-9][a-z0-9._-]{0,31}$/;
+/** The release asset holding a shared asset pack (version- and target-independent). */
+export const assetFile = (id: string, name: string) => `${id}-assets-${name}.gzla`;
+
+/**
+ * Valid `[[assets]].mount`: empty string (app root) or a canonical relative POSIX path that does
+ * not touch the reserved `.gizlet` metadata directory or contain control characters.
+ */
+export function isAssetMount(s: string): boolean {
+  if (s === "") return true;
+  if (!isPackagePath(s) || /[\u0000-\u001f\u007f]/.test(s)) return false;
+  const first = s.split("/", 1)[0]!.normalize("NFC").toLowerCase();
+  return first !== ".gizlet";
+}
 
 type Table = Record<string, unknown>;
 const isTable = (v: unknown): v is Table => typeof v === "object" && v !== null && !Array.isArray(v) && !(v instanceof Date);
@@ -339,7 +369,7 @@ export function isPackagePath(s: string): boolean {
   return s.length > 0 && s.length <= 200 && !/[\\:\0]/.test(s) && s.split("/").every((p) => p !== "" && p !== "." && p !== "..");
 }
 
-const FIELDS = ["id", "name", "names", "version", "description", "descriptions", "kind", "category", "subcategories", "tags", "color", "license", "runtime", "publish", "web_play", "links", "icon", "cover", "pattern", "screenshots", "about", "controls", "packages", "hosted", "background", "platform"] as const;
+const FIELDS = ["id", "name", "names", "version", "description", "descriptions", "kind", "category", "subcategories", "tags", "color", "license", "runtime", "publish", "web_play", "links", "icon", "cover", "pattern", "screenshots", "about", "controls", "assets", "packages", "hosted", "background", "platform"] as const;
 
 /** `background`: a list of BACKGROUNDS, each at most once, and only for an app. Empty when left out. */
 function parseBackground(v: unknown, kind: unknown): Background[] {
@@ -447,13 +477,43 @@ export function parseSpec(o: Table): GizletToml {
     if (!r || r.key !== value) throw new IndexError(`hosted must be a hosted gizlet's address in lower case: ${HOSTED_HOST}/<owner>/<slug>`);
     hosted = value;
   }
+  let assets: AssetSpec[] = [];
+  if (o.assets !== undefined) {
+    if (kind === "runtime") throw new IndexError("assets are only for apps and services; a runtime cannot declare [[assets]]");
+    const rawAssets = list(o.assets, "assets", MAX_ASSETS);
+    const seenAssets = new Set<string>();
+    assets = rawAssets.map((a, i): AssetSpec => {
+      const f = `assets[${i}]`;
+      if (!isTable(a)) throw new IndexError(`${f} must be a table`);
+      only(a, f, ["name", "mount"]);
+      const name = str(a.name, `${f}.name`, 32);
+      if (!ASSET_PACK_NAME.test(name)) {
+        throw new IndexError(`${f}.name ${JSON.stringify(name)} must match ^[a-z0-9][a-z0-9._-]{0,31}$`);
+      }
+      if (seenAssets.has(name)) throw new IndexError(`${f}.name ${JSON.stringify(name)} is listed twice`);
+      seenAssets.add(name);
+      let mount = "";
+      if (a.mount !== undefined) {
+        if (typeof a.mount !== "string" || !isAssetMount(a.mount)) {
+          throw new IndexError(`${f}.mount ${JSON.stringify(a.mount)} must be empty or a canonical relative POSIX path outside .gizlet/`);
+        }
+        mount = a.mount;
+      }
+      const file = assetFile(id, name);
+      if (!isAssetName(file)) throw new IndexError(`${f}: the asset pack name ${file} is too long`);
+      return { name, mount, file };
+    });
+  }
+  const declaredAssetNames = new Set(assets.map((a) => a.name));
+  const referencedAssets = new Set<string>();
+
   const pkgs = list(o.packages, "packages", 32);
   if (!pkgs.length) throw new IndexError("packages must list at least one package");
   const seen = new Set<string>();
   const packages = pkgs.map((p, i): PackageSpec => {
     const f = `packages[${i}]`;
     if (!isTable(p)) throw new IndexError(`${f} must be a table`);
-    only(p, f, ["target", "tier", "entry", "settings", "rootfs", "capabilities", "runner", "runtimes", "args", "payload", "mount_names"]);
+    only(p, f, ["target", "tier", "entry", "settings", "rootfs", "capabilities", "runner", "runtimes", "args", "payload", "mount_names", "assets"]);
     const target = str(p.target, `${f}.target`, 64);
     if (!TARGET.test(target)) throw new IndexError(`${f}.target is not a target triple`);
     if (p.tier !== "lite" && p.tier !== "full") throw new IndexError(`${f}.tier must be lite or full`);
@@ -472,6 +532,24 @@ export function parseSpec(o: Table): GizletToml {
     if (privilege) throw new IndexError(privilege);
     const s3 = schema3PackageProblem(kind as Kind, p, `${f}.`);
     if (s3) throw new IndexError(s3);
+    let pkgAssets: string[] | undefined;
+    if (p.assets !== undefined) {
+      if (kind === "runtime") throw new IndexError(`${f}.assets is not allowed for runtimes`);
+      const rawRefs = list(p.assets, `${f}.assets`, MAX_ASSETS);
+      const seenRefs = new Set<string>();
+      const resolvedRefs: string[] = [];
+      for (const [j, item] of rawRefs.entries()) {
+        const refName = str(item, `${f}.assets[${j}]`, 32);
+        if (!declaredAssetNames.has(refName)) {
+          throw new IndexError(`${f}.assets[${j}] ${JSON.stringify(refName)} is not declared in [[assets]]`);
+        }
+        if (seenRefs.has(refName)) throw new IndexError(`${f}.assets lists ${JSON.stringify(refName)} twice`);
+        seenRefs.add(refName);
+        referencedAssets.add(refName);
+        resolvedRefs.push(refName);
+      }
+      if (resolvedRefs.length) pkgAssets = resolvedRefs;
+    }
     if (seen.has(`${target} ${p.tier}`)) throw new IndexError(`${f}: ${target} (${p.tier}) is listed twice`);
     seen.add(`${target} ${p.tier}`);
     const file = packageFile(id, version, target, p.tier);
@@ -493,9 +571,15 @@ export function parseSpec(o: Table): GizletToml {
       ...(args?.length ? { args: [...args] } : {}),
       ...(p.payload === undefined ? {} : { payload: p.payload as string }),
       ...(mount_names?.length ? { mount_names } : {}),
+      ...(pkgAssets?.length ? { assets: pkgAssets } : {}),
       file,
     };
   });
+  for (const a of assets) {
+    if (!referencedAssets.has(a.name)) {
+      throw new IndexError(`assets ${JSON.stringify(a.name)} is not referenced by any [[packages]] entry`);
+    }
+  }
   return {
     id,
     name: str(o.name, "name", 80),
@@ -516,6 +600,7 @@ export function parseSpec(o: Table): GizletToml {
     screenshots: list(o.screenshots, "screenshots", 8).map((s, i) => image(s, `screenshots[${i}]`)),
     about,
     controls: controlList(o.controls),
+    ...(assets.length ? { assets } : {}),
     packages,
     ...(publish ? {} : { publish: false as const }),
     ...(o.web_play ? { web_play: true as const } : {}),

@@ -12,6 +12,7 @@ const EOCD = 0x06054b50;
 const CENTRAL = 0x02014b50;
 const LOCAL = 0x04034b50;
 const MANIFEST = "manifest.json";
+const ASSET_META = "asset.json";
 const CHECKSUMS = "CHECKSUMS";
 const MAX_META_BYTES = 4 * 1024 * 1024;
 const MAX_ENTRIES = 20_000;
@@ -218,11 +219,49 @@ export async function readManifest(file) {
   }
 }
 
+/** Read and parse `asset.json` from a `.gzla` File/Blob (for shared asset slot matching). */
+export async function readAssetMeta(file) {
+  const { entries } = await parseZipDirectory(file);
+  const matches = entries.filter((e) => e.name === ASSET_META);
+  if (matches.length !== 1) {
+    throw new ZipPatchError(matches.length === 0 ? "has no asset.json at its root" : "has asset.json twice");
+  }
+  const raw = await readEntryBytes(file, matches[0]);
+  try {
+    const parsed = JSON.parse(new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(raw));
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error();
+    if (
+      parsed.schema !== 1 ||
+      typeof parsed.id !== "string" ||
+      typeof parsed.name !== "string" ||
+      (parsed.mount !== undefined && typeof parsed.mount !== "string")
+    ) {
+      throw new ZipPatchError("has an invalid asset.json");
+    }
+    return { ...parsed, mount: parsed.mount ?? "" };
+  } catch (e) {
+    if (e instanceof ZipPatchError) throw e;
+    throw new ZipPatchError("has an asset.json that is not a JSON object");
+  }
+}
+
+function sameResolvedAssets(current, expected) {
+  if (!Array.isArray(current) || current.length !== expected.length) return false;
+  for (let i = 0; i < expected.length; i++) {
+    const a = current[i];
+    const b = expected[i];
+    if (!a || typeof a !== "object") return false;
+    if (a.name !== b.name || a.mount !== b.mount || a.sha256 !== b.sha256 || a.size !== b.size) return false;
+  }
+  return true;
+}
+
 /**
- * Produce a zero-copy Blob with `manifest.json`'s `version` set to `targetVersion` and its
- * `CHECKSUMS` entry updated. Returns the original file untouched when `manifest.version === targetVersion`.
+ * Produce a zero-copy Blob with `manifest.json`'s `version` set to `targetVersion` (and, when
+ * `resolvedAssets` is non-empty, `schema = 4` + `manifest.assets` updated to those exact digests)
+ * and its `CHECKSUMS` entry updated. Returns the original file untouched when already up to date.
  */
-export async function patchZipVersion(file, targetVersion) {
+export async function patchZipVersion(file, targetVersion, resolvedAssets = null) {
   const { entries, dirOffset } = await parseZipDirectory(file);
   const manifestMatches = entries.filter((e) => e.name === MANIFEST);
   const checksumsMatches = entries.filter((e) => e.name === CHECKSUMS);
@@ -241,11 +280,25 @@ export async function patchZipVersion(file, targetVersion) {
     throw new ZipPatchError("has a manifest.json that is not a JSON object");
   }
 
-  if (manifest.version === targetVersion) {
+  const normalizedAssets =
+    Array.isArray(resolvedAssets) && resolvedAssets.length > 0
+      ? resolvedAssets.map((a) => ({ name: a.name, mount: a.mount, sha256: a.sha256, size: a.size }))
+      : null;
+
+  const assetsUpToDate =
+    !normalizedAssets ||
+    (manifest.schema === 4 && typeof manifest.kind === "string" && manifest.kind.length > 0 && sameResolvedAssets(manifest.assets, normalizedAssets));
+
+  if (manifest.version === targetVersion && assetsUpToDate) {
     return { blob: file, manifest, patched: false };
   }
 
   manifest.version = targetVersion;
+  if (normalizedAssets) {
+    manifest.schema = 4;
+    if (!manifest.kind) manifest.kind = "app";
+    manifest.assets = normalizedAssets;
+  }
   const manifestBytes = new TextEncoder().encode(JSON.stringify(manifest, null, 2) + NL);
   const manifestSum = hex(await crypto.subtle.digest("SHA-256", manifestBytes));
 
