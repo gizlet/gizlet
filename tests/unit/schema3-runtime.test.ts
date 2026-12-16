@@ -913,6 +913,9 @@ test("platform NULL defaults to native on all kind = app, exploreFacets/exploreD
       assert.match(exploreHtml, /platform=native/, lang);
       assert.match(exploreHtml, /platform=portmaster/, lang);
       assert.match(exploreHtml, /platform=psp/, lang);
+      assert.match(exploreHtml, /platform=dc/, lang);
+      assert.match(exploreHtml, /platform=naomi/, lang);
+      assert.match(exploreHtml, /platform=atomiswave/, lang);
 
       const exploreAppsHtml = String(
         renderExplore(
