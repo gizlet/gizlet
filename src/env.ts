@@ -65,6 +65,10 @@ export interface Env {
   MAIL_FROM: string;
   /** Domains links in our emails may use (src/auth.ts); set at deploy from the SITE_DOMAINS GitHub variable. */
   SITE_DOMAINS?: string;
+  /** Comma-separated IPv4/IPv6 addresses or CIDRs of trusted gizlet-mirror nodes (checked against CF-Connecting-IP). */
+  TRUSTED_MIRROR_IPS?: string;
+  /** Cloudflare Workers Analytics Engine dataset for non-blocking HTTP request telemetry (`gizlet_http_v1`). */
+  HTTP_STATS?: AnalyticsEngineDataset;
   /** This deploy's version: it names the paths of the site's scripts and stylesheet (src/index.ts). */
   CF_VERSION_METADATA?: WorkerVersionMetadata;
   /** Set by src/site.ts on the request it makes for /_data/<lang>/...: the page's data, as JSON, in that language. */

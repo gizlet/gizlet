@@ -1,0 +1,58 @@
+name: Update GeoIP database
+
+on:
+  schedule:
+    # Run monthly on the 3rd at 04:15 UTC after DB-IP publishes the new monthly City Lite CSV.
+    - cron: '15 4 3 * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  SOPS_VERSION: v3.13.3
+
+jobs:
+  update:
+    runs-on: ${{ fromJSON(vars.RUNNERS || '{}')['linux-arm64'] || 'ubuntu-24.04-arm' }}
+    timeout-minutes: 30
+    environment:
+      name: production
+    concurrency:
+      group: geoip-update
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: pnpm install --frozen-lockfile
+      - name: Install sops
+        run: |
+          arch=$(dpkg --print-architecture)
+          base="https://github.com/getsops/sops/releases/download/${SOPS_VERSION}"
+          binary="sops-${SOPS_VERSION}.linux.${arch}"
+          curl -fsSLO "$base/$binary"
+          curl -fsSLO "$base/sops-${SOPS_VERSION}.checksums.txt"
+          awk -v binary="$binary" '$2 == binary' "sops-${SOPS_VERSION}.checksums.txt" | sha256sum -c
+          sudo install -m 0755 "$binary" /usr/local/bin/sops
+      - name: Decrypt deploy credentials
+        env:
+          SOPS_AGE_KEY: ${{ secrets.SOPS_AGE_KEY }}
+        run: |
+          sops decrypt --output-type dotenv secrets/deploy.enc.yaml | while IFS='=' read -r key value; do
+            echo "::add-mask::$value"
+            echo "$key=$value" >> "$GITHUB_ENV"
+          done
+      - name: Build DB-IP City Lite GGEO v1 binary
+        run: node scripts/build-geoip.ts --download "$RUNNER_TEMP/geo.bin" "$RUNNER_TEMP/meta.json"
+      - name: Upload GeoIP index to R2
+        run: |
+          pnpm exec wrangler r2 object put gizlet-assets/_internal/geoip/v1/geo.bin \
+            --file "$RUNNER_TEMP/geo.bin" --content-type application/octet-stream --remote
+          pnpm exec wrangler r2 object put gizlet-assets/_internal/geoip/v1/meta.json \
+            --file "$RUNNER_TEMP/meta.json" --content-type application/json --remote

@@ -1,0 +1,93 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { buildGeoBinary, parseCsvLine } from "../../scripts/build-geoip.ts";
+import { EMPTY_GEO, GeoIpLookup, parseGeoHeader, type GeoRangeReader } from "../../src/geoip.ts";
+
+function memoryReader(binary: Uint8Array, etag = '"v1"'): GeoRangeReader & { reads: number } {
+  const reader = {
+    reads: 0,
+    async readRange(offset: number, length: number): Promise<Uint8Array | null> {
+      reader.reads++;
+      if (offset < 0 || offset >= binary.byteLength) return null;
+      return binary.subarray(offset, Math.min(binary.byteLength, offset + length));
+    },
+    async headEtag(): Promise<string | null> {
+      return etag;
+    },
+  };
+  return reader;
+}
+
+test("parseCsvLine handles quoted fields and escaped quotes", () => {
+  assert.deepEqual(
+    parseCsvLine('1.0.0.0,1.0.0.255,OC,AU,Queensland,"South Brisbane",-27.47,153.01'),
+    ["1.0.0.0", "1.0.0.255", "OC", "AU", "Queensland", "South Brisbane", "-27.47", "153.01"],
+  );
+  assert.deepEqual(
+    parseCsvLine('1.0.0.0,1.0.0.1,AS,CN,"Guangdong, ""South""",Shenzhen,0,0'),
+    ["1.0.0.0", "1.0.0.1", "AS", "CN", 'Guangdong, "South"', "Shenzhen", "0", "0"],
+  );
+});
+
+test("buildGeoBinary + GeoIpLookup resolves IPv4, cross-/16 spans, IPv6, and caches hits", async () => {
+  const { binary, stats } = await buildGeoBinary(
+    [
+      // Ignored private / ZZ entry
+      { startIp: "0.0.0.0", endIp: "0.255.255.255", country: "ZZ", region: "", city: "" },
+      // Adjacent ranges in same city should coalesce
+      { startIp: "1.0.8.0", endIp: "1.0.11.255", country: "CN", region: "Guangdong", city: "Guangzhou" },
+      { startIp: "1.0.12.0", endIp: "1.0.15.255", country: "CN", region: "Guangdong", city: "Guangzhou" },
+      // Cross-/16 boundary span
+      { startIp: "113.87.250.0", endIp: "113.88.5.255", country: "CN", region: "Guangdong", city: "Shenzhen" },
+      // Sub-/24 narrow range (must not pollute neighbors in the same /24)
+      { startIp: "198.51.100.0", endIp: "198.51.100.15", country: "JP", region: "Tokyo", city: "Shibuya" },
+      { startIp: "198.51.100.16", endIp: "198.51.100.255", country: "US", region: "California", city: "San Jose" },
+      // IPv6 entries
+      { startIp: "2409:8a55::", endIp: "2409:8a55:ffff:ffff:ffff:ffff:ffff:ffff", country: "CN", region: "Zhejiang", city: "Hangzhou" },
+      { startIp: "2606:4700::", endIp: "2606:4700:ffff:ffff:ffff:ffff:ffff:ffff", country: "US", region: "California", city: "San Francisco" },
+    ],
+    1765800000,
+  );
+
+  const header = parseGeoHeader(binary);
+  assert.ok(header);
+  assert.equal(header.builtAt, 1765800000);
+  // Coalesced 1.0.8..15 into 1, split 113.87..88 into 2, plus 2 narrow ranges = 5 IPv4 entries
+  assert.equal(stats.v4Ranges, 5);
+  assert.equal(stats.v6Ranges, 2);
+
+  const reader = memoryReader(binary);
+  const geo = new GeoIpLookup();
+
+  assert.deepEqual(await geo.lookup("1.0.8.42", reader), { country: "CN", region: "Guangdong", city: "Guangzhou" });
+  assert.deepEqual(await geo.lookup("1.0.15.200", reader), { country: "CN", region: "Guangdong", city: "Guangzhou" });
+  // Cross-/16 split lookups
+  assert.deepEqual(await geo.lookup("113.87.252.1", reader), { country: "CN", region: "Guangdong", city: "Shenzhen" });
+  assert.deepEqual(await geo.lookup("113.88.2.99", reader), { country: "CN", region: "Guangdong", city: "Shenzhen" });
+  // Sub-/24 precision check
+  assert.deepEqual(await geo.lookup("198.51.100.5", reader), { country: "JP", region: "Tokyo", city: "Shibuya" });
+  assert.deepEqual(await geo.lookup("198.51.100.200", reader), { country: "US", region: "California", city: "San Jose" });
+  // IPv4-mapped IPv6
+  assert.deepEqual(await geo.lookup("::ffff:1.0.10.5", reader), { country: "CN", region: "Guangdong", city: "Guangzhou" });
+  // IPv6 lookups
+  assert.deepEqual(await geo.lookup("2409:8a55:1234::1", reader), { country: "CN", region: "Zhejiang", city: "Hangzhou" });
+  assert.deepEqual(await geo.lookup("2606:4700:4700::1111", reader), { country: "US", region: "California", city: "San Francisco" });
+  // Unmapped addresses
+  assert.deepEqual(await geo.lookup("0.0.0.1", reader), EMPTY_GEO);
+  assert.deepEqual(await geo.lookup("2001:db8::1", reader), EMPTY_GEO);
+  assert.deepEqual(await geo.lookup("invalid", reader), EMPTY_GEO);
+
+  // L1 LRU cache hit avoids additional R2 reads
+  const readsBefore = reader.reads;
+  assert.deepEqual(await geo.lookup("1.0.8.99", reader), { country: "CN", region: "Guangdong", city: "Guangzhou" });
+  assert.equal(reader.reads, readsBefore);
+});
+
+test("GeoIpLookup gracefully degrades when R2 file is missing", async () => {
+  const missing: GeoRangeReader = {
+    async readRange() { return null; },
+    async headEtag() { return null; },
+  };
+  const geo = new GeoIpLookup();
+  assert.deepEqual(await geo.lookup("113.87.1.1", missing), EMPTY_GEO);
+});
