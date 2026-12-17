@@ -1079,6 +1079,7 @@ export default {
       loadFailed: "無法載入成員清單。",
     },
     errors: {
+      status_changed: "這個成員的狀態剛剛變了，所以沒有移除任何人。清單已顯示最新狀態。",
       INVALID_EMAIL_OR_PASSWORD: "電子郵件或密碼錯誤。",
       openrouter_link_failed: "OpenRouter 未能完成授權，請重新連結。",
       INVALID_EMAIL: "電子郵件地址無效。",

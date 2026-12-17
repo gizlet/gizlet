@@ -1079,6 +1079,7 @@ export default {
       loadFailed: "メンバーを読み込めませんでした。",
     },
     errors: {
+      status_changed: "メンバーの状態がちょうど変わったため、誰も削除していません。一覧は最新の状態を表示しています。",
       INVALID_EMAIL_OR_PASSWORD: "メールアドレスまたはパスワードが違います。",
       openrouter_link_failed: "OpenRouter の認証を完了できませんでした。もう一度連携してください。",
       INVALID_EMAIL: "メールアドレスが正しくありません。",

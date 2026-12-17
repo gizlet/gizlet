@@ -45,7 +45,10 @@ export async function api(method, path, body) {
   });
   if (res.ok) return res.status === 204 ? null : res.json();
   const data = await res.json().catch(() => null);
-  throw new Error(t.errors?.[data?.error?.code] ?? data?.error?.message ?? fmt(t.requestFailed, { status: res.status }));
+  const err = new Error(t.errors?.[data?.error?.code] ?? data?.error?.message ?? fmt(t.requestFailed, { status: res.status }));
+  err.status = res.status;
+  err.code = data?.error?.code ?? null;
+  throw err;
 }
 
 /**
