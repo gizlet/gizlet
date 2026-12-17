@@ -240,7 +240,21 @@ jsonpath "$.gateways[0].id" == "{{gw_id}}"
 jsonpath "$.gateways[0].join_code" == null
 jsonpath "$.gateways[0].online" == true
 
-# --- Owner kicks Alice -> rev bumps to 2, Alice blocked, then re-invited & accepted ---
+# --- A removal conditional on the status the caller saw: Alice is active now, not an open invite ---
+DELETE {{base}}/api/v1/gateways/{{gw_id}}/members/{{alice_id}}?status=pending_user
+Authorization: Bearer {{owner_web}}
+HTTP 409
+[Asserts]
+jsonpath "$.error.code" == "status_changed"
+jsonpath "$.error.status" == "active"
+
+DELETE {{base}}/api/v1/gateways/{{gw_id}}/members/{{alice_id}}?status=member
+Authorization: Bearer {{owner_web}}
+HTTP 400
+[Asserts]
+jsonpath "$.error.code" == "bad_request"
+
+# --- Owner kicks Alice (no status: as older clients do) -> rev bumps to 2, Alice blocked, then re-invited & accepted ---
 DELETE {{base}}/api/v1/gateways/{{gw_id}}/members/{{alice_id}}
 Authorization: Bearer {{owner_web}}
 HTTP 200

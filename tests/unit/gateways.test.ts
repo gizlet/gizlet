@@ -20,6 +20,7 @@ import {
   parseDirectAddr,
   parseDirectAddrs,
   parseEndpointId,
+  parseGatewayMemberStatus,
   parseGatewayName,
   parseJoinCode,
   parseMaxDevices,
@@ -48,6 +49,8 @@ test("gateway field validators reject invalid names, ports, virtual subnet, loop
   assert.equal(parseJoinCode("bad code!"), null);
   assert.equal(parseEndpointId(EP_A.toUpperCase()), EP_A);
   assert.equal(parseEndpointId("short"), null);
+  for (const status of ["pending_admin", "pending_user", "active", "kicked"]) assert.equal(parseGatewayMemberStatus(status), status);
+  for (const bad of ["Active", "", "admin", undefined, 1]) assert.equal(parseGatewayMemberStatus(bad), null, String(bad));
 
   assert.equal(parseDirectAddr("203.0.113.42:51821"), "203.0.113.42:51821");
   assert.equal(parseDirectAddr("10.198.0.1:51821"), "10.198.0.1:51821");
@@ -203,8 +206,35 @@ test("Postgres 0014_lan_gateways lifecycle: mutual consent, kick/re-invite, sing
     assert.ok(!("problem" in carolAccepted) && carolAccepted.status === "active");
     assert.deepEqual(await removeGatewayMember(pool, "u_carol", gw.id, "u_carol"), { action: "removed", rev: 1 });
 
-    // Owner kicks Alice -> rev bumps to 2, Alice cannot connect, re-apply, or self-delete kick record.
-    const kicked = await removeGatewayMember(pool, "u_owner", gw.id, "u_alice");
+    // Dave accepts his invite after the owner read the members: cancelling the invite the owner saw, conditional on
+    // that status, removes nobody and says what Dave is now, where an unconditional removal would kick him. Rejecting
+    // him as a request fails the same way.
+    await pool.query(`INSERT INTO "user" (id, name, email, "emailVerified", handle) VALUES ('u_dave', 'Dave', 'dave@example.test', true, 'dave')`);
+    const invitedDave = await inviteToGateway(env, pool, "u_owner", gw.id, "@dave");
+    assert.ok(!("problem" in invitedDave) && invitedDave.status === "pending_user");
+    const seen = await listGatewayMembers(pool, "u_owner", gw.id);
+    assert.ok(!("problem" in seen));
+    assert.equal(seen.members.find((m) => m.user_id === "u_dave")?.status, "pending_user");
+    const daveAccepted = await approveGatewayMember(pool, "u_dave", gw.id, "u_dave");
+    assert.ok(!("problem" in daveAccepted) && daveAccepted.status === "active");
+    assert.deepEqual(await removeGatewayMember(pool, "u_owner", gw.id, "u_dave", "pending_user"), { problem: "status_changed", status: "active" });
+    assert.deepEqual(await removeGatewayMember(pool, "u_owner", gw.id, "u_dave", "pending_admin"), { problem: "status_changed", status: "active" });
+    const afterRace = await listGatewayMembers(pool, "u_owner", gw.id);
+    assert.ok(!("problem" in afterRace));
+    assert.equal(afterRace.members.find((m) => m.user_id === "u_dave")?.status, "active");
+    // While the status is still the one seen, the removal goes ahead: Dave leaves as the member he is, and an invite
+    // still open is cancelled.
+    assert.deepEqual(await removeGatewayMember(pool, "u_dave", gw.id, "u_dave", "active"), { action: "removed", rev: 1 });
+    const invitedAgain = await inviteToGateway(env, pool, "u_owner", gw.id, "@dave");
+    assert.ok(!("problem" in invitedAgain) && invitedAgain.status === "pending_user");
+    assert.deepEqual(await removeGatewayMember(pool, "u_owner", gw.id, "u_dave", "pending_user"), { action: "removed", rev: 1 });
+    // The owner and someone with no membership keep their own answers.
+    assert.deepEqual(await removeGatewayMember(pool, "u_owner", gw.id, "u_owner", "active"), { problem: "owner_cannot_leave" });
+    assert.deepEqual(await removeGatewayMember(pool, "u_owner", gw.id, "u_dave", "pending_user"), { problem: "not_found" });
+
+    // Owner kicks Alice, as the active member the owner saw -> rev bumps to 2, Alice cannot connect, re-apply, or
+    // self-delete kick record.
+    const kicked = await removeGatewayMember(pool, "u_owner", gw.id, "u_alice", "active");
     assert.deepEqual(kicked, { action: "kicked", rev: 2 });
     assert.deepEqual(await connectToGateway(env, pool, { id: "u_alice", name: "Alice", handle: "alice" }, "gizlet-os", gw.id), {
       problem: "forbidden",

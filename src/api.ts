@@ -16,6 +16,7 @@ import {
   MAX_GATEWAYS_PER_USER,
   parseDirectAddrs,
   parseEndpointId,
+  parseGatewayMemberStatus,
   parseGatewayName,
   parseJoinCode,
   parseMaxDevices,
@@ -321,7 +322,7 @@ api.get("/api/v1", (c) =>
       "POST /api/v1/gateways/apply",
       "POST /api/v1/gateways/{id}/invite",
       "POST /api/v1/gateways/{id}/members/{userId}/approve",
-      "DELETE /api/v1/gateways/{id}/members/{userId}",
+      "DELETE /api/v1/gateways/{id}/members/{userId}?status=",
       "PUT|DELETE /api/v1/gateways/{id}/endpoint",
       "POST /api/v1/gateways/{id}/connect",
       "GET /api/v1/me/cloud",
@@ -1787,12 +1788,21 @@ api.delete("/api/v1/gateways/:id/members/:userId", (c) =>
     const id = c.req.param("id");
     if (!GATEWAY_ID.test(id)) return apiError(c, 404, "not_found", "no such gateway");
     const targetUserId = c.req.param("userId");
-    const res = await removeGatewayMember(pool, u.id, id, targetUserId);
+    // ?status=: only while the membership still has the status the caller saw, so that an invite accepted or a
+    // request approved meanwhile is not turned into kicking a member.
+    const expected = c.req.query("status");
+    const expectedStatus = expected === undefined ? undefined : parseGatewayMemberStatus(expected);
+    if (expectedStatus === null) {
+      return apiError(c, 400, "bad_request", "status must be pending_admin, pending_user, active or kicked");
+    }
+    const res = await removeGatewayMember(pool, u.id, id, targetUserId, expectedStatus);
     if ("problem" in res) {
       switch (res.problem) {
         case "not_found": return apiError(c, 404, "not_found", "no such gateway or membership");
         case "forbidden": return apiError(c, 403, "forbidden", "you cannot remove this member");
         case "owner_cannot_leave": return apiError(c, 400, "owner_cannot_leave", "gateway owner cannot leave; delete the gateway instead");
+        case "status_changed":
+          return apiError(c, 409, "status_changed", `this membership is ${res.status} now; nothing was removed`, { status: res.status });
       }
     }
     return c.json(res, 200, noStore);

@@ -1079,6 +1079,7 @@ export default {
       loadFailed: "未能加载成员列表。",
     },
     errors: {
+      status_changed: "这个成员的状态刚刚变了，所以没有移除任何人。列表已显示最新状态。",
       INVALID_EMAIL_OR_PASSWORD: "邮箱或密码错误。",
       openrouter_link_failed: "OpenRouter 未能完成授权，请重新连接。",
       INVALID_EMAIL: "邮箱地址无效。",

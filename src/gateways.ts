@@ -36,6 +36,13 @@ const VIRTUAL_V4_PREFIX = "10.199.";
 export type GatewayMemberRole = "admin" | "member";
 export type GatewayMemberStatus = "pending_admin" | "pending_user" | "active" | "kicked";
 
+const MEMBER_STATUSES: readonly GatewayMemberStatus[] = ["pending_admin", "pending_user", "active", "kicked"];
+
+/** A membership status as a request names it, or null when it names none. */
+export function parseGatewayMemberStatus(value: unknown): GatewayMemberStatus | null {
+  return typeof value === "string" && (MEMBER_STATUSES as readonly string[]).includes(value) ? (value as GatewayMemberStatus) : null;
+}
+
 export interface GatewaySummary {
   id: string;
   name: string;
@@ -708,14 +715,24 @@ export async function approveGatewayMember(
  * - Member leaving / declining invite / withdrawing application (non-kicked): deletes row.
  * - Owner cannot leave (must delete Gateway); kicked user cannot self-delete to evade kick.
  */
+/**
+ * Removes someone from a Gateway: an admin kicks an active member (kept as kicked) or removes anyone else's row
+ * (rejecting a request, cancelling an invite); a member leaves, withdraws a request or declines an invite.
+ *
+ * With `expectedStatus`, only while the membership still has that status, checked under the row lock in the same
+ * transaction: an invite accepted or a request approved after the caller read the members is not turned into
+ * kicking a member, which clients confirm first. Otherwise `status_changed` with the status it has now.
+ */
 export async function removeGatewayMember(
   pool: Pool,
   callerUserId: string,
   gatewayId: string,
   targetUserId: string,
+  expectedStatus?: GatewayMemberStatus,
 ): Promise<
   | { action: "kicked" | "removed"; rev: number }
   | { problem: "not_found" | "forbidden" | "owner_cannot_leave" }
+  | { problem: "status_changed"; status: GatewayMemberStatus }
 > {
   return withTransaction(pool, async (client) => {
     const gwRes = await client.query<{ id: string; ownerUserId: string; rev: number }>(
@@ -744,6 +761,7 @@ export async function removeGatewayMember(
     if (!isAdmin && !isSelf) return { problem: "forbidden" };
     if (!target) return { problem: "not_found" };
     if (targetUserId === gw.ownerUserId) return { problem: "owner_cannot_leave" };
+    if (expectedStatus !== undefined && target.status !== expectedStatus) return { problem: "status_changed", status: target.status };
 
     if (isAdmin && !isSelf) {
       if (target.status === "active") {

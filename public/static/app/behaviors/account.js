@@ -171,6 +171,20 @@ export function mount(root, signal) {
   const myUserId = acct.dataset.userId || "";
   const gwt = t.gateways ?? {};
 
+  /**
+   * Removes someone from a Gateway only while they are still `status`, as the button showed them: an invite accepted
+   * or a request approved meanwhile is not turned into kicking a member. When they changed, `changed` shows them as
+   * they are now and the error says nothing was removed.
+   */
+  async function removeIf(gwId, userId, status, changed) {
+    try {
+      await api("DELETE", `/api/v1/gateways/${encodeURIComponent(gwId)}/members/${encodeURIComponent(userId)}?status=${encodeURIComponent(status)}`);
+    } catch (err) {
+      if (err.code === "status_changed") await changed();
+      throw err;
+    }
+  }
+
   const gwCreateForm = root.querySelector("#gw-create-form");
   onSubmit(gwCreateForm, async () => {
     const name = gwCreateForm.elements.name.value.trim();
@@ -200,8 +214,10 @@ export function mount(root, signal) {
   }
 
   for (const button of root.querySelectorAll(".gw-decline, .gw-withdraw")) {
+    // Declining an invite, or withdrawing a request to join.
+    const status = button.classList.contains("gw-decline") ? "pending_user" : "pending_admin";
     button.addEventListener("click", () => busy(button, async () => {
-      await api("DELETE", `/api/v1/gateways/${encodeURIComponent(button.dataset.gw)}/members/${encodeURIComponent(myUserId)}`);
+      await removeIf(button.dataset.gw, myUserId, status, () => router.reload());
       say(fmt(gwt.declined, { name: button.dataset.name }));
       await router.reload();
     }), { signal });
@@ -210,7 +226,7 @@ export function mount(root, signal) {
   for (const button of root.querySelectorAll(".gw-leave")) {
     button.addEventListener("click", () => busy(button, async () => {
       if (!window.confirm(fmt(gwt.confirmLeave, { name: button.dataset.name }))) return;
-      await api("DELETE", `/api/v1/gateways/${encodeURIComponent(button.dataset.gw)}/members/${encodeURIComponent(myUserId)}`);
+      await removeIf(button.dataset.gw, myUserId, "active", () => router.reload());
       say(fmt(gwt.left, { name: button.dataset.name }));
       await router.reload();
     }), { signal });
@@ -242,7 +258,7 @@ export function mount(root, signal) {
             el("button", {
               type: "button", class: "secondary small", "data-gw-reject": m.user_id,
               onclick: (e) => busy(e.currentTarget, async () => {
-                await api("DELETE", `/api/v1/gateways/${encodeURIComponent(gwId)}/members/${encodeURIComponent(m.user_id)}`);
+                await removeIf(gwId, m.user_id, "pending_admin", () => loadGatewayMembers(gwId, listEl));
                 say(gwt.removed);
                 await loadGatewayMembers(gwId, listEl);
               }),
@@ -252,7 +268,7 @@ export function mount(root, signal) {
           actions.push(el("button", {
             type: "button", class: "secondary small",
             onclick: (e) => busy(e.currentTarget, async () => {
-              await api("DELETE", `/api/v1/gateways/${encodeURIComponent(gwId)}/members/${encodeURIComponent(m.user_id)}`);
+              await removeIf(gwId, m.user_id, "pending_user", () => loadGatewayMembers(gwId, listEl));
               say(gwt.removed);
               await loadGatewayMembers(gwId, listEl);
             }),
@@ -261,7 +277,7 @@ export function mount(root, signal) {
           actions.push(el("button", {
             type: "button", class: "danger small", "data-gw-kick": m.user_id,
             onclick: (e) => busy(e.currentTarget, async () => {
-              await api("DELETE", `/api/v1/gateways/${encodeURIComponent(gwId)}/members/${encodeURIComponent(m.user_id)}`);
+              await removeIf(gwId, m.user_id, "active", () => loadGatewayMembers(gwId, listEl));
               say(gwt.kicked);
               await loadGatewayMembers(gwId, listEl);
             }),

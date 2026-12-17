@@ -1082,6 +1082,7 @@ export default {
       loadFailed: "Could not load members.",
     },
     errors: {
+      status_changed: "That membership changed in the meantime, so nothing was removed. The list now shows it as it is.",
       INVALID_EMAIL_OR_PASSWORD: "Wrong email or password.",
       openrouter_link_failed: "OpenRouter did not finish connecting. Start the connection again.",
       INVALID_EMAIL: "That email address is not valid.",
