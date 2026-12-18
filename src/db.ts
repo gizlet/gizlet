@@ -1128,17 +1128,7 @@ export async function exploreFacets(env: Env, query: { q?: string; picks?: boole
     if (refreshed) {
       const raw = await queryAll<{ kind: Kind; category: string; platform: string; tag: string; total_count: number; listed_count: number }>(
         db,
-        `WITH raw_mv AS (SELECT kind, category, platform, tag, total_count, listed_count FROM mv_explore_facets),
-              gmap(gkind, gcat, raw_tag, genre_id) AS (${GENRE_TAG_MAP_SQL})
-         SELECT kind, category, platform, ''::text AS tag, total_count, listed_count FROM raw_mv WHERE tag = ''
-         UNION ALL
-         SELECT r.kind, r.category, r.platform, m.genre_id AS tag,
-                SUM(r.total_count)::bigint AS total_count,
-                SUM(r.listed_count)::bigint AS listed_count
-           FROM raw_mv r
-           JOIN gmap m ON m.gkind = r.kind AND m.gcat = r.category AND m.raw_tag = r.tag
-          WHERE r.tag <> ''
-          GROUP BY r.kind, r.category, r.platform, m.genre_id`,
+        `SELECT kind, category, platform, tag, total_count, listed_count FROM mv_explore_facets`,
       );
       return raw.map((r) => ({
         kind: r.kind,

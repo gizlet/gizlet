@@ -4,8 +4,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Pool } from "pg";
+import { publishedPost } from "../../src/blog.ts";
 import { addComment, deleteComment } from "../../src/community.ts";
 import { fameLeaderboard } from "../../src/contributors.ts";
+import { claimLink } from "../../src/links.ts";
 import {
   encodeListCursor,
   exploreFacets,
@@ -262,7 +264,7 @@ test("mv_explore_facets watermark refresh matches live exploreTotal and exploreF
   try {
     const { pool } = db;
     const now = Date.now();
-    await seedCatalogGizlet(pool, { repo: "github.com/org/g1", category: "game", platform: "native", tags: ["arcade"], visibility: "listed", createdAt: now, updatedAt: now });
+    await seedCatalogGizlet(pool, { repo: "github.com/org/g1", category: "game", platform: "native", tags: ["arcade", "roguelike", "dungeon"], visibility: "listed", createdAt: now, updatedAt: now });
     await seedCatalogGizlet(pool, { repo: "github.com/org/g2", category: "game", platform: "nes", tags: ["puzzle"], visibility: "published", createdAt: now, updatedAt: now });
     await seedCatalogGizlet(pool, { repo: "github.com/org/a1", category: "app", platform: null, tags: ["utility"], visibility: "listed", createdAt: now, updatedAt: now });
     await seedCatalogGizlet(pool, { repo: "github.com/org/a2", category: "learning", platform: "native", tags: ["utility"], visibility: "listed", createdAt: now, updatedAt: now });
@@ -303,6 +305,10 @@ test("mv_explore_facets watermark refresh matches live exploreTotal and exploreF
     const mvFacets = (await exploreFacets(prodEnv, {})).sort((a, b) => sortKey(a).localeCompare(sortKey(b)));
     const liveFacets = (await exploreFacets(devEnv, {})).sort((a, b) => sortKey(a).localeCompare(sortKey(b)));
     assert.deepEqual(mvFacets, liveFacets);
+    // Legacy synonymous tags ('roguelike', 'dungeon') on one gizlet must count once under 'rpg'.
+    const rpgBucket = mvFacets.find((b) => b.kind === "app" && b.category === "game" && b.platform === "native" && b.tag === "rpg");
+    assert.equal(rpgBucket?.total_count, 1);
+    assert.equal(rpgBucket?.listed_count, 1);
 
     // Search query `q` bypasses MV and filters via search_text in both prod and dev modes.
     const searched = await exploreFacets(prodEnv, { q: "g2" });
@@ -360,6 +366,32 @@ test("mv_fame_leaderboard refresh matches live fameLeaderboard across season and
         ],
       );
     }
+  } finally {
+    await db.close();
+  }
+});
+
+test("seeded blog posts populate published source-locale copy and concurrent link claims serialize per gizlet", async () => {
+  const db = await createTestPg();
+  try {
+    const env = testEnv(db.pool) as unknown as Env;
+    const enPost = await publishedPost(env, "earn-fame", "en");
+    assert.ok(enPost && enPost.title.length > 0 && enPost.body.length > 0, "expected non-empty source-locale en post");
+    const zhPost = await publishedPost(env, "flash-gizlet-os-r36s", "zh-CN");
+    assert.ok(zhPost && zhPost.title.length > 0 && zhPost.body.length > 0, "expected non-empty source-locale zh-CN post");
+
+    await seedCatalogGizlet(db.pool, { repo: "github.com/org/link-race", visibility: "listed", createdAt: Date.now(), updatedAt: Date.now() });
+    const g = { repo: "github.com/org/link-race", repository_id: 9001 };
+    const [r1, r2] = await Promise.all([
+      claimLink(env, g, "alpha-link", "u1"),
+      claimLink(env, g, "beta-link", "u1"),
+    ]);
+    assert.equal(r1.ok, true);
+    assert.equal(r2.ok, true);
+    const active = (
+      await db.pool.query<{ id: string }>("SELECT id FROM links WHERE expires_at IS NULL AND repo = $1", [g.repo])
+    ).rows;
+    assert.equal(active.length, 1, "expected exactly one active short link after concurrent claims");
   } finally {
     await db.close();
   }

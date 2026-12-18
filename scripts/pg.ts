@@ -1,8 +1,9 @@
 // Postgres migrations for Gizlet (migrations/pg/*.sql, applied in name order).
 //
-//   node scripts/pg.ts migrate            # apply pending migrations to $DATABASE_URL
-//   node scripts/pg.ts verify-cutover     # verify IDENTITY sequences and legacy D1 backfill parity before deploy
-//   node scripts/pg.ts generate <name>    # write the next migration for changes to src/auth.ts
+//   node scripts/pg.ts migrate               # apply pending migrations to $DATABASE_URL
+//   node scripts/pg.ts verify-cutover        # verify IDENTITY sequences and legacy D1 backfill parity before deploy
+//   node scripts/pg.ts mark-cutover-complete # record d1_cutover_verified AFTER the new Neon Worker is live
+//   node scripts/pg.ts generate <name>       # write the next migration for changes to src/auth.ts
 //   node scripts/pg.ts serve <port> [dir] # Postgres (PGlite) for local runs: in memory, or kept in <dir>
 //
 // `generate` applies the existing migrations to an in-memory database and asks Better Auth
@@ -45,7 +46,8 @@ async function queryLegacyD1<T extends Record<string, unknown>>(sql: string): Pr
   return json.result?.[0]?.results ?? [];
 }
 
-async function verifyCutover(pool: pg.Pool): Promise<void> {
+async function verifyCutover(pool: pg.Pool, options: { recordMarker?: boolean } = {}): Promise<void> {
+  const { recordMarker = false } = options;
   const identityTables = ["comments", "fame_events", "blog_posts", "takedowns"] as const;
   for (const table of identityTables) {
     const stats = (await pool.query<{ max_id: string | null }>(`SELECT max(id)::text AS max_id FROM public.${table}`)).rows[0]!;
@@ -96,11 +98,12 @@ async function verifyCutover(pool: pg.Pool): Promise<void> {
     }
     console.log(`verified public.${table}: pg=${pgCount} >= d1=${d1Count}`);
   }
-  if (checkedLegacyD1) {
+  if (recordMarker && checkedLegacyD1) {
     await pool.query(
       `INSERT INTO public.system_state (key, updated_at) VALUES ('d1_cutover_verified', now())
        ON CONFLICT (key) DO UPDATE SET updated_at = now()`,
     );
+    console.log("recorded public.system_state.d1_cutover_verified cutover completion marker");
   }
 }
 
@@ -155,7 +158,16 @@ if (command === "migrate") {
   if (!url) throw new Error("DATABASE_URL is not set");
   const pool = new pg.Pool({ connectionString: url, max: 1 });
   try {
-    await verifyCutover(pool);
+    await verifyCutover(pool, { recordMarker: false });
+  } finally {
+    await pool.end();
+  }
+} else if (command === "mark-cutover-complete") {
+  const url = process.env.DATABASE_URL;
+  if (!url) throw new Error("DATABASE_URL is not set");
+  const pool = new pg.Pool({ connectionString: url, max: 1 });
+  try {
+    await verifyCutover(pool, { recordMarker: true });
   } finally {
     await pool.end();
   }
@@ -187,6 +199,6 @@ if (command === "migrate") {
   process.on("SIGTERM", stop);
   process.on("SIGINT", stop);
 } else {
-  console.error("usage: node scripts/pg.ts migrate | verify-cutover | generate <name> | serve <port>");
+  console.error("usage: node scripts/pg.ts migrate | verify-cutover | mark-cutover-complete | generate <name> | serve <port>");
   process.exit(2);
 }

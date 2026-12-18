@@ -284,7 +284,7 @@ async function resizedArt(c: Context<App>, web: boolean) {
     spec_json: GizletToml | string;
     source: ReleaseRow["source"];
   }>(
-    pgRead(c.env),
+    pgWrite(c.env),
     `SELECT g.owner, g.name_repo, g.visibility, r.status, r.revision, r.spec_json, r.source
        FROM gizlets g
        JOIN releases r ON r.repo = g.repo AND r.tag = $2
@@ -355,7 +355,7 @@ dl.on(["GET", "HEAD"], `/${KEY}/:tag/:file{.+}`, async (c) => {
     return c.text("Not found", 404);
   }
   if (!r || !TAG.test(tag) || !isRepoPath(file)) return c.text("Not found", 404);
-  // Single JOIN query via HYPERDRIVE_READ (halves DB round-trips on hot /assets/ path).
+  // Single JOIN query via uncached HYPERDRIVE so blocked gizlets and failed releases are refused immediately.
   const row = await queryOne<{
     owner: string;
     name_repo: string;
@@ -369,7 +369,7 @@ dl.on(["GET", "HEAD"], `/${KEY}/:tag/:file{.+}`, async (c) => {
     asset_sha256: string | null;
     asset_object: string | null;
   }>(
-    pgRead(c.env),
+    pgWrite(c.env),
     `SELECT g.owner, g.name_repo, g.visibility, g.private,
             r.status, r.spec_json, r.source,
             p.sha256, p.object,

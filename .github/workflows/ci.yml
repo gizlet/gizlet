@@ -198,6 +198,8 @@ jobs:
           if [[ -n "$TRUSTED_MIRROR_IPS" ]]; then vars+=(--var "TRUSTED_MIRROR_IPS:$TRUSTED_MIRROR_IPS"); fi
           if [[ -n "$BOOTSTRAP_ADMINS" ]]; then vars+=(--var "BOOTSTRAP_ADMINS:$BOOTSTRAP_ADMINS"); fi
           pnpm exec wrangler deploy --minify --secrets-file "$secrets" "${vars[@]}"
+      - name: Record verified cutover completion after deploy
+        run: node --network-family-autoselection-attempt-timeout=2000 scripts/pg.ts mark-cutover-complete
       # The new version can take a few seconds to answer everywhere: each request is tried again for up to 30 s.
       - name: Smoke test production
         run: hurl --test --retry 10 --retry-interval 3000 --variable "run=$(date +%s)" tests/prod/*.hurl

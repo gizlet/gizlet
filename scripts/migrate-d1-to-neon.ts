@@ -2134,6 +2134,21 @@ async function main(): Promise<void> {
           .join(", ");
         await client.query(`TRUNCATE TABLE ${publicTruncateTargets} RESTART IDENTITY`);
         await client.query(`TRUNCATE TABLE ${dashboardTruncateTargets}`);
+      } else {
+        // Refuse silent conflict-skips when target business tables already contain seed/prior rows
+        // (e.g. migration 0016 baseline blog posts & seasons). Require explicit --truncate to replace.
+        const nonEmpty: string[] = [];
+        for (const spec of TABLE_SPECS) {
+          const r = await client.query<{ has_row: number }>(
+            `SELECT 1 AS has_row FROM ${spec.schema}."${spec.table}" LIMIT 1`,
+          );
+          if (r.rows.length > 0) nonEmpty.push(`${spec.schema}.${spec.table}`);
+        }
+        if (nonEmpty.length > 0) {
+          throw new Error(
+            `Target tables are not empty (${nonEmpty.join(", ")}). Re-run with --truncate to replace existing/seeded rows atomically with the D1 snapshot.`,
+          );
+        }
       }
 
       // Disable user triggers on public tables during bulk import (single round-trip)
@@ -2326,11 +2341,6 @@ async function main(): Promise<void> {
     if (!parity.passed) {
       console.error("PARITY VERIFICATION FAILED!");
       process.exitCode = 1;
-    } else {
-      await pool.query(
-        `INSERT INTO public.system_state (key, updated_at) VALUES ('d1_cutover_verified', now())
-         ON CONFLICT (key) DO UPDATE SET updated_at = now()`,
-      );
     }
   } finally {
     gizletDb.close();

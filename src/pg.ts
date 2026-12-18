@@ -262,16 +262,22 @@ export async function markExploreFacetsDirty(env: PgEnv, exec?: PgExecutor): Pro
 
 export async function refreshMaterializedViewsIfDirty(env: PgEnv): Promise<void> {
   const pool = pgWrite(env);
-  const dirty = await queryOne<{ dirty: boolean }>(
+  const state = await queryOne<{ dirty: boolean; dirty_at: Date | string }>(
     pool,
-    `SELECT COALESCE((SELECT updated_at FROM system_state WHERE key = 'explore_facets_dirty'), to_timestamp(0))
-          > COALESCE((SELECT updated_at FROM system_state WHERE key = 'explore_facets_refreshed'), to_timestamp(0)) AS dirty`,
+    `WITH d AS (
+       SELECT COALESCE((SELECT updated_at FROM system_state WHERE key = 'explore_facets_dirty'), to_timestamp(0)) AS dirty_at,
+              COALESCE((SELECT updated_at FROM system_state WHERE key = 'explore_facets_refreshed'), to_timestamp(0)) AS refreshed_at
+     )
+     SELECT (dirty_at > refreshed_at) AS dirty, dirty_at FROM d`,
   );
-  if (dirty?.dirty) {
+  if (state?.dirty) {
     await pool.query("REFRESH MATERIALIZED VIEW CONCURRENTLY mv_explore_facets");
+    // Record only the dirty watermark observed before the refresh so mutations arriving during
+    // REFRESH MATERIALIZED VIEW remain strictly newer and trigger a follow-up refresh.
     await pool.query(
-      `INSERT INTO system_state (key, updated_at) VALUES ('explore_facets_refreshed', now())
-       ON CONFLICT (key) DO UPDATE SET updated_at = now()`,
+      `INSERT INTO system_state (key, updated_at) VALUES ('explore_facets_refreshed', $1::timestamptz)
+       ON CONFLICT (key) DO UPDATE SET updated_at = GREATEST(system_state.updated_at, EXCLUDED.updated_at)`,
+      [state.dirty_at],
     );
   }
 }

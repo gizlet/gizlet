@@ -11,7 +11,7 @@
 import { entryStream, MAX_WEB_PACKAGE, readDirectory, WEB_TARGET, type Entry } from "./check";
 import { getReleaseAssets, isWebHidden, parse } from "./db";
 import type { Env } from "./env";
-import { pgRead, queryOne } from "./pg.ts";
+import { pgWrite, queryOne } from "./pg.ts";
 import { hostedRef, repoRef } from "./repo";
 import { siteDomains } from "./auth";
 
@@ -161,7 +161,7 @@ export async function playFile(request: Request, env: Env): Promise<Response> {
     assets_json: string[] | string;
     has_local_required: boolean;
   }>(
-    pgRead(env),
+    pgWrite(env),
     `SELECT g.visibility, g.private, r.status, r.revision, p.object, p.size, p.sha256, p.split, p.assets_json,
             EXISTS (
               SELECT 1 FROM release_assets a

@@ -143,6 +143,9 @@ const ON_PAGES = (g: string) =>
   `${g}.visibility NOT IN ('unpublished', 'blocked') AND ${g}.publish = true AND ${g}.kind <> 'runtime' AND ${g}.private = false AND ${g}.latest_tag IS NOT NULL
    AND EXISTS (SELECT 1 FROM releases lr WHERE lr.repo = ${g}.repo AND lr.tag = ${g}.latest_tag AND lr.status = 'ready')`;
 
+const lockFameRepo = (exec: PgExecutor, repo: string) =>
+  exec.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`fame:${repo}`]);
+
 const recountFlame = (exec: PgExecutor, repo: string) =>
   exec.query(`UPDATE gizlets SET flame = ${FLAME} WHERE repo = $1`, [repo]);
 
@@ -254,6 +257,7 @@ export async function recordEvent(env: Env, e: NewEvent): Promise<Outcome | null
     return row?.outcome ?? verdict.outcome;
   }
   return withTransaction(env, async (client) => {
+    await lockFameRepo(client, g.repo);
     const written = await queryOne<{ id: number; outcome: Outcome }>(client, insertSql, insertParams);
     if (written) {
       await insertRecord(client, season, verdict.kind!, g, actor?.id ?? null, written.id, dayOf(now), now);
@@ -356,6 +360,7 @@ async function rejudge(env: Env, rows: EventRow[], userFor: (e: EventRow) => str
       continue;
     }
     const outcome = await withTransaction(env, async (client) => {
+      await lockFameRepo(client, g.repo);
       const written = await queryOne<{ outcome: Outcome }>(client, verdictSql, verdictParams);
       await insertRecord(client, season, verdict.kind!, g, userId, e.id, creditDay(season, toMs(e.created_at), now), now, e.id);
       await recountFlame(client, g.repo);
@@ -980,6 +985,11 @@ async function settleSeason(env: Env, pool: Pool, season: SeasonRow): Promise<vo
       );
     }
     await client.query("UPDATE seasons SET settled_at = $1 WHERE number = $2 AND settled_at IS NULL", [new Date(), season.number]);
+    await client.query(
+      `SELECT pg_advisory_xact_lock(hashtextextended('fame:' || repo, 0))
+         FROM (SELECT DISTINCT repo FROM fame_records WHERE season = $1 ORDER BY repo) r`,
+      [season.number],
+    );
     await client.query(`UPDATE gizlets SET flame = ${FLAME} WHERE repo IN (SELECT DISTINCT repo FROM fame_records WHERE season = $1)`, [season.number]);
   });
 }

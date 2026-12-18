@@ -125,8 +125,11 @@ export async function claimLink(env: Env, g: Gizlet, id: string, userId: string 
     ? "SELECT 1 FROM hosted_gizlets WHERE repo = $1 AND deleted_at IS NULL"
     : "SELECT 1 FROM gizlets WHERE repo = $1";
   return withTransaction(env, async (client) => {
-    // Serialize claims on the target short id and gizlet identity.
-    await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`link:id:${id}`]);
+    // Serialize claims in global order: short id first, then sorted gizlet identity keys (deadlock-free).
+    await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`link:id:${id}`]);
+    for (const k of [...new Set(keys)].sort()) {
+      await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`link:gizlet:${k}`]);
+    }
     const exists = await queryOne(client, existsSql, [g.repo]);
     if (!exists) return { ok: false, code: "not_found" as const };
 
@@ -165,12 +168,18 @@ export async function claimLink(env: Env, g: Gizlet, id: string, userId: string 
 }
 
 export async function releaseLink(env: Env, g: Gizlet): Promise<string | null> {
-  const row = await queryOne<{ id: string }>(
-    pgWrite(env),
-    "UPDATE links SET expires_at = $1 WHERE expires_at IS NULL AND gizlet = ANY($2::text[]) RETURNING id",
-    [fromMs(Date.now() + LINK_HOLD_MS), keysArray(g)],
-  );
-  return row?.id ?? null;
+  const keys = keysArray(g);
+  return withTransaction(env, async (client) => {
+    for (const k of [...new Set(keys)].sort()) {
+      await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`link:gizlet:${k}`]);
+    }
+    const row = await queryOne<{ id: string }>(
+      client,
+      "UPDATE links SET expires_at = $1 WHERE expires_at IS NULL AND gizlet = ANY($2::text[]) RETURNING id",
+      [fromMs(Date.now() + LINK_HOLD_MS), keys],
+    );
+    return row?.id ?? null;
+  });
 }
 
 export async function adoptRepositoryId<T extends Gizlet>(env: Env, g: T, id: number): Promise<T> {

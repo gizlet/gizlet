@@ -1,5 +1,5 @@
 -- Idempotent baseline seed data for fresh databases (local dev, CI, test).
--- Production data is loaded from D1 snapshots during cutover; blog seeds only run when blog_posts is empty.
+-- Production data is loaded from D1 snapshots during cutover with --truncate; blog seeds only run when blog_posts is empty.
 
 INSERT INTO seasons (number, started_at, tiers)
 VALUES (0, now(), '[0,100,300,800,2000,5000,10000]'::jsonb)
@@ -15,13 +15,15 @@ ON CONFLICT (key) DO NOTHING;
 DO $blog_seed$
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM blog_posts) THEN
-    INSERT INTO blog_posts (
+    WITH seed_posts (
       id, slug, title, summary, body, source_locale, translation_key, category, tags, format,
-      revision, published_slug, published_title, published_summary, published_body,
-      published_source_locale, published_translation_key, published_category, published_tags, published_format,
-      published_at, revised_at, created_at, updated_at, created_by, updated_by, helpful_count
-    ) OVERRIDING SYSTEM VALUE VALUES (
-      1, 'flash-gizlet-os-r36s', '安装 Gizlet 桌面程序', '下载 macOS 或 Windows 版 Gizlet，在电脑上为 R36S 或 R36MAX2 制作第一张系统卡，或更新已有的卡。', '## 安装桌面程序
+      revision, published_slug, published_source_locale, published_translation_key, published_category,
+      published_tags, published_format, published_at, revised_at, created_at, updated_at,
+      created_by, updated_by, helpful_count
+    ) AS (
+      VALUES
+        (
+          1::bigint, 'flash-gizlet-os-r36s', '安装 Gizlet 桌面程序', '下载 macOS 或 Windows 版 Gizlet，在电脑上为 R36S 或 R36MAX2 制作第一张系统卡，或更新已有的卡。', '## 安装桌面程序
 
 打开[桌面下载页](/install#desktop)。在 Mac 上，按「关于本机」显示的芯片选择 Apple 芯片版或 Intel 版。打开 DMG，将 Gizlet 拖入「应用程序」，再打开它。在 Windows x64 电脑上，运行下载的安装程序，从「开始」菜单打开 Gizlet。
 
@@ -35,17 +37,12 @@ BEGIN
 ## 更新已有的系统卡
 
 先备份重要存档，在「更新」页下载新镜像。回到刷机页，选中原来的质子 OS 卡，选择保留数据的更新方式。更新会替换系统，保留应用、存档和设置。如果程序提示布局不兼容，请停止并保留原卡。', 'zh-CN', '94c1a5285b48cf4017ee1c14b991a239bbb520ca8b85a6d6166870796f1e8e31', 'users', ARRAY['getting-started','R36S','Gizlet OS','R36MAX2']::text[], 'markdown',
-      4, 'flash-gizlet-os-r36s', '', '', '',
-      'zh-CN', '94c1a5285b48cf4017ee1c14b991a239bbb520ca8b85a6d6166870796f1e8e31', 'users', ARRAY['getting-started','R36S','Gizlet OS','R36MAX2']::text[], 'markdown',
-      to_timestamp(1797603959000 / 1000.0), to_timestamp(1797603959000 / 1000.0), to_timestamp(1797603959000 / 1000.0), to_timestamp(1797603959000 / 1000.0), 'gizlet-release', 'gizlet-release', 0
-    );
-    INSERT INTO blog_posts (
-      id, slug, title, summary, body, source_locale, translation_key, category, tags, format,
-      revision, published_slug, published_title, published_summary, published_body,
-      published_source_locale, published_translation_key, published_category, published_tags, published_format,
-      published_at, revised_at, created_at, updated_at, created_by, updated_by, helpful_count
-    ) OVERRIDING SYSTEM VALUE VALUES (
-      2, 'publish-a-playable-gizlet', '把同一款 Gizlet 游戏发布到网页、电脑和掌机', '用 gizlet-dev 为新游戏或已有仓库添加网页试玩、Mac 和 Windows 安装程序，以及掌机商店包。', '## 让朋友先玩一局
+          4::integer, 'flash-gizlet-os-r36s', 'zh-CN', '94c1a5285b48cf4017ee1c14b991a239bbb520ca8b85a6d6166870796f1e8e31', 'users',
+          ARRAY['getting-started','R36S','Gizlet OS','R36MAX2']::text[], 'markdown', to_timestamp(1797606493000 / 1000.0)::timestamptz, to_timestamp(1797606493000 / 1000.0)::timestamptz, to_timestamp(1797606493000 / 1000.0)::timestamptz, to_timestamp(1797606493000 / 1000.0)::timestamptz,
+          'gizlet-release', 'gizlet-release', 0::integer
+        ),
+        (
+          2::bigint, 'publish-a-playable-gizlet', '把同一款 Gizlet 游戏发布到网页、电脑和掌机', '用 gizlet-dev 为新游戏或已有仓库添加网页试玩、Mac 和 Windows 安装程序，以及掌机商店包。', '## 让朋友先玩一局
 
 新建游戏时，可以告诉开发助手：“用 gizlet-dev 创建游戏。我要一个发给朋友就能玩的网页、可以单独安装的 Mac 和 Windows 版，也要发布到 Gizlet Store。”已经有游戏的话，在游戏仓库里提出同样的要求即可。
 
@@ -72,17 +69,12 @@ BEGIN
 - [查看样板仓库和发布工作流](https://github.com/idy/overeaten)
 
 这个版本的 Mac 安装包使用临时签名，Windows 安装程序未签名。系统可能会显示发行者验证提示。', 'zh-CN', '670f822eb1649a5ca16b213cbca0cd55a7ee24a5f9ac5c7c540ac1ec45296c7c', 'developers', ARRAY['Gizlet','GitHub Pages','GitHub Actions']::text[], 'markdown',
-      4, 'publish-a-playable-gizlet', '', '', '',
-      'zh-CN', '670f822eb1649a5ca16b213cbca0cd55a7ee24a5f9ac5c7c540ac1ec45296c7c', 'developers', ARRAY['Gizlet','GitHub Pages','GitHub Actions']::text[], 'markdown',
-      to_timestamp(1797603959000 / 1000.0), to_timestamp(1797603959000 / 1000.0), to_timestamp(1797603959000 / 1000.0), to_timestamp(1797603959000 / 1000.0), 'gizlet', 'gizlet', 0
-    );
-    INSERT INTO blog_posts (
-      id, slug, title, summary, body, source_locale, translation_key, category, tags, format,
-      revision, published_slug, published_title, published_summary, published_body,
-      published_source_locale, published_translation_key, published_category, published_tags, published_format,
-      published_at, revised_at, created_at, updated_at, created_by, updated_by, helpful_count
-    ) OVERRIDING SYSTEM VALUE VALUES (
-      3, 'earn-fame', 'Earn Fame: seasons, cards and the contributor leaderboard', 'Fame counts what people do on gizlets in the handheld Store, season by season. Here is what earns it, what does not, and how your card shows it.', 'Fame is Gizlet''s reputation for players and developers. It counts only what Gizlet''s servers can confirm, it starts again every season, and your card at gizlet.io/@your-handle shows this season''s.
+          4::integer, 'publish-a-playable-gizlet', 'zh-CN', '670f822eb1649a5ca16b213cbca0cd55a7ee24a5f9ac5c7c540ac1ec45296c7c', 'developers',
+          ARRAY['Gizlet','GitHub Pages','GitHub Actions']::text[], 'markdown', to_timestamp(1797606493000 / 1000.0)::timestamptz, to_timestamp(1797606493000 / 1000.0)::timestamptz, to_timestamp(1797606493000 / 1000.0)::timestamptz, to_timestamp(1797606493000 / 1000.0)::timestamptz,
+          'gizlet', 'gizlet', 0::integer
+        ),
+        (
+          3::bigint, 'earn-fame', 'Earn Fame: seasons, cards and the contributor leaderboard', 'Fame counts what people do on gizlets in the handheld Store, season by season. Here is what earns it, what does not, and how your card shows it.', 'Fame is Gizlet''s reputation for players and developers. It counts only what Gizlet''s servers can confirm, it starts again every season, and your card at gizlet.io/@your-handle shows this season''s.
 
 # What earns Fame
 
@@ -129,17 +121,12 @@ Account → Fame also lists everything Fame recorded for you in the last 30 days
 # The contributor leaderboard
 
 The X, GitHub and Discord leaderboards rank the developers of public gizlets by this season''s Fame; switch to all time to add up every season. The official Gizlet account is listed as number **0** and never ranked. X and Discord list only people who linked that account and GitHub to the same Gizlet account.', 'en', 'earn-fame-v2', 'users', ARRAY['fame','seasons']::text[], 'markdown',
-      3, 'earn-fame', '', '', '',
-      'en', 'earn-fame-v2', 'users', ARRAY['fame','seasons']::text[], 'markdown',
-      to_timestamp(1797603959000 / 1000.0), to_timestamp(1797603959000 / 1000.0), to_timestamp(1797603959000 / 1000.0), to_timestamp(1797603959000 / 1000.0), 'system:fame-guide', 'system:fame-guide', 0
-    );
-    INSERT INTO blog_posts (
-      id, slug, title, summary, body, source_locale, translation_key, category, tags, format,
-      revision, published_slug, published_title, published_summary, published_body,
-      published_source_locale, published_translation_key, published_category, published_tags, published_format,
-      published_at, revised_at, created_at, updated_at, created_by, updated_by, helpful_count
-    ) OVERRIDING SYSTEM VALUE VALUES (
-      4, 'gizlet-os', '质子 OS：装进口袋的掌机 Linux', '质子 OS（Gizlet OS）从 microSD 卡启动，把复古掌机变成一台小小的 Linux 电脑：只读的 Debian 底座、应用共用的运行时，再加上一个用手柄操作的启动器。', '[安装到掌机](/install)
+          3::integer, 'earn-fame', 'en', 'earn-fame-v2', 'users',
+          ARRAY['fame','seasons']::text[], 'markdown', to_timestamp(1797606493000 / 1000.0)::timestamptz, to_timestamp(1797606493000 / 1000.0)::timestamptz, to_timestamp(1797606493000 / 1000.0)::timestamptz, to_timestamp(1797606493000 / 1000.0)::timestamptz,
+          'system:fame-guide', 'system:fame-guide', 0::integer
+        ),
+        (
+          4::bigint, 'gizlet-os', '质子 OS：装进口袋的掌机 Linux', '质子 OS（Gizlet OS）从 microSD 卡启动，把复古掌机变成一台小小的 Linux 电脑：只读的 Debian 底座、应用共用的运行时，再加上一个用手柄操作的启动器。', '[安装到掌机](/install)
 
 # 系统构成 {#system}
 
@@ -334,17 +321,12 @@ A 确认，B 返回。习惯反过来？在 设置 → 控制器 里交换 A/B �
 - [启动器与 gizlet 命令](https://github.com/gizlet/os/blob/main/launcher/README.md)
 - [运行时](https://github.com/gizlet/os/blob/main/runtime/README.md)
 - [质子 OS 源代码](https://github.com/gizlet/os)', 'zh-CN', '7546c759900357135f0cb5660a2e7191cf5a0f26d1e1c8f8f9e3d6f91cddedc6', 'news', ARRAY['Gizlet OS','getting-started']::text[], 'markdown',
-      5, 'gizlet-os', '', '', '',
-      'zh-CN', '7546c759900357135f0cb5660a2e7191cf5a0f26d1e1c8f8f9e3d6f91cddedc6', 'news', ARRAY['Gizlet OS','getting-started']::text[], 'markdown',
-      to_timestamp(1797603959000 / 1000.0), to_timestamp(1797603959000 / 1000.0), to_timestamp(1797603959000 / 1000.0), to_timestamp(1797603959000 / 1000.0), 'gizlet-release', 'gizlet-release', 0
-    );
-    INSERT INTO blog_posts (
-      id, slug, title, summary, body, source_locale, translation_key, category, tags, format,
-      revision, published_slug, published_title, published_summary, published_body,
-      published_source_locale, published_translation_key, published_category, published_tags, published_format,
-      published_at, revised_at, created_at, updated_at, created_by, updated_by, helpful_count
-    ) OVERRIDING SYSTEM VALUE VALUES (
-      5, 'launcher-basics', 'Handheld Launcher manual: controls, Home, Store and Settings', 'How to navigate the Gizlet OS Launcher on your handheld: buttons, Home favorites, Store, Profiles and Kids mode, Settings, and automatic updates.', 'When your handheld boots into Gizlet OS, the Launcher opens straight to **Home**. Every screen is built for gamepad controls—no keyboard or mouse is needed. This manual covers the Launcher itself; individual games, apps and background services have their own pages in the Store.
+          5::integer, 'gizlet-os', 'zh-CN', '7546c759900357135f0cb5660a2e7191cf5a0f26d1e1c8f8f9e3d6f91cddedc6', 'news',
+          ARRAY['Gizlet OS','getting-started']::text[], 'markdown', to_timestamp(1797606493000 / 1000.0)::timestamptz, to_timestamp(1797606493000 / 1000.0)::timestamptz, to_timestamp(1797606493000 / 1000.0)::timestamptz, to_timestamp(1797606493000 / 1000.0)::timestamptz,
+          'gizlet-release', 'gizlet-release', 0::integer
+        ),
+        (
+          5::bigint, 'launcher-basics', 'Handheld Launcher manual: controls, Home, Store and Settings', 'How to navigate the Gizlet OS Launcher on your handheld: buttons, Home favorites, Store, Profiles and Kids mode, Settings, and automatic updates.', 'When your handheld boots into Gizlet OS, the Launcher opens straight to **Home**. Every screen is built for gamepad controls—no keyboard or mouse is needed. This manual covers the Launcher itself; individual games, apps and background services have their own pages in the Store.
 
 # Controls and navigation
 
@@ -400,17 +382,12 @@ Press **A** on any category in **Settings** to open its options and **B** to ret
 Open **Settings → System → System updates** to check for signed Launcher and Runtime updates. Choose **Download in background** to keep playing while the update downloads, then **Restart to finish the update** when ready. You can also choose between Stable and Dev system update channels here.
 
 If a new Launcher ever fails to draw its first frame, Gizlet OS automatically rolls back to the previous working Launcher and Runtime pair and tells you in Settings. To update the read-only OS base, kernel and boot files, use the data-preserving update in the [Gizlet desktop app](/blog/flash-gizlet-os-r36s).', 'en', 'bd9c5ee694fe6dd613442ed3c232d74b114ab4b42027fed44a7044c6669723a2', 'users', ARRAY['launcher','handheld','manual']::text[], 'markdown',
-      1, 'launcher-basics', '', '', '',
-      'en', 'bd9c5ee694fe6dd613442ed3c232d74b114ab4b42027fed44a7044c6669723a2', 'users', ARRAY['launcher','handheld','manual']::text[], 'markdown',
-      to_timestamp(1797603944000 / 1000.0), to_timestamp(1797603944000 / 1000.0), to_timestamp(1797603944000 / 1000.0), to_timestamp(1797603944000 / 1000.0), 'system:blog-guide', 'system:blog-guide', 0
-    );
-    INSERT INTO blog_posts (
-      id, slug, title, summary, body, source_locale, translation_key, category, tags, format,
-      revision, published_slug, published_title, published_summary, published_body,
-      published_source_locale, published_translation_key, published_category, published_tags, published_format,
-      published_at, revised_at, created_at, updated_at, created_by, updated_by, helpful_count
-    ) OVERRIDING SYSTEM VALUE VALUES (
-      6, 'desktop-launcher', 'Desktop Launcher manual: Library, Store, Profiles and Controllers', 'How to use the Gizlet Launcher on macOS and Windows: browse and install desktop gizlets, separate saves by profile, switch update channels, remap keys and controllers, and manage updates.', 'The Gizlet desktop app is not just for writing handheld SD cards—it is also a full Launcher for playing Gizlet games and apps on **macOS (14+, Apple Silicon and Intel)** and **Windows 11 (x64)**. If you have not installed it yet, start with [Install the Gizlet desktop app](/blog/flash-gizlet-os-r36s).
+          1::integer, 'launcher-basics', 'en', 'bd9c5ee694fe6dd613442ed3c232d74b114ab4b42027fed44a7044c6669723a2', 'users',
+          ARRAY['launcher','handheld','manual']::text[], 'markdown', to_timestamp(1797606478000 / 1000.0)::timestamptz, to_timestamp(1797606478000 / 1000.0)::timestamptz, to_timestamp(1797606478000 / 1000.0)::timestamptz, to_timestamp(1797606478000 / 1000.0)::timestamptz,
+          'system:blog-guide', 'system:blog-guide', 0::integer
+        ),
+        (
+          6::bigint, 'desktop-launcher', 'Desktop Launcher manual: Library, Store, Profiles and Controllers', 'How to use the Gizlet Launcher on macOS and Windows: browse and install desktop gizlets, separate saves by profile, switch update channels, remap keys and controllers, and manage updates.', 'The Gizlet desktop app is not just for writing handheld SD cards—it is also a full Launcher for playing Gizlet games and apps on **macOS (14+, Apple Silicon and Intel)** and **Windows 11 (x64)**. If you have not installed it yet, start with [Install the Gizlet desktop app](/blog/flash-gizlet-os-r36s).
 
 # Library and Apps
 
@@ -458,17 +435,12 @@ Open **Settings → Controllers** (choose **Set up and test** on Windows) to rem
 - **Flash** — Write or update a handheld SD card using a cached OS image (works offline once downloaded) or a local `.img`/`.img.gz` file. See [Install the Gizlet desktop app](/blog/flash-gizlet-os-r36s).
 - **Settings → Gizlet Site** — Pick your region or official mirror (`gizlet.io` or a regional mirror such as `gizlet.cc`) once for the Store, Launcher updates and OS images.
 - **Logs** — Review and copy recent diagnostics, including card-writing logs, and open the GitHub issue form directly if you run into a problem.', 'en', 'd3884036a24b1588c1afc24e9002f5b06b7629d4e71fb9cb198182ea9cbdfc31', 'users', ARRAY['desktop','macos','windows','manual']::text[], 'markdown',
-      1, 'desktop-launcher', '', '', '',
-      'en', 'd3884036a24b1588c1afc24e9002f5b06b7629d4e71fb9cb198182ea9cbdfc31', 'users', ARRAY['desktop','macos','windows','manual']::text[], 'markdown',
-      to_timestamp(1797603934000 / 1000.0), to_timestamp(1797603934000 / 1000.0), to_timestamp(1797603934000 / 1000.0), to_timestamp(1797603934000 / 1000.0), 'system:blog-guide', 'system:blog-guide', 0
-    );
-    INSERT INTO blog_posts (
-      id, slug, title, summary, body, source_locale, translation_key, category, tags, format,
-      revision, published_slug, published_title, published_summary, published_body,
-      published_source_locale, published_translation_key, published_category, published_tags, published_format,
-      published_at, revised_at, created_at, updated_at, created_by, updated_by, helpful_count
-    ) OVERRIDING SYSTEM VALUE VALUES (
-      7, 'handhelds', 'Which handhelds run Gizlet OS, and how to vote for yours', 'Supported handhelds across the RK3326 (R36 family), Allwinner H700 (Anbernic RG XX) and Allwinner A133P (TRIMUI Brick Pro) Gizlet OS images, plus how to vote for upcoming ports on gizlet.io/install.', 'Before buying a handheld or writing a system card, check the [Install page](/install). It shows every handheld Gizlet OS boots today, ports currently in development, and the catalog where you can vote for what comes next.
+          1::integer, 'desktop-launcher', 'en', 'd3884036a24b1588c1afc24e9002f5b06b7629d4e71fb9cb198182ea9cbdfc31', 'users',
+          ARRAY['desktop','macos','windows','manual']::text[], 'markdown', to_timestamp(1797606468000 / 1000.0)::timestamptz, to_timestamp(1797606468000 / 1000.0)::timestamptz, to_timestamp(1797606468000 / 1000.0)::timestamptz, to_timestamp(1797606468000 / 1000.0)::timestamptz,
+          'system:blog-guide', 'system:blog-guide', 0::integer
+        ),
+        (
+          7::bigint, 'handhelds', 'Which handhelds run Gizlet OS, and how to vote for yours', 'Supported handhelds across the RK3326 (R36 family), Allwinner H700 (Anbernic RG XX) and Allwinner A133P (TRIMUI Brick Pro) Gizlet OS images, plus how to vote for upcoming ports on gizlet.io/install.', 'Before buying a handheld or writing a system card, check the [Install page](/install). It shows every handheld Gizlet OS boots today, ports currently in development, and the catalog where you can vote for what comes next.
 
 # Supported handhelds today
 
@@ -498,17 +470,12 @@ Votes directly help prioritize which board and display driver gets ported next.
 # Track your votes
 
 Open **Account → Handhelds** (`/account#handhelds`) to see every handheld you have voted for as cards, alongside your signed-in Gizlet OS devices. When a handheld moves into development or becomes supported, you can follow the update in [News & releases](/blog/news).', 'en', 'ef196224fd50ad6eba7fa03882fc9cf133fe1f3eb063c53e27cbed2d2a418d5b', 'users', ARRAY['handhelds','r36s','r36max2','install']::text[], 'markdown',
-      2, 'handhelds', '', '', '',
-      'en', 'ef196224fd50ad6eba7fa03882fc9cf133fe1f3eb063c53e27cbed2d2a418d5b', 'users', ARRAY['handhelds','r36s','r36max2','install']::text[], 'markdown',
-      to_timestamp(1797603924000 / 1000.0), to_timestamp(1797603959000 / 1000.0), to_timestamp(1797603924000 / 1000.0), to_timestamp(1797603959000 / 1000.0), 'system:blog-guide', 'system:blog-guide', 0
-    );
-    INSERT INTO blog_posts (
-      id, slug, title, summary, body, source_locale, translation_key, category, tags, format,
-      revision, published_slug, published_title, published_summary, published_body,
-      published_source_locale, published_translation_key, published_category, published_tags, published_format,
-      published_at, revised_at, created_at, updated_at, created_by, updated_by, helpful_count
-    ) OVERRIDING SYSTEM VALUE VALUES (
-      8, 'device-sign-in', 'Device sign-in: connect your handheld to your Gizlet account', 'How to link a Gizlet OS handheld to your gizlet.io account with a short code on gizlet.io/device, manage connected handhelds, and unlock Fame and AI.', 'Browsing the Store and installing apps on a handheld never requires an account. Signing your handheld in is optional, and one Gizlet account covers the entire handheld (every profile on it).
+          2::integer, 'handhelds', 'en', 'ef196224fd50ad6eba7fa03882fc9cf133fe1f3eb063c53e27cbed2d2a418d5b', 'users',
+          ARRAY['handhelds','r36s','r36max2','install']::text[], 'markdown', to_timestamp(1797606458000 / 1000.0)::timestamptz, to_timestamp(1797606493000 / 1000.0)::timestamptz, to_timestamp(1797606458000 / 1000.0)::timestamptz, to_timestamp(1797606493000 / 1000.0)::timestamptz,
+          'system:blog-guide', 'system:blog-guide', 0::integer
+        ),
+        (
+          8::bigint, 'device-sign-in', 'Device sign-in: connect your handheld to your Gizlet account', 'How to link a Gizlet OS handheld to your gizlet.io account with a short code on gizlet.io/device, manage connected handhelds, and unlock Fame and AI.', 'Browsing the Store and installing apps on a handheld never requires an account. Signing your handheld in is optional, and one Gizlet account covers the entire handheld (every profile on it).
 
 # What signing in unlocks
 
@@ -533,17 +500,12 @@ Open **Account → Handhelds** (`/account#handhelds`) to see every handheld curr
 - **Sign out on the handheld** — Open **Settings → Gizlet Account** and choose **Sign Out**. The handheld clears its local session right away and ends it on gizlet.io as soon as it is online.
 
 A handheld session does not expire on a timer—it stays active until you sign out from the handheld, revoke it from your account page, or delete your account.', 'en', '2ddefc44992d245c9b5ca0e3ea8b82cbee2b11b4b16c29be98c442534d6e6b74', 'users', ARRAY['account','device','fame','manual']::text[], 'markdown',
-      1, 'device-sign-in', '', '', '',
-      'en', '2ddefc44992d245c9b5ca0e3ea8b82cbee2b11b4b16c29be98c442534d6e6b74', 'users', ARRAY['account','device','fame','manual']::text[], 'markdown',
-      to_timestamp(1797603914000 / 1000.0), to_timestamp(1797603914000 / 1000.0), to_timestamp(1797603914000 / 1000.0), to_timestamp(1797603914000 / 1000.0), 'system:blog-guide', 'system:blog-guide', 0
-    );
-    INSERT INTO blog_posts (
-      id, slug, title, summary, body, source_locale, translation_key, category, tags, format,
-      revision, published_slug, published_title, published_summary, published_body,
-      published_source_locale, published_translation_key, published_category, published_tags, published_format,
-      published_at, revised_at, created_at, updated_at, created_by, updated_by, helpful_count
-    ) OVERRIDING SYSTEM VALUE VALUES (
-      9, 'openrouter', 'Connect OpenRouter to use AI in Gizlet apps', 'Link your OpenRouter account on gizlet.io, turn on built-in AI on your handheld, test it for free with gizlet/test, and unlink anytime.', 'Gizlet apps on your handheld can offer chat, text-to-speech and voice transcription without asking you to type API keys on a tiny screen. Instead, you connect your **OpenRouter** account once on gizlet.io, and your signed-in handheld forwards requests billed directly to your OpenRouter credits.
+          1::integer, 'device-sign-in', 'en', '2ddefc44992d245c9b5ca0e3ea8b82cbee2b11b4b16c29be98c442534d6e6b74', 'users',
+          ARRAY['account','device','fame','manual']::text[], 'markdown', to_timestamp(1797606448000 / 1000.0)::timestamptz, to_timestamp(1797606448000 / 1000.0)::timestamptz, to_timestamp(1797606448000 / 1000.0)::timestamptz, to_timestamp(1797606448000 / 1000.0)::timestamptz,
+          'system:blog-guide', 'system:blog-guide', 0::integer
+        ),
+        (
+          9::bigint, 'openrouter', 'Connect OpenRouter to use AI in Gizlet apps', 'Link your OpenRouter account on gizlet.io, turn on built-in AI on your handheld, test it for free with gizlet/test, and unlink anytime.', 'Gizlet apps on your handheld can offer chat, text-to-speech and voice transcription without asking you to type API keys on a tiny screen. Instead, you connect your **OpenRouter** account once on gizlet.io, and your signed-in handheld forwards requests billed directly to your OpenRouter credits.
 
 # 1. Connect OpenRouter on gizlet.io
 
@@ -569,17 +531,12 @@ The `gizlet/test` model returns fixed replies and a short chime for free, even b
 - **Pause on one handheld** — Turn off **Allow Apps to Use AI** in the handheld''s Settings without unlinking OpenRouter from your account.
 
 If you are building an app that calls the AI API, see the developer [runtime contract](/blog/agent-runtime) or explore the interactive Swagger UI at `/api/v1/ai/docs`.', 'en', '26eff3c95f2097c4eef30c47314645e6b9d3bdee66915ca465372db57cb5ee16', 'users', ARRAY['account','openrouter','ai','manual']::text[], 'markdown',
-      1, 'openrouter', '', '', '',
-      'en', '26eff3c95f2097c4eef30c47314645e6b9d3bdee66915ca465372db57cb5ee16', 'users', ARRAY['account','openrouter','ai','manual']::text[], 'markdown',
-      to_timestamp(1797603904000 / 1000.0), to_timestamp(1797603904000 / 1000.0), to_timestamp(1797603904000 / 1000.0), to_timestamp(1797603904000 / 1000.0), 'system:blog-guide', 'system:blog-guide', 0
-    );
-    INSERT INTO blog_posts (
-      id, slug, title, summary, body, source_locale, translation_key, category, tags, format,
-      revision, published_slug, published_title, published_summary, published_body,
-      published_source_locale, published_translation_key, published_category, published_tags, published_format,
-      published_at, revised_at, created_at, updated_at, created_by, updated_by, helpful_count
-    ) OVERRIDING SYSTEM VALUE VALUES (
-      10, 'follow-gizlet', 'Stay up to date: Blog, RSS, community and service status', 'Where to find Gizlet release news, subscribe to per-section RSS feeds, join the community channels, check mirror uptime, and feed docs to AI agents.', 'Everything happening across Gizlet—new OS releases, newly supported handhelds, guides, and service uptime—has a clear place on gizlet.io so you do not have to hunt through chat logs.
+          1::integer, 'openrouter', 'en', '26eff3c95f2097c4eef30c47314645e6b9d3bdee66915ca465372db57cb5ee16', 'users',
+          ARRAY['account','openrouter','ai','manual']::text[], 'markdown', to_timestamp(1797606438000 / 1000.0)::timestamptz, to_timestamp(1797606438000 / 1000.0)::timestamptz, to_timestamp(1797606438000 / 1000.0)::timestamptz, to_timestamp(1797606438000 / 1000.0)::timestamptz,
+          'system:blog-guide', 'system:blog-guide', 0::integer
+        ),
+        (
+          10::bigint, 'follow-gizlet', 'Stay up to date: Blog, RSS, community and service status', 'Where to find Gizlet release news, subscribe to per-section RSS feeds, join the community channels, check mirror uptime, and feed docs to AI agents.', 'Everything happening across Gizlet—new OS releases, newly supported handhelds, guides, and service uptime—has a clear place on gizlet.io so you do not have to hunt through chat logs.
 
 # Four Blog sections
 
@@ -612,17 +569,12 @@ The top bar on every gizlet.io page links to the official community spaces—**D
 # Checking service status
 
 If the Store, downloads or sign-in feel slow or unreachable, check **[status.gizlet.io](https://status.gizlet.io)** (also reachable from `/status` or the **Status** link in the site footer). It probes both `gizlet.io` and the `gizlet.cc` mirror every 10 minutes from Mainland China, Japan and the United States and charts the last 24 hours.', 'en', '70e9cb26fdf6421d135a79ba78faf58ca43af309fb9418bf02fb17f85abac993', 'users', ARRAY['blog','rss','community','status','manual']::text[], 'markdown',
-      1, 'follow-gizlet', '', '', '',
-      'en', '70e9cb26fdf6421d135a79ba78faf58ca43af309fb9418bf02fb17f85abac993', 'users', ARRAY['blog','rss','community','status','manual']::text[], 'markdown',
-      to_timestamp(1797603894000 / 1000.0), to_timestamp(1797603894000 / 1000.0), to_timestamp(1797603894000 / 1000.0), to_timestamp(1797603894000 / 1000.0), 'system:blog-guide', 'system:blog-guide', 0
-    );
-    INSERT INTO blog_posts (
-      id, slug, title, summary, body, source_locale, translation_key, category, tags, format,
-      revision, published_slug, published_title, published_summary, published_body,
-      published_source_locale, published_translation_key, published_category, published_tags, published_format,
-      published_at, revised_at, created_at, updated_at, created_by, updated_by, helpful_count
-    ) OVERRIDING SYSTEM VALUE VALUES (
-      11, 'how-gizlet-works', 'How Gizlet works: from GitHub repository to handheld', 'A complete picture of how a gizlet travels from gizlet.toml and GitHub Releases through gizlet.io''s automated checks and R2 mirror onto handhelds, desktops and the browser.', 'A gizlet does not live in a closed portal—its source of truth is your own GitHub repository. Understanding how the pieces connect makes building, debugging and publishing much easier.
+          1::integer, 'follow-gizlet', 'en', '70e9cb26fdf6421d135a79ba78faf58ca43af309fb9418bf02fb17f85abac993', 'users',
+          ARRAY['blog','rss','community','status','manual']::text[], 'markdown', to_timestamp(1797606428000 / 1000.0)::timestamptz, to_timestamp(1797606428000 / 1000.0)::timestamptz, to_timestamp(1797606428000 / 1000.0)::timestamptz, to_timestamp(1797606428000 / 1000.0)::timestamptz,
+          'system:blog-guide', 'system:blog-guide', 0::integer
+        ),
+        (
+          11::bigint, 'how-gizlet-works', 'How Gizlet works: from GitHub repository to handheld', 'A complete picture of how a gizlet travels from gizlet.toml and GitHub Releases through gizlet.io''s automated checks and R2 mirror onto handhelds, desktops and the browser.', 'A gizlet does not live in a closed portal—its source of truth is your own GitHub repository. Understanding how the pieces connect makes building, debugging and publishing much easier.
 
 # The five steps from code to player
 
@@ -656,17 +608,12 @@ Passing checks immediately makes a release installable by direct link (`gizlet.i
 - Pick a stack in [Choosing a stack: Rust + raylib, Flutter, or porting](/blog/choose-a-stack).
 - Or let an AI coding assistant scaffold and publish your first project with [Your first Gizlet in one sentence](/blog/your-first-gizlet-in-one-sentence).
 - When you are ready to ship, follow [Publishing to the Gizlet Store](/blog/publish-to-store).', 'en', 'a7b242853470aa5a2b6ec9b03e28b872c118f88c582ac3c8fb61435b41d7bd51', 'developers', ARRAY['architecture','store','getting-started']::text[], 'markdown',
-      1, 'how-gizlet-works', '', '', '',
-      'en', 'a7b242853470aa5a2b6ec9b03e28b872c118f88c582ac3c8fb61435b41d7bd51', 'developers', ARRAY['architecture','store','getting-started']::text[], 'markdown',
-      to_timestamp(1797603944000 / 1000.0), to_timestamp(1797603944000 / 1000.0), to_timestamp(1797603944000 / 1000.0), to_timestamp(1797603944000 / 1000.0), 'system:blog-guide', 'system:blog-guide', 0
-    );
-    INSERT INTO blog_posts (
-      id, slug, title, summary, body, source_locale, translation_key, category, tags, format,
-      revision, published_slug, published_title, published_summary, published_body,
-      published_source_locale, published_translation_key, published_category, published_tags, published_format,
-      published_at, revised_at, created_at, updated_at, created_by, updated_by, helpful_count
-    ) OVERRIDING SYSTEM VALUE VALUES (
-      12, 'choose-a-stack', 'Choosing a stack: Rust + raylib, Flutter, or porting', 'Which stack to pick for a Gizlet game, controller-first app, background service, or Linux port—with real example repositories and the standard scripts/dev.sh workflow.', 'Gizlet OS runs native arm64 Linux programs over DRM/KMS and OpenGL ES 3.0. Choosing a stack that fits the RK3326 handheld''s hardware (1.5 GHz quad Cortex-A35, Mali-G31 MP2, 1 GB RAM) saves weeks of fighting performance or packaging later.
+          1::integer, 'how-gizlet-works', 'en', 'a7b242853470aa5a2b6ec9b03e28b872c118f88c582ac3c8fb61435b41d7bd51', 'developers',
+          ARRAY['architecture','store','getting-started']::text[], 'markdown', to_timestamp(1797606478000 / 1000.0)::timestamptz, to_timestamp(1797606478000 / 1000.0)::timestamptz, to_timestamp(1797606478000 / 1000.0)::timestamptz, to_timestamp(1797606478000 / 1000.0)::timestamptz,
+          'system:blog-guide', 'system:blog-guide', 0::integer
+        ),
+        (
+          12::bigint, 'choose-a-stack', 'Choosing a stack: Rust + raylib, Flutter, or porting', 'Which stack to pick for a Gizlet game, controller-first app, background service, or Linux port—with real example repositories and the standard scripts/dev.sh workflow.', 'Gizlet OS runs native arm64 Linux programs over DRM/KMS and OpenGL ES 3.0. Choosing a stack that fits the RK3326 handheld''s hardware (1.5 GHz quad Cortex-A35, Mali-G31 MP2, 1 GB RAM) saves weeks of fighting performance or packaging later.
 
 # 1. Rust + raylib (Recommended for games & lightweight native apps)
 
@@ -704,17 +651,12 @@ Whichever stack you choose, put a thin `scripts/dev.sh` adapter in your repo so 
 In CI, `gizlet/.github/.github/actions/version@latest` writes the release version into `gizlet.toml` right after checkout, so `scripts/dev.sh package` should always read `version` from `gizlet.toml` without hard-coding suffixes.
 
 Next: plan your gameplay and screen flow in [Designing games and apps for retro handhelds](/blog/handheld-game-design), or check the full [Gizlet repository map](/blog/agent-repo-map).', 'en', '9f94fd386e2bcd907bfc57dc758af555af02a7ca27fc6f0aebab8798f17fd2a2', 'developers', ARRAY['rust','raylib','flutter','getting-started']::text[], 'markdown',
-      1, 'choose-a-stack', '', '', '',
-      'en', '9f94fd386e2bcd907bfc57dc758af555af02a7ca27fc6f0aebab8798f17fd2a2', 'developers', ARRAY['rust','raylib','flutter','getting-started']::text[], 'markdown',
-      to_timestamp(1797603934000 / 1000.0), to_timestamp(1797603934000 / 1000.0), to_timestamp(1797603934000 / 1000.0), to_timestamp(1797603934000 / 1000.0), 'system:blog-guide', 'system:blog-guide', 0
-    );
-    INSERT INTO blog_posts (
-      id, slug, title, summary, body, source_locale, translation_key, category, tags, format,
-      revision, published_slug, published_title, published_summary, published_body,
-      published_source_locale, published_translation_key, published_category, published_tags, published_format,
-      published_at, revised_at, created_at, updated_at, created_by, updated_by, helpful_count
-    ) OVERRIDING SYSTEM VALUE VALUES (
-      13, 'handheld-game-design', 'Designing games and apps for retro handhelds', 'What plays well on a 4:3 pocket screen with physical buttons: short loops, meaningful variation, legible controller UI, narrative flow, and three-layer Store cartridge art.', 'A retro handheld sits in a pocket and gets pulled out for five minutes on a train or twenty minutes on the couch. Designing around a **640×480 (or 1024×768) 4:3 screen** and **physical buttons**—rather than shrinking a desktop mouse interface—makes the difference between something people open once and something they star on Home.
+          1::integer, 'choose-a-stack', 'en', '9f94fd386e2bcd907bfc57dc758af555af02a7ca27fc6f0aebab8798f17fd2a2', 'developers',
+          ARRAY['rust','raylib','flutter','getting-started']::text[], 'markdown', to_timestamp(1797606468000 / 1000.0)::timestamptz, to_timestamp(1797606468000 / 1000.0)::timestamptz, to_timestamp(1797606468000 / 1000.0)::timestamptz, to_timestamp(1797606468000 / 1000.0)::timestamptz,
+          'system:blog-guide', 'system:blog-guide', 0::integer
+        ),
+        (
+          13::bigint, 'handheld-game-design', 'Designing games and apps for retro handhelds', 'What plays well on a 4:3 pocket screen with physical buttons: short loops, meaningful variation, legible controller UI, narrative flow, and three-layer Store cartridge art.', 'A retro handheld sits in a pocket and gets pulled out for five minutes on a train or twenty minutes on the couch. Designing around a **640×480 (or 1024×768) 4:3 screen** and **physical buttons**—rather than shrinking a desktop mouse interface—makes the difference between something people open once and something they star on Home.
 
 # Start with one playable slice
 
@@ -760,17 +702,12 @@ icon = "store/icon.png"
 - **`cover` & `screenshots`** — Use a 16:9 image (at least 1280×720) for `cover` key art, and up to eight real 4:3 captures at 1024×768 for `screenshots`.
 
 Ready to build and ship? See [Publishing to the Gizlet Store](/blog/publish-to-store) and [Publish one Gizlet game to the web, desktop and handhelds](/blog/publish-a-playable-gizlet).', 'en', '4c6757afbb71c5c1e4f38324f9f990a6c5996d5e21427fcef5319166954852c0', 'developers', ARRAY['design','games','store-art']::text[], 'markdown',
-      2, 'handheld-game-design', '', '', '',
-      'en', '4c6757afbb71c5c1e4f38324f9f990a6c5996d5e21427fcef5319166954852c0', 'developers', ARRAY['design','games','store-art']::text[], 'markdown',
-      to_timestamp(1797603924000 / 1000.0), to_timestamp(1797603959000 / 1000.0), to_timestamp(1797603924000 / 1000.0), to_timestamp(1797603959000 / 1000.0), 'system:blog-guide', 'system:blog-guide', 0
-    );
-    INSERT INTO blog_posts (
-      id, slug, title, summary, body, source_locale, translation_key, category, tags, format,
-      revision, published_slug, published_title, published_summary, published_body,
-      published_source_locale, published_translation_key, published_category, published_tags, published_format,
-      published_at, revised_at, created_at, updated_at, created_by, updated_by, helpful_count
-    ) OVERRIDING SYSTEM VALUE VALUES (
-      14, 'publish-to-store', 'Publishing to the Gizlet Store', 'Step-by-step guide to preparing gizlet.toml, running check-project.py, wiring store-channels.yml CI, shipping dev and stable releases, and verifying your release on gizlet.io.', 'A gizlet reaches the Gizlet Store by one of two routes. Both share the Store''s channels, checks, downloads, mirrors, web player and install links; they differ in where releases come from and who numbers them. A gizlet keeps the route it starts on.
+          2::integer, 'handheld-game-design', 'en', '4c6757afbb71c5c1e4f38324f9f990a6c5996d5e21427fcef5319166954852c0', 'developers',
+          ARRAY['design','games','store-art']::text[], 'markdown', to_timestamp(1797606458000 / 1000.0)::timestamptz, to_timestamp(1797606493000 / 1000.0)::timestamptz, to_timestamp(1797606458000 / 1000.0)::timestamptz, to_timestamp(1797606493000 / 1000.0)::timestamptz,
+          'system:blog-guide', 'system:blog-guide', 0::integer
+        ),
+        (
+          14::bigint, 'publish-to-store', 'Publishing to the Gizlet Store', 'Step-by-step guide to preparing gizlet.toml, running check-project.py, wiring store-channels.yml CI, shipping dev and stable releases, and verifying your release on gizlet.io.', 'A gizlet reaches the Gizlet Store by one of two routes. Both share the Store''s channels, checks, downloads, mirrors, web player and install links; they differ in where releases come from and who numbers them. A gizlet keeps the route it starts on.
 
 - **With GitHub:** the code lives on GitHub, and GitHub Actions publishes through OIDC. Once wired up, pushing to `main` publishes a dev release and pushing a `v<version>` tag publishes a stable release. It needs a GitHub account.
 - **From your computer:** only a Gizlet account is needed. You build the packages on your computer and upload them to gizlet.io as a hosted gizlet, `gizlet.io/<owner>/<slug>`, and gizlet.io numbers the versions. See [Publish from your computer](/blog/publish-to-store#publish-from-your-computer) below.
@@ -836,17 +773,12 @@ A hosted gizlet needs no GitHub repository and no CI. Prepare `gizlet.toml` and 
 gizlet.io numbers the versions, so leave `version` in `gizlet.toml` alone, and keeps the newest 2 stable and 2 development releases. Handhelds install hosted gizlets after updating to the newest Gizlet OS release, and the new macOS and Windows Launchers and the web player handle them too. For pushes to GitHub to upload builds as well, bind the repository on the console''s **GitHub repository** tab. AI agents do all of this with the Gizlet skill''s `gizlet-publish.py`, as [Hosted gizlets: publish from this computer without GitHub](/blog/agent-local-publish) describes.
 
 For the exhaustive schema and error rules, see the [gizlet.toml reference](/blog/agent-gizlet-toml).', 'en', '79f4c534ae31bb75dc1616899ffd01798d261ae6bda51801a2f51a8ac33a8385', 'developers', ARRAY['release','ci','store']::text[], 'markdown',
-      2, 'publish-to-store', '', '', '',
-      'en', '79f4c534ae31bb75dc1616899ffd01798d261ae6bda51801a2f51a8ac33a8385', 'developers', ARRAY['release','ci','store']::text[], 'markdown',
-      to_timestamp(1797603914000 / 1000.0), to_timestamp(1797603959000 / 1000.0), to_timestamp(1797603914000 / 1000.0), to_timestamp(1797603959000 / 1000.0), 'system:blog-guide', 'system:blog-guide', 0
-    );
-    INSERT INTO blog_posts (
-      id, slug, title, summary, body, source_locale, translation_key, category, tags, format,
-      revision, published_slug, published_title, published_summary, published_body,
-      published_source_locale, published_translation_key, published_category, published_tags, published_format,
-      published_at, revised_at, created_at, updated_at, created_by, updated_by, helpful_count
-    ) OVERRIDING SYSTEM VALUE VALUES (
-      15, 'agent-raylib-performance', 'Rust + raylib handheld performance reference (Mali-G31 / Panfrost)', 'Measured 60 FPS hardware budgets, raylib API traps, Panfrost sync and FBO rules, 3D optimization techniques, OS I/O spike fixes, and profiling triage for Gizlet OS handhelds (R36S / R36MAX2).', 'This reference answers how to hit and keep locked 60 FPS (≤ 16.67 ms/frame) in Rust + raylib (and `gizlet/rayui`) 2D and 3D apps on Gizlet OS RK3326 handhelds (R36S 640×480 and R36MAX2 1024×768).
+          2::integer, 'publish-to-store', 'en', '79f4c534ae31bb75dc1616899ffd01798d261ae6bda51801a2f51a8ac33a8385', 'developers',
+          ARRAY['release','ci','store']::text[], 'markdown', to_timestamp(1797606448000 / 1000.0)::timestamptz, to_timestamp(1797606493000 / 1000.0)::timestamptz, to_timestamp(1797606448000 / 1000.0)::timestamptz, to_timestamp(1797606493000 / 1000.0)::timestamptz,
+          'system:blog-guide', 'system:blog-guide', 0::integer
+        ),
+        (
+          15::bigint, 'agent-raylib-performance', 'Rust + raylib handheld performance reference (Mali-G31 / Panfrost)', 'Measured 60 FPS hardware budgets, raylib API traps, Panfrost sync and FBO rules, 3D optimization techniques, OS I/O spike fixes, and profiling triage for Gizlet OS handhelds (R36S / R36MAX2).', 'This reference answers how to hit and keep locked 60 FPS (≤ 16.67 ms/frame) in Rust + raylib (and `gizlet/rayui`) 2D and 3D apps on Gizlet OS RK3326 handhelds (R36S 640×480 and R36MAX2 1024×768).
 
 # 1. Hardware envelope and dual-pipeline budgets
 
@@ -914,17 +846,12 @@ Verified results on R36MAX2 (1024×768, 1 ns hrtimer kernel + 8-buffer Runtime 1
 - [gizlet/skill — performance.md](https://github.com/gizlet/skill/blob/main/skills/gizlet-dev/references/performance.md)
 - [gizlet/rayui](https://github.com/gizlet/rayui) · [gizlet/device-input](https://github.com/gizlet/device-input) · [gizlet/os](https://github.com/gizlet/os)
 - [gizlet/overeaten](https://github.com/gizlet/overeaten) · [li3g/little-prince](https://github.com/li3g/little-prince)', 'en', '3c291861b156674344c48392f61fd67bea01f110d2f77ba777053593b6843a80', 'agents', ARRAY['raylib','rust','performance','mali-g31','agents']::text[], 'markdown',
-      1, 'agent-raylib-performance', '', '', '',
-      'en', '3c291861b156674344c48392f61fd67bea01f110d2f77ba777053593b6843a80', 'agents', ARRAY['raylib','rust','performance','mali-g31','agents']::text[], 'markdown',
-      to_timestamp(1797603944000 / 1000.0), to_timestamp(1797603944000 / 1000.0), to_timestamp(1797603944000 / 1000.0), to_timestamp(1797603944000 / 1000.0), 'system:blog-guide', 'system:blog-guide', 0
-    );
-    INSERT INTO blog_posts (
-      id, slug, title, summary, body, source_locale, translation_key, category, tags, format,
-      revision, published_slug, published_title, published_summary, published_body,
-      published_source_locale, published_translation_key, published_category, published_tags, published_format,
-      published_at, revised_at, created_at, updated_at, created_by, updated_by, helpful_count
-    ) OVERRIDING SYSTEM VALUE VALUES (
-      16, 'agent-runtime', 'Gizlet app and service runtime contract', 'Exact paths, environment variables, Runtime 1 libraries, input resolution, power leases, printing, local AI gateway, shutdown signals, and web player sandbox rules.', 'This reference answers what environment, filesystem paths, libraries, local services and lifecycle signals a Gizlet app or background service receives when launched on Gizlet OS, desktop Launchers, or the gizlet.io web player.
+          1::integer, 'agent-raylib-performance', 'en', '3c291861b156674344c48392f61fd67bea01f110d2f77ba777053593b6843a80', 'agents',
+          ARRAY['raylib','rust','performance','mali-g31','agents']::text[], 'markdown', to_timestamp(1797606478000 / 1000.0)::timestamptz, to_timestamp(1797606478000 / 1000.0)::timestamptz, to_timestamp(1797606478000 / 1000.0)::timestamptz, to_timestamp(1797606478000 / 1000.0)::timestamptz,
+          'system:blog-guide', 'system:blog-guide', 0::integer
+        ),
+        (
+          16::bigint, 'agent-runtime', 'Gizlet app and service runtime contract', 'Exact paths, environment variables, Runtime 1 libraries, input resolution, power leases, printing, local AI gateway, shutdown signals, and web player sandbox rules.', 'This reference answers what environment, filesystem paths, libraries, local services and lifecycle signals a Gizlet app or background service receives when launched on Gizlet OS, desktop Launchers, or the gizlet.io web player.
 
 # 1. Foreground app environment (Gizlet OS)
 
@@ -1003,17 +930,12 @@ Point any OpenAI SDK at `baseURL: "http://127.0.0.1:8766/v1"` with any non-empty
 - [gizlet/gizlet — docs/gizlet-toml.md](https://github.com/gizlet/gizlet/blob/main/docs/gizlet-toml.md)
 - [gizlet/gizlet — README.md (AI for apps)](https://github.com/gizlet/gizlet/blob/main/README.md#ai-for-apps)
 - [gizlet/device-input](https://github.com/gizlet/device-input)', 'en', 'ee55a4a706c14dd2831fd372ae112da7dc21c89e16e40db4a298a36b6177dc51', 'agents', ARRAY['runtime','environment','ai','input','agents']::text[], 'markdown',
-      2, 'agent-runtime', '', '', '',
-      'en', 'ee55a4a706c14dd2831fd372ae112da7dc21c89e16e40db4a298a36b6177dc51', 'agents', ARRAY['runtime','environment','ai','input','agents']::text[], 'markdown',
-      to_timestamp(1797603934000 / 1000.0), to_timestamp(1797603959000 / 1000.0), to_timestamp(1797603934000 / 1000.0), to_timestamp(1797603959000 / 1000.0), 'system:blog-guide', 'system:blog-guide', 0
-    );
-    INSERT INTO blog_posts (
-      id, slug, title, summary, body, source_locale, translation_key, category, tags, format,
-      revision, published_slug, published_title, published_summary, published_body,
-      published_source_locale, published_translation_key, published_category, published_tags, published_format,
-      published_at, revised_at, created_at, updated_at, created_by, updated_by, helpful_count
-    ) OVERRIDING SYSTEM VALUE VALUES (
-      17, 'agent-gizlet-toml', 'gizlet.toml and manifest.json field reference', 'Complete schema, valid values, package naming, subcategory IDs, web package rules, and minimal valid examples for gizlet.toml and manifest.json.', 'This reference answers what fields, types, constraints and package filenames `gizlet.toml` (repository root) and `manifest.json` (inside each `.gzl` ZIP) require to pass Gizlet Store checks.
+          2::integer, 'agent-runtime', 'en', 'ee55a4a706c14dd2831fd372ae112da7dc21c89e16e40db4a298a36b6177dc51', 'agents',
+          ARRAY['runtime','environment','ai','input','agents']::text[], 'markdown', to_timestamp(1797606468000 / 1000.0)::timestamptz, to_timestamp(1797606493000 / 1000.0)::timestamptz, to_timestamp(1797606468000 / 1000.0)::timestamptz, to_timestamp(1797606493000 / 1000.0)::timestamptz,
+          'system:blog-guide', 'system:blog-guide', 0::integer
+        ),
+        (
+          17::bigint, 'agent-gizlet-toml', 'gizlet.toml and manifest.json field reference', 'Complete schema, valid values, package naming, subcategory IDs, web package rules, and minimal valid examples for gizlet.toml and manifest.json.', 'This reference answers what fields, types, constraints and package filenames `gizlet.toml` (repository root) and `manifest.json` (inside each `.gzl` ZIP) require to pass Gizlet Store checks.
 
 # 1. Minimal valid `gizlet.toml`
 
@@ -1088,17 +1010,12 @@ Every `.gzl` is a stored/deflated ZIP (no symlinks, devices, setuid, encryption 
 
 - [gizlet/gizlet — docs/gizlet-toml.md](https://github.com/gizlet/gizlet/blob/main/docs/gizlet-toml.md)
 - [gizlet/gizlet — src/schema.ts](https://github.com/gizlet/gizlet/blob/main/src/schema.ts) · [src/check.ts](https://github.com/gizlet/gizlet/blob/main/src/check.ts) · [src/categories.ts](https://github.com/gizlet/gizlet/blob/main/src/categories.ts)', 'en', 'e7238ba26fdeb8d8d53dd48f8ff436a253311048fc5e1ae77fccacd839937a74', 'agents', ARRAY['gizlet-toml','manifest','packaging','agents']::text[], 'markdown',
-      2, 'agent-gizlet-toml', '', '', '',
-      'en', 'e7238ba26fdeb8d8d53dd48f8ff436a253311048fc5e1ae77fccacd839937a74', 'agents', ARRAY['gizlet-toml','manifest','packaging','agents']::text[], 'markdown',
-      to_timestamp(1797603924000 / 1000.0), to_timestamp(1797603959000 / 1000.0), to_timestamp(1797603924000 / 1000.0), to_timestamp(1797603959000 / 1000.0), 'system:blog-guide', 'system:blog-guide', 0
-    );
-    INSERT INTO blog_posts (
-      id, slug, title, summary, body, source_locale, translation_key, category, tags, format,
-      revision, published_slug, published_title, published_summary, published_body,
-      published_source_locale, published_translation_key, published_category, published_tags, published_format,
-      published_at, revised_at, created_at, updated_at, created_by, updated_by, helpful_count
-    ) OVERRIDING SYSTEM VALUE VALUES (
-      18, 'agent-repo-map', 'Gizlet repository map', 'Where each part of Gizlet lives under github.com/gizlet, which repository owns each contract, and which files to inspect instead of guessing.', 'This reference answers which repository under `github.com/gizlet` owns each piece of the Gizlet platform and which exact files to read when debugging or building.
+          2::integer, 'agent-gizlet-toml', 'en', 'e7238ba26fdeb8d8d53dd48f8ff436a253311048fc5e1ae77fccacd839937a74', 'agents',
+          ARRAY['gizlet-toml','manifest','packaging','agents']::text[], 'markdown', to_timestamp(1797606458000 / 1000.0)::timestamptz, to_timestamp(1797606493000 / 1000.0)::timestamptz, to_timestamp(1797606458000 / 1000.0)::timestamptz, to_timestamp(1797606493000 / 1000.0)::timestamptz,
+          'system:blog-guide', 'system:blog-guide', 0::integer
+        ),
+        (
+          18::bigint, 'agent-repo-map', 'Gizlet repository map', 'Where each part of Gizlet lives under github.com/gizlet, which repository owns each contract, and which files to inspect instead of guessing.', 'This reference answers which repository under `github.com/gizlet` owns each piece of the Gizlet platform and which exact files to read when debugging or building.
 
 # 1. Core services and website
 
@@ -1141,17 +1058,12 @@ Inspect these real repositories instead of inventing conventions:
 - [gizlet/os — README.md (Related repositories)](https://github.com/gizlet/os/blob/main/README.md#related-repositories)
 - [gizlet/gizlet — README.md](https://github.com/gizlet/gizlet/blob/main/README.md)
 - [gizlet/skill](https://github.com/gizlet/skill)', 'en', '131aa8c4208b6473f34c2445d87d1682fc769cc45031bc6bdac22b7f08e23e81', 'agents', ARRAY['repositories','architecture','agents']::text[], 'markdown',
-      1, 'agent-repo-map', '', '', '',
-      'en', '131aa8c4208b6473f34c2445d87d1682fc769cc45031bc6bdac22b7f08e23e81', 'agents', ARRAY['repositories','architecture','agents']::text[], 'markdown',
-      to_timestamp(1797603914000 / 1000.0), to_timestamp(1797603914000 / 1000.0), to_timestamp(1797603914000 / 1000.0), to_timestamp(1797603914000 / 1000.0), 'system:blog-guide', 'system:blog-guide', 0
-    );
-    INSERT INTO blog_posts (
-      id, slug, title, summary, body, source_locale, translation_key, category, tags, format,
-      revision, published_slug, published_title, published_summary, published_body,
-      published_source_locale, published_translation_key, published_category, published_tags, published_format,
-      published_at, revised_at, created_at, updated_at, created_by, updated_by, helpful_count
-    ) OVERRIDING SYSTEM VALUE VALUES (
-      19, 'gizlet-os-on-r36max2', 'Gizlet OS now runs on the R36MAX2', 'The R36MAX2 is the second handheld Gizlet OS supports, after the R36S: both boot one R36 image, the launcher is laid out for its 4.5-inch 1024×768 screen, and the desktop apps write its card.', 'Gizlet OS now runs on the **R36MAX2**, an RK3326 handheld with a 4.5-inch 1024×768 screen. It is the second supported handheld, after the R36S, and the two share one system image. [Flash an R36MAX2](/install/r36max2)
+          1::integer, 'agent-repo-map', 'en', '131aa8c4208b6473f34c2445d87d1682fc769cc45031bc6bdac22b7f08e23e81', 'agents',
+          ARRAY['repositories','architecture','agents']::text[], 'markdown', to_timestamp(1797606448000 / 1000.0)::timestamptz, to_timestamp(1797606448000 / 1000.0)::timestamptz, to_timestamp(1797606448000 / 1000.0)::timestamptz, to_timestamp(1797606448000 / 1000.0)::timestamptz,
+          'system:blog-guide', 'system:blog-guide', 0::integer
+        ),
+        (
+          19::bigint, 'gizlet-os-on-r36max2', 'Gizlet OS now runs on the R36MAX2', 'The R36MAX2 is the second handheld Gizlet OS supports, after the R36S: both boot one R36 image, the launcher is laid out for its 4.5-inch 1024×768 screen, and the desktop apps write its card.', 'Gizlet OS now runs on the **R36MAX2**, an RK3326 handheld with a 4.5-inch 1024×768 screen. It is the second supported handheld, after the R36S, and the two share one system image. [Flash an R36MAX2](/install/r36max2)
 
 ## One image for the R36 family
 
@@ -1175,17 +1087,12 @@ Since Gizlet OS v0.4.50, the **R36 image** boots both the R36S (V30 board) and t
 ## Original R36S screens
 
 The R36 image does not support the original R36S screen (ST7703). An R36S with that screen should keep the card it already runs.', 'en', 'gizlet-os-on-r36max2-v1', 'news', ARRAY['Gizlet OS','R36MAX2']::text[], 'markdown',
-      1, 'gizlet-os-on-r36max2', '', '', '',
-      'en', 'gizlet-os-on-r36max2-v1', 'news', ARRAY['Gizlet OS','R36MAX2']::text[], 'markdown',
-      to_timestamp(1797603959000 / 1000.0), to_timestamp(1797603959000 / 1000.0), to_timestamp(1797603959000 / 1000.0), to_timestamp(1797603959000 / 1000.0), 'system:blog-news', 'system:blog-news', 0
-    );
-    INSERT INTO blog_posts (
-      id, slug, title, summary, body, source_locale, translation_key, category, tags, format,
-      revision, published_slug, published_title, published_summary, published_body,
-      published_source_locale, published_translation_key, published_category, published_tags, published_format,
-      published_at, revised_at, created_at, updated_at, created_by, updated_by, helpful_count
-    ) OVERRIDING SYSTEM VALUE VALUES (
-      20, 'agent-user-api', 'Gizlet user API reference', 'Look up games and releases anonymously. Use a personal API key for your identity, Fame, community activity, input mapping, cloud saves and AI.', 'Which Gizlet requests can an agent make for a player? All paths below are relative to `https://gizlet.io/api/v1`. In a path, `{repo}` stands for the entire repository key, for example `github.com/gizlet/overeaten`, or `gizlet.io/idy/rocket-snail` for a hosted gizlet.
+          1::integer, 'gizlet-os-on-r36max2', 'en', 'gizlet-os-on-r36max2-v1', 'news',
+          ARRAY['Gizlet OS','R36MAX2']::text[], 'markdown', to_timestamp(1797606493000 / 1000.0)::timestamptz, to_timestamp(1797606493000 / 1000.0)::timestamptz, to_timestamp(1797606493000 / 1000.0)::timestamptz, to_timestamp(1797606493000 / 1000.0)::timestamptz,
+          'system:blog-news', 'system:blog-news', 0::integer
+        ),
+        (
+          20::bigint, 'agent-user-api', 'Gizlet user API reference', 'Look up games and releases anonymously. Use a personal API key for your identity, Fame, community activity, input mapping, cloud saves and AI.', 'Which Gizlet requests can an agent make for a player? All paths below are relative to `https://gizlet.io/api/v1`. In a path, `{repo}` stands for the entire repository key, for example `github.com/gizlet/overeaten`, or `gizlet.io/idy/rocket-snail` for a hosted gizlet.
 
 ## Create and check a personal API key
 
@@ -1276,17 +1183,12 @@ Send the bearer header of a key with the `publish` scope or of a `gizlet-publish
 Read `error.code` and `error.message` in a JSON error response. For `401 unauthorized`, check the bearer header and whether the key was revoked. `403 scope` means the key or token lacks the scope the request needs. For `403 openrouter_unlinked`, connect OpenRouter before using a provider model. Correct the payload on `400 bad_request` or `bad_mapping`. On `409 missing_blobs`, upload the hashes in `error.missing` before retrying the commit. Back off on `429 rate_limited` when posting comments. For `507 quota_exceeded`, check usage in `GET /me/cloud`.
 
 Sources: [src/api.ts](https://github.com/gizlet/gizlet/blob/main/src/api.ts), [README](https://github.com/gizlet/gizlet/blob/main/README.md#api).', 'en', 'agent-user-api-v1', 'agents', ARRAY['API','account']::text[], 'markdown',
-      2, 'agent-user-api', '', '', '',
-      'en', 'agent-user-api-v1', 'agents', ARRAY['API','account']::text[], 'markdown',
-      to_timestamp(1797603959000 / 1000.0), to_timestamp(1797603959000 / 1000.0), to_timestamp(1797603959000 / 1000.0), to_timestamp(1797603959000 / 1000.0), 'system:blog-guide', 'system:blog-guide', 0
-    );
-    INSERT INTO blog_posts (
-      id, slug, title, summary, body, source_locale, translation_key, category, tags, format,
-      revision, published_slug, published_title, published_summary, published_body,
-      published_source_locale, published_translation_key, published_category, published_tags, published_format,
-      published_at, revised_at, created_at, updated_at, created_by, updated_by, helpful_count
-    ) OVERRIDING SYSTEM VALUE VALUES (
-      21, 'agent-local-publish', 'Hosted gizlets: publish from this computer without GitHub', 'For AI agents: ask the user which route to publish on, then create a hosted gizlet on gizlet.io, upload dev builds and publish stable releases with gizlet-publish.py. Versions, sign-in, mirrors, repository binding, and the API with its error codes.', 'How does an agent publish a gizlet without GitHub? It builds the packages on the user''s computer and uploads them to gizlet.io as a **hosted gizlet**, with `gizlet-publish.py` from the [Gizlet skill](https://github.com/gizlet/skill). gizlet.io numbers the versions. The skill''s `references/release-local.md` gives agents the same instructions.
+          2::integer, 'agent-user-api', 'en', 'agent-user-api-v1', 'agents',
+          ARRAY['API','account']::text[], 'markdown', to_timestamp(1797606493000 / 1000.0)::timestamptz, to_timestamp(1797606493000 / 1000.0)::timestamptz, to_timestamp(1797606493000 / 1000.0)::timestamptz, to_timestamp(1797606493000 / 1000.0)::timestamptz,
+          'system:blog-guide', 'system:blog-guide', 0::integer
+        ),
+        (
+          21::bigint, 'agent-local-publish', 'Hosted gizlets: publish from this computer without GitHub', 'For AI agents: ask the user which route to publish on, then create a hosted gizlet on gizlet.io, upload dev builds and publish stable releases with gizlet-publish.py. Versions, sign-in, mirrors, repository binding, and the API with its error codes.', 'How does an agent publish a gizlet without GitHub? It builds the packages on the user''s computer and uploads them to gizlet.io as a **hosted gizlet**, with `gizlet-publish.py` from the [Gizlet skill](https://github.com/gizlet/skill). gizlet.io numbers the versions. The skill''s `references/release-local.md` gives agents the same instructions.
 
 ## Ask for the route first
 
@@ -1430,15 +1332,23 @@ Errors are `{"error":{"code":"…","message":"…"}}`.
 | `version_not_higher` | 409 | Choose a version above the next version. |
 
 Sources: [docs/hosted-publish.md](https://github.com/gizlet/gizlet/blob/main/docs/hosted-publish.md), [release-local.md](https://github.com/gizlet/skill/blob/main/skills/gizlet-dev/references/release-local.md), [gizlet-publish.py](https://github.com/gizlet/skill/blob/main/skills/gizlet-dev/scripts/gizlet-publish.py).', 'en', 'agent-local-publish-v1', 'agents', ARRAY['release','store','hosted','API']::text[], 'markdown',
-      1, 'agent-local-publish', '', '', '',
-      'en', 'agent-local-publish-v1', 'agents', ARRAY['release','store','hosted','API']::text[], 'markdown',
-      to_timestamp(1797603959000 / 1000.0), to_timestamp(1797603959000 / 1000.0), to_timestamp(1797603959000 / 1000.0), to_timestamp(1797603959000 / 1000.0), 'system:blog-guide', 'system:blog-guide', 0
-    );
-    UPDATE blog_posts
-      SET published_title = title,
-          published_summary = summary,
-          published_body = body
-      WHERE published_slug IS NOT NULL;
+          1::integer, 'agent-local-publish', 'en', 'agent-local-publish-v1', 'agents',
+          ARRAY['release','store','hosted','API']::text[], 'markdown', to_timestamp(1797606493000 / 1000.0)::timestamptz, to_timestamp(1797606493000 / 1000.0)::timestamptz, to_timestamp(1797606493000 / 1000.0)::timestamptz, to_timestamp(1797606493000 / 1000.0)::timestamptz,
+          'system:blog-guide', 'system:blog-guide', 0::integer
+        )
+    )
+    INSERT INTO blog_posts (
+      id, slug, title, summary, body, source_locale, translation_key, category, tags, format,
+      revision, published_slug, published_title, published_summary, published_body,
+      published_source_locale, published_translation_key, published_category, published_tags, published_format,
+      published_at, revised_at, created_at, updated_at, created_by, updated_by, helpful_count
+    ) OVERRIDING SYSTEM VALUE
+    SELECT
+      id, slug, title, summary, body, source_locale, translation_key, category, tags, format,
+      revision, published_slug, title, summary, body,
+      published_source_locale, published_translation_key, published_category, published_tags, published_format,
+      published_at, revised_at, created_at, updated_at, created_by, updated_by, helpful_count
+    FROM seed_posts;
     INSERT INTO blog_translations (post_id, translation_key, locale, title, summary, body)
       VALUES (1, '94c1a5285b48cf4017ee1c14b991a239bbb520ca8b85a6d6166870796f1e8e31', 'en', 'Install the Gizlet desktop app', 'Download Gizlet for macOS or Windows to write your first system card for an R36S or R36MAX2, or update an existing one.', '## Install the desktop app
 
