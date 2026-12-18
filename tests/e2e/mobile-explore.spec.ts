@@ -76,7 +76,7 @@ test("draft filters dismiss with Back and Escape, apply once, and preserve searc
   await page.locator('.explore-categories [href*="category=app"]').click();
   await expect(page).toHaveURL("/explore?q=rocket&kind=app&category=app&sort=downloads&picks=1");
   await toggle.click();
-  await expect(panel.getByRole("group", { name: "Platforms" }).getByRole("button")).toHaveCount(10);
+  await expect(panel.getByRole("group", { name: "Platforms" }).getByRole("button")).toHaveCount(13); // All + 12 platforms
   await panel.locator("[data-close]").click();
   await expect(panel).toBeHidden();
   await page.locator(".empty").getByText("Clear filters").click();
@@ -105,7 +105,7 @@ test("four languages keep account, menu and selected category reachable on the n
     })).toBe(true);
     await page.locator(".site-toggle").click();
     await expect(page.locator("header nav a")).toHaveCount(5);
-    await expect(page.locator("header .social-link")).toHaveCount(6);
+    await expect(page.locator("header .social-link")).toHaveCount(7);
     await page.locator("header .langs summary").click();
     await expect(page.locator('header [hreflang="ja"]')).toHaveAttribute("href", "?kind=service&lang=ja");
     await page.keyboard.press("Escape");
