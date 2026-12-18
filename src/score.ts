@@ -9,8 +9,9 @@
  *   15  checks: the newest ready release passed with no warnings (7.5 with warnings)
  *   10  scanned
  */
+import type { PoolClient } from "pg";
 import type { Env } from "./env";
-import { pgWrite, type PgExecutor } from "./pg.ts";
+import { withTransaction, type PgExecutor } from "./pg.ts";
 
 export type Mark = "scanned";
 export const MARKS: readonly Mark[] = ["scanned"];
@@ -56,16 +57,36 @@ export const RESCORE_SQL = `
    ) AS x
   WHERE gizlets.repo = x.repo`;
 
-/** Recompute a gizlet's marks, rating aggregate and score in one atomic Postgres statement. */
-export async function rescore(env: Env, repo: string, exec?: PgExecutor): Promise<void> {
-  const db = exec ?? pgWrite(env);
-  await db.query(RESCORE_SQL, [repo]);
+async function runRescore(client: PgExecutor, repo: string): Promise<void> {
+  // Lock the parent row in a separate statement before RESCORE_SQL so under READ COMMITTED the
+  // aggregate UPDATE acquires a fresh snapshot after any concurrent rating write or account
+  // deletion holding the gizlet row commits.
+  await client.query("SELECT 1 FROM gizlets WHERE repo = $1 FOR NO KEY UPDATE", [repo]);
+  await client.query(RESCORE_SQL, [repo]);
 }
 
-/** Recompute score for multiple repos in one statement (used by atomic account deletion). */
-export async function rescoreMany(exec: PgExecutor, repos: readonly string[]): Promise<void> {
-  if (!repos.length) return;
-  await exec.query(
+/**
+ * Recompute a gizlet's marks, rating aggregate and score inside a transaction, locking the parent
+ * `gizlets` row before computing aggregates. Callers passing `client` must already be inside an
+ * active transaction.
+ */
+export async function rescore(env: Env, repo: string, client?: PoolClient): Promise<void> {
+  if (client) {
+    await runRescore(client, repo);
+    return;
+  }
+  await withTransaction(env, (tx) => runRescore(tx, repo));
+}
+
+/**
+ * Recompute score for multiple repos inside the caller's active transaction, locking affected
+ * `gizlets` rows in sorted order before computing aggregates (used by atomic account deletion).
+ */
+export async function rescoreMany(client: PoolClient, repos: readonly string[]): Promise<void> {
+  const sorted = [...new Set(repos)].sort();
+  if (!sorted.length) return;
+  await client.query("SELECT 1 FROM gizlets WHERE repo = ANY($1::text[]) ORDER BY repo FOR NO KEY UPDATE", [sorted]);
+  await client.query(
     `UPDATE gizlets SET rating_count = x.n, rating_sum = x.s, score = ${SCORE_SQL},
        marks = CASE WHEN x.scanned THEN ARRAY['scanned']::text[] ELSE ARRAY[]::text[] END
      FROM (
@@ -81,6 +102,6 @@ export async function rescoreMany(exec: PgExecutor, repos: readonly string[]): P
         WHERE g.repo = ANY($1::text[])
      ) AS x
     WHERE gizlets.repo = x.repo`,
-    [[...new Set(repos)]],
+    [sorted],
   );
 }
