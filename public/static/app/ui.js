@@ -134,12 +134,74 @@ export const mark = raw(
 export const prompt = raw(`<svg class="prompt" viewBox="19 9 28 26" aria-hidden="true" focusable="false">${G}${cursor}</svg>`);
 
 /** A handheld drawn in CSS, the cartridges' companion. `screen` is what it shows. */
-export function handheld(screen, body = "", extra = "") {
-  return html`<div class="handheld ${body} ${extra}" aria-hidden="true">
+export function handheld(screen, body = "", extra = "", form = "vert", rgb = false) {
+  const formCls = form && form !== "vert" ? ` hh-form-${form}` : "";
+  const rgbCls = rgb ? " has-rgb" : "";
+  if (form === "horiz" || form === "horiz-no" || form === "mini" || form === "cube") {
+    const hasSticks = form === "horiz" || form === "cube";
+    return html`<div class="handheld ${body} ${extra}${formCls}${rgbCls}" aria-hidden="true">
+  <div class="side"><span class="dpad"></span>${hasSticks ? html`<span class="stick"></span>` : ""}</div>
+  <div class="screen">${screen}</div>
+  <div class="side"><span class="abxy"><i></i><i></i><i></i><i></i></span>${hasSticks ? html`<span class="stick"></span>` : ""}</div>
+</div>`;
+  }
+  if (form === "clam") {
+    return html`<div class="handheld ${body} ${extra}${formCls}" aria-hidden="true">
+  <div class="lid"><div class="screen">${screen}</div></div>
+  <div class="hinge"></div>
+  <div class="base"><span class="dpad"></span><span class="abxy"><i></i><i></i><i></i><i></i></span></div>
+</div>`;
+  }
+  const sticks = form === "vert-no"
+    ? ""
+    : form === "vert-one"
+      ? html`<div class="sticks single"><i></i></div>`
+      : html`<div class="sticks"><i></i><i></i></div>`;
+  return html`<div class="handheld ${body} ${extra}${formCls}${rgbCls}" aria-hidden="true">
   <div class="screen">${screen}</div>
   <div class="controls"><span class="dpad"></span><span class="abxy"><i></i><i></i><i></i><i></i></span></div>
-  <div class="sticks"><i></i><i></i></div>
+  ${sticks}
 </div>`;
+}
+
+/** Compact handheld silhouette used inside the /install image deck thumbnails and fanned cards. */
+export function handheldMini(form = "vert", body = "body-smoke", { rgb = false, label = "g_" } = {}) {
+  const rgbCls = rgb ? " rgb" : "";
+  if (form === "horiz" || form === "horiz-no" || form === "mini") {
+    const mini = form === "mini" ? " is-mini" : "";
+    const hasSticks = form === "horiz";
+    return html`<div class="hh f-horiz ${body}${mini}" aria-hidden="true">
+      <div class="side"><span class="dpad"></span>${hasSticks ? html`<span class="stk${rgbCls}"></span>` : ""}</div>
+      <div class="scr">${label}</div>
+      <div class="side"><span class="abxy"><i></i><i></i><i></i><i></i></span>${hasSticks ? html`<span class="stk${rgbCls}"></span>` : ""}</div>
+    </div>`;
+  }
+  if (form === "cube") {
+    return html`<div class="hh f-cube ${body}" aria-hidden="true">
+      <div class="side"><span class="dpad"></span><span class="stk${rgbCls}"></span></div>
+      <div class="scr">${label}</div>
+      <div class="side"><span class="abxy"><i></i><i></i><i></i><i></i></span><span class="stk${rgbCls}"></span></div>
+    </div>`;
+  }
+  if (form === "clam") {
+    return html`<div class="hh f-clam ${body}" aria-hidden="true">
+      <div class="lid"><div class="scr">${label}</div></div>
+      <div class="hinge"></div>
+      <div class="base"><span class="dpad"></span><span class="abxy"><i></i><i></i><i></i><i></i></span></div>
+    </div>`;
+  }
+  if (form === "vert-no" || form === "vert-one") {
+    return html`<div class="hh f-vert-no ${body}" aria-hidden="true">
+      <div class="scr">${label}</div>
+      <div class="mid-row"><span class="dpad"></span><span class="abxy"><i></i><i></i><i></i><i></i></span></div>
+      ${form === "vert-one" ? html`<div class="bot-row"><span class="stk${rgbCls}"></span></div>` : html`<div class="bot-row empty-bot"></div>`}
+    </div>`;
+  }
+  return html`<div class="hh f-vert ${body}" aria-hidden="true">
+    <div class="scr">${label}</div>
+    <div class="mid-row"><span class="dpad"></span><span class="abxy"><i></i><i></i><i></i><i></i></span></div>
+    <div class="bot-row"><span class="stk${rgbCls}"></span><span class="stk${rgbCls}"></span></div>
+  </div>`;
 }
 
 export const bootScreen = html`<span class="boot">${prompt}GIZLET OS</span>`;

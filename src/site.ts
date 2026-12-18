@@ -23,7 +23,7 @@ import { dlUrl, isWebHidden } from "./db";
 import type { Env } from "./env";
 import { findHandheld, handheldData, installData, portProgress, wantCounts } from "./devices";
 import { findHandle } from "./handles";
-import { availableR36Release } from "./os-release";
+import { availableOsReleases } from "./os-release";
 import { MAX_THEMES, patternRule, THEME_FILE, THEME_VERSION, themeCss } from "./theme";
 import { DEFAULT_LOCALE, LOCALES, matchLocale, MESSAGES, requestLocale, type Locale } from "./i18n";
 import { ensureGizlet } from "./registry";
@@ -235,23 +235,28 @@ site.get("/blog/:slug{[a-z0-9-]{1,80}}", async (c) => {
   return respond(c, "post", data);
 });
 
-/** The Install page: pick a supported handheld for its guide, or vote for one that is not supported yet. */
+/** The Install page: pick an OS image deck / supported handheld for its guide, or vote for one that is not supported yet. */
 site.get("/install", async (c) => {
   const query = { q: c.req.query("q"), status: c.req.query("status"), page: c.req.query("page") };
-  const [wants, ports] = await Promise.all([wantCounts(c.env), portProgress(c.env)]);
-  const data = installData(query, wants, ports);
+  const isFragment = c.req.query("fragment") === "handhelds";
+  const [wants, ports, releases] = await Promise.all([
+    wantCounts(c.env),
+    portProgress(c.env),
+    isFragment ? Promise.resolve(null) : availableOsReleases(c.env.BUCKET, c.env.DL_ORIGIN),
+  ]);
+  const data = installData(query, wants, ports, releases);
   // Just the list, for pages that refresh it without a script (see behaviors/devices.js for the script).
-  if (c.req.query("fragment") === "handhelds") return c.html(handheldResults(data, viewContext(c)).toString(), 200, { "cache-control": "no-store" });
+  if (isFragment) return c.html(handheldResults(data, viewContext(c)).toString(), 200, { "cache-control": "no-store" });
   // Vote counts change as people vote: never kept by the browser's HTTP cache.
   c.header("cache-control", "no-cache");
   return respond(c, "install", data);
 });
 
-/** A supported handheld's four-step guide; its third step names the latest R36 release. */
+/** A supported handheld's four-step guide; its third step names the latest release for its SoC. */
 site.get("/install/:id", async (c) => {
   const handheld = findHandheld(c.req.param("id"));
   if (handheld?.status !== "supported") return notFound(c);
-  const data = handheldData(handheld.id, await availableR36Release(c.env.BUCKET, c.env.DL_ORIGIN));
+  const data = handheldData(handheld.id, await availableOsReleases(c.env.BUCKET, c.env.DL_ORIGIN));
   if (!data) return notFound(c);
   return respond(c, "handheld", data);
 });

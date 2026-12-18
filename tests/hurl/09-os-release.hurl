@@ -25,9 +25,10 @@ xpath "string(//li[@id='step-1']//a[@class='flow-back']/@href)" == "/install"
 # Step 2: the desktop downloads.
 xpath "count(//li[@id='step-2']//a[@href='/assets/macos/download/arm64'])" == 1
 xpath "count(//li[@id='step-2']//a[@href='/assets/windows/latest/x64'])" == 1
-# Step 3: the R36 image, shared with the R36MAX2; its file only in the details.
+# Step 3: the R36 image, shared with R36MAX2 and Kinhank K36; its file only in the details.
 xpath "string(//li[@id='step-3']//div[@class='image-pick']/b)" == "R36 镜像"
-xpath "string(//li[@id='step-3']//div[@class='image-pick'])" contains "R36MAX2 也用这个镜像"
+xpath "string(//li[@id='step-3']//div[@class='image-pick'])" contains "R36MAX2"
+xpath "string(//li[@id='step-3']//div[@class='image-pick'])" contains "Kinhank K36"
 body contains "质子 OS 发布版本 <b>v0.2.10</b>"
 xpath "count(//a[contains(@href, '.img.gz')])" == 1
 xpath "string(//li[@id='step-3']//details[@class='manual']//a[contains(@href, '.img.gz')]/@href)" == "https://gizlet.io/assets/releases/v0.2.10/soc/rockchip/rk3326/gizlet-os-rk3326.img.gz"
@@ -56,6 +57,24 @@ xpath "string(//details[@class='manual']//a[contains(@href, '.img.gz')]/@href)" 
 xpath "string(//details[@class='manual']//a[contains(@href, 'SHA256SUMS')]/@href)" == "https://gizlet.io/assets/releases/v0.2.10/soc/rockchip/rk3326/SHA256SUMS"
 body contains "Gizlet OS release <b>v0.2.10</b>"
 xpath "string(//li[@id='step-4']//dl[@class='boot-notes'])" contains "1024×768"
+
+# H700 handhelds ship both LPDDR4 and LPDDR3 downloads and require manual Start board selection.
+GET {{base}}/install/rg-35xx-pro?lang=en
+HTTP 200
+[Asserts]
+xpath "string(//h1)" == "RG35XX Pro"
+xpath "string(//li[@id='step-3']//div[@class='image-pick']/b)" == "H700 image"
+xpath "count(//details[@class='manual']//a[contains(@href, '.img.gz')])" == 2
+xpath "string((//details[@class='manual']//a[contains(@href, '.img.gz')])[1]/@href)" == "https://gizlet.io/assets/releases/v0.2.10/soc/allwinner/h700/gizlet-os-h700.img.gz"
+xpath "string((//details[@class='manual']//a[contains(@href, '.img.gz')])[2]/@href)" == "https://gizlet.io/assets/releases/v0.2.10/soc/allwinner/h700-lpddr3/gizlet-os-h700-lpddr3.img.gz"
+
+# TRIMUI Brick Pro uses the A133 image and calls out its onboard XR829 Wi-Fi limitation.
+GET {{base}}/install/trimui-brick-pro?lang=en
+HTTP 200
+[Asserts]
+xpath "string(//h1)" == "TRIMUI Brick Pro"
+xpath "count(//li[@id='step-1']//li[@class='unfit'])" == 1
+xpath "string(//details[@class='manual']//a[contains(@href, '.img.gz')]/@href)" == "https://gizlet.io/assets/releases/v0.2.10/soc/allwinner/a133/gizlet-os-a133.img.gz"
 
 GET {{base}}/install/wiki:R36MAX_2
 HTTP 404

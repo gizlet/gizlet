@@ -61,10 +61,25 @@ HTTP 200
 xpath "string(//h1)" == "R36MAX2"
 xpath "string(//details[@class='manual']//a[contains(@href, '.img.gz')]/@href)" == "https://gizlet.io/assets/releases/{{os_version}}/{{os_image_path}}"
 
-# Install is the first step: a card for each supported handheld, and no image to download.
+GET https://gizlet.io/install/rg-35xx-pro?lang=en
+HTTP 200
+[Asserts]
+xpath "string(//h1)" == "RG35XX Pro"
+xpath "count(//details[@class='manual']//a[contains(@href, '.img.gz')])" >= 1
+
+GET https://gizlet.io/install/trimui-brick-pro?lang=en
+HTTP 200
+[Asserts]
+xpath "string(//h1)" == "TRIMUI Brick Pro"
+xpath "count(//details[@class='manual']//a[contains(@href, '.img.gz')])" == 1
+
+# Install is the first step: three OS image decks with direct downloads and every supported model card.
 GET https://gizlet.io/install?lang=en
 HTTP 200
 [Asserts]
-xpath "count(//a[@class='choose-card'][@href='/install/r36s'])" == 1
-xpath "count(//a[@class='choose-card'][@href='/install/r36max2'])" == 1
-xpath "count(//a[contains(@href, '.img')])" == 0
+xpath "count(//article[@class='deck-card'])" == 3
+xpath "count(//a[contains(@class,'m-card')][@href='/install/r36s'])" == 4
+xpath "count(//a[contains(@class,'m-card')][@href='/install/r36max2'])" == 1
+xpath "count(//a[contains(@class,'m-card')][@href='/install/rg-35xx-pro'])" == 1
+xpath "count(//a[contains(@class,'m-card')][@href='/install/trimui-brick-pro'])" == 1
+xpath "count(//article[@class='deck-card']//a[contains(@href, '.img.gz')])" >= 3

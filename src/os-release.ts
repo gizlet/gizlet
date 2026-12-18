@@ -5,6 +5,7 @@ export const OS_TAG = /^v(?:0|[1-9][0-9]{0,8})(?:\.(?:0|[1-9][0-9]{0,8})){2}$/;
 /** A development release of Gizlet OS's launcher and runtime, uploaded on every merge to main (no card image). */
 export const OS_DEV_TAG = /^v(?:0|[1-9][0-9]{0,8})(?:\.(?:0|[1-9][0-9]{0,8})){2}-dev\.(?:0|[1-9][0-9]{0,8})$/;
 export const OS_FILE = /^[A-Za-z0-9_-][A-Za-z0-9_.-]*(?:\/[A-Za-z0-9_-][A-Za-z0-9_.-]*)*$/;
+const BOARD_PART = /^[a-z0-9_-]{1,64}$/;
 
 /**
  * The newest complete release (its manifest, uploaded last, is there): on `stable`, of `vX.Y.Z`
@@ -43,46 +44,90 @@ export async function latestOsRelease(bucket: R2Bucket, origin: string, channel:
 }
 
 /** A board's card image in a release manifest: the image and its SHA256SUMS, relative to the release. */
-type BoardImage = { image?: { path?: string; checksum?: string } };
+type BoardImage = { image?: { path?: string; checksum?: string; bytes?: unknown } };
+
+export interface OsBoardRelease {
+  tag: string;
+  board: string;
+  image: string;
+  filename: string;
+  checksum: string;
+  bytes?: number;
+}
+
+export interface OsReleaseSet {
+  tag: string;
+  boards: Record<string, OsBoardRelease>;
+}
 
 /**
- * The RK3326 / R36 family's card image in the latest release, and the board it is listed under.
- * Gizlet OS 0.8.0+ lists the shared RK3326 image as `rockchip.rk3326`; 0.4.50–0.7.x list it as
- * `gameconsole.r36`; earlier releases list the R36S's own image as `gameconsole.r36s`.
+ * Every valid board card image in the latest stable Gizlet OS release manifest, keyed by
+ * `<vendor>.<board>` (e.g. `rockchip.rk3326`, `allwinner.h700`, `allwinner.h700-lpddr3`, `allwinner.a133`).
  */
-export async function latestR36Release(bucket: R2Bucket, origin: string) {
+export async function latestOsReleases(bucket: R2Bucket, origin: string): Promise<OsReleaseSet | null> {
   const tag = await latestOsTag(bucket);
   if (!tag) return null;
   const manifest = await bucket.get(`releases/${tag}/manifest.json`);
   const data = await manifest?.json<{
     tag?: string;
     schema_version?: number;
-    boards?: {
-      rockchip?: { rk3326?: BoardImage };
-      gameconsole?: { r36?: BoardImage; r36s?: BoardImage };
-    };
+    boards?: Record<string, Record<string, BoardImage | undefined> | undefined>;
   }>().catch(() => null);
-  const candidates: readonly [string, BoardImage["image"]][] = [
-    ["rockchip.rk3326", data?.boards?.rockchip?.rk3326?.image],
-    ["gameconsole.r36", data?.boards?.gameconsole?.r36?.image],
-    ["gameconsole.r36s", data?.boards?.gameconsole?.r36s?.image],
-  ];
-  const match = candidates.find(([, entry]) => entry !== undefined);
-  if (!match) return null;
-  const [board, image] = match;
-  if (data?.schema_version !== 1 || data.tag !== tag || typeof image?.path !== "string" ||
-      typeof image.checksum !== "string" || !OS_FILE.test(image.path) || !OS_FILE.test(image.checksum)) return null;
+  if (data?.schema_version !== 1 || data.tag !== tag || !data.boards || typeof data.boards !== "object") return null;
+
   const base = `${origin}/releases/${tag}`;
-  return {
-    tag,
-    board,
-    image: `${base}/${image.path}`,
-    filename: image.path.split("/").pop()!,
-    checksum: `${base}/${image.checksum}`,
-  };
+  const boards: Record<string, OsBoardRelease> = {};
+  for (const [vendor, models] of Object.entries(data.boards)) {
+    if (!BOARD_PART.test(vendor) || !models || typeof models !== "object") continue;
+    for (const [model, entry] of Object.entries(models)) {
+      if (!BOARD_PART.test(model)) continue;
+      const image = entry?.image;
+      if (typeof image?.path !== "string" || typeof image.checksum !== "string" || !OS_FILE.test(image.path) || !OS_FILE.test(image.checksum)) continue;
+      const key = `${vendor}.${model}`;
+      const resolved: OsBoardRelease = {
+        tag,
+        board: key,
+        image: `${base}/${image.path}`,
+        filename: image.path.split("/").pop()!,
+        checksum: `${base}/${image.checksum}`,
+      };
+      if (typeof image.bytes === "number" && Number.isFinite(image.bytes) && image.bytes > 0) {
+        resolved.bytes = image.bytes;
+      }
+      boards[key] = resolved;
+    }
+  }
+  return Object.keys(boards).length > 0 ? { tag, boards } : null;
 }
 
-export type R36Release = NonNullable<Awaited<ReturnType<typeof latestR36Release>>>;
+export function pickBoardRelease(releases: OsReleaseSet | null, candidates: readonly string[]): OsBoardRelease | null {
+  if (!releases) return null;
+  for (const key of candidates) {
+    const match = releases.boards[key];
+    if (match) return match;
+  }
+  return null;
+}
+
+export function availableOsReleases(bucket: R2Bucket, origin: string) {
+  return latestOsReleases(bucket, origin).catch((error: unknown) => {
+    console.error("Could not load the OS releases", error);
+    return null;
+  });
+}
+
+const RK3326_BOARDS = ["rockchip.rk3326", "gameconsole.r36", "gameconsole.r36s"] as const;
+
+/**
+ * The RK3326 / R36 family's card image in the latest release, and the board it is listed under.
+ * Gizlet OS 0.8.0+ lists the shared RK3326 image as `rockchip.rk3326`; 0.4.50–0.7.x list it as
+ * `gameconsole.r36`; earlier releases list the R36S's own image as `gameconsole.r36s`.
+ */
+export async function latestR36Release(bucket: R2Bucket, origin: string): Promise<OsBoardRelease | null> {
+  return pickBoardRelease(await latestOsReleases(bucket, origin), RK3326_BOARDS);
+}
+
+export type R36Release = OsBoardRelease;
 
 export function availableR36Release(bucket: R2Bucket, origin: string) {
   return latestR36Release(bucket, origin).catch((error: unknown) => {

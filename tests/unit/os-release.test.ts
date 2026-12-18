@@ -2,7 +2,7 @@
 // listed as rockchip.rk3326 since 0.8.0, gameconsole.r36 in 0.4.50–0.7.x, and gameconsole.r36s before.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { latestR36Release } from "../../src/os-release.ts";
+import { latestOsReleases, latestR36Release, pickBoardRelease } from "../../src/os-release.ts";
 
 /** An R2 bucket holding these manifests, by release tag. */
 function bucket(manifests: Record<string, unknown>) {
@@ -82,4 +82,30 @@ test("a release from before the R36 family lists the R36S's own image", async ()
 
 test("a release with neither has no image", async () => {
   assert.equal(await latestR36Release(bucket({ "v0.4.52": manifest("v0.4.52", "other") }), origin), null);
+});
+
+test("latestOsReleases parses multi-SoC boards with bytes and pickBoardRelease selects by priority", async () => {
+  const multi = {
+    schema_version: 1,
+    tag: "v0.22.1",
+    boards: {
+      rockchip: {
+        rk3326: { image: { path: "soc/rockchip/rk3326/gizlet-os-rk3326.img.gz", checksum: "soc/rockchip/rk3326/SHA256SUMS", bytes: 204352768 } },
+      },
+      allwinner: {
+        h700: { image: { path: "soc/allwinner/h700/gizlet-os-h700.img.gz", checksum: "soc/allwinner/h700/SHA256SUMS", bytes: 201920405 } },
+        "h700-lpddr3": { image: { path: "soc/allwinner/h700-lpddr3/gizlet-os-h700-lpddr3.img.gz", checksum: "soc/allwinner/h700-lpddr3/SHA256SUMS", bytes: 201920370 } },
+        a133: { image: { path: "soc/allwinner/a133/gizlet-os-a133.img.gz", checksum: "soc/allwinner/a133/SHA256SUMS", bytes: 202128467 } },
+      },
+    },
+  };
+  const set = await latestOsReleases(bucket({ "v0.22.1": multi }), origin);
+  assert.ok(set);
+  assert.equal(set.tag, "v0.22.1");
+  assert.equal(pickBoardRelease(set, ["allwinner.h700"])?.filename, "gizlet-os-h700.img.gz");
+  assert.equal(pickBoardRelease(set, ["allwinner.h700"])?.bytes, 201920405);
+  assert.equal(pickBoardRelease(set, ["allwinner.h700-lpddr3"])?.filename, "gizlet-os-h700-lpddr3.img.gz");
+  assert.equal(pickBoardRelease(set, ["allwinner.a133"])?.filename, "gizlet-os-a133.img.gz");
+  assert.equal(pickBoardRelease(set, ["rockchip.rk3326", "gameconsole.r36"])?.board, "rockchip.rk3326");
+  assert.equal(pickBoardRelease(set, ["unknown.soc"]), null);
 });

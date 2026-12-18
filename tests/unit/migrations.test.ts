@@ -1062,3 +1062,27 @@ test("0061_asset_slots_v5 adds Schema 5 columns to release_assets with Schema 4 
     db.close();
   }
 });
+
+test("0062_blog_handhelds_multi_soc updates handhelds guide in all four locales cleanly and idempotently", async () => {
+  const migration = "0062_blog_handhelds_multi_soc.sql";
+  const db = before(migration);
+  try {
+    apply(db, migration);
+    const env = reader(db);
+    for (const locale of ["en", "zh-CN", "zh-TW", "ja"] as const) {
+      const post = await publishedPost(env as never, "handhelds", locale);
+      assert.ok(post, `missing handhelds [${locale}]`);
+      assert.equal(post.locale, locale);
+      assert.match(post.body, /RG35XX Pro/);
+      assert.match(post.body, /TRIMUI Brick Pro/);
+      assert.match(post.body, /allwinner\/h700-lpddr3/);
+      assert.doesNotMatch(post.body, /no longer drives the original R36S|不再支持原版 R36S|不再支援原版 R36S|ST7703\*\* パネルには対応していません/);
+    }
+    const beforeRev = db.prepare("SELECT revision FROM blog_posts WHERE slug = 'handhelds'").get() as { revision: number };
+    apply(db, migration);
+    const afterRev = db.prepare("SELECT revision FROM blog_posts WHERE slug = 'handhelds'").get() as { revision: number };
+    assert.equal(afterRev.revision, beforeRev.revision);
+  } finally {
+    db.close();
+  }
+});

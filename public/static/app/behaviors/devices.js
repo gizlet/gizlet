@@ -29,11 +29,56 @@ function takePendingWant(id) {
 export function mount(root, signal) {
   const input = root.querySelector("#device-q");
   const results = root.querySelector("#handheld-results");
+  const choose = root.querySelector("#choose");
+  const supportedHit = root.querySelector("#supported-hit");
+
+  function updateSupportedHits(query) {
+    if (!supportedHit || !choose) return;
+    if (!query) {
+      supportedHit.hidden = true;
+      supportedHit.replaceChildren();
+      return;
+    }
+    const matches = [];
+    for (const card of choose.querySelectorAll(".m-card[data-card-search]")) {
+      const hay = `${card.dataset.cardSearch ?? ""} ${(card.dataset.cardName ?? "").toLowerCase()}`;
+      if (hay.includes(query)) matches.push(card);
+    }
+    if (!matches.length) {
+      supportedHit.hidden = true;
+      supportedHit.replaceChildren();
+      return;
+    }
+    const label = document.createElement("span");
+    label.textContent = supportedHit.dataset.label ?? "";
+    const nodes = [label];
+    for (const card of matches.slice(0, 6)) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "hit-chip";
+      btn.textContent = card.dataset.cardName ?? "";
+      btn.dataset.jumpDeck = card.dataset.cardDeck ?? "";
+      btn.dataset.jumpCard = card.dataset.cardKey ?? "";
+      nodes.push(btn);
+    }
+    supportedHit.replaceChildren(...nodes);
+    supportedHit.hidden = false;
+  }
+
+  supportedHit?.addEventListener("click", (e) => {
+    const btn = e.target.closest("button[data-jump-deck]");
+    if (!btn || !choose) return;
+    choose.dispatchEvent(new CustomEvent("gizlet:fan-jump", {
+      detail: { deck: btn.dataset.jumpDeck, card: btn.dataset.jumpCard },
+    }));
+  }, { signal });
 
   function filterHandhelds() {
     const list = results?.querySelector(".hh-list[data-live-search]");
-    if (!input || !list) return;
+    if (!input) return;
     const query = input.value.trim().toLowerCase();
+    updateSupportedHits(query);
+    if (!list) return;
     const none = results.querySelector(".hh-empty");
     let shown = false;
     for (const row of list.querySelectorAll("li[data-search]")) {
@@ -43,6 +88,7 @@ export function mount(root, signal) {
     if (none) none.hidden = shown;
   }
   input?.addEventListener("input", filterHandhelds, { signal });
+  if (input?.value.trim()) updateSupportedHits(input.value.trim().toLowerCase());
 
   // "I want it" on a handheld we do not support yet: a want on the signed-in account (/api/v1/me/wants).
   // Signed out, a dialog offers to sign in; that comes back here with ?want=<id>, which records the want
