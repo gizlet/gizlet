@@ -1023,7 +1023,8 @@ test("the Flash cartridge decks fan out responsively, open guides on click, and 
   // Raw .img.gz links stay off the /install cartridges and dock; users enter the 4-step guide first.
   await expect(page.locator('#choose a[href$=".img.gz"]')).toHaveCount(0);
 
-  // Open the H700 cartridge: two-tier fan shows all 11 models, and desktop hover updates the preview dock live.
+  // Open the H700 cartridge: two-tier fan shows all 11 models, and desktop hover updates the preview dock
+  // and keeps it when moving from the card layer to the dock's guide CTA.
   await page.locator('button.deck-cart[data-deck="h700"]').click();
   const drawer = page.locator('#fan-panel-h700');
   await expect(drawer).toBeVisible();
@@ -1032,6 +1033,16 @@ test("the Flash cartridge decks fan out responsively, open guides on click, and 
   await drawer.locator('.m-card[data-card-key="rg-35xx-pro"]').hover();
   await expect(drawer.locator('[data-dock-name]')).toHaveText("RG35XX Pro");
   await expect(drawer.locator('[data-dock-guide]')).toHaveAttribute("href", "/install/rg-35xx-pro");
+  // Moving pointer out of the card layer to the dock CTA preserves RG35XX Pro and navigates there.
+  await drawer.locator('[data-dock-guide]').hover();
+  await expect(drawer.locator('[data-dock-name]')).toHaveText("RG35XX Pro");
+  await drawer.locator('[data-dock-guide]').click();
+  await ready(page, "handheld");
+  await expect(page).toHaveURL(/\/install\/rg-35xx-pro/);
+  await page.goto("/install?lang=zh-CN");
+  await ready(page, "install");
+  await page.locator('button.deck-cart[data-deck="h700"]').click();
+  await expect(drawer).toBeVisible();
 
   // Responsive widths: desktop fan, tablet rail, and mobile in-place drawer without horizontal overflow.
   for (const width of [1280, 740, 375]) {

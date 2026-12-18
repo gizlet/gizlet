@@ -311,7 +311,8 @@ export function mount(root, signal) {
     else layoutRailFan(panel, false);
   }
 
-  // Hover magnetic lift + live Dock preview inside each desktop fan layer
+  // Hover magnetic lift + sticky Dock preview inside each desktop fan layer: moving from a hovered
+  // card down into the Dock keeps that card selected so the Dock's guide CTA opens the same model.
   for (const panel of panels.values()) {
     const layer = panel.querySelector("[data-fan-layer]");
     if (!layer) continue;
@@ -323,6 +324,11 @@ export function mount(root, signal) {
       const idx = cardEls.indexOf(card);
       if (idx !== hoveredIdx) {
         hoveredIdx = idx;
+        for (const el of cardEls) {
+          const active = el === card;
+          el.classList.toggle("is-selected", active);
+          el.setAttribute("aria-current", String(active));
+        }
         applyDesktopPositions(cardEls, true);
         syncDock(panel, card);
       }
@@ -330,10 +336,13 @@ export function mount(root, signal) {
     layer.addEventListener("pointerleave", () => {
       if (currentMode !== "fan" || hoveredIdx === -1) return;
       hoveredIdx = -1;
-      const cardEls = [...layer.querySelectorAll(".m-card")];
-      applyDesktopPositions(cardEls, true);
-      const selected = panel.querySelector(".m-card.is-selected") ?? cardEls[0];
-      if (selected) syncDock(panel, selected);
+      applyDesktopPositions([...layer.querySelectorAll(".m-card")], true);
+    }, { signal });
+    layer.addEventListener("focusin", (e) => {
+      if (currentMode !== "fan") return;
+      const card = e.target.closest(".m-card");
+      if (!card || !layer.contains(card)) return;
+      selectCard(panel, card);
     }, { signal });
   }
 
