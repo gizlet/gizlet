@@ -77,12 +77,12 @@ xpath "count(//details[@class='manual']//a[contains(@href, '.img.gz')])" == 2
 xpath "string((//details[@class='manual']//a[contains(@href, '.img.gz')])[1]/@href)" == "https://gizlet.io/assets/releases/v0.2.10/soc/allwinner/h700/gizlet-os-h700.img.gz"
 xpath "string((//details[@class='manual']//a[contains(@href, '.img.gz')])[2]/@href)" == "https://gizlet.io/assets/releases/v0.2.10/soc/allwinner/h700-lpddr3/gizlet-os-h700-lpddr3.img.gz"
 
-# TRIMUI Brick Pro uses the A133 image and calls out its onboard XR829 Wi-Fi limitation.
+# TRIMUI Brick Pro uses the A133 image with no unsupported variants.
 GET {{base}}/install/trimui-brick-pro?lang=en
 HTTP 200
 [Asserts]
 xpath "string(//h1)" == "TRIMUI Brick Pro"
-xpath "count(//li[@id='step-1']//li[@class='unfit'])" == 1
+xpath "count(//li[@id='step-1']//li[@class='unfit'])" == 0
 xpath "string(//details[@class='manual']//a[contains(@href, '.img.gz')]/@href)" == "https://gizlet.io/assets/releases/v0.2.10/soc/allwinner/a133/gizlet-os-a133.img.gz"
 
 GET {{base}}/install/wiki:R36MAX_2

@@ -356,7 +356,7 @@ export default {
         "rg-34xx": { sub: "3.4\" 720×480 3:2", note: "3:2 比例横版掌机，刷卡时选择 Anbernic RG34XX。" },
         "rg-34xx-sp": { sub: "3.4\" 720×480 翻盖", note: "3:2 翻盖双摇杆机型，内置标准屏与 V2 屏两套 DTB。" },
         rg28xx: { sub: "2.83\" 640×480 迷你", note: "口袋迷你横版机，无板载 Wi-Fi，可外接 USB 网卡或用电脑版 Gizlet 离线装应用。" },
-        "trimui-brick-pro": { sub: "4.0\" 1024×768 竖版", note: "支持 6 种屏幕自动探测与双霍尔摇杆；板载 XR829 无线暂未驱动，支持免驱 USB 网卡。" },
+        "trimui-brick-pro": { sub: "4.0\" 1024×768 竖版", note: "支持 6 种屏幕自动探测与双霍尔摇杆；板载 XR829 Wi-Fi 与蓝牙开箱即用。" },
       },
     },
     updateTitle: "已经装了质子 OS？",
@@ -491,7 +491,7 @@ export default {
         notes: [{ title: "联网方式与内存批次", text: "本机无板载 Wi-Fi，支持 USB 无线网卡或电脑版离线装应用；新批次不开机请换 H700-LPDDR3 镜像。" }],
       },
       "trimui-brick-pro": {
-        unsupported: ["板载 XR829 Wi-Fi / 蓝牙芯片暂未提供主线驱动，请使用免驱 USB 无线或蓝牙网卡。"],
+        unsupported: [],
         notes: [
           { title: "不改动内置系统", text: "质子 OS 仅从外置 TF 卡启动，内置 eMMC 以只读方式挂载，不会覆盖原厂系统。" },
           { title: "6 种屏幕自动探测", text: "开机时内核自动读取面板 ID 匹配驱动，无需手动挑选屏幕版本。" },

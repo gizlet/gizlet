@@ -356,7 +356,7 @@ export default {
         "rg-34xx": { sub: "3.4\" 720×480 3:2", note: "3:2 横型携帯機。書き込み時に Anbernic RG34XX を選択します。" },
         "rg-34xx-sp": { sub: "3.4\" 720×480 折りたたみ", note: "3:2 デュアルスティック折りたたみ型。標準 / V2 パネルの両 DTB を収録。" },
         rg28xx: { sub: "2.83\" 640×480 コンパクト", note: "内蔵 Wi-Fi なし。USB アダプターまたはデスクトップアプリ経由でアプリをインストールできます。" },
-        "trimui-brick-pro": { sub: "4.0\" 1024×768 縦型", note: "6 種パネル自動判別・ホールスティック対応。内蔵 XR829 無線は未対応のため USB アダプターをご利用ください。" },
+        "trimui-brick-pro": { sub: "4.0\" 1024×768 縦型", note: "6 種パネル自動判別・ホールスティック対応。内蔵 XR829 Wi-Fi / Bluetooth もそのまま利用できます。" },
       },
     },
     updateTitle: "すでに Gizlet OS をお使いですか？",
@@ -491,7 +491,7 @@ export default {
         notes: [{ title: "ネットワークとメモリロット", text: "内蔵 Wi-Fi がないため USB アダプターまたはデスクトップアプリをご利用ください。新ロットで起動しない場合は H700-LPDDR3 版を試してください。" }],
       },
       "trimui-brick-pro": {
-        unsupported: ["内蔵 XR829 Wi-Fi / Bluetooth はメインライン未対応のため、USB Wi-Fi / Bluetooth アダプターをご利用ください。"],
+        unsupported: [],
         notes: [
           { title: "内蔵ストレージは保持", text: "Gizlet OS は外部 TF カードからのみ起動し、内蔵 eMMC は読み取り専用でマウントされます。" },
           { title: "6 種類のパネルを自動判別", text: "起動時にパネル ID を自動読み取りして適用するため、手動選択は不要です。" },

@@ -356,7 +356,7 @@ export default {
         "rg-34xx": { sub: "3.4\" 720×480 3:2", note: "3:2 GBA-style horizontal handheld; select Anbernic RG34XX when flashing." },
         "rg-34xx-sp": { sub: "3.4\" 720×480 clamshell", note: "3:2 dual-stick clamshell with standard and V2 panel DTBs included." },
         rg28xx: { sub: "2.83\" 640×480 compact", note: "Pocket horizontal unit without onboard Wi-Fi; use a USB adapter or install apps from the desktop app." },
-        "trimui-brick-pro": { sub: "4.0\" 1024×768 vertical", note: "Auto-probes 6 DSI panels with Hall-effect sticks; onboard XR829 Wi-Fi/BT needs a USB adapter for now." },
+        "trimui-brick-pro": { sub: "4.0\" 1024×768 vertical", note: "Auto-probes 6 DSI panels with Hall-effect sticks; onboard XR829 Wi-Fi and Bluetooth supported out of the box." },
       },
     },
     updateTitle: "Already on Gizlet OS?",
@@ -491,7 +491,7 @@ export default {
         notes: [{ title: "Networking & RAM batch", text: "No onboard Wi-Fi; use a USB adapter or the desktop app to load gizlets. Try H700-LPDDR3 on newer RAM batches if needed." }],
       },
       "trimui-brick-pro": {
-        unsupported: ["Onboard XR829 Wi-Fi / Bluetooth has no mainline Linux driver yet; use a USB Wi-Fi or Bluetooth adapter."],
+        unsupported: [],
         notes: [
           { title: "Stock OS untouched", text: "Gizlet OS boots exclusively from the external TF card and mounts internal eMMC read-only." },
           { title: "Automatic panel detection", text: "Six MIPI DSI panel revisions are probed automatically at boot with no manual selection." },
