@@ -320,14 +320,15 @@ img.pic { object-fit: cover; background: #f4f5f7; }
 .handheld.hh-form-clam .base { display: flex; align-items: center; justify-content: space-between; padding: 2em 2.2em; border-radius: .9em .9em 3em 3em; box-shadow: inset 0 3px 0 #ffffff70, 0 2.2em 3.6em -2em #101114a8; }
 
 /* Miniature handheld silhouettes inside the /install image decks and fanned cards */
-.hh { --body: #3a3d45; --ctl: #121317; position: relative; background: linear-gradient(180deg, color-mix(in srgb, var(--body), #fff 24%) 0, var(--body) 34%, color-mix(in srgb, var(--body), #000 8%) 100%); border: 2.2px solid var(--ink); box-shadow: inset 0 2px 0 #ffffff6b, 0 8px 16px -10px #1011148c; display: flex; flex-direction: column; flex: none; }
+.hh { position: relative; background: linear-gradient(180deg, color-mix(in srgb, var(--body, #3a3d45), #fff 24%) 0, var(--body, #3a3d45) 34%, color-mix(in srgb, var(--body, #3a3d45), #000 8%) 100%); border: 2.2px solid var(--ink); box-shadow: inset 0 2px 0 #ffffff6b, 0 8px 16px -10px #1011148c; display: flex; flex-direction: column; flex: none; }
 .hh .scr { background: #101218; border: 2px solid var(--ink); border-radius: 5px; display: grid; place-items: center; color: var(--sun); font: 800 9px/1 var(--mono); letter-spacing: .04em; position: relative; overflow: hidden; }
 .hh .scr::after { content: ""; position: absolute; inset: 0; background: linear-gradient(135deg, #ffffff29 0 34%, transparent 35%); pointer-events: none; }
-.hh .dpad { width: 11px; height: 11px; background: linear-gradient(var(--ctl), var(--ctl)) center / 3.5px 100% no-repeat, linear-gradient(var(--ctl), var(--ctl)) center / 100% 3.5px no-repeat; }
+.hh .dpad { width: 11px; height: 11px; background: linear-gradient(var(--ctl, var(--ink)), var(--ctl, var(--ink))) center / 3.5px 100% no-repeat, linear-gradient(var(--ctl, var(--ink)), var(--ctl, var(--ink))) center / 100% 3.5px no-repeat; }
 .hh .abxy { display: grid; grid-template: repeat(3, 3.6px) / repeat(3, 3.6px); }
 .hh .abxy i { border-radius: 50%; background: #fff; border: 1px solid var(--ink); }
 .hh .abxy i:nth-child(1) { grid-area: 1 / 2; } .hh .abxy i:nth-child(2) { grid-area: 2 / 1; }
-.hh .abxy i:nth-child(3) { grid-area: 2 / 3; background: var(--sun); } .hh .abxy i:nth-child(4) { grid-area: 3 / 2; }
+.hh .abxy i:nth-child(3) { grid-area: 2 / 3; background: var(--cobalt); } .hh .abxy i:nth-child(4) { grid-area: 3 / 2; }
+.hh.body-smoke .abxy i:nth-child(3), .hh.body-cobalt .abxy i:nth-child(3), .hh.body-plum .abxy i:nth-child(3) { background: var(--sun); }
 .hh .stk { width: 8px; height: 8px; border-radius: 50%; background: radial-gradient(circle at 38% 35%, #666b78, #1c1f26); border: 1.5px solid var(--ink); }
 .hh .stk.rgb { box-shadow: 0 0 0 1.5px var(--sky), 0 0 5px #5cc6ffd9; }
 .hh.f-vert { width: 54px; height: 76px; padding: 5px 5px 7px; border-radius: 8px 8px 14px 14px; justify-content: space-between; }
@@ -348,7 +349,7 @@ img.pic { object-fit: cover; background: #f4f5f7; }
 .hh.f-cube .side { display: flex; flex-direction: column; align-items: center; justify-content: space-around; height: 100%; width: 14px; }
 .hh.f-cube .scr { width: 42px; height: 42px; flex: none; }
 .hh.f-clam { width: 58px; height: 76px; padding: 0; border: 0; background: none; box-shadow: none; justify-content: space-between; gap: 2px; }
-.hh.f-clam .lid, .hh.f-clam .base { width: 100%; background: linear-gradient(180deg, color-mix(in srgb, var(--body), #fff 24%) 0, var(--body) 40%, color-mix(in srgb, var(--body), #000 8%) 100%); border: 2.2px solid var(--ink); box-shadow: inset 0 2px 0 #ffffff73; }
+.hh.f-clam .lid, .hh.f-clam .base { width: 100%; background: linear-gradient(180deg, color-mix(in srgb, var(--body, #3a3d45), #fff 24%) 0, var(--body, #3a3d45) 40%, color-mix(in srgb, var(--body, #3a3d45), #000 8%) 100%); border: 2.2px solid var(--ink); box-shadow: inset 0 2px 0 #ffffff73; }
 .hh.f-clam .lid { height: 41px; border-radius: 8px 8px 4px 4px; padding: 4px; }
 .hh.f-clam .lid .scr { height: 100%; }
 .hh.f-clam .hinge { height: 4px; margin: 0 5px; border-radius: 99px; background: var(--ink); }

@@ -1008,6 +1008,18 @@ test("the Flash image decks fan out responsively, switch H700 RAM variants, and 
   await page.goto("/install?lang=zh-CN");
   await ready(page, "install");
 
+  // Miniature handheld thumbnails keep their assigned body-* shell colors rather than falling back to dark smoke.
+  const thumbColors = await page.evaluate(() => ({
+    coral: getComputedStyle(document.querySelector(".hh.body-coral")!).getPropertyValue("--body").trim(),
+    sky: getComputedStyle(document.querySelector(".hh.body-sky")!).getPropertyValue("--body").trim(),
+    sun: getComputedStyle(document.querySelector(".hh.body-sun")!).getPropertyValue("--body").trim(),
+    ivory: getComputedStyle(document.querySelector(".hh.body-ivory")!).getPropertyValue("--body").trim(),
+  }));
+  expect(thumbColors.coral).toBe("#ff7a63");
+  expect(thumbColors.sky).not.toBe("#3a3d45");
+  expect(thumbColors.sun).not.toBe("#3a3d45");
+  expect(thumbColors.ivory).toBe("#e4e1d8");
+
   // Switch H700 between LPDDR4 and LPDDR3 inline on the card.
   const h700Card = page.locator('article.deck-card[data-deck="h700"]');
   await expect(h700Card.locator('.dl-variant-pane:not([hidden]) a.btn-dl-main')).toHaveAttribute("href", /gizlet-os-h700\.img\.gz$/);
