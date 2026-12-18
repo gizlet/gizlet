@@ -252,8 +252,8 @@ export default {
     copied: "コピーしました",
     panels: {
       v30p4: "R36S V30 基板、NV3051D",
-      panel0: "初代 R36S、Panel 0（ST7703）",
-      variants: "R36S V12、V20、G80C / G80CA の Panel 8（ST7703）または Panel 9（NV3051D）",
+      panel0: "初代 R36S（デュアル RAM・初代 R36S-V12 含む）、Panel 0（ST7703）",
+      variants: "クローン基板 R36S V12（8 GB eMMC）、V20、G80C / G80CA の Panel 8（ST7703）または Panel 9（NV3051D）",
       max2: "R36MAX2、1024×768",
       k36: "Kinhank K36（Clone Type 1・外付けアンプ）、Panel 8（ST7703）または Panel 9（NV3051D）",
       h700_40h: "Anbernic RG40XX H（標準 / V2 パネル、LPDDR4・LPDDR3 ロット対応、実機確認済み）",
@@ -305,8 +305,8 @@ export default {
         community: "同一 SoC · 未検証",
       },
       cards: {
-        "r36s-v30": { sub: "3.5\" 640×480 · 初代 / V30", note: "初代デュアル RAM と V30 基板（内蔵 Wi-Fi）。Panel 0（ST7703）と Panel 4（NV3051D）を自動判別します。" },
-        "r36s-v12": { sub: "3.5\" 640×480 · 8GB eMMC", note: "Clone Type 2（8 GB eMMC + 外付けアンプ）。起動時に自動判別し、内蔵 eMMC は書き換えません。" },
+        "r36s-v30": { sub: "3.5\" 640×480 · 初代 / V30", note: "初代デュアル RAM（初代 R36S-V12 含む）と V30 基板（内蔵 Wi-Fi）。Panel 0（ST7703）と Panel 4（NV3051D）を自動判別します。" },
+        "r36s-v12": { sub: "3.5\" 640×480 · 8GB eMMC", note: "Clone Type 2（8 GB eMMC + 外付けアンプ、初代デュアル RAM R36S-V12 ではありません）。起動時に自動判別し、内蔵 eMMC は書き換えません。" },
         "r36s-v20": { sub: "3.5\" 640×480 · Clone Type 1", note: "R36S-V20 2025-05-18 基板（eMMC なし）。基板と Panel 8 / 9 を起動時に自動判別します。" },
         "r36s-g80c": { sub: "3.5\" 640×480 · Clone Type 2", note: "eMMC なしクローン基板 G80C / G80CA-MB V1.1–V1.3。起動時に自動判別します。" },
         r36max2: { sub: "4.5\" 1024×768 · 自動判別", note: "1024×768 レイアウト、内蔵 Wi-Fi、ヘッドホン/スピーカー自動切替にそのまま対応します。" },

@@ -958,7 +958,7 @@ test("the Flash tab opens a handheld's guide, one step at a time", async ({ page
   await page.locator('[data-toggle-deck="rk3326"]').click();
   await expect(page.locator('#fan-panel-rk3326')).toBeVisible();
   await expect(page.locator('#fan-panel-rk3326 .m-card')).toHaveCount(6);
-  // First card (R36S V30 / Panel 0) is previewed by default; clicking its guide CTA opens /install/r36s.
+  // First card (R36S / R36S V30) is previewed by default; clicking its guide CTA opens /install/r36s.
   await page.locator('#fan-panel-rk3326 [data-dock-guide]').click();
   await ready(page, "handheld");
 
@@ -967,7 +967,7 @@ test("the Flash tab opens a handheld's guide, one step at a time", async ({ page
   const current = page.locator(".flow-steps a[aria-current=step]");
   await expect(shown).toHaveCount(1);
   await expect(shown).toHaveAttribute("id", "step-1");
-  await expect(shown.locator(".fits")).toContainText(["NV3051D", "Panel 0（ST7703）", "V12、V20"]);
+  await expect(shown.locator(".fits")).toContainText(["NV3051D", "Panel 0（ST7703）", "克隆主板 R36S V12（8 GB eMMC）、V20"]);
   await expect(shown.locator(".unfit")).toHaveCount(0);
   for (const n of [2, 3, 4]) {
     await shown.locator(".flow-nav a.btn").click();

@@ -252,8 +252,8 @@ export default {
     copied: "Copied",
     panels: {
       v30p4: "R36S V30 board, NV3051D",
-      panel0: "Original R36S with Panel 0 (ST7703)",
-      variants: "R36S V12, V20 and G80C / G80CA with Panel 8 (ST7703) or Panel 9 (NV3051D)",
+      panel0: "Original R36S (dual-RAM, incl. R36S-V12) with Panel 0 (ST7703)",
+      variants: "Clone boards R36S V12 (8 GB eMMC), V20 and G80C / G80CA with Panel 8 (ST7703) or Panel 9 (NV3051D)",
       max2: "R36MAX2, 1024×768",
       k36: "Kinhank K36 (Clone Type 1 with external speaker amp), Panel 8 (ST7703) or Panel 9 (NV3051D)",
       h700_40h: "Anbernic RG40XX H (standard and V2 panels, LPDDR4 and LPDDR3 batches, hardware verified)",
@@ -305,8 +305,8 @@ export default {
         community: "Same-SoC · unverified",
       },
       cards: {
-        "r36s-v30": { sub: "3.5\" 640×480 · Orig / V30", note: "Original dual-RAM and V30 boards (onboard Wi-Fi); auto-detects Panel 0 (ST7703) and Panel 4 (NV3051D)." },
-        "r36s-v12": { sub: "3.5\" 640×480 · 8 GB eMMC", note: "Clone Type 2 (8 GB eMMC + external amp); auto-detected at boot without touching internal eMMC." },
+        "r36s-v30": { sub: "3.5\" 640×480 · Orig / V30", note: "Original dual-RAM (incl. R36S-V12) and V30 boards (onboard Wi-Fi); auto-detects Panel 0 (ST7703) and Panel 4 (NV3051D)." },
+        "r36s-v12": { sub: "3.5\" 640×480 · 8 GB eMMC", note: "Clone Type 2 (8 GB eMMC + external amp, not original dual-RAM R36S-V12); auto-detected at boot without touching internal eMMC." },
         "r36s-v20": { sub: "3.5\" 640×480 · Clone Type 1", note: "R36S-V20 2025-05-18 board (no eMMC); auto-detects board and Panel 8 / 9 at boot." },
         "r36s-g80c": { sub: "3.5\" 640×480 · Clone Type 2", note: "Common no-eMMC clone boards G80C / G80CA-MB V1.1–V1.3; auto-detected at boot." },
         r36max2: { sub: "4.5\" 1024×768 · Auto", note: "Automatically enables the 1024×768 layout, onboard Wi-Fi, and headphone/speaker switching." },
