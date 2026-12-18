@@ -91,21 +91,21 @@ test.beforeAll(async ({ baseURL }) => waitForSamples(baseURL!));
 
 test("Explore Games and Apps platform filter bars work across all 4 locales and default NULL platform to Native", async ({ page, problems }) => {
   const locales = [
-    ["en", "All platforms", "Native"],
-    ["zh-CN", "全部平台", "原生"],
-    ["zh-TW", "全部平台", "原生"],
-    ["ja", "すべてのプラットフォーム", "ネイティブ"],
+    ["en", "All platforms", "Native", "Port"],
+    ["zh-CN", "全部平台", "原生", "移植"],
+    ["zh-TW", "全部平台", "原生", "移植"],
+    ["ja", "すべてのプラットフォーム", "ネイティブ", "移植"],
   ] as const;
 
   for (const category of ["game", "app"] as const) {
-    for (const [lang, allLabel, nativeLabel] of locales) {
+    for (const [lang, allLabel, nativeLabel, portLabel] of locales) {
       await page.goto(`/explore?kind=app&category=${category}&lang=${lang}`);
       await ready(page, "explore");
       const bar = page.locator(".explore-platforms");
       await expect(bar).toBeVisible();
       await expect(bar.getByRole("link", { name: new RegExp(`^${allLabel}`) })).toHaveAttribute("aria-current", "page");
-      await expect(bar.getByRole("link")).toHaveCount(13); // All + 12 platforms
-      for (const label of [nativeLabel, "PortMaster", "NES", "SNES", "GB", "GBA", "PCE", "WSwan", "PSP", "DC", "NAOMI", "Atomiswave"]) {
+      await expect(bar.getByRole("link")).toHaveCount(14); // All + 13 platforms
+      for (const label of [nativeLabel, portLabel, "PortMaster", "NES", "SNES", "GB", "GBA", "PCE", "WSwan", "PSP", "DC", "NAOMI", "Atomiswave"]) {
         await expect(bar).toContainText(label);
       }
     }
@@ -123,7 +123,7 @@ test("Explore Games and Apps platform filter bars work across all 4 locales and 
   await page.getByRole("navigation", { name: "Categories" }).getByRole("link", { name: /^Apps/ }).click();
   await expect(page).toHaveURL(/kind=app&category=app$/);
   await expect(bar).toBeVisible();
-  await expect(bar.getByRole("link")).toHaveCount(13);
+  await expect(bar.getByRole("link")).toHaveCount(14);
   await bar.getByRole("link", { name: /^Native/ }).click();
   await expect(page).toHaveURL(/kind=app&category=app&platform=native$/);
 
@@ -140,8 +140,9 @@ test("Explore Games and Apps platform filter bars work across all 4 locales and 
     await expect(page.locator(".explore-platforms")).toBeHidden();
     await page.locator(".filter-toggle").click();
     const panel = page.getByRole("dialog", { name: "Filters" });
+    await expect(panel.getByRole("button", { name: "Port", exact: true })).toBeVisible();
     await expect(panel.getByRole("button", { name: "PortMaster" })).toBeVisible();
-    await expect(panel.getByRole("group", { name: "Platforms" }).getByRole("button")).toHaveCount(13);
+    await expect(panel.getByRole("group", { name: "Platforms" }).getByRole("button")).toHaveCount(14);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
     await panel.locator("[data-close]").click();
     await expect(panel).toBeHidden();

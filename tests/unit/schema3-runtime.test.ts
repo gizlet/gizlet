@@ -134,6 +134,21 @@ test("schema 3: runtime kind parsing and restrictions", () => {
 });
 
 test("schema 3: app platform, runner, runtimes, args, payload rules and backward compatibility", () => {
+  assert.deepEqual(GAME_PLATFORMS, [
+    "native",
+    "port",
+    "portmaster",
+    "nes",
+    "snes",
+    "gb",
+    "gba",
+    "pce",
+    "wswan",
+    "psp",
+    "dc",
+    "naomi",
+    "atomiswave",
+  ]);
   for (const p of GAME_PLATFORMS) {
     const parsed = parseGizletToml(`
       id = "dev.test.game"
@@ -185,19 +200,21 @@ test("schema 3: app platform, runner, runtimes, args, payload rules and backward
   assert.equal(omittedCatApp.category, "app");
   assert.equal(omittedCatApp.platform, "nes");
 
-  // Services and runtimes still reject platform.
-  assert.throws(() => parseGizletToml(`
-    id = "dev.test.svc"
-    name = "Svc"
-    version = "1.0.0"
-    kind = "service"
-    platform = "nes"
-    [[packages]]
-    target = "${TARGET}"
-    tier = "lite"
-    entry = "bin/svc"
-    settings = "bin/svc-settings"
-  `), /platform is only for apps \(kind = "app"\)/);
+  // Services and runtimes still reject platform (including port).
+  for (const platform of ["nes", "port"] as const) {
+    assert.throws(() => parseGizletToml(`
+      id = "dev.test.svc"
+      name = "Svc"
+      version = "1.0.0"
+      kind = "service"
+      platform = "${platform}"
+      [[packages]]
+      target = "${TARGET}"
+      tier = "lite"
+      entry = "bin/svc"
+      settings = "bin/svc-settings"
+    `), /platform is only for apps \(kind = "app"\)/);
+  }
 
   assert.throws(() => parseGizletToml(`
     id = "dev.test.bad"
@@ -369,6 +386,12 @@ test("checkPackage & manifestMismatches: runtime rootfs/optional entry and runne
   assert.deepEqual(payloadRes, { errors: [], warnings: [] });
 
   // 7. Mismatch checks on platform / args / runner / mount_names
+  const portExpected = { ...gameExpected, platform: "port" as const, entry: "bin/port-game", runner: undefined, args: undefined };
+  const portManifest = baseManifest({ platform: "port", entry: "bin/port-game" });
+  assert.deepEqual(manifestMismatches(portManifest, portExpected), []);
+  assert.deepEqual(manifestMismatches({ ...portManifest, platform: "portmaster" }, portExpected), [
+    'manifest.json has platform "portmaster", gizlet.toml says "port"',
+  ]);
   assert.deepEqual(manifestMismatches({ ...gameManifest, platform: "psp" }, gameExpected), [
     'manifest.json has platform "psp", gizlet.toml says "portmaster"',
   ]);
@@ -834,6 +857,12 @@ test("platform NULL defaults to native on all kind = app, exploreFacets/exploreD
     });
     await seedGizlet(db.pool, { repo: "github.com/org/bg-service", kind: "service", platform: null, visibility: "listed" });
     await seedGizlet(db.pool, {
+      repo: "github.com/org/port-game",
+      category: "game",
+      platform: "port",
+      visibility: "listed",
+    });
+    await seedGizlet(db.pool, {
       repo: "github.com/org/pm-game",
       category: "game",
       platform: "portmaster",
@@ -860,6 +889,7 @@ test("platform NULL defaults to native on all kind = app, exploreFacets/exploreD
     assert.equal(summary(env, legacyRow).platform, "native");
     assert.equal(summary(env, plainAppRow).platform, "native");
     assert.equal(summary(env, nesAppRow).platform, "nes");
+    assert.equal(summary(env, (await getGizlet(env, "github.com/org/port-game"))!).platform, "port");
     assert.equal(summary(env, svcRow).platform, null);
     assert.equal(summary(env, godotRow).platform, null);
 
@@ -878,6 +908,16 @@ test("platform NULL defaults to native on all kind = app, exploreFacets/exploreD
     assert.deepEqual(
       nativeAppsOnly.map((r) => r.repo),
       ["github.com/org/plain-app"],
+    );
+    const portGamesOnly = await listGizlets(env, { scope: "web", platform: "port", limit: 20, offset: 0 });
+    assert.deepEqual(
+      portGamesOnly.map((r) => r.repo),
+      ["github.com/org/port-game"],
+    );
+    const pmGamesOnly = await listGizlets(env, { scope: "web", platform: "portmaster", limit: 20, offset: 0 });
+    assert.deepEqual(
+      pmGamesOnly.map((r) => r.repo),
+      ["github.com/org/pm-game"],
     );
     const nesAll = await listGizlets(env, { scope: "web", platform: "nes", limit: 20, offset: 0 });
     assert.deepEqual(
@@ -900,6 +940,7 @@ test("platform NULL defaults to native on all kind = app, exploreFacets/exploreD
     const countOf = (pred: (f: (typeof facets)[number]) => boolean) => facets.filter(pred).reduce((s, f) => s + f.total_count, 0);
     assert.equal(countOf((f) => f.kind === "runtime"), 0);
     assert.equal(countOf((f) => f.category === "game" && f.platform === "native"), 2);
+    assert.equal(countOf((f) => f.category === "game" && f.platform === "port"), 1);
     assert.equal(countOf((f) => f.category === "game" && f.platform === "portmaster"), 1);
     assert.equal(countOf((f) => f.category === "game" && f.platform === "nes"), 1);
     assert.equal(countOf((f) => f.category === "app" && f.platform === "native"), 1);
@@ -907,11 +948,18 @@ test("platform NULL defaults to native on all kind = app, exploreFacets/exploreD
     assert.equal(countOf((f) => f.kind === "service" && f.platform === ""), 1);
 
     // 4. Views render platform filter bar, runtime dependency badges, mount_names, and manage type pills across all 4 locales.
+    const portCard = summary(env, (await getGizlet(env, "github.com/org/port-game"))!);
     const pmCard = summary(env, (await getGizlet(env, "github.com/org/pm-game"))!);
     const nesAppCard = summary(env, nesAppRow);
     const plainAppCard = summary(env, plainAppRow);
+    const portLabels: Record<(typeof LOCALES)[number], string> = { en: "Port", "zh-CN": "移植", "zh-TW": "移植", ja: "移植" };
     for (const lang of LOCALES) {
       const t = MESSAGES[lang];
+      const portLabel = portLabels[lang];
+      assert.deepEqual(Object.keys(t.community.explore.platformNames), [...GAME_PLATFORMS], lang);
+      assert.deepEqual(Object.keys(t.js.publish.platformNames), [...GAME_PLATFORMS], lang);
+      assert.equal(t.community.explore.platformNames.port, portLabel, lang);
+      assert.equal(t.js.publish.platformNames.port, portLabel, lang);
       const exploreHtml = String(
         renderExplore(
           {
@@ -919,17 +967,23 @@ test("platform NULL defaults to native on all kind = app, exploreFacets/exploreD
             offset: 0,
             pageSize: 24,
             more: false,
-            counts: { shown: 4, all: 7, games: 4, apps: 2, services: 1 },
-            platforms: GAME_PLATFORMS.map((id) => ({ id, n: id === "native" ? 2 : id === "portmaster" || id === "nes" ? 1 : 0 })),
+            counts: { shown: 5, all: 8, games: 5, apps: 2, services: 1 },
+            platforms: GAME_PLATFORMS.map((id) => ({ id, n: id === "native" ? 2 : id === "port" || id === "portmaster" || id === "nes" ? 1 : 0 })),
             genres: { game: [], app: [], service: [] },
-            gizlets: [pmCard],
+            gizlets: [portCard, pmCard],
           },
           { t, lang },
         ),
       );
-      assert.match(exploreHtml, /explore-platforms/, lang);
-      assert.match(exploreHtml, /platform=native/, lang);
-      assert.match(exploreHtml, /platform=portmaster/, lang);
+      const barMatch = exploreHtml.match(/<nav class="explore-platforms[\s\S]*?<\/nav>/);
+      assert.ok(barMatch, lang);
+      const barHtml = barMatch[0];
+      const nativePos = barHtml.search(/platform=native(?:&amp;|")/);
+      const portPos = barHtml.search(/platform=port(?:&amp;|")/);
+      const pmPos = barHtml.search(/platform=portmaster(?:&amp;|")/);
+      assert.ok(nativePos >= 0 && portPos > nativePos && pmPos > portPos, lang);
+      assert.ok(barHtml.includes(`<span>${portLabel}</span>`), lang);
+      assert.ok(exploreHtml.includes(`<span class="cart-platform">${portLabel}</span>`), lang);
       assert.match(exploreHtml, /platform=psp/, lang);
       assert.match(exploreHtml, /platform=dc/, lang);
       assert.match(exploreHtml, /platform=naomi/, lang);
@@ -952,6 +1006,7 @@ test("platform NULL defaults to native on all kind = app, exploreFacets/exploreD
       );
       assert.match(exploreAppsHtml, /explore-platforms/, lang);
       assert.match(exploreAppsHtml, /category=app&amp;platform=native/, lang);
+      assert.match(exploreAppsHtml, /category=app&amp;platform=port(?:&amp;|")/, lang);
       assert.match(exploreAppsHtml, /category=app&amp;platform=nes/, lang);
       assert.match(exploreAppsHtml, /cart-platform">NES</, lang);
 
@@ -1089,6 +1144,36 @@ test("platform NULL defaults to native on all kind = app, exploreFacets/exploreD
         ),
       );
       assert.ok(manageAppHtml.includes(`${t.js.publish.kindLabels.app} · NES`), lang);
+
+      const managePortHtml = String(
+        renderManage(
+          {
+            state: {
+              kind: "github",
+              gizlet_kind: "app",
+              category: "game",
+              platform: "port",
+              repo: "github.com/org/port-game",
+              name: "Port Game",
+              icon_url: null,
+              gizlet_id: null,
+              short_url: null,
+              visibility: "published",
+              visibility_reason: null,
+              taken_down: false,
+              can_manage: true,
+              github: { repo: "github.com/org/port-game" },
+            },
+            host: "gizlet.io",
+            link_min_length: 6,
+            github_login: "org",
+            github_state: "ok",
+            githubEnabled: true,
+          },
+          { t, lang },
+        ),
+      );
+      assert.ok(managePortHtml.includes(`${t.js.publish.kindLabels.game} · ${portLabel}`), lang);
 
       const acctHtml = String(
         renderAccount(
