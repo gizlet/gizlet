@@ -394,6 +394,17 @@ export async function retryDeletedFiles(env: Env) {
 }
 
 /**
+ * Queues a background GitHub refresh when an already-loaded gizlet is stale, matching `ensureGizlet`.
+ * No-op for hosted gizlets, blocked gizlets, gizlets without a release, or without a Waiter.
+ */
+export function scheduleRefreshIfStale(env: Env, g: GizletRow, ref: RepoRef, ctx?: Waiter): void {
+  if (!ctx || isHostedKey(ref.key) || !g.latest_tag || isBlocked(g.visibility)) return;
+  if (Date.now() - g.checked_at >= refreshAfterMs(env)) {
+    ctx.waitUntil(refreshGizlet(env, ref, refreshAfterMs(env)).catch((e: unknown) => console.error("refresh failed", ref.key, e)));
+  }
+}
+
+/**
  * The gizlet for a repository, indexing its latest release on first sight (installing by link
  * works for any repository with a release that Gizlet can read: public ones, and private ones
  * the GitHub App is installed on). Null when its latest release has no gizlet.toml.
@@ -407,9 +418,7 @@ export async function ensureGizlet(env: Env, ref: RepoRef, ctx?: Waiter): Promis
   // A hosted gizlet changes only when its developer submits a build: there is nothing to look up.
   if (isHostedKey(ref.key)) return g && (g.latest_tag || isBlocked(g.visibility)) ? g : null;
   if (g?.latest_tag) {
-    if (ctx && !isBlocked(g.visibility) && Date.now() - g.checked_at >= refreshAfterMs(env)) {
-      ctx.waitUntil(refreshGizlet(env, ref, refreshAfterMs(env)).catch((e: unknown) => console.error("refresh failed", ref.key, e)));
-    }
+    scheduleRefreshIfStale(env, g, ref, ctx);
     return g;
   }
   if (g && isBlocked(g.visibility)) return g;
