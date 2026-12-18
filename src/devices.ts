@@ -70,7 +70,9 @@ export interface Supported extends Handheld {
   slot: string;
 }
 
-const RK3326_BOARDS = ["rockchip.rk3326", "gameconsole.r36", "gameconsole.r36s"] as const;
+const RK3326_R36S_BOARDS = ["rockchip.rk3326", "gameconsole.r36", "gameconsole.r36s"] as const;
+const RK3326_R36_BOARDS = ["rockchip.rk3326", "gameconsole.r36"] as const;
+const RK3326_ONLY_BOARDS = ["rockchip.rk3326"] as const;
 const H700_BOARDS = ["allwinner.h700"] as const;
 const H700_VARIANTS: readonly VariantDef[] = [
   { id: "h700", boards: ["allwinner.h700"] },
@@ -114,7 +116,7 @@ export const SUPPORTED: Supported[] = [
       storage: "microSD (TF1)",
     },
     panels: ["v30p4", "panel0", "variants"],
-    boards: RK3326_BOARDS,
+    boards: RK3326_R36S_BOARDS,
     image: "R36",
     slot: "TF1",
   },
@@ -140,7 +142,7 @@ export const SUPPORTED: Supported[] = [
       storage: "microSD (TF1)",
     },
     panels: ["max2"],
-    boards: RK3326_BOARDS,
+    boards: RK3326_R36_BOARDS,
     image: "R36",
     slot: "TF1",
   },
@@ -166,7 +168,7 @@ export const SUPPORTED: Supported[] = [
       storage: "microSD (TF1)",
     },
     panels: ["k36"],
-    boards: RK3326_BOARDS,
+    boards: RK3326_ONLY_BOARDS,
     image: "R36",
     slot: "TF1",
   },
@@ -476,7 +478,7 @@ export const IMAGE_DECKS: readonly ImageDeckDef[] = [
       { form: "vert", body: "body-smoke", label: "R36S" },
       { form: "vert", body: "body-sky", label: "MAX2" },
     ],
-    variants: [{ id: "rk3326", boards: RK3326_BOARDS }],
+    variants: [{ id: "rk3326", boards: RK3326_R36S_BOARDS }],
     cards: [
       {
         key: "r36s-v30",

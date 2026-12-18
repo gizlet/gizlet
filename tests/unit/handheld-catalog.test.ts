@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { handheldCatalog, IMAGE_DECKS, SUPPORTED } from "../../src/devices.ts";
+import { findHandheld, handheldCatalog, handheldData, handheldImage, IMAGE_DECKS, SUPPORTED } from "../../src/devices.ts";
+import type { OsReleaseSet } from "../../src/os-release.ts";
 
 test("handheldCatalog returns supported and catalog handhelds with metadata", () => {
   const list = handheldCatalog();
@@ -23,4 +24,40 @@ test("handheldCatalog returns supported and catalog handhelds with metadata", ()
   assert.ok(r36h);
   assert.equal(r36h.supported, false);
   assert.equal(r36h.tracked, true);
+});
+
+test("legacy gameconsole.r36s and gameconsole.r36 manifests stay scoped to compatible RK3326 devices", () => {
+  const r36sOnly: OsReleaseSet = {
+    tag: "v0.4.49",
+    boards: {
+      "gameconsole.r36s": {
+        tag: "v0.4.49",
+        board: "gameconsole.r36s",
+        image: "https://gizlet.io/assets/releases/v0.4.49/boards/gameconsole/r36s/gizlet-os-r36s.img.gz",
+        filename: "gizlet-os-r36s.img.gz",
+        checksum: "https://gizlet.io/assets/releases/v0.4.49/boards/gameconsole/r36s/SHA256SUMS",
+      },
+    },
+  };
+  assert.ok(handheldImage(findHandheld("r36s")!, r36sOnly));
+  assert.equal(handheldImage(findHandheld("r36max2")!, r36sOnly), null);
+  assert.equal(handheldImage(findHandheld("k36")!, r36sOnly), null);
+  assert.equal(handheldData("r36max2", r36sOnly)?.release, null);
+  assert.deepEqual(handheldData("k36", r36sOnly)?.downloads, []);
+
+  const r36Family: OsReleaseSet = {
+    tag: "v0.7.3",
+    boards: {
+      "gameconsole.r36": {
+        tag: "v0.7.3",
+        board: "gameconsole.r36",
+        image: "https://gizlet.io/assets/releases/v0.7.3/boards/gameconsole/r36/gizlet-os-r36.img.gz",
+        filename: "gizlet-os-r36.img.gz",
+        checksum: "https://gizlet.io/assets/releases/v0.7.3/boards/gameconsole/r36/SHA256SUMS",
+      },
+    },
+  };
+  assert.ok(handheldImage(findHandheld("r36s")!, r36Family));
+  assert.ok(handheldImage(findHandheld("r36max2")!, r36Family));
+  assert.equal(handheldImage(findHandheld("k36")!, r36Family), null);
 });
