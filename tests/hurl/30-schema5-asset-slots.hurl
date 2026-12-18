@@ -1,6 +1,5 @@
 # Schema 5 asset slots: GitHub Release mirroring (skipping download = false), empty-shell runner
-# entry in local slot, split=1 vs split=2 gating, Store HTML badges + optional DLCs, and
-# GET /api/v1/asset-rules.json with ETag / 304 caching.
+# entry in local slot, split=1 vs split=2 gating, and Store HTML badges + optional DLCs.
 
 # 0. Ensure runtime dependency (godot-runner -> mesa-rt) is indexed if this file is run standalone.
 GET {{fixture}}/token?repo=fixture-org/mesa-rt&ref=refs/tags/v1.0.0
@@ -79,17 +78,7 @@ HTTP 200
 jsonpath "$.status" == "ready"
 jsonpath "$.warnings" count == 0
 
-# 3. Unlisted gizlets MUST NOT appear in GET /api/v1/asset-rules.json
-GET {{base}}/api/v1/asset-rules.json
-HTTP 200
-[Asserts]
-header "Cache-Control" == "public, max-age=300"
-header "ETag" exists
-jsonpath "$.schema" == 1
-jsonpath "$.entries[?(@.repo == 'github.com/fixture-org/pm-gta-fixture')]" not exists
-jsonpath "$.entries[?(@.repo == 'github.com/fixture-org/rom-gba-fixture')]" not exists
-
-# 4. List both Schema 5 gizlets, then verify split=0/1/2 catalog & featured gating
+# 3. List both Schema 5 gizlets, then verify split=0/1/2 catalog & featured gating
 POST {{base}}/api/v1/dev/gizlets/github.com/fixture-org/pm-gta-fixture/visibility
 {"visibility": "listed"}
 HTTP 200
@@ -118,7 +107,7 @@ HTTP 200
 jsonpath "$.gizlets[?(@.repo == 'github.com/fixture-org/pm-gta-fixture')]" exists
 jsonpath "$.gizlets[?(@.repo == 'github.com/fixture-org/rom-gba-fixture')]" exists
 
-# 5. /install gating: omitted & split=1 -> 409 launcher_upgrade_required; split=2 -> 200 with full assets[]
+# 4. /install gating: omitted & split=1 -> 409 launcher_upgrade_required; split=2 -> 200 with full assets[]
 GET {{base}}/api/v1/gizlets/github.com/fixture-org/pm-gta-fixture/install?target=aarch64-unknown-linux-gnu&tier=lite
 HTTP 409
 [Asserts]
@@ -176,7 +165,7 @@ jsonpath "$.package.assets[0].detect[0].extensions[0]" == ".gba"
 jsonpath "$.package.assets[0].file" not exists
 jsonpath "$.package.assets[0].url" not exists
 
-# 6. POST /api/v1/updates gating: split: true / split: 1 -> launcher_upgrade_required; split: 2 -> update with assets[]
+# 5. POST /api/v1/updates gating: split: true / split: 1 -> launcher_upgrade_required; split: 2 -> update with assets[]
 POST {{base}}/api/v1/updates
 {
   "target": "aarch64-unknown-linux-gnu",
@@ -223,7 +212,7 @@ jsonpath "$.gizlets[1].status" == "update"
 jsonpath "$.gizlets[1].package.assets" count == 1
 jsonpath "$.gizlets[1].package.assets[0].kind" == "file"
 
-# 7. Store HTML detail page: local-data badge, no /play/ button, optional DLC card (en & zh-CN)
+# 6. Store HTML detail page: local-data badge, no /play/ button, optional DLC card (en & zh-CN)
 GET {{base}}/github.com/fixture-org/pm-gta-fixture?lang=en
 HTTP 200
 [Asserts]
@@ -239,30 +228,3 @@ body contains "需本地游戏资源"
 body contains "可选扩展包"
 body contains "中文补丁"
 body not contains "gz-play"
-
-# 8. GET /api/v1/asset-rules.json: includes both listed gizlets with detect rules, strong ETag, 304 Not Modified
-GET {{base}}/api/v1/asset-rules.json
-HTTP 200
-[Captures]
-rules_etag: header "ETag"
-[Asserts]
-header "Cache-Control" == "public, max-age=300"
-header "ETag" matches "^\"[0-9a-f]{64}\"$"
-jsonpath "$.schema" == 1
-jsonpath "$.generated_at" exists
-jsonpath "$.entries[?(@.repo == 'github.com/fixture-org/pm-gta-fixture')].asset" == "gamedata"
-jsonpath "$.entries[?(@.repo == 'github.com/fixture-org/pm-gta-fixture')].kind" == "dir"
-jsonpath "$.entries[?(@.repo == 'github.com/fixture-org/pm-gta-fixture')].mount" == ""
-jsonpath "$.entries[?(@.repo == 'github.com/fixture-org/pm-gta-fixture')].required" == true
-jsonpath "$.entries[?(@.repo == 'github.com/fixture-org/pm-gta-fixture')].download" == false
-jsonpath "$.entries[?(@.repo == 'github.com/fixture-org/pm-gta-fixture' && @.asset == 'zh-patch')]" not exists
-jsonpath "$.entries[?(@.repo == 'github.com/fixture-org/rom-gba-fixture')].asset" == "rom"
-jsonpath "$.entries[?(@.repo == 'github.com/fixture-org/rom-gba-fixture')].kind" == "file"
-jsonpath "$.entries[?(@.repo == 'github.com/fixture-org/rom-gba-fixture')].mount" == "rom/game.gba"
-
-GET {{base}}/api/v1/asset-rules.json
-If-None-Match: {{rules_etag}}
-HTTP 304
-[Asserts]
-header "ETag" == {{rules_etag}}
-header "Cache-Control" == "public, max-age=300"

@@ -130,7 +130,6 @@ import {
   installTags,
   isBlocked,
   isWebHidden,
-  listAssetRules,
   LIST_SORTS,
   listChannel,
   listGizlets,
@@ -313,7 +312,6 @@ api.get("/api/v1", (c) =>
       "GET /api/v1/gizlets/github.com/{owner}/{repo}/releases/{tag}",
       "GET /api/v1/gizlets/github.com/{owner}/{repo}/install?target=&tier=&channel=&split=",
       "POST /api/v1/updates",
-      "GET /api/v1/asset-rules.json",
       "GET /api/v1/resolve?url=",
       "GET /api/v1/links/{id}",
       "GET /api/v1/handhelds?status=&soc=&q=&page=",
@@ -826,36 +824,6 @@ api.post("/api/v1/updates", async (c) => {
     onKnownGizlet: (g, r) => scheduleRefreshIfStale(c.env, g, r, c.executionCtx),
   });
   return c.json({ gizlets }, 200, { "cache-control": "no-store" });
-});
-
-/**
- * Aggregated local-asset detection rules across all listed gizlets with a ready release
- * (preferring `stable_tag`). Strong ETag is computed over the deterministic entries list so
- * Launchers can refresh incrementally with `If-None-Match` -> `304 Not Modified`.
- */
-api.get("/api/v1/asset-rules.json", async (c) => {
-  const { entries, maxUpdatedAt } = await listAssetRules(c.env);
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(entries)));
-  const etag = `"${[...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("")}"`;
-  const cacheControl = "public, max-age=300";
-  const inm = c.req.header("if-none-match");
-  if (
-    inm &&
-    (inm.trim() === "*" ||
-      inm
-        .split(",")
-        .map((s) => s.trim())
-        .some((tag) => tag === etag || tag === `W/${etag}`))
-  ) {
-    return new Response(null, { status: 304, headers: { etag, "cache-control": cacheControl } });
-  }
-  const generatedAt = new Date(maxUpdatedAt || Date.now()).toISOString();
-  const body = JSON.stringify({ schema: 1, generated_at: generatedAt, entries });
-  return c.body(body, 200, {
-    "content-type": "application/json; charset=utf-8",
-    etag,
-    "cache-control": cacheControl,
-  });
 });
 
 /** The hosts short links are on: the site's, and its mirrors' (SITE_DOMAINS). */
