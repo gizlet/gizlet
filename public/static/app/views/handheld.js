@@ -16,9 +16,14 @@ const NO_GUIDE = { unsupported: [], notes: [] };
 export function render(d, ctx) {
   const t = ctx.t.devices;
   const g = t.guide;
+  const dt = t.deckUI;
   const own = t.guides[d.id] ?? NO_GUIDE;
   const release = d.release;
+  const downloads = d.downloads?.length ? d.downloads : (release ? [{ id: d.deck ?? "rk3326", release }] : []);
   const names = (list) => new Intl.ListFormat(ctx.lang, { type: "conjunction" }).format(list);
+  const sharedText = d.sharesImage.length
+    ? (d.selectMode === "manual" ? g.sharedManual(names(d.sharesImage)) : g.sharedWith(names(d.sharesImage)))
+    : "";
 
   const step = (n, heading, lede, body) => html`<li id="step-${n}" class="flow-step">
     <h2 class="section-title"><span class="num">${n}</span>${heading}</h2>
@@ -53,7 +58,8 @@ export function render(d, ctx) {
         <div class="image-pick">
           <b>${g.imageName(d.image)}</b>
           ${release ? html`<span>${t.release} <b>${release.tag}</b></span>` : html`<span role="status">${t.releaseUnavailable}</span>`}
-          ${d.sharesImage.length ? html`<span>${g.sharedWith(names(d.sharesImage))}</span>` : ""}
+          ${sharedText ? html`<span>${sharedText}</span>` : ""}
+          ${d.selectMode === "manual" ? html`<span>${g.selectBoard(d.name)}</span>` : ""}
         </div>
       </div></li>
       <li><p>${rich(g.write)}</p></li>
@@ -65,15 +71,26 @@ export function render(d, ctx) {
         <p>${t.updateText}</p>
       </div>
     </div>
-    ${release ? html`<details class="manual">
+    ${downloads.length ? html`<details class="manual">
       <summary>${icon("caret-down")} ${t.manual}</summary>
-      <p>${t.manualText}</p>
-      <div class="images"><div class="image"><div><b>${d.name}</b><code>${release.filename}</code></div><a class="btn small" href="${release.image}">${t.download}</a></div></div>
-      <p class="note"><a href="${release.checksum}">${t.checksums}</a></p>
+      <p>${downloads.length > 1 ? g.manualVariants : t.manualText}</p>
+      <div class="images">
+        ${downloads.map((item) => html`<div class="image">
+          <div>
+            <b>${downloads.length > 1 ? `${d.name} · ${dt.variants[item.id] ?? item.id}` : d.name}</b>
+            <code>${item.release.filename}</code>
+          </div>
+          <div class="image-links">
+            <a class="btn small" href="${item.release.image}">${t.download}</a>
+            ${downloads.length > 1 ? html`<a class="btn small" href="${item.release.checksum}">SHA256</a>` : ""}
+          </div>
+        </div>`)}
+      </div>
+      ${downloads.length === 1 ? html`<p class="note"><a href="${downloads[0].release.checksum}">${t.checksums}</a></p>` : ""}
     </details>` : ""}`;
 
   const boot = html`<div class="boot-card">
-      <div class="boot-art">${handheld(bootScreen, d.body)}</div>
+      <div class="boot-art">${handheld(bootScreen, d.body, "", d.form, d.rgb)}</div>
       <div class="boot-txt">
         <p>${g.insert(d.slot)}</p>
         ${own.notes.length ? html`<dl class="boot-notes">${own.notes.map((note) => html`<div><dt>${note.title}</dt><dd>${note.text}</dd></div>`)}</dl>` : ""}
@@ -92,7 +109,7 @@ export function render(d, ctx) {
       <h1 class="display${d.name.length > 5 ? " long-name" : ""}">${d.name}</h1>
       <p class="lede">${t.detailLede(d.name)}</p>
     </div>
-    <div class="device-art">${handheld(bootScreen, d.body, "big")}</div>
+    <div class="device-art">${handheld(bootScreen, d.body, "big", d.form, d.rgb)}</div>
   </div>
   <div class="wrap flow-bar">${flashSteps(t, d.name)}</div>
 </section>

@@ -1,12 +1,12 @@
 /**
  * Devices: every handheld we know of, and for each supported handheld what writing a released Gizlet
  * OS image to its card needs. Signed-in users press "I want it" on handhelds that are not supported
- * yet (the `wants` table). The pages are public/static/app/views/install.js (pick a handheld, or vote
- * for one) and handheld.js (that handheld's four-step guide).
+ * yet (the `wants` table). The pages are public/static/app/views/install.js (pick an image deck /
+ * handheld, or vote for one) and handheld.js (that handheld's four-step guide).
  */
 import type { Env } from "./env";
 import catalogData from "./handheld-catalog.json" with { type: "json" };
-import type { R36Release } from "./os-release";
+import { pickBoardRelease, type OsBoardRelease, type OsReleaseSet } from "./os-release.ts";
 
 export type Status = "supported" | "wanted";
 type PortProgress = "developing" | "voting" | "unpicked";
@@ -15,6 +15,9 @@ interface Port {
   estimated_release_date: string | null;
 }
 export type DeviceView = PortProgress | "released";
+export type HandheldForm = "vert" | "vert-no" | "vert-one" | "horiz" | "horiz-no" | "mini" | "cube" | "clam";
+export type DeckId = "rk3326" | "h700" | "a133";
+export type CardTagKind = "verified" | "auto" | "manual" | "community";
 
 export interface CatalogEntry {
   id: string;
@@ -33,24 +36,60 @@ export interface Handheld extends CatalogEntry {
   status: Status;
 }
 
-interface Supported extends Handheld {
+interface VariantDef {
+  id: string;
+  boards: readonly string[];
+}
+
+export interface Supported extends Handheld {
   status: "supported";
+  /** Silhouette drawn by ui.js handheld() / handheldMini(). */
+  form: HandheldForm;
   /** Body colour of the drawing: a class in site.css. */
   body: string;
+  /** Whether the sticks have RGB rings (RG40XX H/V, RG CubeXX). */
+  rgb?: boolean;
+  /** Which OS image deck this handheld belongs to. */
+  deck: DeckId;
+  /** Whether U-Boot selects this board automatically or the user picks it when flashing. */
+  selectMode: "auto" | "manual";
+  /** Whether this specific device has been verified on physical hardware. */
+  verified: boolean;
+  /** Device tree filename(s) for this handheld. */
+  dtb: string;
   specs: { soc: string; cpu: string; gpu: string; ram: string; screen: string; storage: string };
-  /** The screens the current image drives: keys of `devices.panels` in public/static/app/i18n. */
+  /** The screens/boards the current image drives: keys of `devices.panels` in public/static/app/i18n. */
   panels: string[];
-  /** The release manifest's boards (src/os-release.ts) whose card image boots it. */
-  boards: string[];
-  /** The image's name in the desktop app's list; handhelds with the same one share it. */
+  /** Primary release manifest board keys (src/os-release.ts) whose card image boots it. */
+  boards: readonly string[];
+  /** Additional or alternate image variants offered for manual download (e.g. H700 LPDDR4 + LPDDR3). */
+  variants?: readonly VariantDef[];
+  /** The image's short name in the desktop app's list; handhelds with the same one share it. */
   image: string;
   /** The card slot the system card goes in, as printed on the shell. */
   slot: string;
 }
 
+const RK3326_BOARDS = ["rockchip.rk3326", "gameconsole.r36", "gameconsole.r36s"] as const;
+const H700_BOARDS = ["allwinner.h700"] as const;
+const H700_VARIANTS: readonly VariantDef[] = [
+  { id: "h700", boards: ["allwinner.h700"] },
+  { id: "h700-lpddr3", boards: ["allwinner.h700-lpddr3"] },
+];
+const A133_BOARDS = ["allwinner.a133"] as const;
+
+const H700_SPECS_BASE = {
+  soc: "Allwinner H700",
+  cpu: "4× Cortex-A53, 1.5 GHz",
+  gpu: "Mali-G31 MP2",
+  ram: "1 GB LPDDR4 / LPDDR3",
+  storage: "microSD (TF1)",
+};
+
 /**
- * The RK3326 image selects the board's device tree at boot. On boards with multiple
- * supported displays the kernel probes the panel ID. See gizlet/os, soc/rockchip/rk3326.
+ * Supported handhelds across the three shipped Gizlet OS SoC images:
+ * Rockchip RK3326 (R36 family), Allwinner H700 (Anbernic RG XX family), and Allwinner A133P (TRIMUI Brick Pro).
+ * Every `id` matches `src/handheld-catalog.json` so existing votes and port records carry over cleanly.
  */
 export const SUPPORTED: Supported[] = [
   {
@@ -60,7 +99,12 @@ export const SUPPORTED: Supported[] = [
     soc: "Rockchip RK3326",
     screen: '3.5", 640×480',
     status: "supported",
+    form: "vert",
     body: "body-smoke",
+    deck: "rk3326",
+    selectMode: "auto",
+    verified: true,
+    dtb: "r36s-v30 / v12 / v20 / g80c",
     specs: {
       soc: "Rockchip RK3326",
       cpu: "4× Cortex-A35, 1.5 GHz",
@@ -70,7 +114,7 @@ export const SUPPORTED: Supported[] = [
       storage: "microSD (TF1)",
     },
     panels: ["v30p4", "panel0", "variants"],
-    boards: ["rockchip.rk3326", "gameconsole.r36", "gameconsole.r36s"],
+    boards: RK3326_BOARDS,
     image: "R36",
     slot: "TF1",
   },
@@ -81,7 +125,12 @@ export const SUPPORTED: Supported[] = [
     soc: "Rockchip RK3326",
     screen: '4.5", 1024×768',
     status: "supported",
+    form: "vert",
     body: "body-sky",
+    deck: "rk3326",
+    selectMode: "auto",
+    verified: true,
+    dtb: "r36max-1024.dtb",
     specs: {
       soc: "Rockchip RK3326",
       cpu: "4× Cortex-A35, 1.5 GHz",
@@ -91,9 +140,421 @@ export const SUPPORTED: Supported[] = [
       storage: "microSD (TF1)",
     },
     panels: ["max2"],
-    boards: ["rockchip.rk3326", "gameconsole.r36"],
+    boards: RK3326_BOARDS,
     image: "R36",
     slot: "TF1",
+  },
+  {
+    id: "k36",
+    name: "Kinhank K36",
+    maker: "KinHank",
+    soc: "Rockchip RK3326",
+    screen: '3.5", 640×480',
+    status: "supported",
+    form: "vert",
+    body: "body-sun",
+    deck: "rk3326",
+    selectMode: "manual",
+    verified: false,
+    dtb: "k36.dtb",
+    specs: {
+      soc: "Rockchip RK3326",
+      cpu: "4× Cortex-A35, 1.5 GHz",
+      gpu: "Mali-G31 MP2",
+      ram: "1 GB DDR3L",
+      screen: '3.5", 640×480 IPS',
+      storage: "microSD (TF1)",
+    },
+    panels: ["k36"],
+    boards: RK3326_BOARDS,
+    image: "R36",
+    slot: "TF1",
+  },
+  {
+    id: "rg40xxh",
+    name: "RG40XX H",
+    maker: "Anbernic",
+    soc: "Allwinner H700",
+    screen: '4.0", 640×480',
+    status: "supported",
+    form: "horiz",
+    body: "body-smoke",
+    rgb: true,
+    deck: "h700",
+    selectMode: "manual",
+    verified: true,
+    dtb: "rg40xx-h / v2-panel",
+    specs: { ...H700_SPECS_BASE, screen: '4.0", 640×480 IPS' },
+    panels: ["h700_40h"],
+    boards: H700_BOARDS,
+    variants: H700_VARIANTS,
+    image: "H700",
+    slot: "TF1",
+  },
+  {
+    id: "rg-40xx-v",
+    name: "RG40XX V",
+    maker: "Anbernic",
+    soc: "Allwinner H700",
+    screen: '4.0", 640×480',
+    status: "supported",
+    form: "vert-one",
+    body: "body-cobalt",
+    rgb: true,
+    deck: "h700",
+    selectMode: "manual",
+    verified: false,
+    dtb: "rg40xx-v / v2-panel",
+    specs: { ...H700_SPECS_BASE, screen: '4.0", 640×480 IPS' },
+    panels: ["h700_40v"],
+    boards: H700_BOARDS,
+    variants: H700_VARIANTS,
+    image: "H700",
+    slot: "TF1",
+  },
+  {
+    id: "rg-35xx-pro",
+    name: "RG35XX Pro",
+    maker: "Anbernic",
+    soc: "Allwinner H700",
+    screen: '3.5", 640×480',
+    status: "supported",
+    form: "vert",
+    body: "body-mint",
+    deck: "h700",
+    selectMode: "manual",
+    verified: false,
+    dtb: "sun50i-h700-anbernic-rg35xx-pro.dtb",
+    specs: { ...H700_SPECS_BASE, screen: '3.5", 640×480 IPS' },
+    panels: ["h700_35pro"],
+    boards: H700_BOARDS,
+    variants: H700_VARIANTS,
+    image: "H700",
+    slot: "TF1",
+  },
+  {
+    id: "rg35xxplus",
+    name: "RG35XX Plus",
+    maker: "Anbernic",
+    soc: "Allwinner H700",
+    screen: '3.5", 640×480',
+    status: "supported",
+    form: "vert-no",
+    body: "body-ivory",
+    deck: "h700",
+    selectMode: "manual",
+    verified: false,
+    dtb: "rg35xx-plus / rev6-panel",
+    specs: { ...H700_SPECS_BASE, screen: '3.5", 640×480 IPS' },
+    panels: ["h700_35plus"],
+    boards: H700_BOARDS,
+    variants: H700_VARIANTS,
+    image: "H700",
+    slot: "TF1",
+  },
+  {
+    id: "rg-35xx-h",
+    name: "RG35XX H",
+    maker: "Anbernic",
+    soc: "Allwinner H700",
+    screen: '3.5", 640×480',
+    status: "supported",
+    form: "horiz",
+    body: "body-sky",
+    deck: "h700",
+    selectMode: "manual",
+    verified: false,
+    dtb: "rg35xx-h / rev6-panel",
+    specs: { ...H700_SPECS_BASE, screen: '3.5", 640×480 IPS' },
+    panels: ["h700_35h"],
+    boards: H700_BOARDS,
+    variants: H700_VARIANTS,
+    image: "H700",
+    slot: "TF1",
+  },
+  {
+    id: "rg-35xx-sp",
+    name: "RG35XX SP",
+    maker: "Anbernic",
+    soc: "Allwinner H700",
+    screen: '3.5", 640×480',
+    status: "supported",
+    form: "clam",
+    body: "body-silver",
+    deck: "h700",
+    selectMode: "manual",
+    verified: false,
+    dtb: "rg35xx-sp / v2-panel",
+    specs: { ...H700_SPECS_BASE, screen: '3.5", 640×480 IPS' },
+    panels: ["h700_35sp"],
+    boards: H700_BOARDS,
+    variants: H700_VARIANTS,
+    image: "H700",
+    slot: "TF1",
+  },
+  {
+    id: "rg-35xx-2024",
+    name: "RG35XX 2024",
+    maker: "Anbernic",
+    soc: "Allwinner H700",
+    screen: '3.5", 640×480',
+    status: "supported",
+    form: "vert-no",
+    body: "body-smoke",
+    deck: "h700",
+    selectMode: "manual",
+    verified: false,
+    dtb: "rg35xx-2024 / rev6-panel",
+    specs: { ...H700_SPECS_BASE, screen: '3.5", 640×480 IPS' },
+    panels: ["h700_35_2024"],
+    boards: H700_BOARDS,
+    variants: H700_VARIANTS,
+    image: "H700",
+    slot: "TF1",
+  },
+  {
+    id: "rg-cube-xx",
+    name: "RG CubeXX",
+    maker: "Anbernic",
+    soc: "Allwinner H700",
+    screen: '3.95", 720×720',
+    status: "supported",
+    form: "cube",
+    body: "body-sun",
+    rgb: true,
+    deck: "h700",
+    selectMode: "manual",
+    verified: false,
+    dtb: "sun50i-h700-anbernic-rgcubexx.dtb",
+    specs: { ...H700_SPECS_BASE, screen: '3.95", 720×720 IPS (1:1)' },
+    panels: ["h700_cubexx"],
+    boards: H700_BOARDS,
+    variants: H700_VARIANTS,
+    image: "H700",
+    slot: "TF1",
+  },
+  {
+    id: "rg-34xx",
+    name: "RG34XX",
+    maker: "Anbernic",
+    soc: "Allwinner H700",
+    screen: '3.4", 720×480',
+    status: "supported",
+    form: "horiz-no",
+    body: "body-coral",
+    deck: "h700",
+    selectMode: "manual",
+    verified: false,
+    dtb: "sun50i-h700-anbernic-rg34xx.dtb",
+    specs: { ...H700_SPECS_BASE, screen: '3.4", 720×480 IPS (3:2)' },
+    panels: ["h700_34xx"],
+    boards: H700_BOARDS,
+    variants: H700_VARIANTS,
+    image: "H700",
+    slot: "TF1",
+  },
+  {
+    id: "rg-34xx-sp",
+    name: "RG34XX SP",
+    maker: "Anbernic",
+    soc: "Allwinner H700",
+    screen: '3.4", 720×480',
+    status: "supported",
+    form: "clam",
+    body: "body-sun",
+    deck: "h700",
+    selectMode: "manual",
+    verified: false,
+    dtb: "rg34xx-sp / v2-panel",
+    specs: { ...H700_SPECS_BASE, screen: '3.4", 720×480 IPS (3:2)' },
+    panels: ["h700_34sp"],
+    boards: H700_BOARDS,
+    variants: H700_VARIANTS,
+    image: "H700",
+    slot: "TF1",
+  },
+  {
+    id: "rg28xx",
+    name: "RG28XX",
+    maker: "Anbernic",
+    soc: "Allwinner H700",
+    screen: '2.83", 640×480',
+    status: "supported",
+    form: "mini",
+    body: "body-coral",
+    deck: "h700",
+    selectMode: "manual",
+    verified: false,
+    dtb: "sun50i-h700-anbernic-rg28xx.dtb",
+    specs: { ...H700_SPECS_BASE, screen: '2.83", 640×480 IPS' },
+    panels: ["h700_28xx"],
+    boards: H700_BOARDS,
+    variants: H700_VARIANTS,
+    image: "H700",
+    slot: "TF1",
+  },
+  {
+    id: "trimui-brick-pro",
+    name: "TRIMUI Brick Pro",
+    maker: "TRIMUI",
+    soc: "Allwinner A133P",
+    screen: '4.0", 1024×768',
+    status: "supported",
+    form: "vert",
+    body: "body-ivory",
+    deck: "a133",
+    selectMode: "auto",
+    verified: true,
+    dtb: "sun50i-a133-trimui-brick-pro.dtb",
+    specs: {
+      soc: "Allwinner A133P",
+      cpu: "4× Cortex-A53, 1.8 GHz",
+      gpu: "PowerVR GE8300",
+      ram: "1 GB LPDDR3",
+      screen: '4.0", 1024×768 IPS',
+      storage: "microSD (TF)",
+    },
+    panels: ["a133_brick_pro"],
+    boards: A133_BOARDS,
+    image: "A133",
+    slot: "TF",
+  },
+];
+
+interface DeckThumb {
+  form: HandheldForm;
+  body: string;
+  rgb?: boolean;
+  label: string;
+}
+
+interface DeckCardDef {
+  key: string;
+  id: string;
+  name: string;
+  screen: string;
+  form: HandheldForm;
+  body: string;
+  rgb?: boolean;
+  dtb: string;
+  tagKind: CardTagKind;
+  search: string;
+}
+
+interface ImageDeckDef {
+  id: DeckId;
+  soc: string;
+  thumbs: readonly DeckThumb[];
+  variants: readonly VariantDef[];
+  cards: readonly DeckCardDef[];
+}
+
+const byId = new Map(SUPPORTED.map((h) => [h.id, h]));
+
+function cardFromSupported(id: string, extraSearch = ""): DeckCardDef {
+  const h = byId.get(id)!;
+  return {
+    key: h.id,
+    id: h.id,
+    name: h.name,
+    screen: h.screen,
+    form: h.form,
+    body: h.body,
+    rgb: h.rgb,
+    dtb: h.dtb,
+    tagKind: h.verified ? "verified" : h.deck === "rk3326" && h.selectMode === "manual" ? "manual" : "community",
+    search: [h.name, h.id, h.maker, h.soc, h.dtb, extraSearch].filter(Boolean).join(" ").toLowerCase(),
+  };
+}
+
+export const IMAGE_DECKS: readonly ImageDeckDef[] = [
+  {
+    id: "rk3326",
+    soc: "RK3326",
+    thumbs: [
+      { form: "vert", body: "body-coral", label: "V20" },
+      { form: "vert", body: "body-smoke", label: "R36S" },
+      { form: "vert", body: "body-sky", label: "MAX2" },
+    ],
+    variants: [{ id: "rk3326", boards: RK3326_BOARDS }],
+    cards: [
+      {
+        key: "r36s-v30",
+        id: "r36s",
+        name: "R36S V30 / Panel 0",
+        screen: '3.5", 640×480',
+        form: "vert",
+        body: "body-smoke",
+        dtb: "r36s-v30.dtb",
+        tagKind: "verified",
+        search: "r36s v30 panel0 panel4 original game console rk3326",
+      },
+      {
+        key: "r36s-v12",
+        id: "r36s",
+        name: "R36S V12",
+        screen: '3.5", 640×480',
+        form: "vert",
+        body: "body-plum",
+        dtb: "r36s-v12.dtb",
+        tagKind: "verified",
+        search: "r36s v12 clone type2 emmc 8gb rk3326",
+      },
+      {
+        key: "r36s-v20",
+        id: "r36s",
+        name: "R36S V20",
+        screen: '3.5", 640×480',
+        form: "vert",
+        body: "body-coral",
+        dtb: "r36s-v20.dtb",
+        tagKind: "verified",
+        search: "r36s v20 clone type1 2025 rk3326",
+      },
+      {
+        key: "r36s-g80c",
+        id: "r36s",
+        name: "G80C / G80CA",
+        screen: '3.5", 640×480',
+        form: "vert",
+        body: "body-mint",
+        dtb: "g80c.dtb",
+        tagKind: "verified",
+        search: "r36s g80c g80ca clone type2 rk3326",
+      },
+      cardFromSupported("r36max2", "max 2 1024x768"),
+      cardFromSupported("k36", "kinhank k36 clone"),
+    ],
+  },
+  {
+    id: "h700",
+    soc: "Allwinner H700",
+    thumbs: [
+      { form: "clam", body: "body-silver", label: "SP" },
+      { form: "horiz", body: "body-smoke", rgb: true, label: "40H" },
+      { form: "cube", body: "body-sun", rgb: true, label: "CUBE" },
+    ],
+    variants: H700_VARIANTS,
+    cards: [
+      cardFromSupported("rg40xxh", "rg40xx h lpddr3 rgb"),
+      cardFromSupported("rg-40xx-v", "rg40xx v rg40xxv rgb"),
+      cardFromSupported("rg-35xx-pro", "rg35xx pro rg35xxpro"),
+      cardFromSupported("rg35xxplus", "rg35xx plus rg-35xx-plus"),
+      cardFromSupported("rg-35xx-h", "rg35xx h rg35xxh"),
+      cardFromSupported("rg-35xx-sp", "rg35xx sp rg35xxsp"),
+      cardFromSupported("rg-35xx-2024", "rg35xx 2024"),
+      cardFromSupported("rg-cube-xx", "rgcubexx cube xx 720x720 rgb"),
+      cardFromSupported("rg-34xx", "rg34xx gba"),
+      cardFromSupported("rg-34xx-sp", "rg34xx sp"),
+      cardFromSupported("rg28xx", "rg-28xx"),
+    ],
+  },
+  {
+    id: "a133",
+    soc: "Allwinner A133P",
+    thumbs: [{ form: "vert", body: "body-ivory", label: "BRICK" }],
+    variants: [{ id: "a133", boards: A133_BOARDS }],
+    cards: [cardFromSupported("trimui-brick-pro", "tg4040 powervr 1024x768")],
   },
 ];
 
@@ -101,7 +562,6 @@ export const SUPPORTED: Supported[] = [
 const WANTED: Handheld[] = [
   { id: "r35s", name: "R35S", maker: "Game Console", soc: "Rockchip RK3326", screen: '3.5", 640×480', status: "wanted" },
   { id: "r36h", name: "R36H", maker: "Game Console", soc: "Rockchip RK3326", screen: '3.5", 640×480', status: "wanted" },
-  { id: "k36", name: "K36", maker: "Kinhank", soc: "Rockchip RK3326", screen: '3.5", 640×480', status: "wanted" },
   { id: "rg351p", name: "RG351P", maker: "Anbernic", soc: "Rockchip RK3326", screen: '3.5", 480×320', status: "wanted" },
   { id: "rg351m", name: "RG351M", maker: "Anbernic", soc: "Rockchip RK3326", screen: '3.5", 480×320', status: "wanted" },
   { id: "rg351v", name: "RG351V", maker: "Anbernic", soc: "Rockchip RK3326", screen: '3.5", 640×480', status: "wanted" },
@@ -111,9 +571,6 @@ const WANTED: Handheld[] = [
   { id: "rgb20s", name: "RGB20S", maker: "Powkiddy", soc: "Rockchip RK3326", screen: '3.5", 640×480', status: "wanted" },
   { id: "rg353v", name: "RG353V", maker: "Anbernic", soc: "Rockchip RK3566", screen: '3.5", 640×480', status: "wanted" },
   { id: "rgb30", name: "RGB30", maker: "Powkiddy", soc: "Rockchip RK3566", screen: '4", 720×720', status: "wanted" },
-  { id: "rg35xxplus", name: "RG35XX Plus", maker: "Anbernic", soc: "Allwinner H700", screen: '3.5", 640×480', status: "wanted" },
-  { id: "rg40xxh", name: "RG40XX H", maker: "Anbernic", soc: "Allwinner H700", screen: '4", 640×480', status: "wanted" },
-  { id: "trimui-brick-pro", name: "TRIMUI Brick Pro", maker: "TRIMUI", soc: "Allwinner A133P", screen: '3.95", 1024×768', status: "wanted" },
   { id: "trimui-brick-hammer-pro-u", name: "TRIMUI Brick Hammer Pro U", maker: "TRIMUI", soc: "Qualcomm Snapdragon G2 Gen 1", screen: '3.95", 1024×768', status: "wanted" },
 ];
 
@@ -170,13 +627,18 @@ export function handheldJson(entry: CatalogEntry, wants: number, ports: Readonly
   return { id, name, maker, soc, screen, status: handheldStatus(id, ports), wants };
 }
 
-/** Whether any of these needs the latest R36 release (src/os-release.ts) for its download. */
-export const needsR36Release = (entries: readonly CatalogEntry[]) => entries.some((entry) => SUPPORTED.some((s) => s.id === entry.id));
+/** Whether any of these needs the latest OS release manifest (src/os-release.ts) for its download. */
+export const needsOsReleases = (entries: readonly CatalogEntry[]) => entries.some((entry) => SUPPORTED.some((s) => s.id === entry.id));
+export const needsR36Release = needsOsReleases;
 
-/** The card image a handheld downloads: the release's, if that boots it. */
-export function handheldImage(entry: CatalogEntry, release: R36Release | null) {
+/** The primary card image a handheld downloads: the release matching its SoC board. */
+export function handheldImage(entry: CatalogEntry, releases: OsReleaseSet | OsBoardRelease | null) {
   const supported = SUPPORTED.find((s) => s.id === entry.id);
-  return release && supported?.boards.includes(release.board) ? release.image : null;
+  if (!supported || !releases) return null;
+  if ("boards" in releases) {
+    return pickBoardRelease(releases, supported.boards)?.image ?? null;
+  }
+  return supported.boards.includes(releases.board) ? releases.image : null;
 }
 
 const haystack = (h: CatalogEntry) => [h.name, h.maker, h.soc, h.id, references.get(h.id)?.name].filter(Boolean).join(" ").toLowerCase();
@@ -210,22 +672,49 @@ export function listHandhelds(
   return { q, matches, rows, page, pages, total: entries.length };
 }
 
-/** The views of the Install page's list: the handhelds not supported yet. The supported ones are its cards. */
+/** The views of the Install page's list: the handhelds not supported yet. The supported ones are its image decks. */
 type ListView = Exclude<DeviceView, "released">;
 
 /**
- * The Install page (public/static/app/views/install.js): the supported handhelds, each opening its
- * guide, and the list of the others to vote for, "voting" unless `?status=` asks for another.
+ * The Install page (public/static/app/views/install.js): three OS image decks that fan out into
+ * every supported handheld/board with direct image downloads, followed by the catalog list to vote in.
  */
 export function installData(
   query: { q?: string; status?: string; page?: string },
   wants: ReadonlyMap<string, number>,
   ports: ReadonlyMap<string, Port>,
+  releases: OsReleaseSet | null = null,
 ) {
   const asked = deviceView(query.status);
   const view: ListView = asked && asked !== "released" ? asked : "voting";
   const isCatalog = view === "unpicked";
   const { q, matches, rows, page, pages } = listHandhelds(view, query, wants, ports, !isCatalog);
+  const decks = IMAGE_DECKS.map((deck) => ({
+    id: deck.id,
+    soc: deck.soc,
+    thumbs: deck.thumbs,
+    variants: deck.variants.map((v) => ({
+      id: v.id,
+      release: pickBoardRelease(releases, v.boards),
+    })),
+    cards: deck.cards.map((c) => {
+      const h = byId.get(c.id)!;
+      return {
+        key: c.key,
+        id: c.id,
+        name: c.name,
+        maker: h.maker,
+        screen: c.screen,
+        form: c.form,
+        body: c.body,
+        rgb: Boolean(c.rgb),
+        dtb: c.dtb,
+        slot: h.slot,
+        tagKind: c.tagKind,
+        search: c.search,
+      };
+    }),
+  }));
   return {
     view,
     q,
@@ -234,7 +723,8 @@ export function installData(
     isCatalog,
     supported: SUPPORTED.length,
     total: catalog.length,
-    handhelds: SUPPORTED.map(({ id, name, maker, screen, body }) => ({ id, name, maker, screen, body })),
+    decks,
+    handhelds: SUPPORTED.map(({ id, name, maker, screen, body, form }) => ({ id, name, maker, screen, body, form })),
     shown: rows.some(matches),
     rows: rows.map((h) => {
       const reference = references.get(h.id);
@@ -257,24 +747,42 @@ export function installData(
  * One supported handheld's guide (public/static/app/views/handheld.js); null for any other. Its own
  * words (what it cannot run, its notes) are in the strings, `devices.guides.<id>`.
  */
-export function handheldData(id: string, release: R36Release | null) {
+export function handheldData(id: string, releases: OsReleaseSet | OsBoardRelease | null) {
   const d = SUPPORTED.find((s) => s.id === id);
   if (!d) return null;
   const reference = references.get(d.id);
+  const release = releases
+    ? ("boards" in releases ? pickBoardRelease(releases, d.boards) : (d.boards.includes(releases.board) ? releases : null))
+    : null;
+  const downloads = d.variants
+    ? d.variants
+        .map((v) => ({
+          id: v.id,
+          release: releases && "boards" in releases ? pickBoardRelease(releases, v.boards) : (v.boards.some((b) => release?.board === b) ? release : null),
+        }))
+        .filter((item): item is { id: string; release: OsBoardRelease } => item.release !== null)
+    : (release ? [{ id: d.deck, release }] : []);
   return {
     id: d.id,
     name: d.name,
     maker: d.maker,
+    form: d.form,
     body: d.body,
+    rgb: Boolean(d.rgb),
+    deck: d.deck,
+    selectMode: d.selectMode,
+    verified: d.verified,
+    dtb: d.dtb,
     specs: d.specs,
     panels: d.panels,
-    boards: d.boards,
+    boards: [...d.boards],
     image: d.image,
     slot: d.slot,
     /** The other handhelds the same image boots. */
     sharesImage: SUPPORTED.filter((s) => s.id !== d.id && s.image === d.image).map((s) => s.name),
     wiki: reference?.wiki ?? null,
     space: reference?.space ?? null,
-    release: handheldImage(d, release) ? release : null,
+    release,
+    downloads,
   };
 }

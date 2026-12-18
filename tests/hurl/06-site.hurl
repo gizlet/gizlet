@@ -351,9 +351,10 @@ HTTP 200
 [Asserts]
 header "content-type" == "image/webp"
 
-# Install is the first of the four steps, choosing a handheld: each supported one is a card opening
-# its guide, with no image to download here. The others are one list to vote in, "Voting" unless
-# ?status= asks for another; ?q= hides rows that do not match. The desktop downloads come last.
+# Install is the first of the four steps, choosing an OS image deck and handheld: three SoC decks
+# carry direct image downloads and fan out into every supported model/board linking to its guide.
+# The others are one list to vote in, "Voting" unless ?status= asks for another; ?q= hides rows
+# that do not match. The desktop downloads come last.
 GET {{base}}/install?lang=en
 HTTP 200
 [Asserts]
@@ -362,15 +363,19 @@ xpath "count(//ol[@class='flow-steps']/li)" == 4
 xpath "string(//ol[@class='flow-steps']//*[@aria-current='step']//b)" == "Choose a handheld"
 xpath "count(//ol[@class='flow-steps']//span[@class='flow-link wait'])" == 3
 xpath "count(//ol[@class='flow-steps']//a)" == 0
-xpath "count(//ul[@class='choose-cards']/li/a[@class='choose-card'])" == 2
-xpath "string((//a[@class='choose-card'])[1]/@href)" == "/install/r36s"
-xpath "string((//a[@class='choose-card'])[2]/@href)" == "/install/r36max2"
-xpath "string(//a[@href='/install/r36max2']//strong)" == "R36MAX2"
-xpath "count(//a[contains(@href, '.img')])" == 0
-xpath "count(//a[contains(@href, '/assets/releases/')])" == 0
+xpath "count(//article[@class='deck-card'])" == 3
+xpath "count(//article[@class='deck-card'][@data-deck='rk3326'])" == 1
+xpath "count(//article[@class='deck-card'][@data-deck='h700'])" == 1
+xpath "count(//article[@class='deck-card'][@data-deck='a133'])" == 1
+xpath "count(//a[contains(@class,'m-card')][@href='/install/r36s'])" == 4
+xpath "count(//a[contains(@class,'m-card')][@href='/install/r36max2'])" == 1
+xpath "count(//a[contains(@class,'m-card')][@href='/install/k36'])" == 1
+xpath "count(//a[contains(@class,'m-card')][@href='/install/rg-35xx-pro'])" == 1
+xpath "count(//a[contains(@class,'m-card')][@href='/install/trimui-brick-pro'])" == 1
+xpath "count(//article[@class='deck-card']//a[contains(@href, '.img.gz')])" == 4
 xpath "count(//li[@class='is-released'])" == 0
-xpath "count(//ul[@class='hh-list']/li[@class='is-voting'])" == 16
-xpath "count(//button[@class='want' and @data-device])" == 16
+xpath "count(//ul[@class='hh-list']/li[@class='is-voting'])" == 12
+xpath "count(//button[@class='want' and @data-device])" == 12
 xpath "count(//div[@id='handheld-results']//table)" == 0
 xpath "count(//section[@class='catalog-credits']//li)" == 4
 xpath "count(//section[@id='handhelds']//nav[contains(@class,'chips')]/a)" == 3
@@ -386,14 +391,14 @@ GET {{base}}/install?status=all&q=rg351&lang=en
 HTTP 200
 [Asserts]
 xpath "count(//li[@data-search and not(@hidden)])" == 3
-xpath "count(//button[@class='want' and @data-device])" == 16
+xpath "count(//button[@class='want' and @data-device])" == 12
 
-# The old Released list is the cards now: asking for it shows them and the default list.
+# The old Released list is the image decks now: asking for it shows them and the default list.
 GET {{base}}/install?status=supported&lang=en
 HTTP 200
 [Asserts]
-xpath "count(//a[@class='choose-card'])" == 2
-xpath "count(//li[@data-search])" == 16
+xpath "count(//article[@class='deck-card'])" == 3
+xpath "count(//li[@data-search])" == 12
 xpath "string(//nav[contains(@class,'chips')]/a[@aria-current='page'])" == "Voting"
 
 GET {{base}}/install?status=catalog&lang=en

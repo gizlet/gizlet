@@ -853,7 +853,10 @@ test("layout: the Flash search and filters fit the list and the guide title fits
       if (row.gap !== null) expect(row.gap).toBe(14);
       expect(row.bottom).toBe(18);
     }
-    await page.locator('a.choose-card[href="/install/r36max2"]').click();
+    // Open the RK3326 deck, select R36MAX2, and enter its guide from the detail dock.
+    await page.locator('[data-toggle-deck="rk3326"]').click();
+    await page.locator('.fan-drawer:not([hidden]) a.m-card[data-card-key="r36max2"]').click();
+    await page.locator('.fan-drawer:not([hidden]) [data-dock-guide]').click();
     await ready(page, "handheld");
     for (const width of [320, 375, 768, 1000, 1001, 1440, 1600]) {
       await resizeLayout(page, width);
@@ -949,8 +952,14 @@ test("the Flash tab opens a handheld's guide, one step at a time", async ({ page
   await ready(page, "install");
   await expect(page.locator("header nav a")).toHaveText(["首页", "Gizlets", "刷机", "创作", "Blog"]);
   await expect(page.locator(".flow-steps [aria-current=step] b")).toHaveText("选择掌机");
-  await expect(page.locator('main a[href*=".img"]')).toHaveCount(0);
-  await page.click('a.choose-card[href="/install/r36s"]');
+  // Three OS image decks with direct downloads, collapsed until clicked.
+  await expect(page.locator("article.deck-card")).toHaveCount(3);
+  await expect(page.locator('.fan-drawer:not([hidden])')).toHaveCount(0);
+  await page.locator('[data-toggle-deck="rk3326"]').click();
+  await expect(page.locator('#fan-panel-rk3326')).toBeVisible();
+  await expect(page.locator('#fan-panel-rk3326 .m-card')).toHaveCount(6);
+  // First card (R36S V30 / Panel 0) is selected by default; clicking its guide CTA opens /install/r36s.
+  await page.locator('#fan-panel-rk3326 [data-dock-guide]').click();
   await ready(page, "handheld");
 
   // One step shows, the one the address names; its links and the step bar move between them.
@@ -992,6 +1001,48 @@ test("the Flash tab opens a handheld's guide, one step at a time", async ({ page
   for (const download of ["/assets/macos/download/arm64", "/assets/macos/download/x86_64", "/assets/windows/latest/x64"]) {
     await expect(page.locator(`.platforms a[href="${download}"]`)).toBeVisible();
   }
+  expect(problems).toEqual([]);
+});
+
+test("the Flash image decks fan out responsively, switch H700 RAM variants, and jump from search", async ({ page, problems }) => {
+  await page.goto("/install?lang=zh-CN");
+  await ready(page, "install");
+
+  // Switch H700 between LPDDR4 and LPDDR3 inline on the card.
+  const h700Card = page.locator('article.deck-card[data-deck="h700"]');
+  await expect(h700Card.locator('.dl-variant-pane:not([hidden]) a.btn-dl-main')).toHaveAttribute("href", /gizlet-os-h700\.img\.gz$/);
+  await h700Card.locator('button[data-variant="h700-lpddr3"]').click();
+  await expect(h700Card.locator('.dl-variant-pane:not([hidden]) a.btn-dl-main')).toHaveAttribute("href", /gizlet-os-h700-lpddr3\.img\.gz$/);
+
+  // Open the H700 deck: two-tier fan shows all 11 models and syncs the active LPDDR3 download to the dock.
+  await h700Card.locator('[data-toggle-deck="h700"]').click();
+  const drawer = page.locator('#fan-panel-h700');
+  await expect(drawer).toBeVisible();
+  await expect(drawer.locator(".m-card")).toHaveCount(11);
+  await expect(drawer.locator("[data-dock-dl]")).toHaveAttribute("href", /gizlet-os-h700-lpddr3\.img\.gz$/);
+
+  // Clicking an unselected model selects it in place; clicking the guide link opens its guide.
+  await drawer.locator('.m-card[data-card-key="rg-35xx-pro"]').click();
+  await expect(drawer.locator('[data-dock-name]')).toHaveText("RG35XX Pro");
+  await expect(drawer.locator('[data-dock-guide]')).toHaveAttribute("href", "/install/rg-35xx-pro");
+
+  // Responsive widths: desktop fan, tablet rail, and mobile in-place drawer without horizontal overflow.
+  for (const width of [1280, 740, 375]) {
+    await resizeLayout(page, width);
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(overflow, `horizontal overflow at ${width}px`).toBeLessThanOrEqual(1);
+  }
+  await expect(page.locator('#choose')).toHaveAttribute("data-mode", "mobile");
+  await expect(page.locator('[data-mobile-host="h700"] #fan-panel-h700')).toBeVisible();
+
+  // Searching a supported model below surfaces a jump pill that fans open the matching deck.
+  await resizeLayout(page, 1280);
+  await page.fill("#device-q", "Brick Pro");
+  const hit = page.locator('#supported-hit button.hit-chip', { hasText: "TRIMUI Brick Pro" });
+  await expect(hit).toBeVisible();
+  await hit.click();
+  await expect(page.locator('#fan-panel-a133')).toBeVisible();
+  await expect(page.locator('#fan-panel-a133 [data-dock-name]')).toHaveText("TRIMUI Brick Pro");
   expect(problems).toEqual([]);
 });
 

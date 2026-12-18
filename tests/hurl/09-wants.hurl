@@ -12,13 +12,19 @@ jsonpath "$.handhelds[?(@.id == 'r35s')].wants" == 0
 GET {{base}}/api/v1/handhelds?status=supported
 HTTP 200
 [Asserts]
-jsonpath "$.handhelds" count == 2
+jsonpath "$.handhelds" count == 15
 jsonpath "$.handhelds[*].id" contains "r36s"
 jsonpath "$.handhelds[*].id" contains "r36max2"
+jsonpath "$.handhelds[*].id" contains "k36"
+jsonpath "$.handhelds[*].id" contains "rg40xxh"
+jsonpath "$.handhelds[*].id" contains "rg-35xx-pro"
+jsonpath "$.handhelds[*].id" contains "trimui-brick-pro"
 jsonpath "$.handhelds[0].can_vote" == false
 jsonpath "$.handhelds[1].can_vote" == false
 jsonpath "$.handhelds[?(@.id == 'r36s')].download_url" endsWith "/soc/rockchip/rk3326/gizlet-os-rk3326.img.gz"
 jsonpath "$.handhelds[?(@.id == 'r36max2')].download_url" endsWith "/soc/rockchip/rk3326/gizlet-os-rk3326.img.gz"
+jsonpath "$.handhelds[?(@.id == 'rg-35xx-pro')].download_url" endsWith "/soc/allwinner/h700/gizlet-os-h700.img.gz"
+jsonpath "$.handhelds[?(@.id == 'trimui-brick-pro')].download_url" endsWith "/soc/allwinner/a133/gizlet-os-a133.img.gz"
 
 GET {{base}}/api/v1/handhelds?status=released&q=max+2
 HTTP 200
@@ -80,11 +86,11 @@ HTTP 200
 jsonpath "$.wants" == 1
 
 # The site's own pages call it on gizlet.io.
-PUT {{base}}/api/v1/me/wants/k36
+PUT {{base}}/api/v1/me/wants/r36h
 Authorization: Bearer {{wanter}}
 HTTP 200
 [Asserts]
-jsonpath "$.handheld" == "k36"
+jsonpath "$.handheld" == "r36h"
 jsonpath "$.wants" == 1
 
 PUT {{base}}/api/v1/me/wants/r36s
@@ -101,6 +107,20 @@ HTTP 409
 jsonpath "$.error.code" == "supported"
 jsonpath "$.error.message" contains "/install/r36max2"
 
+PUT {{base}}/api/v1/me/wants/rg40xxh
+Authorization: Bearer {{wanter}}
+HTTP 409
+[Asserts]
+jsonpath "$.error.code" == "supported"
+jsonpath "$.error.message" contains "/install/rg40xxh"
+
+PUT {{base}}/api/v1/me/wants/trimui-brick-pro
+Authorization: Bearer {{wanter}}
+HTTP 409
+[Asserts]
+jsonpath "$.error.code" == "supported"
+jsonpath "$.error.message" contains "/install/trimui-brick-pro"
+
 PUT {{base}}/api/v1/me/wants/gameboy
 Authorization: Bearer {{wanter}}
 HTTP 404
@@ -111,7 +131,7 @@ HTTP 200
 [Asserts]
 jsonpath "$.wants" count == 2
 jsonpath "$.wants[*].id" contains "r35s"
-jsonpath "$.wants[*].id" contains "k36"
+jsonpath "$.wants[*].id" contains "r36h"
 jsonpath "$.wants[?(@.id == 'r35s')].name" == "R35S"
 jsonpath "$.wants[?(@.id == 'r35s')].wants" == 1
 jsonpath "$.wants[0].wanted_at" isIsoDate
@@ -134,7 +154,7 @@ xpath "count(//dialog[@id='want-signin']//a[starts-with(@href, '/login?next=')])
 GET {{base}}/install?status=all&lang=zh-CN
 HTTP 200
 [Asserts]
-xpath "string(//button[@data-device='k36']/span[@class='want-n'])" == "1"
+xpath "string(//button[@data-device='r36h']/span[@class='want-n'])" == "1"
 
 # The account page draws each as a card, newest first, with how many want it.
 GET {{base}}/account?lang=en
@@ -143,7 +163,7 @@ HTTP 200
 [Asserts]
 xpath "string(//section[@id='panel-handhelds']//h2)" == "Handhelds you want"
 xpath "count(//ul[@id='wants']/li)" == 2
-xpath "string(//ul[@id='wants']/li[1]//h3)" == "K36"
+xpath "string(//ul[@id='wants']/li[1]//h3)" == "R36H"
 xpath "count(//ul[@id='wants']//div[contains(@class, 'handheld')])" == 2
 xpath "string(//ul[@id='wants']/li[2]//button[contains(@class, 'unwant')]/@data-handheld)" == "r35s"
 xpath "string(//a[@id='tab-handhelds']/span[@class='n'])" == "2"
@@ -170,7 +190,7 @@ Authorization: Bearer {{wanter}}
 HTTP 200
 [Asserts]
 jsonpath "$.wants" count == 1
-jsonpath "$.wants[0].id" == "k36"
+jsonpath "$.wants[0].id" == "r36h"
 
 PUT {{base}}/api/v1/me/wants/batlexp-g350
 Authorization: Bearer {{wanter}}
@@ -187,25 +207,28 @@ jsonpath "$.wants" == 1
 GET {{base}}/api/v1/handhelds?status=all
 HTTP 200
 [Asserts]
-jsonpath "$.handhelds[0].id" == "k36"
+jsonpath "$.handhelds[0].id" == "r36h"
 jsonpath "$.handhelds[0].wants" == 1
-jsonpath "$.total" == 16
+jsonpath "$.total" == 12
 
 GET {{base}}/api/v1/handhelds?status=catalog
 HTTP 200
 [Asserts]
-jsonpath "$.total" == 593
+jsonpath "$.total" == 584
 jsonpath "$.pages" == 15
 jsonpath "$.handhelds[0].id" == "batlexp-g350"
 jsonpath "$.handhelds[0].wants" == 1
+jsonpath "$.handhelds[*].id" not contains "r36h"
 jsonpath "$.handhelds[*].id" not contains "k36"
 jsonpath "$.handhelds[*].id" not contains "r36s"
+jsonpath "$.handhelds[*].id" not contains "rg-35xx-pro"
 jsonpath "$.handhelds[*].id" not contains "wiki:R36MAX_2"
 
 GET {{base}}/install?status=catalog&lang=en
 HTTP 200
 [Asserts]
 xpath "string((//li[@data-search])[1]//button/@data-device)" == "batlexp-g350"
+xpath "count(//button[@data-device='r36h'])" == 0
 xpath "count(//button[@data-device='k36'])" == 0
 xpath "string(//button[@data-device='batlexp-g350']/span[@class='want-n'])" == "1"
 
