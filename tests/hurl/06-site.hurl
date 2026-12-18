@@ -351,8 +351,9 @@ HTTP 200
 [Asserts]
 header "content-type" == "image/webp"
 
-# Install is the first of the four steps, choosing an OS image deck and handheld: three SoC decks
-# carry direct image downloads and fan out into every supported model/board linking to its guide.
+# Install is the first of the four steps, choosing an OS series cartridge and handheld: three SoC
+# cartridges fan out multi-model decks (or link straight to a single-model guide), while raw image
+# downloads stay folded inside step 3 of each handheld's guide.
 # The others are one list to vote in, "Voting" unless ?status= asks for another; ?q= hides rows
 # that do not match. The desktop downloads come last.
 GET {{base}}/install?lang=en
@@ -363,16 +364,15 @@ xpath "count(//ol[@class='flow-steps']/li)" == 4
 xpath "string(//ol[@class='flow-steps']//*[@aria-current='step']//b)" == "Choose a handheld"
 xpath "count(//ol[@class='flow-steps']//span[@class='flow-link wait'])" == 3
 xpath "count(//ol[@class='flow-steps']//a)" == 0
-xpath "count(//article[@class='deck-card'])" == 3
-xpath "count(//article[@class='deck-card'][@data-deck='rk3326'])" == 1
-xpath "count(//article[@class='deck-card'][@data-deck='h700'])" == 1
-xpath "count(//article[@class='deck-card'][@data-deck='a133'])" == 1
+xpath "count(//section[@id='choose']//*[@data-deck])" == 3
+xpath "count(//button[contains(@class,'deck-cart')][@data-deck='rk3326'])" == 1
+xpath "count(//button[contains(@class,'deck-cart')][@data-deck='h700'])" == 1
+xpath "count(//a[contains(@class,'deck-cart')][@data-deck='a133'][@href='/install/trimui-brick-pro'])" == 1
 xpath "count(//a[contains(@class,'m-card')][@href='/install/r36s'])" == 4
 xpath "count(//a[contains(@class,'m-card')][@href='/install/r36max2'])" == 1
 xpath "count(//a[contains(@class,'m-card')][@href='/install/k36'])" == 1
 xpath "count(//a[contains(@class,'m-card')][@href='/install/rg-35xx-pro'])" == 1
-xpath "count(//a[contains(@class,'m-card')][@href='/install/trimui-brick-pro'])" == 1
-xpath "count(//article[@class='deck-card']//a[contains(@href, '.img.gz')])" == 4
+xpath "count(//section[@id='choose']//a[contains(@href, '.img.gz')])" == 0
 xpath "count(//li[@class='is-released'])" == 0
 xpath "count(//ul[@class='hh-list']/li[@class='is-voting'])" == 12
 xpath "count(//button[@class='want' and @data-device])" == 12
@@ -393,11 +393,11 @@ HTTP 200
 xpath "count(//li[@data-search and not(@hidden)])" == 3
 xpath "count(//button[@class='want' and @data-device])" == 12
 
-# The old Released list is the image decks now: asking for it shows them and the default list.
+# The old Released list is the series cartridges now: asking for it shows them and the default list.
 GET {{base}}/install?status=supported&lang=en
 HTTP 200
 [Asserts]
-xpath "count(//article[@class='deck-card'])" == 3
+xpath "count(//section[@id='choose']//*[@data-deck])" == 3
 xpath "count(//li[@data-search])" == 12
 xpath "string(//nav[contains(@class,'chips')]/a[@aria-current='page'])" == "Voting"
 

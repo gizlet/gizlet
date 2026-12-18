@@ -73,13 +73,13 @@ HTTP 200
 xpath "string(//h1)" == "TRIMUI Brick Pro"
 xpath "count(//details[@class='manual']//a[contains(@href, '.img.gz')])" == 1
 
-# Install is the first step: three OS image decks with direct downloads and every supported model card.
+# Install is the first step: three cartridge decks leading to four-step guides, with no raw image links.
 GET https://gizlet.io/install?lang=en
 HTTP 200
 [Asserts]
-xpath "count(//article[@class='deck-card'])" == 3
+xpath "count(//section[@id='choose']//*[@data-deck])" == 3
 xpath "count(//a[contains(@class,'m-card')][@href='/install/r36s'])" == 4
 xpath "count(//a[contains(@class,'m-card')][@href='/install/r36max2'])" == 1
 xpath "count(//a[contains(@class,'m-card')][@href='/install/rg-35xx-pro'])" == 1
-xpath "count(//a[contains(@class,'m-card')][@href='/install/trimui-brick-pro'])" == 1
-xpath "count(//article[@class='deck-card']//a[contains(@href, '.img.gz')])" >= 3
+xpath "count(//a[contains(@class,'deck-cart')][@href='/install/trimui-brick-pro'])" == 1
+xpath "count(//section[@id='choose']//a[contains(@href, '.img.gz')])" == 0

@@ -1,7 +1,7 @@
-// Install page OS image decks (views/install.js): click a deck card to fan out its supported
-// handhelds and board revisions with responsive geometry (desktop single/two-tier radial fan,
-// tablet/mobile horizontal swipe-fan rail, and reduced-motion fallback), switch H700 LPDDR4/LPDDR3
-// downloads inline, and jump straight to a supported card from catalog search.
+// Install page OS series cartridges (views/install.js): click a multi-model cartridge to fan out
+// its supported handhelds and board revisions with responsive geometry (desktop single/two-tier
+// radial fan with hover preview and direct click-to-guide, tablet/mobile swipe-fan rail, and
+// reduced-motion fallback). Single-model cartridges navigate straight to their guide.
 export function mount(root, signal) {
   const choose = root.querySelector("#choose");
   const grid = choose?.querySelector("[data-deck-grid]");
@@ -13,11 +13,11 @@ export function mount(root, signal) {
   const deckCards = new Map();
   for (const slot of grid.querySelectorAll("[data-slot]")) {
     const id = slot.dataset.slot;
-    const card = slot.querySelector(".deck-card");
+    const card = slot.querySelector(".deck-cart");
     const host = slot.querySelector("[data-mobile-host]");
     const panel = host?.querySelector("[data-fan-panel]");
-    if (id && card && host && panel) {
-      deckCards.set(id, card);
+    if (id && card) deckCards.set(id, card);
+    if (id && host && panel) {
       mobileHosts.set(id, host);
       panels.set(id, panel);
     }
@@ -63,11 +63,7 @@ export function mount(root, signal) {
       const open = openDeckId === id;
       card.classList.toggle("is-open", open);
       card.classList.toggle("is-dimmed", Boolean(openDeckId) && !open);
-      const btn = card.querySelector("[data-toggle-deck]");
-      btn?.setAttribute("aria-expanded", String(open));
-      const cue = card.querySelector(".deck-expand-cue");
-      const label = cue?.querySelector(".cue-label");
-      if (cue && label) label.textContent = open ? cue.dataset.cueClose : cue.dataset.cueOpen;
+      if (card.hasAttribute("aria-expanded")) card.setAttribute("aria-expanded", String(open));
     }
   }
 
@@ -79,24 +75,6 @@ export function mount(root, signal) {
     }
   }
 
-  function syncActiveVariantDownload(deckId) {
-    const card = deckCards.get(deckId);
-    const panel = panels.get(deckId);
-    if (!card || !panel) return;
-    const visiblePane = card.querySelector(".dl-variant-pane:not([hidden])");
-    const link = visiblePane?.querySelector("[data-variant-href]");
-    const dockDl = panel.querySelector("[data-dock-dl]");
-    if (dockDl) {
-      if (link) {
-        dockDl.hidden = false;
-        dockDl.setAttribute("href", link.dataset.variantHref);
-        dockDl.textContent = link.dataset.variantFile;
-      } else {
-        dockDl.hidden = true;
-      }
-    }
-  }
-
   function syncDock(panel, cardEl) {
     const dock = panel.querySelector("[data-model-dock]");
     if (!dock || !cardEl) return;
@@ -105,7 +83,6 @@ export function mount(root, signal) {
       if (el) el.textContent = text;
     };
     set("[data-dock-name]", cardEl.dataset.cardName ?? "");
-    set("[data-dock-dtb]", cardEl.dataset.cardDtb ?? "");
     set("[data-dock-screen]", cardEl.dataset.cardScreen ?? "");
     set("[data-dock-slot]", cardEl.dataset.cardSlot ?? "");
     set("[data-dock-note]", cardEl.dataset.cardNote ?? "");
@@ -142,7 +119,7 @@ export function mount(root, signal) {
         const t = (i / (count - 1)) * 2 - 1;
         positions.push({
           x: Math.round(t * maxSpread),
-          y: Math.round(14 + t * t * arcDrop),
+          y: Math.round(24 + t * t * arcDrop),
           rot: Number((t * maxAngle).toFixed(2)),
           z: 10 + i,
           row: 0,
@@ -160,7 +137,7 @@ export function mount(root, signal) {
       const t = backCount === 1 ? 0 : (i / (backCount - 1)) * 2 - 1;
       positions.push({
         x: Math.round(t * backSpread),
-        y: Math.round(12 + t * t * 20),
+        y: Math.round(24 + t * t * 20),
         rot: Number((t * 14).toFixed(2)),
         z: 5 + i,
         row: 0,
@@ -170,7 +147,7 @@ export function mount(root, signal) {
       const t = frontCount === 1 ? 0 : (j / (frontCount - 1)) * 2 - 1;
       positions.push({
         x: Math.round(t * frontSpread),
-        y: Math.round(202 + t * t * 24),
+        y: Math.round(222 + t * t * 24),
         rot: Number((t * 16).toFixed(2)),
         z: 20 + j,
         row: 1,
@@ -199,11 +176,11 @@ export function mount(root, signal) {
         }
       }
       if (isHovered) {
-        y -= 20;
+        y -= 16;
         rot = 0;
-        sc = 1.07;
+        sc = 1.06;
         z = 60;
-      } else if (isSelected) {
+      } else if (isSelected && hoveredIdx === -1) {
         y -= 10;
         rot = noMotion ? 0 : Number((base.rot * 0.35).toFixed(2));
         sc = 1.03;
@@ -316,7 +293,6 @@ export function mount(root, signal) {
     if (host && panel.parentElement !== host) host.append(panel);
     panel.hidden = false;
     setDrawerModeClasses(panel);
-    syncActiveVariantDownload(openDeckId);
     const selected = panel.querySelector(".m-card.is-selected") ?? panel.querySelector(".m-card");
     if (selected) syncDock(panel, selected);
     if (currentMode === "fan") layoutDesktopFan(panel, animate);
@@ -335,7 +311,7 @@ export function mount(root, signal) {
     else layoutRailFan(panel, false);
   }
 
-  // Hover magnetic lift inside each fan layer
+  // Hover magnetic lift + live Dock preview inside each desktop fan layer
   for (const panel of panels.values()) {
     const layer = panel.querySelector("[data-fan-layer]");
     if (!layer) continue;
@@ -348,17 +324,21 @@ export function mount(root, signal) {
       if (idx !== hoveredIdx) {
         hoveredIdx = idx;
         applyDesktopPositions(cardEls, true);
+        syncDock(panel, card);
       }
     }, { signal });
     layer.addEventListener("pointerleave", () => {
       if (currentMode !== "fan" || hoveredIdx === -1) return;
       hoveredIdx = -1;
-      applyDesktopPositions([...layer.querySelectorAll(".m-card")], true);
+      const cardEls = [...layer.querySelectorAll(".m-card")];
+      applyDesktopPositions(cardEls, true);
+      const selected = panel.querySelector(".m-card.is-selected") ?? cardEls[0];
+      if (selected) syncDock(panel, selected);
     }, { signal });
   }
 
   choose.addEventListener("click", (e) => {
-    // 1. Toggle a deck fan
+    // 1. Toggle a multi-model deck fan
     const toggle = e.target.closest("[data-toggle-deck]");
     if (toggle) {
       const id = toggle.dataset.toggleDeck;
@@ -374,26 +354,7 @@ export function mount(root, signal) {
       return;
     }
 
-    // 3. Variant switch (e.g. H700 LPDDR4 / LPDDR3)
-    const vBtn = e.target.closest("[data-variant]");
-    if (vBtn) {
-      const dId = vBtn.dataset.deck;
-      const vId = vBtn.dataset.variant;
-      const card = deckCards.get(dId);
-      if (!card) return;
-      for (const b of card.querySelectorAll("[data-variant]")) {
-        const active = b.dataset.variant === vId;
-        b.classList.toggle("active", active);
-        b.setAttribute("aria-pressed", String(active));
-      }
-      for (const pane of card.querySelectorAll("[data-variant-pane]")) {
-        pane.hidden = pane.dataset.variantPane !== vId;
-      }
-      if (openDeckId === dId) syncActiveVariantDownload(dId);
-      return;
-    }
-
-    // 4. Rail left/right arrows
+    // 3. Rail left/right arrows
     const arrow = e.target.closest("[data-rail-dir]");
     if (arrow && openDeckId) {
       const layer = panels.get(openDeckId)?.querySelector("[data-fan-layer]");
@@ -401,10 +362,11 @@ export function mount(root, signal) {
       return;
     }
 
-    // 5. Card selection inside fan (first click selects in-place; clicking already-selected card or modifier-click navigates)
+    // 4. Card click inside fan: on desktop fan mode, navigate straight into the four-step guide;
+    //    on touch rail/mobile modes, first tap selects into the preview dock and second tap opens the guide.
     const mCard = e.target.closest(".m-card");
     if (mCard && openDeckId) {
-      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+      if (currentMode === "fan" || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
       if (!mCard.classList.contains("is-selected")) {
         e.preventDefault();
         const panel = panels.get(openDeckId);
@@ -418,7 +380,7 @@ export function mount(root, signal) {
       const activeId = openDeckId;
       openDeckId = null;
       showOpenPanel(false);
-      deckCards.get(activeId)?.querySelector("[data-toggle-deck]")?.focus();
+      deckCards.get(activeId)?.focus();
     }
   }, { signal });
 

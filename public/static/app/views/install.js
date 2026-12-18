@@ -1,14 +1,16 @@
-// Install: the first of the four steps of flashing. Supported handhelds are grouped into OS image
-// decks (RK3326, Allwinner H700, Allwinner A133P); each deck offers direct image downloads and fans
-// out into every supported model/board (behaviors/install-fan.js) linking to its four-step guide
-// (views/handheld.js). Every other handheld we know of is in the searchable list below, by
-// development, voting and catalog, where signed-in users vote for it. Data: src/site.ts (installData).
+// Install: the first of the four steps of flashing. Supported handhelds are grouped into game-
+// cartridge-styled OS series decks (RK3326, Allwinner H700, Allwinner A133P); multi-model decks
+// fan out into every supported model/board (behaviors/install-fan.js) and single-model decks jump
+// straight to their four-step guide (views/handheld.js). Raw image downloads stay folded inside
+// step 3 of each handheld's guide. Data: src/site.ts (installData).
 import { html, raw } from "../html.js";
 import { desktopDownloads, flashSteps, handheldMini, icon, navLink } from "../ui.js";
 
 export const wide = true;
 
 export const title = (d, t) => `${t.devices.title} · Gizlet`;
+
+const DECK_SHELLS = { rk3326: "s1", h700: "s3", a133: "s4" };
 
 const href = (d, selected, pageNumber = 1) => {
   const p = new URLSearchParams();
@@ -17,12 +19,6 @@ const href = (d, selected, pageNumber = 1) => {
   if (pageNumber > 1) p.set("page", String(pageNumber));
   const str = p.toString();
   return `/install${str ? `?${str}` : ""}#handhelds`;
-};
-
-const formatSize = (bytes) => {
-  if (!bytes || bytes <= 0) return "";
-  const mb = Math.round(bytes / (1024 * 1024));
-  return `${mb} MB`;
 };
 
 /** The list of handhelds, which the page refreshes on its own as votes come in (behaviors/devices.js). */
@@ -68,55 +64,42 @@ export function results(d, { t: all, lang }) {
 
 function renderDeck(deck, deckIdx, t) {
   const dt = t.deckUI;
-  const copy = dt.decks[deck.id] ?? { title: deck.soc, preview: "", badge: "", summary: "" };
+  const copy = dt.decks[deck.id] ?? { title: deck.soc, badge: "", summary: "" };
+  const isSingle = deck.cards.length === 1;
+  const shell = DECK_SHELLS[deck.id] ?? "s1";
   const thumbs = deck.thumbs.length === 1
-    ? html`<div class="thumb-item t-solo">${handheldMini(deck.thumbs[0].form, deck.thumbs[0].body, { rgb: deck.thumbs[0].rgb, label: deck.thumbs[0].label })}</div>`
+    ? html`<span class="thumb-item t-solo">${handheldMini(deck.thumbs[0].form, deck.thumbs[0].body, { rgb: deck.thumbs[0].rgb, label: deck.thumbs[0].label })}</span>`
     : deck.thumbs.map((th, i) => {
         const pos = i === 0 ? "t-left" : i === 1 ? "t-mid" : "t-right";
-        return html`<div class="thumb-item ${pos}">${handheldMini(th.form, th.body, { rgb: th.rgb, label: th.label })}</div>`;
+        return html`<span class="thumb-item ${pos}">${handheldMini(th.form, th.body, { rgb: th.rgb, label: th.label })}</span>`;
       });
 
   const firstCard = deck.cards[0];
   const firstCopy = dt.cards[firstCard.key] ?? { sub: firstCard.screen, note: "" };
   const firstTag = dt.cardTags[firstCard.tagKind] ?? "";
-  const firstRel = deck.variants[0]?.release ?? null;
+  const releaseTag = deck.variants[0]?.release?.tag ?? "";
+
+  const face = html`<span class="grip" aria-hidden="true"></span>
+    <span class="label">
+      <span class="thumb-stack">${thumbs}</span>
+      <span class="cart-cue" aria-hidden="true">${icon(isSingle ? "arrow-right" : "caret-down")}</span>
+    </span>
+    <span class="deck-cart-text">
+      <span class="name">${copy.title}</span>
+      <span class="repo">${deck.soc}</span>
+      <span class="meta"><span>${copy.badge}</span>${releaseTag ? html`<span>${releaseTag}</span>` : ""}</span>
+    </span>`;
+
+  if (isSingle) {
+    return html`<div class="deck-slot" data-slot="${deck.id}">
+      <a class="cart deck-cart ${shell} is-direct" data-deck="${deck.id}" href="/install/${firstCard.id}"
+        data-card-key="${firstCard.key}" data-card-deck="${deck.id}" data-card-id="${firstCard.id}"
+        data-card-name="${firstCard.name}" data-card-search="${firstCard.search}">${face}</a>
+    </div>`;
+  }
 
   return html`<div class="deck-slot" data-slot="${deck.id}">
-    <article class="deck-card" data-deck="${deck.id}">
-      <button type="button" class="deck-trigger" data-toggle-deck="${deck.id}" aria-expanded="false" aria-controls="fan-panel-${deck.id}">
-        <div class="deck-stage-thumb">
-          <span class="deck-soc-tag">${deck.soc}</span>
-          <span class="deck-count-tag">${copy.badge}</span>
-          <div class="thumb-stack">${thumbs}</div>
-        </div>
-        <h3 class="deck-title">${copy.title}</h3>
-        <p class="deck-models-preview">${copy.preview}</p>
-        <span class="deck-expand-cue" data-cue-open="${dt.expand(deck.cards.length)}" data-cue-close="${dt.collapse}">
-          <span class="cue-label">${dt.expand(deck.cards.length)}</span>
-          ${icon("caret-down")}
-        </span>
-      </button>
-
-      <div class="deck-dl">
-        ${deck.variants.length > 1 ? html`<div class="variant-switch" role="group" aria-label="${dt.variantLabel}">
-          ${deck.variants.map((v, idx) => html`<button type="button" class="variant-btn${idx === 0 ? " active" : ""}" data-deck="${deck.id}" data-variant="${v.id}" aria-pressed="${idx === 0 ? "true" : "false"}">${dt.variants[v.id] ?? v.id}</button>`)}
-        </div>` : ""}
-        ${deck.variants.map((v, idx) => {
-          const rel = v.release;
-          const sizeStr = rel?.bytes ? formatSize(rel.bytes) : "";
-          return html`<div class="dl-variant-pane" data-variant-pane="${v.id}"${idx > 0 ? raw(" hidden") : ""}>
-            ${rel ? html`<div class="dl-actions">
-              <a class="btn-dl-main" href="${rel.image}" data-variant-href="${rel.image}" data-variant-file="${rel.filename}">${dt.downloadImage}</a>
-              <a class="btn-sha" href="${rel.checksum}" title="${t.checksums}">SHA256</a>
-            </div>
-            <div class="dl-file-meta">
-              <span title="${rel.filename}">${rel.filename}</span>
-              <span>${rel.tag}${sizeStr ? ` · ${sizeStr}` : ""}</span>
-            </div>` : html`<p class="dl-unavailable" role="status">${t.releaseUnavailable}</p>`}
-          </div>`;
-        })}
-      </div>
-    </article>
+    <button type="button" class="cart deck-cart ${shell}" data-deck="${deck.id}" data-toggle-deck="${deck.id}" aria-expanded="false" aria-controls="fan-panel-${deck.id}">${face}</button>
 
     <div class="mobile-drawer-host" data-mobile-host="${deck.id}">
       <div class="fan-drawer" id="fan-panel-${deck.id}" data-fan-panel="${deck.id}" data-deck-index="${deckIdx}">
@@ -143,7 +126,7 @@ function renderDeck(deck, deckIdx, t) {
               return html`<a class="m-card${ci === 0 ? " is-selected" : ""}" href="/install/${c.id}"
                 data-card-key="${c.key}" data-card-deck="${deck.id}" data-card-id="${c.id}"
                 data-card-name="${c.name}" data-card-note="${cCopy.note}" data-card-tag="${cTag}"
-                data-card-tag-kind="${c.tagKind}" data-card-dtb="${c.dtb}" data-card-slot="${c.slot}"
+                data-card-tag-kind="${c.tagKind}" data-card-slot="${c.slot}"
                 data-card-screen="${c.screen}" data-card-search="${c.search}"
                 aria-current="${ci === 0 ? "true" : "false"}">
                 <div class="m-card-art">${handheldMini(c.form, c.body, { rgb: c.rgb })}</div>
@@ -151,7 +134,10 @@ function renderDeck(deck, deckIdx, t) {
                   <strong class="m-card-name">${c.name}</strong>
                   <span class="m-card-sub">${cCopy.sub}</span>
                 </div>
-                <span class="m-card-tag tag-${c.tagKind}">${cTag}</span>
+                <div class="m-card-foot">
+                  <span class="m-card-tag tag-${c.tagKind}">${cTag}</span>
+                  <span class="m-card-go" aria-hidden="true">${dt.openGuide} ${icon("arrow-right")}</span>
+                </div>
               </a>`;
             })}
           </div>
@@ -162,7 +148,6 @@ function renderDeck(deck, deckIdx, t) {
             <div class="dock-head">
               <h4 data-dock-name>${firstCard.name}</h4>
               <span class="m-card-tag tag-${firstCard.tagKind}" data-dock-tag>${firstTag}</span>
-              <code data-dock-dtb>${firstCard.dtb}</code>
             </div>
             <div class="dock-specs">
               <span>${t.specs.screen}: <b data-dock-screen>${firstCard.screen}</b></span>
@@ -172,7 +157,6 @@ function renderDeck(deck, deckIdx, t) {
           </div>
           <div class="dock-ctas">
             <a class="btn small cobalt" data-dock-guide href="/install/${firstCard.id}">${dt.openGuide} ${icon("arrow-right")}</a>
-            ${firstRel ? html`<a class="btn small" data-dock-dl href="${firstRel.image}">${firstRel.filename}</a>` : ""}
           </div>
         </div>
       </div>
@@ -196,10 +180,7 @@ export function render(d, ctx) {
 <div class="wrap devices">
 <section class="choose" id="choose" aria-labelledby="choose-title">
   <div class="choose-head">
-    <div>
-      <h2 id="choose-title" class="section-title">${t.pickTitle}</h2>
-      <p class="choose-sub">${dt.pickHint}</p>
-    </div>
+    <h2 id="choose-title" class="section-title">${t.pickTitle}</h2>
   </div>
   <div class="deck-grid" data-deck-grid>
     ${d.decks.map((deck, i) => renderDeck(deck, i, t))}

@@ -40,7 +40,7 @@ export function mount(root, signal) {
       return;
     }
     const matches = [];
-    for (const card of choose.querySelectorAll(".m-card[data-card-search]")) {
+    for (const card of choose.querySelectorAll("[data-card-search]")) {
       const hay = `${card.dataset.cardSearch ?? ""} ${(card.dataset.cardName ?? "").toLowerCase()}`;
       if (hay.includes(query)) matches.push(card);
     }
@@ -53,13 +53,21 @@ export function mount(root, signal) {
     label.textContent = supportedHit.dataset.label ?? "";
     const nodes = [label];
     for (const card of matches.slice(0, 6)) {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "hit-chip";
-      btn.textContent = card.dataset.cardName ?? "";
-      btn.dataset.jumpDeck = card.dataset.cardDeck ?? "";
-      btn.dataset.jumpCard = card.dataset.cardKey ?? "";
-      nodes.push(btn);
+      if (card.matches("a.is-direct[href]")) {
+        const link = document.createElement("a");
+        link.className = "hit-chip";
+        link.href = card.getAttribute("href") ?? "/install";
+        link.textContent = card.dataset.cardName ?? "";
+        nodes.push(link);
+      } else {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "hit-chip";
+        btn.textContent = card.dataset.cardName ?? "";
+        btn.dataset.jumpDeck = card.dataset.cardDeck ?? "";
+        btn.dataset.jumpCard = card.dataset.cardKey ?? "";
+        nodes.push(btn);
+      }
     }
     supportedHit.replaceChildren(...nodes);
     supportedHit.hidden = false;
