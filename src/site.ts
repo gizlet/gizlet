@@ -237,7 +237,7 @@ site.get("/blog/:slug{[a-z0-9-]{1,80}}", async (c) => {
 
 /** The Install page: pick an OS image deck / supported handheld for its guide, or vote for one that is not supported yet. */
 site.get("/install", async (c) => {
-  const query = { q: c.req.query("q"), status: c.req.query("status"), page: c.req.query("page") };
+  const query = { q: c.req.query("q"), status: c.req.query("status"), soc: c.req.query("soc"), page: c.req.query("page") };
   const isFragment = c.req.query("fragment") === "handhelds";
   const [wants, ports, releases] = await Promise.all([
     wantCounts(c.env),

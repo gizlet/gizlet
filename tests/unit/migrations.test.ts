@@ -1086,3 +1086,43 @@ test("0062_blog_handhelds_multi_soc updates handhelds guide in all four locales 
     db.close();
   }
 });
+
+test("0063_handheld_catalog_dedupe migrates wants and ports from duplicate wiki IDs idempotently", () => {
+  const migration = "0063_handheld_catalog_dedupe.sql";
+  const db = before(migration);
+  try {
+    db.exec(`
+      INSERT INTO wants (user_id, handheld, created_at) VALUES
+        ('u1', 'wiki:GameForce_Chi', 100),
+        ('u2', 'wiki:GameForce_Chi', 101),
+        ('u2', 'gameforce', 102),
+        ('u3', 'wiki:Anbernic_RG_ARC', 103);
+      INSERT INTO handheld_ports (handheld, progress, estimated_release_date) VALUES
+        ('wiki:Miyoo_Flip_V2', 'voting', NULL),
+        ('wiki:BOYHOM_M17', 'developing', '2026-12-31'),
+        ('sjgam-m17', 'voting', NULL);
+    `);
+    apply(db, migration);
+    apply(db, migration);
+
+    const wants = db.prepare("SELECT user_id, handheld FROM wants ORDER BY user_id, handheld").all() as Array<{ user_id: string; handheld: string }>;
+    assert.deepEqual(
+      wants.map((r) => ({ user_id: r.user_id, handheld: r.handheld })),
+      [
+        { user_id: "u1", handheld: "gameforce" },
+        { user_id: "u2", handheld: "gameforce" },
+        { user_id: "u3", handheld: "rg-arc-s" },
+      ],
+    );
+    const ports = db.prepare("SELECT handheld, progress FROM handheld_ports ORDER BY handheld").all() as Array<{ handheld: string; progress: string }>;
+    assert.deepEqual(
+      ports.map((r) => ({ handheld: r.handheld, progress: r.progress })),
+      [
+        { handheld: "miyoo-355-flip", progress: "voting" },
+        { handheld: "sjgam-m17", progress: "voting" },
+      ],
+    );
+  } finally {
+    db.close();
+  }
+});

@@ -19,14 +19,70 @@ export type HandheldForm = "vert" | "vert-no" | "vert-one" | "horiz" | "horiz-no
 export type DeckId = "rk3326" | "h700" | "a133";
 export type CardTagKind = "verified" | "auto" | "manual" | "community";
 
+/**
+ * Canonical SoC groups, ordered with the three shipped Gizlet OS image SoCs first (`rk3326`, `h700`,
+ * `a133`), followed by major retro-Linux and handheld chipset families.
+ */
+export const SOC_GROUPS = [
+  { id: "rk3326", osDeck: "rk3326" as DeckId | null, label: "RK3326" },
+  { id: "h700", osDeck: "h700" as DeckId | null, label: "Allwinner H700" },
+  { id: "a133", osDeck: "a133" as DeckId | null, label: "Allwinner A133" },
+  { id: "rk3566", osDeck: null as DeckId | null, label: "RK3566" },
+  { id: "rockchip", osDeck: null as DeckId | null, label: "Rockchip" },
+  { id: "allwinner", osDeck: null as DeckId | null, label: "Allwinner" },
+  { id: "amlogic", osDeck: null as DeckId | null, label: "Amlogic" },
+  { id: "snapdragon", osDeck: null as DeckId | null, label: "Snapdragon" },
+  { id: "mediatek", osDeck: null as DeckId | null, label: "MediaTek" },
+  { id: "unisoc", osDeck: null as DeckId | null, label: "Unisoc" },
+  { id: "ingenic", osDeck: null as DeckId | null, label: "Ingenic" },
+  { id: "broadcom", osDeck: null as DeckId | null, label: "Broadcom" },
+  { id: "x86", osDeck: null as DeckId | null, label: "x86" },
+  { id: "other", osDeck: null as DeckId | null, label: "Other" },
+] as const;
+
+export type SocGroupId = (typeof SOC_GROUPS)[number]["id"];
+
+const SOC_GROUP_BY_ID = new Map<string, (typeof SOC_GROUPS)[number]>(SOC_GROUPS.map((g) => [g.id, g]));
+const SOC_GROUP_RANK = new Map<SocGroupId, number>(SOC_GROUPS.map((g, i) => [g.id, i]));
+
+/** Deterministically map any SoC string to its canonical SoC image / chipset group. */
+export function classifySocGroup(soc?: string): SocGroupId {
+  const s = (soc ?? "").toLowerCase();
+  if (!s) return "other";
+  if (/\b(rk3326s?|px30)\b/.test(s)) return "rk3326";
+  if (/\bh700\b/.test(s)) return "h700";
+  if (/\ba133p?\b/.test(s)) return "a133";
+  if (/\brk3566\b/.test(s)) return "rk3566";
+  if (/rockchip|\brk[0-9]{4}/.test(s)) return "rockchip";
+  if (/allwinner|\bf1c[0-9]+|\ba(10|13|20|33|64|523|527)\b|\bh(2|3|5|6|616|618)\b|\bv3s\b/.test(s)) return "allwinner";
+  if (/amlogic|\bs9(05|12|22)/.test(s)) return "amlogic";
+  if (/qualcomm|snapdragon|dragonwing|\bsdm[0-9]|\bsm[0-9]{4}|\bmsm[0-9]/.test(s)) return "snapdragon";
+  if (/mediatek|dimensity|helio|\bmtk?[0-9]{4}/.test(s)) return "mediatek";
+  if (/unisoc|spreadtrum|\bt(310|606|610|616|618|620|700|820)\b/.test(s)) return "unisoc";
+  if (/ingenic|\bjz47|\bx1830|\bx1000/.test(s)) return "ingenic";
+  if (/broadcom|\bbcm[0-9]{4}/.test(s)) return "broadcom";
+  if (/\bamd\b|ryzen|athlon|van gogh|aerith|sephiroth|mendocino|zen\s*[234]|lunar lake|meteor lake|arrow lake|intel\s+(core|atom|celeron|pentium|arc|n[0-9]{3}|z[0-9]{4}|m[357]|i[3579])|\bx86/.test(s)) {
+    return "x86";
+  }
+  return "other";
+}
+
+export function parseSocGroup(raw: string | undefined): SocGroupId | undefined {
+  if (!raw) return undefined;
+  const key = raw.trim().toLowerCase();
+  return SOC_GROUP_BY_ID.has(key) ? (key as SocGroupId) : undefined;
+}
+
 export interface CatalogEntry {
   id: string;
   name: string;
   maker?: string;
   soc?: string;
+  socGroup?: SocGroupId;
   screen?: string;
   wiki?: string;
   space?: string;
+  aliases?: string[];
 }
 
 export interface Handheld extends CatalogEntry {
@@ -578,14 +634,24 @@ const WANTED: Handheld[] = [
 
 export const HANDHELDS: Handheld[] = [...SUPPORTED, ...WANTED];
 
-const references = new Map<string, CatalogEntry>(catalogData.map((entry) => [entry.id, entry]));
+const rawCatalog = catalogData as CatalogEntry[];
+const references = new Map<string, CatalogEntry>(rawCatalog.map((entry) => [entry.id, entry]));
 const tracked = new Map(HANDHELDS.map((entry) => [entry.id, entry]));
 export const findHandheld = (id: string) => tracked.get(id);
 export const findCatalogHandheld = (id: string) => tracked.get(id) ?? references.get(id);
 
+export function socGroupOf(entry: CatalogEntry): SocGroupId {
+  const supported = byId.get(entry.id);
+  if (supported) return supported.deck;
+  if (entry.socGroup && SOC_GROUP_BY_ID.has(entry.socGroup)) return entry.socGroup;
+  const ref = references.get(entry.id);
+  if (ref?.socGroup && SOC_GROUP_BY_ID.has(ref.socGroup)) return ref.socGroup;
+  return classifySocGroup(entry.soc ?? ref?.soc);
+}
+
 const catalog: CatalogEntry[] = [
   ...HANDHELDS,
-  ...catalogData.filter((entry) => !tracked.has(entry.id)),
+  ...rawCatalog.filter((entry) => !tracked.has(entry.id)),
 ];
 
 /** Authoritative handheld catalog for external consumers (e.g. dashboard.gizlet.io). */
@@ -598,6 +664,7 @@ export function handheldCatalog() {
       name: h.name,
       maker: h.maker ?? "",
       soc: h.soc ?? "",
+      soc_group: socGroupOf(h),
       screen: h.screen ?? "",
       supported: known?.status === "supported",
       tracked: Boolean(known),
@@ -626,7 +693,7 @@ export function handheldStatus(id: string, ports: ReadonlyMap<string, Port>): De
 
 export function handheldJson(entry: CatalogEntry, wants: number, ports: ReadonlyMap<string, Port>) {
   const { id, name, maker = "", soc = "", screen = "" } = entry;
-  return { id, name, maker, soc, screen, status: handheldStatus(id, ports), wants };
+  return { id, name, maker, soc, soc_group: socGroupOf(entry), screen, status: handheldStatus(id, ports), wants };
 }
 
 /** Whether any of these needs the latest OS release manifest (src/os-release.ts) for its download. */
@@ -643,7 +710,25 @@ export function handheldImage(entry: CatalogEntry, releases: OsReleaseSet | OsBo
   return supported.boards.includes(releases.board) ? releases.image : null;
 }
 
-const haystack = (h: CatalogEntry) => [h.name, h.maker, h.soc, h.id, references.get(h.id)?.name].filter(Boolean).join(" ").toLowerCase();
+const haystack = (h: CatalogEntry) => {
+  const ref = references.get(h.id);
+  const group = socGroupOf(h);
+  const groupLabel = SOC_GROUP_BY_ID.get(group)?.label ?? "";
+  return [
+    h.name,
+    h.maker,
+    h.soc,
+    group,
+    groupLabel,
+    h.id,
+    ref?.name,
+    ...(h.aliases ?? []),
+    ...(ref?.aliases ?? []),
+  ]
+    .filter(Boolean)
+    .join(" ")
+    .toLowerCase();
+};
 
 export function deviceView(status: string | undefined): DeviceView | undefined {
   switch (status) {
@@ -654,24 +739,50 @@ export function deviceView(status: string | undefined): DeviceView | undefined {
   }
 }
 
+export interface SocGroupCount {
+  id: SocGroupId;
+  label: string;
+  osDeck: DeckId | null;
+  count: number;
+}
+
 export function listHandhelds(
   view: DeviceView | "tracked",
-  query: { q?: string; page?: string },
+  query: { q?: string; page?: string; soc?: SocGroupId },
   wants: ReadonlyMap<string, number>,
   ports: ReadonlyMap<string, Port>,
   keepUnmatched = false,
 ) {
   const q = (query.q ?? "").trim().slice(0, 60);
   const needle = q.toLowerCase();
+  const soc = query.soc ?? null;
   const matches = (entry: CatalogEntry) => !needle || haystack(entry).includes(needle);
   const source = view === "tracked" ? HANDHELDS : catalog.filter((entry) => handheldStatus(entry.id, ports) === view);
-  const ranked = source.toSorted((first, second) => (wants.get(second.id) ?? 0) - (wants.get(first.id) ?? 0));
+  const countSource = keepUnmatched ? source : source.filter(matches);
+  const countsBySoc = new Map<SocGroupId, number>();
+  for (const entry of countSource) {
+    const g = socGroupOf(entry);
+    countsBySoc.set(g, (countsBySoc.get(g) ?? 0) + 1);
+  }
+  const socGroups: SocGroupCount[] = SOC_GROUPS.flatMap((g) => {
+    const count = countsBySoc.get(g.id) ?? 0;
+    return count > 0 || g.id === soc ? [{ id: g.id, label: g.label, osDeck: g.osDeck, count }] : [];
+  });
+  const socTotal = countSource.length;
+  const scoped = soc ? source.filter((entry) => socGroupOf(entry) === soc) : source;
+  const ranked = scoped.toSorted((first, second) => {
+    const voteDiff = (wants.get(second.id) ?? 0) - (wants.get(first.id) ?? 0);
+    if (voteDiff !== 0) return voteDiff;
+    const rankDiff = (SOC_GROUP_RANK.get(socGroupOf(first)) ?? 99) - (SOC_GROUP_RANK.get(socGroupOf(second)) ?? 99);
+    if (rankDiff !== 0) return rankDiff;
+    return first.name.localeCompare(second.name, "en", { sensitivity: "base" });
+  });
   const entries = keepUnmatched ? ranked : ranked.filter(matches);
   const pages = view === "unpicked" ? Math.max(1, Math.ceil(entries.length / CATALOG_PAGE_SIZE)) : 1;
   const requested = /^[1-9][0-9]*$/.test(query.page ?? "") ? Number(query.page) : 1;
   const page = Math.min(requested, pages);
   const rows = view === "unpicked" ? entries.slice((page - 1) * CATALOG_PAGE_SIZE, page * CATALOG_PAGE_SIZE) : entries;
-  return { q, matches, rows, page, pages, total: entries.length };
+  return { q, soc, socGroups, socTotal, matches, rows, page, pages, total: entries.length };
 }
 
 /** The views of the Install page's list: the handhelds not supported yet. The supported ones are its image decks. */
@@ -682,15 +793,16 @@ type ListView = Exclude<DeviceView, "released">;
  * every supported handheld/board with direct image downloads, followed by the catalog list to vote in.
  */
 export function installData(
-  query: { q?: string; status?: string; page?: string },
+  query: { q?: string; status?: string; soc?: string; page?: string },
   wants: ReadonlyMap<string, number>,
   ports: ReadonlyMap<string, Port>,
   releases: OsReleaseSet | null = null,
 ) {
   const asked = deviceView(query.status);
   const view: ListView = asked && asked !== "released" ? asked : "voting";
+  const soc = parseSocGroup(query.soc);
   const isCatalog = view === "unpicked";
-  const { q, matches, rows, page, pages } = listHandhelds(view, query, wants, ports, !isCatalog);
+  const { q, socGroups, socTotal, matches, rows, page, pages } = listHandhelds(view, { q: query.q, page: query.page, soc }, wants, ports, !isCatalog);
   const decks = IMAGE_DECKS.map((deck) => ({
     id: deck.id,
     soc: deck.soc,
@@ -720,6 +832,9 @@ export function installData(
   return {
     view,
     q,
+    soc: soc ?? "",
+    socTotal,
+    socGroups,
     page,
     pages,
     isCatalog,
@@ -730,10 +845,14 @@ export function installData(
     shown: rows.some(matches),
     rows: rows.map((h) => {
       const reference = references.get(h.id);
+      const group = socGroupOf(h);
       return {
         id: h.id,
         name: h.name,
         maker: h.maker && !h.name.toLowerCase().startsWith(`${h.maker.toLowerCase()} `) ? h.maker : "",
+        soc: h.soc || reference?.soc || "",
+        socGroup: group,
+        osImage: Boolean(SOC_GROUP_BY_ID.get(group)?.osDeck),
         estimate: view === "developing" ? (ports.get(h.id)?.estimated_release_date ?? null) : null,
         wiki: reference?.wiki ?? null,
         space: reference?.space ?? null,

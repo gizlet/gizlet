@@ -69,10 +69,15 @@ HTTP 200
 [Asserts]
 jsonpath "$.estimated_release_date" == null
 
-GET {{base}}/api/v1/handhelds?status=catalog&q=G350
+GET {{base}}/api/v1/handhelds?status=catalog&q=BATLEXP+G350
 HTTP 200
 [Asserts]
 jsonpath "$.total" == 0
+
+GET {{base}}/api/v1/handhelds?status=catalog&q=G350
+HTTP 200
+[Asserts]
+jsonpath "$.handhelds[*].id" not contains "batlexp-g350"
 
 GET {{base}}/install?status=all&lang=en
 HTTP 200
