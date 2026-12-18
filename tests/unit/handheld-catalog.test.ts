@@ -94,6 +94,7 @@ test("handheld-catalog.json is normalized, deduplicated, and deterministically g
   assert.equal(byId.get("m18-r43-pro")?.wiki, "SJGAM_M18_/_R43_Pro_/_Xiaobawang_Q7");
   assert.equal(byId.get("rg-arc-d")?.wiki, "Anbernic_RG_ARC");
   assert.equal(byId.get("rg-arc-s")?.wiki, "Anbernic_RG_ARC");
+  assert.equal(byId.get("powkiddy-rgb10-max-2")?.aliases, undefined);
 });
 
 test("SoC grouping filters catalog and prioritizes Gizlet OS image platforms", () => {

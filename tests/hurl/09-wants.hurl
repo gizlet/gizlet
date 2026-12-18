@@ -26,6 +26,16 @@ jsonpath "$.handhelds[?(@.id == 'r36max2')].download_url" endsWith "/soc/rockchi
 jsonpath "$.handhelds[?(@.id == 'rg-35xx-pro')].download_url" endsWith "/soc/allwinner/h700/gizlet-os-h700.img.gz"
 jsonpath "$.handhelds[?(@.id == 'trimui-brick-pro')].download_url" endsWith "/soc/allwinner/a133/gizlet-os-a133.img.gz"
 
+GET {{base}}/api/v1/handhelds?status=released&soc=rk3566
+HTTP 200
+[Asserts]
+jsonpath "$.total" == 0
+jsonpath "$.soc" == "rk3566"
+jsonpath "$.soc_groups[?(@.id == 'rk3326')].count" == 3
+jsonpath "$.soc_groups[?(@.id == 'h700')].count" == 11
+jsonpath "$.soc_groups[?(@.id == 'a133')].count" == 1
+jsonpath "$.soc_groups[?(@.id == 'rk3566')].count" == 0
+
 GET {{base}}/api/v1/handhelds?status=released&q=max+2
 HTTP 200
 [Asserts]

@@ -866,8 +866,12 @@ api.get("/api/v1/handhelds", async (c) => {
     return apiError(c, 400, "bad_request", `soc must be one of ${SOC_GROUPS.map((g) => g.id).join(", ")}`);
   }
   const [counts, ports] = await Promise.all([wantCounts(c.env), portProgress(c.env)]);
-  const listing = listHandhelds(view ?? "tracked", { q: c.req.query("q"), page: c.req.query("page"), soc }, counts, ports);
-  const releases = needsOsReleases(listing.rows) ? await availableOsReleases(c.env.BUCKET, c.env.DL_ORIGIN) : null;
+  const q = c.req.query("q");
+  const listing = listHandhelds(view ?? "tracked", { q, page: c.req.query("page"), soc }, counts, ports);
+  const releasedUnscoped = view === "released" ? listHandhelds("released", { q }, counts, ports).rows : null;
+  const releases = needsOsReleases(releasedUnscoped ?? listing.rows)
+    ? await availableOsReleases(c.env.BUCKET, c.env.DL_ORIGIN)
+    : null;
   const handhelds = listing.rows.flatMap((entry) => {
     const download_url = handheldImage(entry, releases);
     if (view === "released" && !download_url) return [];
@@ -881,13 +885,11 @@ api.get("/api/v1/handhelds", async (c) => {
     }];
   });
   const socGroups =
-    view === "released"
+    releasedUnscoped !== null
       ? (() => {
-          const allReleased = listHandhelds("released", { q: c.req.query("q") }, counts, ports).rows.filter((entry) =>
-            Boolean(handheldImage(entry, releases)),
-          );
           const bySoc = new Map<string, number>();
-          for (const entry of allReleased) {
+          for (const entry of releasedUnscoped) {
+            if (!handheldImage(entry, releases)) continue;
             const g = handheldJson(entry, 0, ports).soc_group;
             bySoc.set(g, (bySoc.get(g) ?? 0) + 1);
           }

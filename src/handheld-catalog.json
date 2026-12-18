@@ -33,7 +33,7 @@
   {"id":"wiki:O30S","name":"O30S","maker":"Game Console","soc":"Rockchip RK3326","socGroup":"rk3326","wiki":"O30S"},
   {"id":"rgb10","name":"PowKiddy RGB10","maker":"PowKiddy","soc":"Rockchip RK3326","socGroup":"rk3326","screen":"480×320","wiki":"POWKIDDY_RGB10","space":"powkiddy-rgb10"},
   {"id":"powkiddy-rgb10-max","name":"PowKiddy RGB10 Max","maker":"PowKiddy","soc":"Rockchip RK3326","socGroup":"rk3326","screen":"854×480","wiki":"POWKIDDY_RGB10MAX","space":"powkiddy-rgb10-max"},
-  {"id":"powkiddy-rgb10-max-2","name":"PowKiddy RGB10 Max 2","maker":"PowKiddy","soc":"Rockchip RK3326","socGroup":"rk3326","screen":"854×480","wiki":"POWKIDDY_RGB10MAX2","space":"powkiddy-rgb10-max-2","aliases":["R36MAX 2"]},
+  {"id":"powkiddy-rgb10-max-2","name":"PowKiddy RGB10 Max 2","maker":"PowKiddy","soc":"Rockchip RK3326","socGroup":"rk3326","screen":"854×480","wiki":"POWKIDDY_RGB10MAX2","space":"powkiddy-rgb10-max-2"},
   {"id":"powkiddy-rgb10s","name":"PowKiddy RGB10S","maker":"PowKiddy","soc":"Rockchip RK3326","socGroup":"rk3326","screen":"480×320","wiki":"POWKIDDY_RGB10S","space":"powkiddy-rgb10s"},
   {"id":"rgb10x","name":"PowKiddy RGB10X","maker":"PowKiddy","soc":"Rockchip RK3326","socGroup":"rk3326","screen":"640×480","wiki":"POWKIDDY_RGB10X","space":"rgb10x"},
   {"id":"powkiddy-rgb20","name":"PowKiddy RGB20","maker":"PowKiddy","soc":"Rockchip RK3326","socGroup":"rk3326","screen":"480×320","wiki":"POWKIDDY_RGB20","space":"powkiddy-rgb20"},
