@@ -2,7 +2,7 @@ import type { Env } from "./env";
 import { LEARNING, type Genre } from "./categories.ts";
 import { appCategoryCondition, genreCondition, tagSql } from "./catalog-filters.ts";
 import { deviceArtUrl } from "./device-art.ts";
-import { compareVersions, stableVersionSql, storedClassification, storedSpec, tierRunsOn, type AssetKind, type Channel, type Control, type DetectRule, type GamePlatform, type GizletToml, type Kind, type PackageSpec, type SplitLevel, type Tier } from "./schema.ts";
+import { channelOf, compareVersions, stableVersionSql, storedClassification, storedSpec, tierRunsOn, type AssetKind, type Channel, type Control, type DetectRule, type GamePlatform, type GizletToml, type Kind, type PackageSpec, type SplitLevel, type Tier } from "./schema.ts";
 import { ratingAverage } from "./score.ts";
 import { WEB_TARGET } from "./check.ts";
 import { isHostedKey, pagePath } from "./repo.ts";
@@ -528,6 +528,52 @@ export async function listReleases(env: Env, repo: string, limit = 50) {
   );
 }
 
+export type InstallCandidate = PackageRow & {
+  size: number;
+  sha256: string;
+  version: string;
+  published_at: number;
+  source: ReleaseSource;
+  kind: Kind;
+  app_id: string;
+  repository_id: number | null;
+  spec_json: string;
+  stable_tag: string | null;
+  previous_stable_tag: string | null;
+};
+
+/**
+ * Picks the best installable package from pre-fetched ready candidates for one gizlet on `target`,
+ * matching `pickInstall`'s channel, repository-id, SemVer, and tier-preference rules.
+ */
+export function selectInstallCandidate(
+  rows: readonly InstallCandidate[],
+  tier: Tier,
+  { repositoryId, channel = "stable" }: { repositoryId?: number; channel?: Channel } = {},
+): InstallCandidate | null {
+  const rank = (p: { tag: string; stable_tag: string | null; previous_stable_tag: string | null }) =>
+    channel !== "stable" ? 0 : p.tag === p.stable_tag ? 0 : p.tag === p.previous_stable_tag ? 1 : 2;
+  const compatible = rows
+    .filter((p) => {
+      if (repositoryId !== undefined && p.repository_id !== repositoryId) return false;
+      if (!tierRunsOn(p.tier, tier)) return false;
+      if (channel === "stable") {
+        if (p.stable_tag === null) return false;
+        const eligible =
+          p.tag === p.stable_tag ||
+          p.tag === p.previous_stable_tag ||
+          (p.source === "github" && channelOf(p.version) === "stable");
+        if (!eligible) return false;
+      }
+      return true;
+    })
+    .sort((a, b) => rank(a) - rank(b) || compareVersions(b.version, a.version) || b.published_at - a.published_at);
+  if (!compatible.length) return null;
+  const newest = compatible[0]!.tag;
+  const sameRelease = compatible.filter((p) => p.tag === newest);
+  return sameRelease.find((p) => p.tier === tier) ?? sameRelease[0]!;
+}
+
 /**
  * The package to install on a device: newest ready release with a package for `target`
  * whose tier runs on `tier`, preferring the device's own tier. Its `kind` is that release's
@@ -546,7 +592,8 @@ export async function pickInstall(env: Env, repo: string, target: string, tier: 
       ? `AND g.stable_tag IS NOT NULL AND (r.tag = g.stable_tag OR r.tag = g.previous_stable_tag OR (r.source = 'github' AND ${stableVersionSql("r.version")}))`
       : "";
   const { results } = await env.DB.prepare(
-    `SELECT p.*, r.version AS version, r.published_at AS published_at, coalesce(json_extract(r.spec_json, '$.kind'), 'app') AS kind,
+    `SELECT p.*, r.version AS version, r.published_at AS published_at, r.source AS source,
+            coalesce(json_extract(r.spec_json, '$.kind'), 'app') AS kind,
             json_extract(r.spec_json, '$.id') AS app_id, r.repository_id AS repository_id, r.spec_json AS spec_json,
             g.stable_tag AS stable_tag, g.previous_stable_tag AS previous_stable_tag FROM packages p
        JOIN releases r ON r.repo = p.repo AND r.tag = p.tag AND r.revision = p.revision
@@ -557,29 +604,106 @@ export async function pickInstall(env: Env, repo: string, target: string, tier: 
         AND (?3 IS NULL OR r.repository_id = ?3)`,
   )
     .bind(repo, target, repositoryId ?? null)
-    .all<
-      PackageRow & {
-        size: number;
-        sha256: string;
-        version: string;
-        published_at: number;
-        kind: Kind;
-        app_id: string;
-        repository_id: number | null;
-        spec_json: string;
-        stable_tag: string | null;
-        previous_stable_tag: string | null;
-      }
-    >();
-  const rank = (p: { tag: string; stable_tag: string | null; previous_stable_tag: string | null }) =>
-    channel !== "stable" ? 0 : p.tag === p.stable_tag ? 0 : p.tag === p.previous_stable_tag ? 1 : 2;
-  const compatible = results
-    .filter((p) => tierRunsOn(p.tier, tier))
-    .sort((a, b) => rank(a) - rank(b) || compareVersions(b.version, a.version) || b.published_at - a.published_at);
-  if (!compatible.length) return null;
-  const newest = compatible[0]!.tag;
-  const sameRelease = compatible.filter((p) => p.tag === newest);
-  return sameRelease.find((p) => p.tier === tier) ?? sameRelease[0]!;
+    .all<InstallCandidate>();
+  return selectInstallCandidate(results, tier, { repositoryId, channel });
+}
+
+/** Prepared statement: batch-fetch `gizlets` rows for unique `repos` via PK index lookup. */
+export function gizletsBatchStmt(env: Env, repos: readonly string[]): D1PreparedStatement {
+  const unique = [...new Set(repos)];
+  return env.DB.prepare("SELECT g.* FROM json_each(?1) q CROSS JOIN gizlets g ON g.repo = q.value").bind(JSON.stringify(unique));
+}
+
+/**
+ * Prepared statement: batch-fetch all ready, tier-compatible install candidates for unique `repos`
+ * on `target` (both stable and dev channels). Uses `CROSS JOIN` so SQLite drives from `json_each`
+ * and stays O(K) indexed on `gizlets`, `releases`, and `packages`.
+ */
+export function installCandidatesBatchStmt(env: Env, repos: readonly string[], target: string, tier: Tier): D1PreparedStatement {
+  const unique = [...new Set(repos)];
+  return env.DB.prepare(
+    `SELECT p.*, r.version AS version, r.published_at AS published_at, r.source AS source,
+            coalesce(json_extract(r.spec_json, '$.kind'), 'app') AS kind,
+            json_extract(r.spec_json, '$.id') AS app_id, r.repository_id AS repository_id, r.spec_json AS spec_json,
+            g.stable_tag AS stable_tag, g.previous_stable_tag AS previous_stable_tag
+       FROM json_each(?1) q
+       CROSS JOIN gizlets g ON g.repo = q.value AND ${notBlocked("g")}
+       CROSS JOIN releases r ON r.repo = g.repo AND r.status = 'ready' AND r.repository_id IS g.repository_id
+       CROSS JOIN packages p ON p.repo = r.repo AND p.tag = r.tag AND p.revision = r.revision
+      WHERE p.target = ?2
+        AND (?3 = 'full' OR p.tier = 'lite')
+        AND p.sha256 IS NOT NULL`,
+  ).bind(JSON.stringify(unique), target, tier);
+}
+
+/** Prepared statement: repos from `repos` whose explicit `stable_tag` currently has a `ready` release. */
+export function stableReadyReposBatchStmt(env: Env, repos: readonly string[]): D1PreparedStatement {
+  const unique = [...new Set(repos)];
+  return env.DB.prepare(
+    `SELECT g.repo AS repo
+       FROM json_each(?1) q
+       CROSS JOIN gizlets g ON g.repo = q.value AND g.stable_tag IS NOT NULL
+       CROSS JOIN releases r ON r.repo = g.repo AND r.tag = g.stable_tag AND r.status = 'ready'`,
+  ).bind(JSON.stringify(unique));
+}
+
+export interface ReleaseAssetTarget {
+  repo: string;
+  tag: string;
+  revision: number;
+}
+
+/** Stable map key for grouping `release_assets` rows by `(repo, tag, revision)`. */
+export const releaseAssetKey = (repo: string, tag: string, revision: number) => `${repo}\0${tag}\0${revision}`;
+
+/** Prepared statement: batch-fetch `release_assets` rows for exact `(repo, tag, revision)` tuples via PK index. */
+export function releaseAssetsBatchStmt(env: Env, targets: readonly ReleaseAssetTarget[]): D1PreparedStatement {
+  const seen = new Set<string>();
+  const unique: ReleaseAssetTarget[] = [];
+  for (const t of targets) {
+    const key = releaseAssetKey(t.repo, t.tag, t.revision);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    unique.push({ repo: t.repo, tag: t.tag, revision: t.revision });
+  }
+  return env.DB.prepare(
+    `SELECT a.*
+       FROM json_each(?1) q
+       CROSS JOIN release_assets a
+         ON a.repo = json_extract(q.value, '$.repo')
+        AND a.tag = json_extract(q.value, '$.tag')
+        AND a.revision = json_extract(q.value, '$.revision')
+      ORDER BY a.repo, a.tag, a.revision, a.name`,
+  ).bind(JSON.stringify(unique));
+}
+
+/**
+ * Fetches `gizlets` and ready `InstallCandidate` rows for `repos` in a single D1 `batch` round-trip
+ * and transaction.
+ */
+export async function loadGizletsAndCandidatesBatch(
+  env: Env,
+  repos: readonly string[],
+  target: string,
+  tier: Tier,
+): Promise<{ gizlets: Map<string, GizletRow>; candidates: Map<string, InstallCandidate[]> }> {
+  const unique = [...new Set(repos)];
+  const gizlets = new Map<string, GizletRow>();
+  const candidates = new Map<string, InstallCandidate[]>();
+  if (!unique.length) return { gizlets, candidates };
+  const [gRes, pRes] = await env.DB.batch([
+    gizletsBatchStmt(env, unique),
+    installCandidatesBatchStmt(env, unique, target, tier),
+  ]);
+  for (const row of (gRes?.results ?? []) as GizletRow[]) {
+    gizlets.set(row.repo, row);
+  }
+  for (const row of (pRes?.results ?? []) as InstallCandidate[]) {
+    const list = candidates.get(row.repo);
+    if (list) list.push(row);
+    else candidates.set(row.repo, [row]);
+  }
+  return { gizlets, candidates };
 }
 
 export interface ListQuery {

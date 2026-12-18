@@ -60,7 +60,6 @@ import { cleanDeletedAccount, deleteVerifiedAccount, deletionStatePrefix, finish
 import { accountKey, connectionDate, finishConnection, inference, startConnection } from "./openrouter";
 import { aiDocs, aiSpec } from "./ai-docs";
 import { asksForTestModel, testInference } from "./ai-test";
-import { minUnprivileged } from "./no-root";
 import {
   createPost,
   deletePost,
@@ -122,9 +121,10 @@ import {
 import { authorCheck, authorOf } from "./fame-authors";
 import { parseThresholds, TIERS } from "./fame-rules";
 import { ensureHandle, findHandle, githubVerified, setHandle, userById, type HandleProblem } from "./handles";
-import { featured, getGizlet, getReleaseAssets, gizletDetail, installTags, isBlocked, isWebHidden, listAssetRules, LIST_SORTS, listChannel, shownReason, shownVisibility, listGizlets, listReleases, packageJson, packageSpecOf, pickInstall, releaseChannels, releaseJson, rowClassification, summary, VISIBILITIES, type Channels, type GizletRow, type ListSort, type PackageRow, type ReleaseRow, type Visibility } from "./db";
+import { featured, getGizlet, getReleaseAssets, gizletDetail, installTags, isBlocked, isWebHidden, listAssetRules, LIST_SORTS, listChannel, shownReason, shownVisibility, listGizlets, listReleases, packageJson, packageSpecOf, releaseChannels, releaseJson, rowClassification, summary, VISIBILITIES, type Channels, type GizletRow, type ListSort, type PackageRow, type ReleaseRow, type Visibility } from "./db";
 import { assertIndexingAllowed, DMCA_EMAIL, listTakedowns, ownerKeyForGithub, recordTakedown, RemovedReleaseError, RepeatInfringerError, TAKEDOWN_KINDS, type TakedownKind } from "./dmca";
 import { resolvePackageRuntimes } from "./runtimes";
+import { checkInstalledUpdates, type InstalledCheckItem } from "./updates";
 import { developerFor, developerJson } from "./developers";
 import { fameLeaderboard, myContributions, socialContributors, type RankingScope } from "./contributors";
 import { deviceView, findCatalogHandheld, findHandheld, handheldCatalog, handheldImage, handheldJson, listHandhelds, needsR36Release, portProgress, wantCounts } from "./devices";
@@ -135,12 +135,12 @@ import { reportInfected } from "./mirror";
 import { availableR36Release } from "./os-release";
 import { AuthError, verifyActionsToken, type ActionsClaims } from "./oidc";
 import { latestOsRelease } from "./os-release";
-import { channelState, ensureGizlet, indexRelease, isDeletedGizlet, pickInstallRecovering, setVisibility } from "./registry";
+import { channelState, ensureGizlet, indexRelease, isDeletedGizlet, pickInstallRecovering, scheduleRefreshIfStale, setVisibility } from "./registry";
 import { isRole, rolesOf, setRole } from "./roles";
 import { MARKS, ratingAverage, rescore, type Mark } from "./score";
 import { HOSTED_HOST, hostedRef, isHostedKey, pagePath, parseRepoAddress, repoRef, type RepoRef } from "./repo";
 import { canonicalCategory, GENRES } from "./categories";
-import { CATEGORIES, CHANNELS, compareVersions, DISCOVERY_KINDS, GAME_PLATFORMS, IndexError, KINDS, parseSplitBody, parseSplitQuery, storedSpec, type Category, type Channel, type GamePlatform, type Kind, type Tier } from "./schema";
+import { CATEGORIES, CHANNELS, DISCOVERY_KINDS, GAME_PLATFORMS, IndexError, KINDS, parseSplitBody, parseSplitQuery, storedSpec, type Category, type Channel, type GamePlatform, type Kind, type Tier } from "./schema";
 
 export const VERSION = "2.5.0";
 
@@ -768,7 +768,7 @@ api.post("/api/v1/updates", async (c) => {
   if (typeof target !== "string" || !TARGET.test(target)) return apiError(c, 400, "bad_request", "target must be a target triple such as aarch64-unknown-linux-gnu");
   if (tier !== "lite" && tier !== "full") return apiError(c, 400, "bad_request", "tier must be lite or full");
   if (!Array.isArray(body?.installed) || body.installed.length > MAX_UPDATES) return apiError(c, 400, "bad_request", `installed must be a list of at most ${MAX_UPDATES} {repo, id, version}`);
-  const installed: { repo: string; repository_id: number | null; id: string; version: string; channel: Channel | null }[] = [];
+  const installed: InstalledCheckItem[] = [];
   for (const one of body.installed as unknown[]) {
     const { repo, repository_id = null, id, version, channel = null } = (one ?? {}) as Record<string, unknown>;
     if (typeof repo !== "string" || typeof id !== "string" || typeof version !== "string" || !id || !version) {
@@ -778,99 +778,14 @@ api.post("/api/v1/updates", async (c) => {
     if (channel !== null && !CHANNELS.includes(channel as Channel)) return apiError(c, 400, "bad_request", `channel must be ${CHANNELS.join(" or ")}`);
     installed.push({ repo, repository_id: repository_id as number | null, id, version, channel: channel as Channel | null });
   }
-  const gizlets = [];
-  for (const one of installed) {
-    const r = parseRepoAddress(one.repo, siteHosts(c.env));
-    const minimum = r ? minUnprivileged(r.key, one.version) : null;
-    const base = {
-      repo: r?.key ?? one.repo,
-      repository_id: one.repository_id,
-      id: one.id,
-      installed: one.version,
-      ...(one.channel ? { channel: one.channel } : {}),
-      ...(minimum ? { min_unprivileged: minimum } : {}),
-    };
-    // Only gizlets the registry knows: a device installed each from one, so nothing is indexed here.
-    const known = r ? await getGizlet(c.env, r.key) : null;
-    if (known && isBlocked(known.visibility)) {
-      gizlets.push({ ...base, status: known.visibility });
-      continue;
-    }
-    const g = r && known?.latest_tag ? await ensureGizlet(c.env, r, c.executionCtx) : null;
-    if (!r || !g) {
-      gizlets.push({ ...base, status: "not_found" });
-      continue;
-    }
-    if (isBlocked(g.visibility)) {
-      gizlets.push({ ...base, status: g.visibility });
-      continue;
-    }
-    // Installed without GitHub's id for its repository: nothing says the path still holds it, so
-    // it is updated only by installing it again, which the user chooses.
-    if (one.repository_id === null) {
-      gizlets.push({ ...base, status: "unverified" });
-      continue;
-    }
-    // The path now holds another GitHub repository (the one installed from was renamed or deleted
-    // and someone else took its name): it never updates what the device installed.
-    if (g.repository_id !== one.repository_id) {
-      gizlets.push({ ...base, status: "repository_changed" });
-      continue;
-    }
-    // Checked again in the statement that picks the package, which a publish meanwhile cannot get between.
-    const channel = one.channel ?? "stable";
-    const pkg = await pickInstall(c.env, g.repo, target, tier, { repositoryId: one.repository_id, channel });
-    const s = summary(c.env, g);
-    const pkgFullSpec = pkg?.spec_json ? storedSpec(pkg.spec_json, g.repo) : null;
-    const tags = pkg ? installTags(g, pkg.kind, pkgFullSpec) : s.tags;
-    const about = { name: s.name, names: s.names, category: s.category, tags, ...(s.platform ? { platform: s.platform } : {}), color: s.color, visibility: s.visibility, device_icon_url: s.device_icon_url };
-    const pkgSpec = pkg ? packageSpecOf(pkg.spec_json, g.repo, pkg.file, pkg.target, pkg.tier) : undefined;
-    const pkgSplit = pkg?.split ?? 0;
-    const [closure, releaseAssets] = pkg
-      ? await Promise.all([
-          resolvePackageRuntimes(c.env, g.repo, pkgSpec, target, tier, channel),
-          pkgSplit >= 1 && pkgSplit <= maxSplit ? getReleaseAssets(c.env, g.repo, pkg.tag, pkg.revision) : Promise.resolve([]),
-        ])
-      : [null, []];
-    const update = (p: NonNullable<typeof pkg>, runtimes: NonNullable<Exclude<typeof closure, null | { problem: unknown }>>["runtimes"], extra: { downgrade?: true } = {}) => {
-      if ((p.split ?? 0) > maxSplit) {
-        gizlets.push({ ...base, ...about, repository_id: p.repository_id, status: "launcher_upgrade_required", version: p.version });
-        return;
-      }
-      gizlets.push({
-        ...base,
-        ...about,
-        repository_id: p.repository_id,
-        status: "update",
-        version: p.version,
-        tag: p.tag,
-        kind: p.kind,
-        package: packageJson(c.env, p, pkgSpec, releaseAssets),
-        runtimes,
-        ...extra,
-      });
-    };
-    // Explicit stable_tag comparison: exact version match is current; newer is update; when the
-    // client explicitly requests channel = "stable", any older target (switch from dev or stable
-    // pointer rollback) is offered as an update with downgrade: true.
-    const cmp = pkg ? compareVersions(pkg.version, one.version) : 0;
-    if (!pkg) {
-      if (one.channel === "stable" && !(await channelState(c.env, g.repo, "stable")).ready) gizlets.push({ ...base, ...about, status: "current", version: one.version });
-      else gizlets.push({ ...base, ...about, status: "no_package" });
-    } else if (pkg.app_id !== one.id) {
-      gizlets.push({ ...base, ...about, status: "id_changed", version: pkg.version });
-    } else if (pkg.version === one.version) {
-      gizlets.push({ ...base, ...about, status: "current", version: pkg.version, runtimes: closure && "runtimes" in closure ? closure.runtimes : [] });
-    } else if (cmp > 0) {
-      if (closure && "problem" in closure) gizlets.push({ ...base, ...about, status: "no_package" });
-      else update(pkg, closure && "runtimes" in closure ? closure.runtimes : []);
-    } else if (one.channel === "stable") {
-      if (closure && "problem" in closure) gizlets.push({ ...base, ...about, status: "no_package" });
-      else update(pkg, closure && "runtimes" in closure ? closure.runtimes : [], cmp < 0 ? { downgrade: true } : {});
-    } else {
-      gizlets.push({ ...base, ...about, status: "current", version: pkg.version, runtimes: closure && "runtimes" in closure ? closure.runtimes : [] });
-    }
-  }
+  const gizlets = await checkInstalledUpdates(c.env, {
+    target,
+    tier,
+    maxSplit,
+    installed,
+    hosts: siteHosts(c.env),
+    onKnownGizlet: (g, r) => scheduleRefreshIfStale(c.env, g, r, c.executionCtx),
+  });
   return c.json({ gizlets }, 200, { "cache-control": "no-store" });
 });
 
