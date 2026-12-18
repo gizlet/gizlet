@@ -91,6 +91,7 @@ test("latestOsReleases parses multi-SoC boards with bytes and pickBoardRelease s
     boards: {
       rockchip: {
         rk3326: { image: { path: "soc/rockchip/rk3326/gizlet-os-rk3326.img.gz", checksum: "soc/rockchip/rk3326/SHA256SUMS", bytes: 204352768 } },
+        rk3566: { image: { path: "soc/rockchip/rk3566/gizlet-os-rk3566.img.gz", checksum: "soc/rockchip/rk3566/SHA256SUMS", bytes: 203410112 } },
       },
       allwinner: {
         h700: { image: { path: "soc/allwinner/h700/gizlet-os-h700.img.gz", checksum: "soc/allwinner/h700/SHA256SUMS", bytes: 201920405 } },
@@ -107,5 +108,6 @@ test("latestOsReleases parses multi-SoC boards with bytes and pickBoardRelease s
   assert.equal(pickBoardRelease(set, ["allwinner.h700-lpddr3"])?.filename, "gizlet-os-h700-lpddr3.img.gz");
   assert.equal(pickBoardRelease(set, ["allwinner.a133"])?.filename, "gizlet-os-a133.img.gz");
   assert.equal(pickBoardRelease(set, ["rockchip.rk3326", "gameconsole.r36"])?.board, "rockchip.rk3326");
+  assert.equal(pickBoardRelease(set, ["rockchip.rk3566"])?.filename, "gizlet-os-rk3566.img.gz");
   assert.equal(pickBoardRelease(set, ["unknown.soc"]), null);
 });

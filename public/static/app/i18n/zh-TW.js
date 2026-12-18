@@ -274,6 +274,11 @@ export default {
       variants: "複製主機板 R36S V12（8 GB eMMC）、V20 和 G80C / G80CA，Panel 8（ST7703）或 Panel 9（NV3051D）",
       max2: "R36MAX2，1024×768",
       k36: "Kinhank K36（Clone Type 1 外置功放），Panel 8（ST7703）或 Panel 9（NV3051D）",
+      rk3566_353v: "Anbernic RG353V（開機自動偵測 v1 NV3051D / v2 ST7703 螢幕，2 GB 記憶體，不動內建 Android eMMC，實驗性社群適配）",
+      rk3566_353vs: "Anbernic RG353VS（開機自動偵測 v1 NV3051D / v2 ST7703 螢幕，1 GB 記憶體，實驗性社群適配）",
+      rk3566_353m: "Anbernic RG353M（開機自動偵測 v1 / v2 螢幕，金屬橫版 + 外置功放，不動內建 Android eMMC，實驗性社群適配）",
+      rk3566_353p: "Anbernic RG353P（開機自動偵測 v1 / v2 螢幕，橫版雙系統 + 外置功放，不動內建 Android eMMC，實驗性社群適配）",
+      rk3566_353ps: "Anbernic RG353PS（開機自動偵測 v1 / v2 螢幕，橫版 1 GB 單系統 + 外置功放，實驗性社群適配）",
       h700_40h: "Anbernic RG40XX H（標準螢幕與 V2 螢幕，支援 LPDDR4 與 LPDDR3 批次，已實機驗證）",
       h700_40v: "Anbernic RG40XX V（標準螢幕與 V2 螢幕，單搖桿與 RGB 燈環，同平台待實測）",
       h700_35pro: "Anbernic RG35XX Pro（3.5 吋 640×480 雙搖桿，同平台待實測）",
@@ -291,6 +296,7 @@ export default {
       collapse: "收起",
       variants: {
         rk3326: "RK3326 通用映像檔",
+        rk3566: "RK3566 通用映像檔",
         h700: "LPDDR4（一般批次）",
         "h700-lpddr3": "LPDDR3（新批次）",
         a133: "A133P 專用映像檔",
@@ -304,6 +310,11 @@ export default {
           title: "R36 系列",
           badge: "6 塊主機板",
           summary: "點擊你的機型或主機板進入四步教學 · 開機自動辨識螢幕",
+        },
+        rk3566: {
+          title: "Anbernic RG353",
+          badge: "5 款機型",
+          summary: "點擊你的機型進入四步教學 · 手動選板，自動辨識 v1/v2 螢幕，不更動內建 eMMC",
         },
         h700: {
           title: "Anbernic RG XX",
@@ -329,6 +340,11 @@ export default {
         "r36s-g80c": { sub: "3.5\" 640×480 · Clone Type 2", note: "常見無 eMMC 複製主機板 G80C / G80CA-MB V1.1–V1.3，開機自動辨識。" },
         r36max2: { sub: "4.5\" 1024×768 · 自動辨識", note: "自動切換 1024×768 高解析度與啟動器版面，原生驅動內建 Wi-Fi 與耳機自動切換。" },
         k36: { sub: "3.5\" 640×480 · 外置功放", note: "Clone Type 1 外置功放機型，寫卡時在電腦版 Gizlet 將啟動主機板手動設為 Kinhank K36。" },
+        rg353v: { sub: "3.5\" 640×480 豎版 · 2 GB", note: "RK3566 預設主機板；開機自動偵測 v1/v2 螢幕，僅從 TF1 啟動不更動內建 Android eMMC（實驗性社群適配）。" },
+        "rg-353vs": { sub: "3.5\" 640×480 豎版 · 1 GB", note: "1 GB 單系統豎版機型（無 eMMC）；寫卡時手動選 Anbernic RG353VS，開機自動偵測 v1/v2 螢幕（實驗性）。" },
+        "rg-353m": { sub: "3.5\" 640×480 金屬橫版", note: "金屬橫版雙霍爾搖桿 + 外置功放；寫卡時選 Anbernic RG353M，不更動內建 Android eMMC（實驗性）。" },
+        "rg-353p": { sub: "3.5\" 640×480 橫版 · 2 GB", note: "SFC 造型橫版雙系統 + 外置功放；寫卡時選 Anbernic RG353P，不更動內建 Android eMMC（實驗性）。" },
+        "rg-353ps": { sub: "3.5\" 640×480 橫版 · 1 GB", note: "SFC 造型橫版 1 GB 單系統 + 外置功放；寫卡時手動選 Anbernic RG353PS（實驗性）。" },
         rg40xxh: { sub: "4.0\" 640×480 橫版", note: "已在 2026-05 LPDDR3 + V2 螢幕實機完整驗證（顯示、Panfrost、Wi-Fi/BT、DE33 OSD、搖桿 RGB 燈環）。" },
         "rg-40xx-v": { sub: "4.0\" 640×480 豎版", note: "寫卡時選 Anbernic RG40XX V；如黑屏/花屏切 V2 Panel，支援搖桿 RGB 燈環控制。" },
         "rg-35xx-pro": { sub: "3.5\" 640×480 雙搖桿", note: "寫卡時在啟動主機板中選 Anbernic RG35XX Pro；如新批次無法開機改用 LPDDR3 映像檔。" },
@@ -366,6 +382,7 @@ export default {
       sharedWith: (names) => `${names} 也用這個映像檔，掌機開機時會自己選擇螢幕設定。`,
       sharedManual: (names) => `與 ${names} 共用此映像檔。`,
       selectBoard: (name) => `寫入系統卡時，請在「啟動主機板」中手動選擇 ${name}（若螢幕無畫面再切換至 Rev6 / V2 螢幕版本）。`,
+      selectBoardPlain: (name) => `寫入系統卡時，請在「啟動主機板」中手動選擇 ${name}。`,
       manualVariants: "一般批次請下載 LPDDR4 版；2025/2026 換料新批次若無法開機，請改寫 LPDDR3 版。",
       write: "核對讀卡機、卡片名稱和容量，選擇「清空並寫入」。*整卡寫入會清除所選卡片上的所有資料。*",
       verify: "等驗證完成，再安全退出卡片。",
@@ -390,6 +407,41 @@ export default {
       k36: {
         unsupported: [],
         notes: [{ title: "需手動選擇啟動主機板", text: "Kinhank K36 不自動辨識，請在電腦版 Gizlet 寫入時（或修改 GIZLETBOOT 的 dtbs/selection.txt）選擇 Kinhank K36。" }],
+      },
+      rg353v: {
+        unsupported: [],
+        notes: [
+          { title: "實驗性社群適配", text: "RG353V 為 RK3566 映像檔預設主機板（手動選板，暫未經實機驗證），基於主線 Linux、主線 U-Boot 與 ROCKNIX 社群修補程式建置；U-Boot 開機自動偵測 v1（NV3051D）與 v2（ST7703）螢幕。" },
+          { title: "不更動內建 Android", text: "質子 OS 僅從外置 TF1 卡啟動，機身 eMMC 以唯讀方式掛載於 /media/emmc/pN；拔出 TF1 卡即可隨時回到原廠 Android 系統。" },
+        ],
+      },
+      "rg-353vs": {
+        unsupported: [],
+        notes: [
+          { title: "手動選擇啟動主機板", text: "寫入時請在啟動主機板中手動選擇 Anbernic RG353VS（或在 GIZLETBOOT/dtbs/selection.txt 寫入 rg353vs.dtb）。U-Boot 開機自動偵測 v1 / v2 螢幕。" },
+          { title: "實驗性社群適配", text: "基於主線 Linux、U-Boot 與 ROCKNIX 修補程式建置，暫未實機驗證；歡迎至 GitHub 回報測試結果與 gizlet.log。" },
+        ],
+      },
+      "rg-353m": {
+        unsupported: [],
+        notes: [
+          { title: "手動選擇啟動主機板", text: "寫入時請在啟動主機板中選擇 Anbernic RG353M（自動套用橫版 R1/R2 鍵位與外置功放音訊路由），v1 / v2 螢幕由 U-Boot 自動偵測。" },
+          { title: "不更動內建 Android", text: "質子 OS 僅從 TF1 啟動，內建 eMMC 以唯讀掛載於 /media/emmc/pN。目前為實驗性社群適配版本。" },
+        ],
+      },
+      "rg-353p": {
+        unsupported: [],
+        notes: [
+          { title: "手動選擇啟動主機板", text: "寫入時請在啟動主機板中選擇 Anbernic RG353P（自動套用橫版 R1/R2 鍵位與外置功放音訊路由），v1 / v2 螢幕由 U-Boot 自動偵測。" },
+          { title: "不更動內建 Android", text: "質子 OS 僅從 TF1 啟動，內建 eMMC 以唯讀掛載於 /media/emmc/pN。目前為實驗性社群適配版本。" },
+        ],
+      },
+      "rg-353ps": {
+        unsupported: [],
+        notes: [
+          { title: "手動選擇啟動主機板", text: "寫入時請在啟動主機板中選擇 Anbernic RG353PS（自動套用橫版 R1/R2 鍵位與外置功放音訊路由），v1 / v2 螢幕由 U-Boot 自動偵測。" },
+          { title: "實驗性社群適配", text: "基於主線 Linux、U-Boot 與 ROCKNIX 修補程式建置，暫未實機驗證；歡迎至 GitHub 回報測試結果與 gizlet.log。" },
+        ],
       },
       rg40xxh: {
         unsupported: [],

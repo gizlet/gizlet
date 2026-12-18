@@ -61,6 +61,12 @@ HTTP 200
 xpath "string(//h1)" == "R36MAX2"
 xpath "string(//details[@class='manual']//a[contains(@href, '.img.gz')]/@href)" == "https://gizlet.io/assets/releases/{{os_version}}/{{os_image_path}}"
 
+GET https://gizlet.io/install/rg353v?lang=en
+HTTP 200
+[Asserts]
+xpath "string(//h1)" == "RG353V"
+xpath "count(//details[@class='manual']//a[contains(@href, '.img.gz')])" == 1
+
 GET https://gizlet.io/install/rg-35xx-pro?lang=en
 HTTP 200
 [Asserts]
@@ -73,13 +79,14 @@ HTTP 200
 xpath "string(//h1)" == "TRIMUI Brick Pro"
 xpath "count(//details[@class='manual']//a[contains(@href, '.img.gz')])" == 1
 
-# Install is the first step: three cartridge decks leading to four-step guides, with no raw image links.
+# Install is the first step: four cartridge decks leading to four-step guides, with no raw image links.
 GET https://gizlet.io/install?lang=en
 HTTP 200
 [Asserts]
-xpath "count(//section[@id='choose']//*[@data-deck])" == 3
+xpath "count(//section[@id='choose']//*[@data-deck])" == 4
 xpath "count(//a[contains(@class,'m-card')][@href='/install/r36s'])" == 4
 xpath "count(//a[contains(@class,'m-card')][@href='/install/r36max2'])" == 1
+xpath "count(//a[contains(@class,'m-card')][@href='/install/rg353v'])" == 1
 xpath "count(//a[contains(@class,'m-card')][@href='/install/rg-35xx-pro'])" == 1
 xpath "count(//a[contains(@class,'deck-cart')][@href='/install/trimui-brick-pro'])" == 1
 xpath "count(//section[@id='choose']//a[contains(@href, '.img.gz')])" == 0

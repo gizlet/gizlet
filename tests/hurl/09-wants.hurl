@@ -12,10 +12,11 @@ jsonpath "$.handhelds[?(@.id == 'r35s')].wants" == 0
 GET {{base}}/api/v1/handhelds?status=supported
 HTTP 200
 [Asserts]
-jsonpath "$.handhelds" count == 15
+jsonpath "$.handhelds" count == 20
 jsonpath "$.handhelds[*].id" contains "r36s"
 jsonpath "$.handhelds[*].id" contains "r36max2"
 jsonpath "$.handhelds[*].id" contains "k36"
+jsonpath "$.handhelds[*].id" contains "rg353v"
 jsonpath "$.handhelds[*].id" contains "rg40xxh"
 jsonpath "$.handhelds[*].id" contains "rg-35xx-pro"
 jsonpath "$.handhelds[*].id" contains "trimui-brick-pro"
@@ -23,18 +24,19 @@ jsonpath "$.handhelds[0].can_vote" == false
 jsonpath "$.handhelds[1].can_vote" == false
 jsonpath "$.handhelds[?(@.id == 'r36s')].download_url" endsWith "/soc/rockchip/rk3326/gizlet-os-rk3326.img.gz"
 jsonpath "$.handhelds[?(@.id == 'r36max2')].download_url" endsWith "/soc/rockchip/rk3326/gizlet-os-rk3326.img.gz"
+jsonpath "$.handhelds[?(@.id == 'rg353v')].download_url" endsWith "/soc/rockchip/rk3566/gizlet-os-rk3566.img.gz"
 jsonpath "$.handhelds[?(@.id == 'rg-35xx-pro')].download_url" endsWith "/soc/allwinner/h700/gizlet-os-h700.img.gz"
 jsonpath "$.handhelds[?(@.id == 'trimui-brick-pro')].download_url" endsWith "/soc/allwinner/a133/gizlet-os-a133.img.gz"
 
 GET {{base}}/api/v1/handhelds?status=released&soc=rk3566
 HTTP 200
 [Asserts]
-jsonpath "$.total" == 0
+jsonpath "$.total" == 5
 jsonpath "$.soc" == "rk3566"
 jsonpath "$.soc_groups[?(@.id == 'rk3326')].count" == 3
+jsonpath "$.soc_groups[?(@.id == 'rk3566')].count" == 5
 jsonpath "$.soc_groups[?(@.id == 'h700')].count" == 11
 jsonpath "$.soc_groups[?(@.id == 'a133')].count" == 1
-jsonpath "$.soc_groups[?(@.id == 'rk3566')].count" == 0
 
 GET {{base}}/api/v1/handhelds?status=released&q=max+2
 HTTP 200
@@ -219,12 +221,12 @@ HTTP 200
 [Asserts]
 jsonpath "$.handhelds[0].id" == "r36h"
 jsonpath "$.handhelds[0].wants" == 1
-jsonpath "$.total" == 12
+jsonpath "$.total" == 11
 
 GET {{base}}/api/v1/handhelds?status=catalog
 HTTP 200
 [Asserts]
-jsonpath "$.total" == 578
+jsonpath "$.total" == 574
 jsonpath "$.pages" == 15
 jsonpath "$.soc" == null
 jsonpath "$.soc_groups[0].id" == "rk3326"
@@ -235,6 +237,8 @@ jsonpath "$.handhelds[0].wants" == 1
 jsonpath "$.handhelds[*].id" not contains "r36h"
 jsonpath "$.handhelds[*].id" not contains "k36"
 jsonpath "$.handhelds[*].id" not contains "r36s"
+jsonpath "$.handhelds[*].id" not contains "rg353v"
+jsonpath "$.handhelds[*].id" not contains "rg-353m"
 jsonpath "$.handhelds[*].id" not contains "rg-35xx-pro"
 jsonpath "$.handhelds[*].id" not contains "wiki:R36MAX_2"
 jsonpath "$.handhelds[*].id" not contains "wiki:GameForce_Chi"
@@ -254,9 +258,12 @@ GET {{base}}/api/v1/handhelds/catalog
 HTTP 200
 [Asserts]
 jsonpath "$.soc_groups[0].id" == "rk3326"
-jsonpath "$.soc_groups[1].id" == "h700"
-jsonpath "$.soc_groups[2].id" == "a133"
+jsonpath "$.soc_groups[1].id" == "rk3566"
+jsonpath "$.soc_groups[1].os_deck" == "rk3566"
+jsonpath "$.soc_groups[2].id" == "h700"
+jsonpath "$.soc_groups[3].id" == "a133"
 jsonpath "$.handhelds[?(@.id == 'r36s')].soc_group" == "rk3326"
+jsonpath "$.handhelds[?(@.id == 'rg353v')].soc_group" == "rk3566"
 jsonpath "$.handhelds[?(@.id == 'rg40xxh')].soc_group" == "h700"
 jsonpath "$.handhelds[?(@.id == 'trimui-brick-pro')].soc_group" == "a133"
 

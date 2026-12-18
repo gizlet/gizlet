@@ -951,8 +951,8 @@ test("the Flash tab opens a handheld's guide, one step at a time", async ({ page
   await ready(page, "install");
   await expect(page.locator("header nav a")).toHaveText(["首页", "Gizlets", "刷机", "创作", "Blog"]);
   await expect(page.locator(".flow-steps [aria-current=step] b")).toHaveText("选择掌机");
-  // Three game-cartridge-styled OS series decks, collapsed until clicked, with no raw image download links.
-  await expect(page.locator("#choose .deck-cart")).toHaveCount(3);
+  // Four game-cartridge-styled OS series decks, collapsed until clicked, with no raw image download links.
+  await expect(page.locator("#choose .deck-cart")).toHaveCount(4);
   await expect(page.locator('#choose a[href$=".img.gz"]')).toHaveCount(0);
   await expect(page.locator('.fan-drawer:not([hidden])')).toHaveCount(0);
   await page.locator('[data-toggle-deck="rk3326"]').click();
@@ -1080,6 +1080,14 @@ test("the Flash cartridge decks fan out responsively, open guides on click, and 
   await fanHit.click();
   await expect(page.locator('#fan-panel-h700')).toBeVisible();
   await expect(page.locator('#fan-panel-h700 [data-dock-name]')).toHaveText("RG35XX Pro");
+
+  await page.fill("#device-q", "353v");
+  const rk3566Hit = page.locator('#supported-hit button.hit-chip', { hasText: "RG353V" }).first();
+  await expect(rk3566Hit).toBeVisible();
+  await rk3566Hit.click();
+  await expect(page.locator('#fan-panel-rk3566')).toBeVisible();
+  await expect(page.locator('#fan-panel-rk3566 .m-card')).toHaveCount(5);
+  await expect(page.locator('#fan-panel-rk3566 [data-dock-name]')).toHaveText("RG353V");
 
   await page.fill("#device-q", "Brick Pro");
   const directHit = page.locator('#supported-hit a.hit-chip', { hasText: "TRIMUI Brick Pro" });

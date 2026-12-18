@@ -732,8 +732,8 @@ a.flow-link:hover { background: #ffffff26; }
 
 /* Install: game-cartridge-styled OS series decks and responsive fan expansion (behaviors/install-fan.js) */
 .choose-head { margin-bottom: 22px; }
-.deck-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 260px)); gap: 28px; align-items: start; }
-.choose[data-mode="rail"] .deck-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.deck-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 260px)); gap: 24px; align-items: start; }
+.choose[data-mode="rail"] .deck-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
 .choose[data-mode="mobile"] .deck-grid { grid-template-columns: minmax(0, 1fr); gap: 16px; }
 .deck-slot, .mobile-drawer-host, .shared-drawer-host, .fan-drawer, .fan-arena { min-width: 0; max-width: 100%; }
 .deck-slot { display: flex; flex-direction: column; }

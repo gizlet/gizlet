@@ -59,7 +59,7 @@ export function render(d, ctx) {
           <b>${g.imageName(d.image)}</b>
           ${release ? html`<span>${t.release} <b>${release.tag}</b></span>` : html`<span role="status">${t.releaseUnavailable}</span>`}
           ${sharedText ? html`<span>${sharedText}</span>` : ""}
-          ${d.selectMode === "manual" ? html`<span>${g.selectBoard(d.name)}</span>` : ""}
+          ${d.selectMode === "manual" ? html`<span>${d.deck === "h700" ? g.selectBoard(d.name) : g.selectBoardPlain(d.name)}</span>` : ""}
         </div>
       </div></li>
       <li><p>${rich(g.write)}</p></li>

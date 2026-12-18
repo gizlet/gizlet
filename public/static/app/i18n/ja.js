@@ -274,6 +274,11 @@ export default {
       variants: "クローン基板 R36S V12（8 GB eMMC）、V20、G80C / G80CA の Panel 8（ST7703）または Panel 9（NV3051D）",
       max2: "R36MAX2、1024×768",
       k36: "Kinhank K36（Clone Type 1・外付けアンプ）、Panel 8（ST7703）または Panel 9（NV3051D）",
+      rk3566_353v: "Anbernic RG353V（起動時に v1 NV3051D / v2 ST7703 パネルを自動判別、2 GB RAM、内蔵 Android eMMC は変更しません、実験版）",
+      rk3566_353vs: "Anbernic RG353VS（起動時に v1 NV3051D / v2 ST7703 パネルを自動判別、1 GB RAM、実験版）",
+      rk3566_353m: "Anbernic RG353M（起動時に v1 / v2 パネルを自動判別、メタル横型・外付けアンプ、内蔵 eMMC は保持、実験版）",
+      rk3566_353p: "Anbernic RG353P（起動時に v1 / v2 パネルを自動判別、横型デュアルブート・外付けアンプ、内蔵 eMMC は保持、実験版）",
+      rk3566_353ps: "Anbernic RG353PS（起動時に v1 / v2 パネルを自動判別、横型 1 GB Linux 専用・外付けアンプ、実験版）",
       h700_40h: "Anbernic RG40XX H（標準 / V2 パネル、LPDDR4・LPDDR3 ロット対応、実機確認済み）",
       h700_40v: "Anbernic RG40XX V（標準 / V2 パネル、シングルステック・RGB リング、同一 SoC プロファイル）",
       h700_35pro: "Anbernic RG35XX Pro（3.5 インチ 640×480 デュアルスティック、同一 SoC プロファイル）",
@@ -291,6 +296,7 @@ export default {
       collapse: "閉じる",
       variants: {
         rk3326: "RK3326 共通イメージ",
+        rk3566: "RK3566 共通イメージ",
         h700: "LPDDR4（標準）",
         "h700-lpddr3": "LPDDR3（2025/26 ロット）",
         a133: "A133P 専用イメージ",
@@ -304,6 +310,11 @@ export default {
           title: "R36 シリーズ",
           badge: "6 基板",
           summary: "機種・基板を選んで 4 ステップガイドへ · 起動時に自動判別",
+        },
+        rk3566: {
+          title: "Anbernic RG353",
+          badge: "5 機種",
+          summary: "機種を選んで 4 ステップガイドへ · 手動選択・v1/v2 パネル自動判別・内蔵 eMMC 保持",
         },
         h700: {
           title: "Anbernic RG XX",
@@ -329,6 +340,11 @@ export default {
         "r36s-g80c": { sub: "3.5\" 640×480 · Clone Type 2", note: "eMMC なしクローン基板 G80C / G80CA-MB V1.1–V1.3。起動時に自動判別します。" },
         r36max2: { sub: "4.5\" 1024×768 · 自動判別", note: "1024×768 レイアウト、内蔵 Wi-Fi、ヘッドホン/スピーカー自動切替にそのまま対応します。" },
         k36: { sub: "3.5\" 640×480 · 外付けアンプ", note: "Clone Type 1 外付けアンプ機種。デスクトップアプリで起動ボードに Kinhank K36 を手動選択します。" },
+        rg353v: { sub: "3.5\" 640×480 縦型 · 2 GB", note: "RK3566 の既定ボード。起動時に v1/v2 パネルを自動判別し、内蔵 Android eMMC は変更せず TF1 から起動します（実験版）。" },
+        "rg-353vs": { sub: "3.5\" 640×480 縦型 · 1 GB", note: "1 GB Linux 専用縦型（eMMC なし）。書き込み時に Anbernic RG353VS を手動選択します（v1/v2 パネル自動判別・実験版）。" },
+        "rg-353m": { sub: "3.5\" 640×480 メタル横型", note: "メタル筐体・ホールスティック・外付けアンプ機種。Anbernic RG353M を選択し、内蔵 Android eMMC は保持されます（実験版）。" },
+        "rg-353p": { sub: "3.5\" 640×480 横型 · 2 GB", note: "横型デュアルブート・外付けアンプ機種。Anbernic RG353P を選択し、内蔵 Android eMMC は保持されます（実験版）。" },
+        "rg-353ps": { sub: "3.5\" 640×480 横型 · 1 GB", note: "横型 1 GB Linux 専用・外付けアンプ機種。書き込み時に Anbernic RG353PS を手動選択します（実験版）。" },
         rg40xxh: { sub: "4.0\" 640×480 横型", note: "2026-05 LPDDR3 + V2 パネル実機で検証済み（画面・Panfrost・Wi-Fi/BT・DE33 OSD・RGB リング）。" },
         "rg-40xx-v": { sub: "4.0\" 640×480 縦型", note: "書き込み時に Anbernic RG40XX V を選択（映らない場合は V2 Panel）。スティック RGB リング対応。" },
         "rg-35xx-pro": { sub: "3.5\" 640×480 デュアルスティック", note: "起動ボードに Anbernic RG35XX Pro を選択。新ロットで起動しない場合は LPDDR3 版を使用してください。" },
@@ -366,6 +382,7 @@ export default {
       sharedWith: (names) => `${names} も同じイメージを使います。画面設定は起動時に携帯機が選びます。`,
       sharedManual: (names) => `${names} と共通のイメージを使います。`,
       selectBoard: (name) => `カード作成時に「起動ボード」から ${name} を手動で選択してください（画面が暗い場合は Rev6 / V2 Panel に切り替えます）。`,
+      selectBoardPlain: (name) => `カード作成時に「起動ボード」から ${name} を手動で選択してください。`,
       manualVariants: "通常ロットは LPDDR4 版を使用してください。2025/2026 年の新ロットで起動しない場合は LPDDR3 版を書き込みます。",
       write: "カードリーダー、カード名、容量を確認して「消去して書き込む」を選びます。*カード全体に書き込むと、そのカードの内容はすべて消去されます。*",
       verify: "検証が完了するのを待ってから、カードを安全に取り出します。",
@@ -390,6 +407,41 @@ export default {
       k36: {
         unsupported: [],
         notes: [{ title: "起動ボードの手動選択", text: "Kinhank K36 は自動判別されないため、デスクトップアプリ（または GIZLETBOOT の dtbs/selection.txt）で Kinhank K36 を選択してください。" }],
+      },
+      rg353v: {
+        unsupported: [],
+        notes: [
+          { title: "実験的なコミュニティビルド", text: "RG353V は RK3566 イメージの既定ボード（手動選択・実機未検証）で、メインライン Linux・U-Boot・ROCKNIX パッチから構築しています。v1（NV3051D）と v2（ST7703）パネルは起動時に U-Boot が自動判別します。" },
+          { title: "内蔵 Android eMMC は保持", text: "Gizlet OS は外部 TF1 カードからのみ起動し、内蔵 eMMC は /media/emmc/pN に読み取り専用でマウントされます。TF1 を抜けばいつでも純正 Android に戻せます。" },
+        ],
+      },
+      "rg-353vs": {
+        unsupported: [],
+        notes: [
+          { title: "起動ボードの手動選択", text: "書き込み時に起動ボードとして Anbernic RG353VS を選択してください（または GIZLETBOOT/dtbs/selection.txt に rg353vs.dtb を記載）。v1 / v2 パネルは起動時に自動判別されます。" },
+          { title: "実験的なコミュニティビルド", text: "メインライン Linux・U-Boot・ROCKNIX パッチから構築した未検証ビルドです。テスト結果や gizlet.log は GitHub でお寄せください。" },
+        ],
+      },
+      "rg-353m": {
+        unsupported: [],
+        notes: [
+          { title: "起動ボードの手動選択", text: "書き込み時に Anbernic RG353M を選択してください（横型 R1/R2 配置と外付けスピーカーアンプ制御を有効化）。v1 / v2 パネルは自動判別されます。" },
+          { title: "内蔵 Android eMMC は保持", text: "TF1 からのみ起動し、内蔵 eMMC は /media/emmc/pN に読み取り専用マウントされます。実験的なコミュニティビルドです。" },
+        ],
+      },
+      "rg-353p": {
+        unsupported: [],
+        notes: [
+          { title: "起動ボードの手動選択", text: "書き込み時に Anbernic RG353P を選択してください（横型 R1/R2 配置と外付けスピーカーアンプ制御を有効化）。v1 / v2 パネルは自動判別されます。" },
+          { title: "内蔵 Android eMMC は保持", text: "TF1 からのみ起動し、内蔵 eMMC は /media/emmc/pN に読み取り専用マウントされます。実験的なコミュニティビルドです。" },
+        ],
+      },
+      "rg-353ps": {
+        unsupported: [],
+        notes: [
+          { title: "起動ボードの手動選択", text: "書き込み時に Anbernic RG353PS を選択してください（横型 R1/R2 配置と外付けスピーカーアンプ制御を有効化）。v1 / v2 パネルは自動判別されます。" },
+          { title: "実験的なコミュニティビルド", text: "メインライン Linux・U-Boot・ROCKNIX パッチから構築した未検証ビルドです。テスト結果や gizlet.log は GitHub でお寄せください。" },
+        ],
       },
       rg40xxh: {
         unsupported: [],

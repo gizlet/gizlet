@@ -274,6 +274,11 @@ export default {
       variants: "Clone boards R36S V12 (8 GB eMMC), V20 and G80C / G80CA with Panel 8 (ST7703) or Panel 9 (NV3051D)",
       max2: "R36MAX2, 1024×768",
       k36: "Kinhank K36 (Clone Type 1 with external speaker amp), Panel 8 (ST7703) or Panel 9 (NV3051D)",
+      rk3566_353v: "Anbernic RG353V (v1 NV3051D & v2 ST7703 panels auto-detected at boot, 2 GB RAM, dual-boot eMMC untouched, experimental)",
+      rk3566_353vs: "Anbernic RG353VS (v1 NV3051D & v2 ST7703 panels auto-detected at boot, 1 GB RAM, experimental)",
+      rk3566_353m: "Anbernic RG353M (v1 & v2 panels auto-detected at boot, metal shell, stereo external amp, eMMC untouched, experimental)",
+      rk3566_353p: "Anbernic RG353P (v1 & v2 panels auto-detected at boot, horizontal shell, stereo external amp, eMMC untouched, experimental)",
+      rk3566_353ps: "Anbernic RG353PS (v1 & v2 panels auto-detected at boot, horizontal 1 GB Linux-only, stereo external amp, experimental)",
       h700_40h: "Anbernic RG40XX H (standard and V2 panels, LPDDR4 and LPDDR3 batches, hardware verified)",
       h700_40v: "Anbernic RG40XX V (standard and V2 panels, single stick and RGB ring, same-SoC profile)",
       h700_35pro: "Anbernic RG35XX Pro (3.5\" 640×480 dual sticks, same-SoC profile)",
@@ -291,6 +296,7 @@ export default {
       collapse: "Close",
       variants: {
         rk3326: "RK3326 shared image",
+        rk3566: "RK3566 shared image",
         h700: "LPDDR4 (standard)",
         "h700-lpddr3": "LPDDR3 (2025/26 rev)",
         a133: "A133P image",
@@ -304,6 +310,11 @@ export default {
           title: "R36 Family",
           badge: "6 boards",
           summary: "Pick your model or board to start the 4-step guide · auto panel detection",
+        },
+        rk3566: {
+          title: "Anbernic RG353",
+          badge: "5 models",
+          summary: "Pick your model to start the 4-step guide · manual board selection, auto v1/v2 panel, eMMC untouched",
         },
         h700: {
           title: "Anbernic RG XX",
@@ -329,6 +340,11 @@ export default {
         "r36s-g80c": { sub: "3.5\" 640×480 · Clone Type 2", note: "Common no-eMMC clone boards G80C / G80CA-MB V1.1–V1.3; auto-detected at boot." },
         r36max2: { sub: "4.5\" 1024×768 · Auto", note: "Automatically enables the 1024×768 layout, onboard Wi-Fi, and headphone/speaker switching." },
         k36: { sub: "3.5\" 640×480 · Ext. amp", note: "Clone Type 1 with external speaker amp; pick Kinhank K36 manually in the desktop app when flashing." },
+        rg353v: { sub: "3.5\" 640×480 vertical · 2 GB", note: "Default RK3566 DTB; auto-detects v1/v2 panels at boot, boots from TF1 without modifying Android eMMC (experimental, community-tested)." },
+        "rg-353vs": { sub: "3.5\" 640×480 vertical · 1 GB", note: "Linux-only 1 GB vertical unit (no eMMC); pick Anbernic RG353VS when flashing, v1/v2 panels auto-detected (experimental)." },
+        "rg-353m": { sub: "3.5\" 640×480 horizontal · metal", note: "Metal horizontal unit with external speaker amp and Hall sticks; pick Anbernic RG353M, Android eMMC stays untouched (experimental)." },
+        "rg-353p": { sub: "3.5\" 640×480 horizontal · 2 GB", note: "SNES-style horizontal dual-boot unit with external speaker amp; pick Anbernic RG353P, Android eMMC stays untouched (experimental)." },
+        "rg-353ps": { sub: "3.5\" 640×480 horizontal · 1 GB", note: "SNES-style horizontal 1 GB Linux-only unit with external speaker amp; pick Anbernic RG353PS when flashing (experimental)." },
         rg40xxh: { sub: "4.0\" 640×480 horizontal", note: "Verified on 2026-05 LPDDR3 + V2 panel hardware (display, Panfrost, Wi-Fi/BT, DE33 OSD, stick RGB rings)." },
         "rg-40xx-v": { sub: "4.0\" 640×480 vertical", note: "Select Anbernic RG40XX V when flashing; switch to V2 Panel if the screen stays dark. Supports stick RGB rings." },
         "rg-35xx-pro": { sub: "3.5\" 640×480 dual sticks", note: "Select Anbernic RG35XX Pro as the start board for dual sticks; use the LPDDR3 build on newer RAM revisions." },
@@ -366,6 +382,7 @@ export default {
       sharedWith: (names) => `Shared with the ${names}: each handheld picks its screen settings at boot.`,
       sharedManual: (names) => `Shared with ${names}.`,
       selectBoard: (name) => `Choose ${name} under Start board when writing the card (switch to Rev6 / V2 Panel if the display stays dark).`,
+      selectBoardPlain: (name) => `Choose ${name} under Start board when writing the card.`,
       manualVariants: "Use the standard LPDDR4 build first; if a 2025/2026 revision does not power on, flash the LPDDR3 build instead.",
       write: "Check the reader, card name and capacity, then choose Erase and Write. *A full write erases everything on the selected card.*",
       verify: "Wait for verification to finish, then eject the card safely.",
@@ -390,6 +407,41 @@ export default {
       k36: {
         unsupported: [],
         notes: [{ title: "Manual board selection", text: "Kinhank K36 is not auto-detected. Pick Kinhank K36 as the Start board in the Gizlet desktop app (or in dtbs/selection.txt on GIZLETBOOT)." }],
+      },
+      rg353v: {
+        unsupported: [],
+        notes: [
+          { title: "Experimental community build", text: "RG353V uses manual board selection (default DTB in the RK3566 image) and is built from mainline Linux + U-Boot + ROCKNIX patches without in-house hardware testing yet. Mainline U-Boot probes v1 (NV3051D) and v2 (ST7703) panels automatically." },
+          { title: "Android eMMC untouched", text: "Gizlet OS boots exclusively from TF1 and mounts internal eMMC read-only at /media/emmc/pN. Remove the TF1 card to boot back into stock Android anytime." },
+        ],
+      },
+      "rg-353vs": {
+        unsupported: [],
+        notes: [
+          { title: "Manual board selection", text: "Pick Anbernic RG353VS under Start board when flashing (or write rg353vs.dtb to dtbs/selection.txt on GIZLETBOOT). Mainline U-Boot auto-detects v1 and v2 panels at boot." },
+          { title: "Experimental community build", text: "Built from mainline Linux, U-Boot, and ROCKNIX patches without in-house hardware testing yet; please report feedback and gizlet.log on GitHub." },
+        ],
+      },
+      "rg-353m": {
+        unsupported: [],
+        notes: [
+          { title: "Manual board selection", text: "Pick Anbernic RG353M under Start board when flashing (enables horizontal R1/R2 mapping and external speaker amp routing). v1 and v2 panels are detected automatically." },
+          { title: "Android eMMC untouched", text: "Gizlet OS boots exclusively from TF1 and mounts internal eMMC read-only at /media/emmc/pN. Experimental community-tested build." },
+        ],
+      },
+      "rg-353p": {
+        unsupported: [],
+        notes: [
+          { title: "Manual board selection", text: "Pick Anbernic RG353P under Start board when flashing (enables horizontal R1/R2 mapping and external speaker amp routing). v1 and v2 panels are detected automatically." },
+          { title: "Android eMMC untouched", text: "Gizlet OS boots exclusively from TF1 and mounts internal eMMC read-only at /media/emmc/pN. Experimental community-tested build." },
+        ],
+      },
+      "rg-353ps": {
+        unsupported: [],
+        notes: [
+          { title: "Manual board selection", text: "Pick Anbernic RG353PS under Start board when flashing (enables horizontal R1/R2 mapping and external speaker amp routing). v1 and v2 panels are detected automatically." },
+          { title: "Experimental community build", text: "Built from mainline Linux, U-Boot, and ROCKNIX patches without in-house hardware testing yet; please report feedback and gizlet.log on GitHub." },
+        ],
       },
       rg40xxh: {
         unsupported: [],

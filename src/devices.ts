@@ -16,18 +16,18 @@ interface Port {
 }
 export type DeviceView = PortProgress | "released";
 export type HandheldForm = "vert" | "vert-no" | "vert-one" | "horiz" | "horiz-no" | "mini" | "cube" | "clam";
-export type DeckId = "rk3326" | "h700" | "a133";
+export type DeckId = "rk3326" | "rk3566" | "h700" | "a133";
 export type CardTagKind = "verified" | "auto" | "manual" | "community";
 
 /**
- * Canonical SoC groups, ordered with the three shipped Gizlet OS image SoCs first (`rk3326`, `h700`,
- * `a133`), followed by major retro-Linux and handheld chipset families.
+ * Canonical SoC groups, ordered with the four shipped Gizlet OS image SoCs first (`rk3326`,
+ * `rk3566`, `h700`, `a133`), followed by major retro-Linux and handheld chipset families.
  */
 export const SOC_GROUPS = [
   { id: "rk3326", osDeck: "rk3326" as DeckId | null, label: "RK3326" },
+  { id: "rk3566", osDeck: "rk3566" as DeckId | null, label: "RK3566" },
   { id: "h700", osDeck: "h700" as DeckId | null, label: "Allwinner H700" },
   { id: "a133", osDeck: "a133" as DeckId | null, label: "Allwinner A133" },
-  { id: "rk3566", osDeck: null as DeckId | null, label: "RK3566" },
   { id: "rockchip", osDeck: null as DeckId | null, label: "Rockchip" },
   { id: "allwinner", osDeck: null as DeckId | null, label: "Allwinner" },
   { id: "amlogic", osDeck: null as DeckId | null, label: "Amlogic" },
@@ -129,12 +129,21 @@ export interface Supported extends Handheld {
 const RK3326_R36S_BOARDS = ["rockchip.rk3326", "gameconsole.r36", "gameconsole.r36s"] as const;
 const RK3326_R36_BOARDS = ["rockchip.rk3326", "gameconsole.r36"] as const;
 const RK3326_ONLY_BOARDS = ["rockchip.rk3326"] as const;
+const RK3566_BOARDS = ["rockchip.rk3566"] as const;
 const H700_BOARDS = ["allwinner.h700"] as const;
 const H700_VARIANTS: readonly VariantDef[] = [
   { id: "h700", boards: ["allwinner.h700"] },
   { id: "h700-lpddr3", boards: ["allwinner.h700-lpddr3"] },
 ];
 const A133_BOARDS = ["allwinner.a133"] as const;
+
+const RK3566_SPECS_BASE = {
+  soc: "Rockchip RK3566",
+  cpu: "4× Cortex-A55, 1.8 GHz",
+  gpu: "Mali-G52 MP2",
+  screen: '3.5", 640×480 IPS',
+  storage: "microSD (TF1)",
+};
 
 const H700_SPECS_BASE = {
   soc: "Allwinner H700",
@@ -145,8 +154,9 @@ const H700_SPECS_BASE = {
 };
 
 /**
- * Supported handhelds across the three shipped Gizlet OS SoC images:
- * Rockchip RK3326 (R36 family), Allwinner H700 (Anbernic RG XX family), and Allwinner A133P (TRIMUI Brick Pro).
+ * Supported handhelds across the four shipped Gizlet OS SoC images:
+ * Rockchip RK3326 (R36 family), Rockchip RK3566 (Anbernic RG353 family),
+ * Allwinner H700 (Anbernic RG XX family), and Allwinner A133P (TRIMUI Brick Pro).
  * Every `id` matches `src/handheld-catalog.json` so existing votes and port records carry over cleanly.
  */
 export const SUPPORTED: Supported[] = [
@@ -226,6 +236,101 @@ export const SUPPORTED: Supported[] = [
     panels: ["k36"],
     boards: RK3326_ONLY_BOARDS,
     image: "R36",
+    slot: "TF1",
+  },
+  {
+    id: "rg353v",
+    name: "RG353V",
+    maker: "Anbernic",
+    soc: "Rockchip RK3566",
+    screen: '3.5", 640×480',
+    status: "supported",
+    form: "vert",
+    body: "body-plum",
+    deck: "rk3566",
+    selectMode: "manual",
+    verified: false,
+    dtb: "rg353v.dtb",
+    specs: { ...RK3566_SPECS_BASE, ram: "2 GB LPDDR4" },
+    panels: ["rk3566_353v"],
+    boards: RK3566_BOARDS,
+    image: "RK3566",
+    slot: "TF1",
+  },
+  {
+    id: "rg-353vs",
+    name: "RG353VS",
+    maker: "Anbernic",
+    soc: "Rockchip RK3566",
+    screen: '3.5", 640×480',
+    status: "supported",
+    form: "vert",
+    body: "body-smoke",
+    deck: "rk3566",
+    selectMode: "manual",
+    verified: false,
+    dtb: "rg353vs.dtb",
+    specs: { ...RK3566_SPECS_BASE, ram: "1 GB LPDDR4" },
+    panels: ["rk3566_353vs"],
+    boards: RK3566_BOARDS,
+    image: "RK3566",
+    slot: "TF1",
+  },
+  {
+    id: "rg-353m",
+    name: "RG353M",
+    maker: "Anbernic",
+    soc: "Rockchip RK3566",
+    screen: '3.5", 640×480',
+    status: "supported",
+    form: "horiz",
+    body: "body-cobalt",
+    deck: "rk3566",
+    selectMode: "manual",
+    verified: false,
+    dtb: "rg353m.dtb",
+    specs: { ...RK3566_SPECS_BASE, ram: "2 GB LPDDR4" },
+    panels: ["rk3566_353m"],
+    boards: RK3566_BOARDS,
+    image: "RK3566",
+    slot: "TF1",
+  },
+  {
+    id: "rg-353p",
+    name: "RG353P",
+    maker: "Anbernic",
+    soc: "Rockchip RK3566",
+    screen: '3.5", 640×480',
+    status: "supported",
+    form: "horiz",
+    body: "body-silver",
+    deck: "rk3566",
+    selectMode: "manual",
+    verified: false,
+    dtb: "rg353p.dtb",
+    specs: { ...RK3566_SPECS_BASE, ram: "2 GB LPDDR4" },
+    panels: ["rk3566_353p"],
+    boards: RK3566_BOARDS,
+    image: "RK3566",
+    slot: "TF1",
+  },
+  {
+    id: "rg-353ps",
+    name: "RG353PS",
+    maker: "Anbernic",
+    soc: "Rockchip RK3566",
+    screen: '3.5", 640×480',
+    status: "supported",
+    form: "horiz",
+    body: "body-ivory",
+    deck: "rk3566",
+    selectMode: "manual",
+    verified: false,
+    dtb: "rg353ps.dtb",
+    specs: { ...RK3566_SPECS_BASE, ram: "1 GB LPDDR4" },
+    panels: ["rk3566_353ps"],
+    boards: RK3566_BOARDS,
+    image: "RK3566",
     slot: "TF1",
   },
   {
@@ -520,7 +625,7 @@ function cardFromSupported(id: string, extraSearch = ""): DeckCardDef {
     body: h.body,
     rgb: h.rgb,
     dtb: h.dtb,
-    tagKind: h.verified ? "verified" : h.deck === "rk3326" && h.selectMode === "manual" ? "manual" : "community",
+    tagKind: h.verified ? "verified" : (h.deck === "rk3326" || h.deck === "rk3566") && h.selectMode === "manual" ? "manual" : "community",
     search: [h.name, h.id, h.maker, h.soc, h.dtb, extraSearch].filter(Boolean).join(" ").toLowerCase(),
   };
 }
@@ -585,6 +690,23 @@ export const IMAGE_DECKS: readonly ImageDeckDef[] = [
     ],
   },
   {
+    id: "rk3566",
+    soc: "Rockchip RK3566",
+    thumbs: [
+      { form: "vert", body: "body-smoke", label: "VS" },
+      { form: "vert", body: "body-plum", label: "353V" },
+      { form: "horiz", body: "body-cobalt", label: "353M" },
+    ],
+    variants: [{ id: "rk3566", boards: RK3566_BOARDS }],
+    cards: [
+      cardFromSupported("rg353v", "rg-353v rg353 v1 v2 emmc android vertical"),
+      cardFromSupported("rg-353vs", "rg353vs rg353 v1 v2 vertical"),
+      cardFromSupported("rg-353m", "rg353m rg353 metal horizontal"),
+      cardFromSupported("rg-353p", "rg353p rg353 horizontal"),
+      cardFromSupported("rg-353ps", "rg353ps rg353 horizontal"),
+    ],
+  },
+  {
     id: "h700",
     soc: "Allwinner H700",
     thumbs: [
@@ -627,7 +749,6 @@ const WANTED: Handheld[] = [
   { id: "ogs", name: "ODROID-GO Super", maker: "Hardkernel", soc: "Rockchip RK3326", screen: '5", 854×480', status: "wanted" },
   { id: "rgb10", name: "RGB10", maker: "Powkiddy", soc: "Rockchip RK3326", screen: '3.5", 480×320', status: "wanted" },
   { id: "rgb20s", name: "RGB20S", maker: "Powkiddy", soc: "Rockchip RK3326", screen: '3.5", 640×480', status: "wanted" },
-  { id: "rg353v", name: "RG353V", maker: "Anbernic", soc: "Rockchip RK3566", screen: '3.5", 640×480', status: "wanted" },
   { id: "rgb30", name: "RGB30", maker: "Powkiddy", soc: "Rockchip RK3566", screen: '4", 720×720', status: "wanted" },
   { id: "trimui-brick-hammer-pro-u", name: "TRIMUI Brick Hammer Pro U", maker: "TRIMUI", soc: "Qualcomm Snapdragon G2 Gen 1", screen: '3.95", 1024×768', status: "wanted" },
 ];
@@ -789,7 +910,7 @@ export function listHandhelds(
 type ListView = Exclude<DeviceView, "released">;
 
 /**
- * The Install page (public/static/app/views/install.js): three OS image decks that fan out into
+ * The Install page (public/static/app/views/install.js): four OS image decks that fan out into
  * every supported handheld/board with direct image downloads, followed by the catalog list to vote in.
  */
 export function installData(
