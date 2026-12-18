@@ -218,7 +218,7 @@ export default {
     macNote: "Apple シリコンと Intel、macOS 14 以降",
     macAppleSilicon: "Apple シリコン",
     win: "Windows",
-    winNote: "x64、Windows 10 バージョン 2004 以降",
+    winNote: "x64、Windows 10 バージョン 1809 以降",
     download: "ダウンロード",
     handheldsTitle: "お使いの機種がない場合",
     count: (supported, total) => `対応済み ${supported} 機種・カタログ ${total} 件`,

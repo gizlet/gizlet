@@ -218,7 +218,7 @@ export default {
     macNote: "Apple silicon and Intel, macOS 14 or later",
     macAppleSilicon: "Apple silicon",
     win: "Windows",
-    winNote: "x64, Windows 10 version 2004 or later",
+    winNote: "x64, Windows 10 version 1809 or later",
     download: "Download",
     handheldsTitle: "Not on the list?",
     count: (supported, total) => `${supported} supported · ${total} in catalog`,
