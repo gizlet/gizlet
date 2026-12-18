@@ -244,6 +244,19 @@ test("Postgres schema matches defaultScore in gizlet_rank_score(), omits legacy 
       (await db.pool.query<{ n: number }>("SELECT count(*)::int AS n FROM marks WHERE repo = 'github.com/test/from-collection'")).rows[0]!.n,
       0,
     );
+
+    // Trigger also tombstones hosted_gizlets and clears github_repository_id when deleted directly.
+    await db.pool.query(
+      `INSERT INTO hosted_gizlets (repo, owner, slug, app_id, name, repository_id, version, github_repository_id, created_at)
+       VALUES ('gizlet.io/test/zombie', 'test', 'zombie', 'io.test.zombie', 'Zombie', 900001, '0.1.0', 777001, $1)`,
+      [new Date(now)],
+    );
+    await db.pool.query("INSERT INTO deleted_gizlets (repo, purged_at) VALUES ('gizlet.io/test/zombie', $1)", [new Date(now)]);
+    const { rows: [hostedRow] } = await db.pool.query<{ deleted_at: Date | null; github_repository_id: number | null }>(
+      "SELECT deleted_at, github_repository_id FROM hosted_gizlets WHERE repo = 'gizlet.io/test/zombie'",
+    );
+    assert.ok(hostedRow?.deleted_at !== null, "hosted_gizlets.deleted_at must be set on delete");
+    assert.equal(hostedRow?.github_repository_id, null, "github_repository_id must be cleared on delete");
   } finally {
     await db.close();
   }
