@@ -41,7 +41,7 @@ A gizlet keeps its newest **2 unpinned dev builds** plus both `stable_tag` and `
 | Agents (`gizlet-publish.py`) | `Authorization: Bearer <token>` from the device flow with `client_id` `gizlet-publish` | The publish endpoints below (both hosted and GitHub-linked repos the account manages) except binding a repository and deleting a gizlet; nothing else on the API |
 | Scripts and other CI | `Authorization: Bearer gzk_…`, a personal key with the `publish` scope | As the agents' token |
 | A bound repository's GitHub Actions | `Authorization: Bearer <GitHub Actions OIDC token>`, audience `https://gizlet.io/api` | Open, upload and submit builds of the gizlet bound to that repository, from a `push` to its default branch; no stable-pointer changes |
-| Per-build upload token | `Authorization: Bearer <upload_token>` returned by `POST …/builds` | Only `PUT …/builds/{n}/packages`, `PUT …/builds/{n}/blobs/{sha256}/{part}`, and `POST …/builds/{n}/submit` for that single build until submitted or expired (24 h). Verified purely against D1 — no session/GitHub lookup per part. |
+| Per-build upload token | `Authorization: Bearer <upload_token>` returned by `POST …/builds` | Only `PUT …/builds/{n}/packages`, `PUT …/builds/{n}/blobs/{sha256}/{part}`, and `POST …/builds/{n}/submit` for that single build until submitted or expired (24 h). Verified purely against Postgres — no session/GitHub lookup per part. |
 
 The device flow (RFC 8628, as Gizlet OS uses it):
 
@@ -219,7 +219,7 @@ Returns `200`:
 
 ### Step 3 — `PUT H/builds/{build}/blobs/{sha256}/{part}`
 
-Upload part `part` (1 to `parts`) of a missing blob as the raw `application/octet-stream` body with `Content-Length` and `Authorization: Bearer <upload_token>` (D1-only authentication; no cookies or GitHub calls). Every part except the last is `part_size` bytes (default 16 MiB).
+Upload part `part` (1 to `parts`) of a missing blob as the raw `application/octet-stream` body with `Content-Length` and `Authorization: Bearer <upload_token>` (Postgres token authentication; no cookies or GitHub calls). Every part except the last is `part_size` bytes (default 16 MiB).
 
 - Single-part blobs (`parts == 1`) are written straight to R2 with native `{ sha256 }` validation.
 - Multi-part blobs (`parts > 1`) use R2 multipart uploads; parts may be uploaded concurrently (recommended: 3 concurrent requests, 120 s timeout, exponential backoff on 5xx/408/429/network errors).

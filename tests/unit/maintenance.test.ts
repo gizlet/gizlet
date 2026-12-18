@@ -4,47 +4,52 @@ import pg from "pg";
 import type { Env } from "../../src/env.ts";
 import { fameWork } from "../../src/fame.ts";
 import { cleanup, scheduledFame } from "../../src/maintenance.ts";
-import { d1, migrated } from "./d1-sqlite.ts";
+import { createTestPg, seedUser, testEnv } from "./pg-test.ts";
 
-function fixture() {
-  const db = migrated();
-  const env = { DB: d1(db), HYPERDRIVE: { connectionString: "postgres://localhost:1" } } as unknown as Env;
+async function fixture() {
+  const db = await createTestPg();
+  const env = testEnv(db.pool) as unknown as Env;
   return { db, env };
 }
 
-test("idle Fame maintenance releases stale render locks without using Postgres", async (t) => {
-  const { db, env } = fixture();
+test("idle Fame maintenance releases stale render locks without calling authors", async (t) => {
+  const { db, env } = await fixture();
   t.after(() => db.close());
+  await seedUser(db.pool, "a");
   const query = t.mock.method(pg.Pool.prototype, "query", () => { throw Error("unexpected query"); });
   const connect = t.mock.method(pg.Pool.prototype, "connect", () => { throw Error("unexpected connection"); });
-  db.exec(`UPDATE seasons SET backfilled_at=1;
-    INSERT INTO fame_cards(user_id,season,side,frame,rendering_at) VALUES ('a',0,'front','card',1);
-    INSERT INTO fame_pending(kind,target,created_at) VALUES ('author','repo',1)`);
+  await db.pglite.exec(`
+    UPDATE seasons SET backfilled_at = to_timestamp(1);
+    INSERT INTO fame_cards(user_id, season, side, frame, rendering_at) VALUES ('a', 0, 'front', 'card', to_timestamp(1));
+    INSERT INTO fame_pending(kind, target, created_at) VALUES ('author', 'repo', to_timestamp(1));
+  `);
   await scheduledFame(env, () => assert.fail("unexpected author check"));
-  assert.equal(db.prepare("SELECT rendering_at FROM fame_cards").get()!.rendering_at, null);
+  const card = (await db.pool.query<{ rendering_at: Date | null }>("SELECT rendering_at FROM fame_cards")).rows[0];
+  assert.equal(card?.rendering_at, null);
   assert.equal(query.mock.callCount(), 0);
   assert.equal(connect.mock.callCount(), 0);
 });
 
 test("Fame handles backfill, both pending kinds and settlement when due", async (t) => {
-  const { db, env } = fixture();
+  const { db, env } = await fixture();
   t.after(() => db.close());
   const tick = () => scheduledFame(env, () => async () => false);
   assert.equal(await fameWork(env), "backfill");
   await tick();
   assert.equal(await fameWork(env), null);
   for (const kind of ["gizlet", "device"]) {
-    db.prepare("INSERT INTO fame_pending(kind,target,user_id,created_at) VALUES (?,?,?,1)").run(kind, "test", kind === "device" ? "u" : "");
+    await db.pool.query("INSERT INTO fame_pending(kind, target, user_id, created_at) VALUES ($1, $2, $3, to_timestamp(1))", [kind, "test", kind === "device" ? "u" : ""]);
     assert.equal(await fameWork(env), "judge");
     await tick();
     assert.equal(await fameWork(env), null);
   }
-  db.prepare("UPDATE seasons SET ends_at=?").run(Date.now());
+  await db.pool.query("UPDATE seasons SET ends_at = $1", [new Date(Date.now())]);
   assert.equal(await fameWork(env), null);
-  db.exec("UPDATE seasons SET ends_at=1");
+  await db.pool.query("UPDATE seasons SET ends_at = to_timestamp(1)");
   assert.equal(await fameWork(env), "settle");
   await tick();
-  assert.ok(db.prepare("SELECT settled_at FROM seasons").get()!.settled_at);
+  const season = (await db.pool.query<{ settled_at: Date | null }>("SELECT settled_at FROM seasons WHERE number = 0")).rows[0];
+  assert.ok(season?.settled_at);
 });
 
 test("each cleanup tick tries both queues on one pool even after a cloud failure", async (t) => {

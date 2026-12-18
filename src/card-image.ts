@@ -4,6 +4,8 @@
  * REDRAW_MS: within that, the last drawing is answered. A past season's changes only with its version.
  */
 
+import { fromMs, pgWrite, queryOne, toMsOrNull, type PgEnv } from "./pg.ts";
+
 export const CARD_SIDES = ["front", "back"] as const;
 export type CardSide = (typeof CARD_SIDES)[number];
 /** `card` is the card alone on a transparent ground; `og` is the card on a dark ground for link previews. */
@@ -20,8 +22,7 @@ export const WAIT_MS = 15_000;
 export class CardBusy extends Error {}
 
 /** What of the Worker's environment the cache uses. */
-export interface CardEnv {
-  DB: D1Database;
+export interface CardEnv extends PgEnv {
   BUCKET: R2Bucket;
 }
 
@@ -47,6 +48,16 @@ interface CardRow {
   rendering_at: number | null;
 }
 
+function normalizeCardRow(raw: { version: string | null; object: string | null; rendered_at: Date | string | number | null; rendering_at: Date | string | number | null } | null): CardRow | null {
+  if (!raw) return null;
+  return {
+    version: raw.version,
+    object: raw.object,
+    rendered_at: toMsOrNull(raw.rendered_at),
+    rendering_at: toMsOrNull(raw.rendering_at),
+  };
+}
+
 export interface CardImage {
   body: ReadableStream;
   /** The version it shows, which may be older than the card's for up to REDRAW_MS. */
@@ -60,9 +71,13 @@ export interface CardImage {
  * at a time draws a face; the others answer the last drawing, or wait up to `wait` ms for the first.
  */
 export async function cardImage(env: CardEnv, face: CardFace, card: CardVersion, draw: () => Promise<ArrayBuffer>, now = Date.now(), wait = WAIT_MS): Promise<CardImage> {
+  const db = pgWrite(env);
   const { userId, side, frame } = face;
   const where = [userId, face.season, side, frame] as const;
-  const row = await env.DB.prepare("SELECT version, object, rendered_at, rendering_at FROM fame_cards WHERE user_id = ? AND season = ? AND side = ? AND frame = ?").bind(...where).first<CardRow>();
+  const selectSql = "SELECT version, object, rendered_at, rendering_at FROM fame_cards WHERE user_id = $1 AND season = $2 AND side = $3 AND frame = $4";
+  const row = normalizeCardRow(
+    await queryOne<{ version: string | null; object: string | null; rendered_at: Date | null; rendering_at: Date | null }>(db, selectSql, [...where]),
+  );
   const stored = async (r: CardRow | null) => {
     if (!r?.object || !r.version) return null;
     const obj = await env.BUCKET.get(r.object);
@@ -77,22 +92,25 @@ export async function cardImage(env: CardEnv, face: CardFace, card: CardVersion,
     if (recent) return recent;
   }
   // One drawing at a time per face: another request meanwhile gets the last one, if there is one.
-  const lease = await env.DB.prepare(
-    `INSERT INTO fame_cards (user_id, season, side, frame, rendering_at) VALUES (?1, ?2, ?3, ?4, ?5)
-     ON CONFLICT (user_id, season, side, frame) DO UPDATE SET rendering_at = excluded.rendering_at
-       WHERE fame_cards.rendering_at IS NULL OR fame_cards.rendering_at < ?6
+  const lease = await queryOne<{ ok: number }>(
+    db,
+    `INSERT INTO fame_cards (user_id, season, side, frame, rendering_at) VALUES ($1, $2, $3, $4, $5)
+     ON CONFLICT (user_id, season, side, frame) DO UPDATE SET rendering_at = EXCLUDED.rendering_at
+       WHERE fame_cards.rendering_at IS NULL OR fame_cards.rendering_at < $6
      RETURNING 1 AS ok`,
-  )
-    .bind(...where, now, now - 60_000)
-    .first<{ ok: number }>();
+    [...where, fromMs(now), fromMs(now - 60_000)],
+  );
   if (!lease) {
     const last = await stored(row);
     if (last) return last;
     // The face's first drawing is under way: answer it once it is there rather than draw it again.
-    const select = env.DB.prepare("SELECT version, object, rendered_at, rendering_at FROM fame_cards WHERE user_id = ? AND season = ? AND side = ? AND frame = ?").bind(...where);
     for (const until = Date.now() + wait; Date.now() < until; ) {
       await new Promise((resolve) => setTimeout(resolve, Math.min(500, wait)));
-      const drawn = await stored(await select.first<CardRow>());
+      const drawn = await stored(
+        normalizeCardRow(
+          await queryOne<{ version: string | null; object: string | null; rendered_at: Date | null; rendering_at: Date | null }>(db, selectSql, [...where]),
+        ),
+      );
       if (drawn) return drawn;
     }
     throw new CardBusy("the card is being drawn");
@@ -101,13 +119,14 @@ export async function cardImage(env: CardEnv, face: CardFace, card: CardVersion,
     const png = await draw();
     const object = `cards/${userId}/s${face.season}/${side}-${frame}-${card.version}.png`;
     await env.BUCKET.put(object, png, { httpMetadata: { contentType: "image/png" } });
-    await env.DB.prepare("UPDATE fame_cards SET version = ?, object = ?, rendered_at = ?, rendering_at = NULL WHERE user_id = ? AND season = ? AND side = ? AND frame = ?")
-      .bind(card.version, object, now, ...where)
-      .run();
+    await db.query(
+      "UPDATE fame_cards SET version = $1, object = $2, rendered_at = $3, rendering_at = NULL WHERE user_id = $4 AND season = $5 AND side = $6 AND frame = $7",
+      [card.version, object, fromMs(now), ...where],
+    );
     if (row?.object && row.object !== object) await env.BUCKET.delete(row.object);
     return { body: new Response(png).body!, version: card.version, etag: `"${card.version}-${now}"` };
   } catch (e) {
-    await env.DB.prepare("UPDATE fame_cards SET rendering_at = NULL WHERE user_id = ? AND season = ? AND side = ? AND frame = ?").bind(...where).run();
+    await db.query("UPDATE fame_cards SET rendering_at = NULL WHERE user_id = $1 AND season = $2 AND side = $3 AND frame = $4", [...where]);
     const last = await stored(row);
     if (last) return last;
     throw e;

@@ -3,8 +3,8 @@ import type { Pool } from "pg";
 import { devGithubUrl, type Auth } from "./auth.ts";
 import { deletePrefix, transaction } from "./cloud.ts";
 import type { Env } from "./env";
-import { forgetFameAccount } from "./fame.ts";
-import { rescoreStatement } from "./score.ts";
+import { forgetFameAccountTx, purgeFameR2Objects } from "./fame.ts";
+import { rescoreMany } from "./score.ts";
 
 const nonce = () => randomBytes(32).toString("base64url");
 export const deletionStatePrefix = "delete-account.";
@@ -81,6 +81,11 @@ export async function finishDeletionOAuth(
   return String(subject) === check.subject ? prove(pool, identity, challenge) : failed;
 }
 
+/**
+ * Atomically delete the verified account and clean/anonymize/recount ALL relational tables in a
+ * single Postgres transaction. Enqueues only asynchronous R2 object garbage collection into
+ * `account_deletion_cleanup`.
+ */
 export async function deleteVerifiedAccount(pool: Pool, identity: Identity, proof: string): Promise<boolean> {
   const userId = identity.user.id;
   return transaction(pool, async (client) => {
@@ -89,7 +94,75 @@ export async function deleteVerifiedAccount(pool: Pool, identity: Identity, proo
       [userId, identity.session.id, proof],
     );
     if (!check.rowCount) return false;
-    await client.query(`INSERT INTO account_deletion_cleanup (user_id) VALUES ($1)`, [userId]);
+
+    // 1. Delete ratings and atomically rescore affected gizlets.
+    const rated = await client.query<{ repo: string }>("DELETE FROM ratings WHERE user_id=$1 RETURNING repo", [userId]);
+    if (rated.rows.length) {
+      await rescoreMany(client, rated.rows.map((r) => r.repo));
+    }
+
+    // 2. Delete likes / blog_helpful and recount affected rows atomically.
+    const liked = await client.query<{ repo: string }>("DELETE FROM likes WHERE user_id=$1 RETURNING repo", [userId]);
+    if (liked.rows.length) {
+      await client.query(
+        `UPDATE gizlets g
+            SET like_count = (SELECT COUNT(*)::integer FROM likes l WHERE l.repo = g.repo)
+          WHERE g.repo = ANY($1::text[])`,
+        [[...new Set(liked.rows.map((r) => r.repo))]],
+      );
+    }
+
+    const helpful = await client.query<{ post_id: number }>("DELETE FROM blog_helpful WHERE user_id=$1 RETURNING post_id", [userId]);
+    if (helpful.rows.length) {
+      await client.query(
+        `UPDATE blog_posts p
+            SET helpful_count = (SELECT COUNT(*)::integer FROM blog_helpful h WHERE h.post_id = p.id)
+          WHERE p.id = ANY($1::bigint[])`,
+        [[...new Set(helpful.rows.map((r) => Number(r.post_id)))]],
+      );
+    }
+
+    // 3. Anonymize comments and recount affected gizlets.
+    const commented = await client.query<{ repo: string }>(
+      `UPDATE comments
+          SET user_id = NULL, author_name = '', author_image = NULL, author_github = NULL,
+              developer = false, body = '', deleted_at = COALESCE(deleted_at, now())
+        WHERE user_id = $1
+        RETURNING repo`,
+      [userId],
+    );
+    if (commented.rows.length) {
+      await client.query(
+        `UPDATE gizlets g
+            SET comment_count = (SELECT COUNT(*)::integer FROM comments c WHERE c.repo = g.repo AND c.deleted_at IS NULL)
+          WHERE g.repo = ANY($1::text[])`,
+        [[...new Set(commented.rows.map((r) => r.repo))]],
+      );
+    }
+
+    // 4. Reattribute blog post editor history.
+    await client.query(
+      `UPDATE blog_posts
+          SET created_by   = CASE WHEN created_by   = $1 THEN 'system:deleted' ELSE created_by END,
+              updated_by   = CASE WHEN updated_by   = $1 THEN 'system:deleted' ELSE updated_by END,
+              published_by = CASE WHEN published_by = $1 THEN 'system:deleted' ELSE published_by END
+        WHERE created_by = $1 OR updated_by = $1 OR published_by = $1`,
+      [userId],
+    );
+
+    // 5. Fame anonymization + capture candidate R2 avatar keys before user cascade.
+    const avatarObjects = await forgetFameAccountTx(client, userId);
+
+    // 6. Queue purely external R2 GC (CLOUD prefix, Fame cards prefix, unshared avatar objects).
+    await client.query(
+      `INSERT INTO account_deletion_cleanup (user_id, avatar_objects)
+       VALUES ($1, $2::text[])
+       ON CONFLICT (user_id) DO UPDATE SET avatar_objects = excluded.avatar_objects, retry_at = now()`,
+      [userId, avatarObjects],
+    );
+
+    // 7. Auth & user delete (FKs atomically cascade wants, input_mappings, fame_*, cloud_*, sessions, etc.
+    //    and nullify links.user_id, hosted_gizlets.owner_user_id).
     await client.query(`DELETE FROM verification WHERE value=$1 AND identifier LIKE 'reset-password:%'`, [userId]);
     await client.query(`DELETE FROM "deviceCode" WHERE "userId"=$1`, [userId]);
     await client.query(`UPDATE "staffRole" SET "grantedBy"=NULL WHERE "grantedBy"=$1`, [userId]);
@@ -98,36 +171,13 @@ export async function deleteVerifiedAccount(pool: Pool, identity: Identity, proo
   });
 }
 
+/** Asynchronous external R2 garbage collection for a deleted account (no business DB cleanup remains). */
 export async function cleanDeletedAccount(env: Env, pool: Pool, userId: string): Promise<void> {
-  const database = env.DB;
-  for (;;) {
-    const { results } = await database.prepare(
-      `SELECT r.repo, coalesce(g.downloads,0) AS downloads FROM ratings r LEFT JOIN gizlets g ON g.repo=r.repo WHERE r.user_id=? LIMIT 30`,
-    ).bind(userId).all<{ repo: string; downloads: number }>();
-    if (!results.length) break;
-    await database.batch([
-      database.prepare("DELETE FROM ratings WHERE user_id=? AND repo IN (SELECT value FROM json_each(?))").bind(userId, JSON.stringify(results.map(({ repo }) => repo))),
-      ...results.map(({ repo, downloads }) => rescoreStatement(env, repo, downloads)),
-    ]);
-  }
-  await database.batch([
-    database.prepare(`UPDATE gizlets SET like_count=(SELECT count(*) FROM likes WHERE repo=gizlets.repo AND user_id<>?1)
-      WHERE repo IN (SELECT repo FROM likes WHERE user_id=?1)`).bind(userId),
-    database.prepare(`UPDATE gizlets SET comment_count=(SELECT count(*) FROM comments WHERE repo=gizlets.repo AND user_id<>?1 AND deleted_at IS NULL)
-      WHERE repo IN (SELECT repo FROM comments WHERE user_id=?1)`).bind(userId),
-    database.prepare(`UPDATE blog_posts SET helpful_count=(SELECT count(*) FROM blog_helpful WHERE post_id=blog_posts.id AND user_id<>?1)
-      WHERE id IN (SELECT post_id FROM blog_helpful WHERE user_id=?1)`).bind(userId),
-    database.prepare("DELETE FROM likes WHERE user_id=?").bind(userId),
-    database.prepare("DELETE FROM blog_helpful WHERE user_id=?").bind(userId),
-    database.prepare("DELETE FROM wants WHERE user_id=?").bind(userId),
-    database.prepare("DELETE FROM input_mappings WHERE user_id=?").bind(userId),
-    database.prepare(`UPDATE comments SET user_id='', author_name='', author_image=NULL, author_github=NULL, developer=0, body='',
-      deleted_at=coalesce(deleted_at,?1) WHERE user_id=?2`).bind(Date.now(), userId),
-    database.prepare("UPDATE links SET user_id=NULL WHERE user_id=?").bind(userId),
-    ...["created_by", "updated_by", "published_by"].map((field) =>
-      database.prepare(`UPDATE blog_posts SET ${field}='system:deleted' WHERE ${field}=?`).bind(userId)),
-  ]);
-  await forgetFameAccount(env, userId);
+  const { rows: [job] } = await pool.query<{ avatar_objects: string[] }>(
+    "SELECT avatar_objects FROM account_deletion_cleanup WHERE user_id = $1",
+    [userId],
+  );
+  await purgeFameR2Objects(env, pool, userId, job?.avatar_objects ?? []);
   await deletePrefix(env.CLOUD, `users/${userId}/`);
   await pool.query(`DELETE FROM cloud_trash WHERE "userId"=$1`, [userId]);
   await pool.query("DELETE FROM account_deletion_cleanup WHERE user_id=$1 AND created_at<=now()-interval '1 hour'", [userId]);

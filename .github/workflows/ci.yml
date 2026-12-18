@@ -172,13 +172,13 @@ jobs:
       # As the test job deployed them: no comments or indentation in the site's files and pages.
       - name: Minify the site
         run: pnpm minify
-      - name: Migrate D1
-        run: pnpm exec wrangler d1 migrations apply gizlet --remote
       # Node gives each of Neon's addresses 250 ms by default, then tries the next one. From the
       # self-hosted runners the IPv4 handshake takes 320-450 ms and IPv6 is unreachable, so every
       # address fails; 2 s lets the IPv4 connection finish.
       - name: Migrate Postgres
         run: node --network-family-autoselection-attempt-timeout=2000 scripts/pg.ts migrate
+      - name: Verify Postgres backfill and identity sequences before cutover
+        run: node --network-family-autoselection-attempt-timeout=2000 scripts/pg.ts verify-cutover
       # Secrets go up with the new version, so the first deploy needs no existing Worker.
       # SITE_DOMAINS (the domains links in our emails may use) and BOOTSTRAP_ADMINS (optional
       # override for wrangler.jsonc) are repository variables, so changing them needs no pull

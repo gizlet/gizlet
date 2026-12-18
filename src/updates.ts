@@ -9,16 +9,16 @@
  *   batched lookup per extra dependency depth.
  */
 import {
-  gizletsBatchStmt,
-  installCandidatesBatchStmt,
+  fetchGizletsBatch,
+  fetchInstallCandidatesBatch,
+  fetchReleaseAssetsBatch,
+  fetchStableReadyReposBatch,
   installTags,
   isBlocked,
   loadGizletsAndCandidatesBatch,
   packageJson,
   releaseAssetKey,
-  releaseAssetsBatchStmt,
   selectInstallCandidate,
-  stableReadyReposBatchStmt,
   summary,
   type GizletRow,
   type InstallCandidate,
@@ -184,56 +184,34 @@ export async function checkInstalledUpdates(
   });
 
   // Round-trip 2 (if needed): fetch Wave-1 missing runtimes, stable-ready checks, and needed
-  // split `release_assets` together in one D1 batch.
+  // split `release_assets` in parallel over HYPERDRIVE_READ.
   const expandedRuntimes = new Set<string>();
   const wave1Runtimes = collectMissingRuntimeRepos(runtimePending, tier, loadedRepos, expandedRuntimes, gizletsMap, candidatesMap);
-  const stableReadyRepos = new Set<string>();
+  let stableReadyRepos = new Set<string>();
   const releaseAssetsMap = new Map<string, ReleaseAssetRow[]>();
 
-  const stmts: D1PreparedStatement[] = [];
-  let rtGizletsIdx = -1;
-  let rtCandidatesIdx = -1;
-  let stableIdx = -1;
-  let assetsIdx = -1;
-  if (wave1Runtimes.length) {
-    rtGizletsIdx = stmts.length;
-    stmts.push(gizletsBatchStmt(env, wave1Runtimes));
-    rtCandidatesIdx = stmts.length;
-    stmts.push(installCandidatesBatchStmt(env, wave1Runtimes, target, tier));
-  }
-  if (stableCheckRepos.length) {
-    stableIdx = stmts.length;
-    stmts.push(stableReadyReposBatchStmt(env, stableCheckRepos));
-  }
-  if (assetTargets.length) {
-    assetsIdx = stmts.length;
-    stmts.push(releaseAssetsBatchStmt(env, assetTargets));
-  }
-  if (stmts.length) {
-    const batchResults = await env.DB.batch(stmts);
+  if (wave1Runtimes.length || stableCheckRepos.length || assetTargets.length) {
+    const [rtGizlets, rtCandidates, stableSet, assetRows] = await Promise.all([
+      wave1Runtimes.length ? fetchGizletsBatch(env, wave1Runtimes) : Promise.resolve([] as GizletRow[]),
+      wave1Runtimes.length ? fetchInstallCandidatesBatch(env, wave1Runtimes, target, tier) : Promise.resolve([] as InstallCandidate[]),
+      stableCheckRepos.length ? fetchStableReadyReposBatch(env, stableCheckRepos) : Promise.resolve(new Set<string>()),
+      assetTargets.length ? fetchReleaseAssetsBatch(env, assetTargets) : Promise.resolve([] as ReleaseAssetRow[]),
+    ]);
     if (wave1Runtimes.length) {
       for (const repo of wave1Runtimes) loadedRepos.add(repo);
-      for (const row of (batchResults[rtGizletsIdx]?.results ?? []) as GizletRow[]) {
-        gizletsMap.set(row.repo, row);
-      }
-      for (const row of (batchResults[rtCandidatesIdx]?.results ?? []) as InstallCandidate[]) {
+      for (const row of rtGizlets) gizletsMap.set(row.repo, row);
+      for (const row of rtCandidates) {
         const list = candidatesMap.get(row.repo);
         if (list) list.push(row);
         else candidatesMap.set(row.repo, [row]);
       }
     }
-    if (stableIdx >= 0) {
-      for (const row of (batchResults[stableIdx]?.results ?? []) as { repo: string }[]) {
-        stableReadyRepos.add(row.repo);
-      }
-    }
-    if (assetsIdx >= 0) {
-      for (const row of (batchResults[assetsIdx]?.results ?? []) as ReleaseAssetRow[]) {
-        const key = releaseAssetKey(row.repo, row.tag, row.revision);
-        const list = releaseAssetsMap.get(key);
-        if (list) list.push(row);
-        else releaseAssetsMap.set(key, [row]);
-      }
+    stableReadyRepos = stableSet;
+    for (const row of assetRows) {
+      const key = releaseAssetKey(row.repo, row.tag, row.revision);
+      const list = releaseAssetsMap.get(key);
+      if (list) list.push(row);
+      else releaseAssetsMap.set(key, [row]);
     }
   }
 

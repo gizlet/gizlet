@@ -2,16 +2,14 @@ import { EMULATOR, genrePlace, type Genre } from "./categories.ts";
 
 type Bind = (value: unknown) => string;
 
-const oldEmulator = `(kind = 'app' AND category = 'app' AND EXISTS (
-  SELECT 1 FROM json_each(gizlets.tags) WHERE value IN (SELECT value FROM json_each('${JSON.stringify(EMULATOR.tags)}'))
-))`;
+const EMULATOR_ARRAY_SQL = `ARRAY[${EMULATOR.tags.map((t) => `'${t}'`).join(",")}]::text[]`;
+
+const oldEmulator = `(kind = 'app' AND category = 'app' AND gizlets.tags && ${EMULATOR_ARRAY_SQL})`;
 const oldBrowser = `(repo = 'github.com/gizlet/browser' AND app_id = 'io.gizlet.browser' AND kind = 'app' AND category = 'app'
-  AND version IN ('0.1.1', '0.1.2', '0.1.3') AND NOT EXISTS (
-    SELECT 1 FROM json_each(gizlets.tags) WHERE value NOT IN ('web', 'gamepad', 'utility', 'utilities')
-  ))`;
+  AND version IN ('0.1.1', '0.1.2', '0.1.3') AND gizlets.tags <@ ARRAY['web','gamepad','utility','utilities']::text[])`;
 const categorySql = `(CASE WHEN category = 'learning' THEN 'app' WHEN ${oldEmulator} THEN 'game' ELSE category END)`;
-export const tagSql = `(CASE WHEN category = 'learning' AND kind = 'app' THEN json_insert(gizlets.tags, '$[#]', 'learning')
-  WHEN ${oldEmulator} THEN '["emulator"]' WHEN ${oldBrowser} THEN '["productivity","learning"]' ELSE gizlets.tags END)`;
+export const tagSql = `(CASE WHEN category = 'learning' AND kind = 'app' THEN array_append(gizlets.tags, 'learning')
+  WHEN ${oldEmulator} THEN ARRAY['emulator']::text[] WHEN ${oldBrowser} THEN ARRAY['productivity','learning']::text[] ELSE gizlets.tags END)`;
 
 export function appCategoryCondition(category: string, bind: Bind): string {
   return `kind = 'app' AND ${categorySql} = ${bind(category)}`;
@@ -20,6 +18,6 @@ export function appCategoryCondition(category: string, bind: Bind): string {
 export function genreCondition(genre: Genre, bind: Bind): string {
   const { kind, category } = genrePlace(genre);
   const place = category ? appCategoryCondition(category, bind) : `kind = ${bind(kind)}`;
-  const tags = bind(JSON.stringify(genre.tags));
-  return `(${place} AND EXISTS (SELECT 1 FROM json_each(${tagSql}) WHERE value IN (SELECT value FROM json_each(${tags}))))`;
+  const tags = bind([...genre.tags]);
+  return `(${place} AND (${tagSql}) && ${tags}::text[])`;
 }

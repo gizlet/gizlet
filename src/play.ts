@@ -11,6 +11,7 @@
 import { entryStream, MAX_WEB_PACKAGE, readDirectory, WEB_TARGET, type Entry } from "./check";
 import { getReleaseAssets, isWebHidden, parse } from "./db";
 import type { Env } from "./env";
+import { pgRead, queryOne } from "./pg.ts";
 import { hostedRef, repoRef } from "./repo";
 import { siteDomains } from "./auth";
 
@@ -148,32 +149,32 @@ export async function playFile(request: Request, env: Env): Promise<Response> {
   const ref = m[1] ? repoRef(m[2]!, m[3]!) : hostedRef(m[2]!, m[3]!);
   if (!ref) return text(404, "Not found");
   const tag = m[4]!;
-  const row = await env.DB.prepare(
+  const row = await queryOne<{
+    visibility: string;
+    private: boolean;
+    status: string;
+    revision: number;
+    object: string | null;
+    size: number | null;
+    sha256: string | null;
+    split: number;
+    assets_json: string[] | string;
+    has_local_required: boolean;
+  }>(
+    pgRead(env),
     `SELECT g.visibility, g.private, r.status, r.revision, p.object, p.size, p.sha256, p.split, p.assets_json,
             EXISTS (
               SELECT 1 FROM release_assets a
                WHERE a.repo = r.repo AND a.tag = r.tag AND a.revision = r.revision
-                 AND a.download = 0 AND a.required = 1
+                 AND NOT a.download AND a.required
             ) AS has_local_required
        FROM gizlets g
-       JOIN releases r ON r.repo = g.repo AND r.tag = ?
-       JOIN packages p ON p.repo = r.repo AND p.tag = r.tag AND p.revision = r.revision AND p.target = ?
-      WHERE g.repo = ?
-      ORDER BY p.tier = 'full' DESC LIMIT 1`,
-  )
-    .bind(tag, WEB_TARGET, ref.key)
-    .first<{
-      visibility: string;
-      private: number;
-      status: string;
-      revision: number;
-      object: string | null;
-      size: number | null;
-      sha256: string | null;
-      split: number;
-      assets_json: string;
-      has_local_required: number;
-    }>();
+       JOIN releases r ON r.repo = g.repo AND r.tag = $1
+       JOIN packages p ON p.repo = r.repo AND p.tag = r.tag AND p.revision = r.revision AND p.target = $2
+      WHERE g.repo = $3
+      ORDER BY (p.tier = 'full') DESC LIMIT 1`,
+    [tag, WEB_TARGET, ref.key],
+  );
   if (!row || row.private) return text(404, "Not found");
   if (isWebHidden(row.visibility)) return text(403, `${ref.key} is ${row.visibility}`);
   if (row.has_local_required) return text(404, "Not found");
@@ -193,7 +194,7 @@ export async function playFile(request: Request, env: Env): Promise<Response> {
       const byName = new Map(assets.map((a) => [a.name, a]));
       for (const name of assetNames) {
         const asset = byName.get(name);
-        if (!asset || asset.download === 0 || !asset.object || !asset.size) continue;
+        if (!asset || !asset.download || !asset.object || !asset.size) continue;
         let inner: string;
         if (!asset.mount) {
           inner = path;

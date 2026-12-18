@@ -322,16 +322,19 @@ jsonpath "$.gizlets[?(@.repo == 'github.com/fixture-org/v2-app')]" exists
 GET {{base}}/api/v1/gizlets?kind=app&limit=1
 HTTP 200
 [Captures]
+first_repo: jsonpath "$.gizlets[0].repo"
 next: jsonpath "$.next_cursor"
 [Asserts]
 jsonpath "$.gizlets" count == 1
-jsonpath "$.next_cursor" == "1"
+jsonpath "$.next_cursor" isString
+jsonpath "$.next_cursor" matches "^[A-Za-z0-9_-]+$"
 
 GET {{base}}/api/v1/gizlets?kind=app&limit=1&cursor={{next}}
 HTTP 200
 [Asserts]
 jsonpath "$.gizlets" count == 1
 jsonpath "$.gizlets[0].kind" == "app"
+jsonpath "$.gizlets[0].repo" != "{{first_repo}}"
 
 GET {{base}}/api/v1/gizlets?kind=rom
 HTTP 400
@@ -383,7 +386,7 @@ more: xpath "string(//p[@class='more']/a/@href)"
 xpath "count(//nav[@aria-label='Categories']//a[@aria-current='page'])" == 0
 xpath "count(//a[contains(@class, 'cart')])" == 2
 body not contains "href=\"/github.com/fixture-org/clock-service\""
-xpath "string(//p[@class='more']/a/@href)" == "/explore?kind=app&cursor=2"
+xpath "string(//p[@class='more']/a/@href)" startsWith "/explore?kind=app&cursor="
 
 GET {{base}}{{more}}&lang=en
 HTTP 200
@@ -396,7 +399,7 @@ GET {{base}}/explore?kind=app&q=fixture&lang=en
 HTTP 200
 [Asserts]
 xpath "string(//form[@role='search']//input[@name='kind']/@value)" == "app"
-xpath "string(//p[@class='more']/a/@href)" == "/explore?q=fixture&kind=app&cursor=2"
+xpath "string(//p[@class='more']/a/@href)" startsWith "/explore?q=fixture&kind=app&cursor="
 
 # Categories filter apps; a link with only a category, as before kinds, means apps.
 GET {{base}}/explore?category=game&lang=en

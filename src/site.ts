@@ -19,8 +19,9 @@ import { blogFeed, blogMapData, blogMarkdown, blogOverviewData, blogPostData, bl
 import { CARD_FRAMES, cardData, cardImage, cardJson, cardUrl, parseCardQuery, RenderUnavailable } from "./card";
 import { CardBusy } from "./card-image";
 import { getProfile, KEEP_REVISIONS, listRevisions, readRevision } from "./cloud";
-import { dlUrl, isWebHidden } from "./db";
+import { dlUrl, isWebHidden, parse } from "./db";
 import type { Env } from "./env";
+import { pgRead, queryAll, queryOne } from "./pg";
 import { findHandheld, handheldData, installData, portProgress, wantCounts } from "./devices";
 import { findHandle } from "./handles";
 import { availableOsReleases } from "./os-release";
@@ -399,20 +400,22 @@ site.get("/play/:host{github\\.com|gizlet\\.io}/:owner/:repo", async (c) => {
   if (!g) return respond(c, "message", { kind: "noIndex", key: r.key }, 404);
   if (isWebHidden(g.visibility)) return respond(c, "message", { kind: "removed", blocked: g.visibility === "blocked" }, 403);
   const pkg = g.latest_tag && !g.private
-    ? await c.env.DB.prepare(
-        `SELECT p.entry FROM releases r JOIN packages p ON p.repo = r.repo AND p.tag = r.tag AND p.revision = r.revision AND p.target = ?
-          WHERE r.repo = ? AND r.tag = ? AND r.status = 'ready' AND p.object IS NOT NULL
+    ? await queryOne<{ entry: string }>(
+        pgRead(c.env),
+        `SELECT p.entry FROM releases r JOIN packages p ON p.repo = r.repo AND p.tag = r.tag AND p.revision = r.revision AND p.target = $1
+          WHERE r.repo = $2 AND r.tag = $3 AND r.status = 'ready' AND p.object IS NOT NULL
             AND NOT EXISTS (
               SELECT 1 FROM release_assets a
                WHERE a.repo = r.repo AND a.tag = r.tag AND a.revision = r.revision
-                 AND a.download = 0 AND a.required = 1
+                 AND a.download = false AND a.required = true
             )
-          ORDER BY p.tier = 'full' DESC LIMIT 1`,
-      ).bind(WEB_TARGET, g.repo, g.latest_tag).first<{ entry: string }>()
+          ORDER BY (p.tier = 'full') DESC LIMIT 1`,
+        [WEB_TARGET, g.repo, g.latest_tag],
+      )
     : null;
   if (!pkg) return respond(c, "message", { kind: "noWeb" }, 404);
   const lang = langOf(c);
-  const controls = (JSON.parse(g.controls || "[]") as Control[]).map((ctl) => ({ button: ctl.button, action: String(localized(ctl.actions, ctl.action, lang)) }));
+  const controls = parse<Control[]>(g.controls, []).map((ctl) => ({ button: ctl.button, action: String(localized(ctl.actions, ctl.action, lang)) }));
   c.header("cache-control", "private, max-age=60");
   c.header("content-security-policy", csp.replace("default-src 'self';", `default-src 'self'; frame-src 'self';`));
   return c.html(playerPage({
@@ -485,9 +488,11 @@ site.get("/:at{@[A-Za-z0-9][A-Za-z0-9-]{0,38}}", async (c) => {
   return withAuth(c, async ({ pool }) => {
     const found = await findHandle(c.env, pool, handle);
     if (!found) {
-      const developer = await c.env.DB.prepare("SELECT owner FROM gizlets WHERE owner = ? COLLATE NOCASE AND visibility NOT IN ('unpublished', 'blocked') LIMIT 1")
-        .bind(handle)
-        .first<{ owner: string }>();
+      const developer = await queryOne<{ owner: string }>(
+        pgRead(c.env),
+        "SELECT owner FROM gizlets WHERE lower(owner) = lower($1) AND visibility NOT IN ('unpublished', 'blocked') LIMIT 1",
+        [handle],
+      );
       if (developer && !asImage && !query.capture) return go(c, `/github.com/${developer.owner}`);
       return asImage ? c.text("no one has this handle\n", 404) : notFound(c);
     }
@@ -538,11 +543,12 @@ site.get("/:at{@[A-Za-z0-9][A-Za-z0-9-]{0,38}}", async (c) => {
 site.get("/_patterns.css", async (c) => {
   const repos = [...new Set(c.req.queries("r") ?? [])].filter((r) => /^(?:github\.com|gizlet\.io)\/[a-z0-9_.-]+\/[a-z0-9_.-]+$/.test(r)).slice(0, MAX_THEMES);
   if (!repos.length) return c.notFound();
-  const { results } = await c.env.DB.prepare(
-    `SELECT repo, latest_tag, pattern FROM gizlets WHERE repo IN (${repos.map(() => "?").join(", ")}) AND visibility NOT IN ('unpublished', 'blocked') AND pattern IS NOT NULL AND latest_tag IS NOT NULL`,
-  )
-    .bind(...repos)
-    .all<{ repo: string; latest_tag: string; pattern: string }>();
+  const results = await queryAll<{ repo: string; latest_tag: string; pattern: string }>(
+    pgRead(c.env),
+    `SELECT repo, latest_tag, pattern FROM gizlets
+      WHERE repo = ANY($1::text[]) AND visibility NOT IN ('unpublished', 'blocked') AND pattern IS NOT NULL AND latest_tag IS NOT NULL`,
+    [repos],
+  );
   const css = results.map((g) => patternRule(g.repo, dlUrl(c.env, g.repo, g.latest_tag, g.pattern))).join("");
   return c.body(css, 200, { "content-type": "text/css; charset=utf-8", "cache-control": "public, max-age=300" });
 });
@@ -569,7 +575,11 @@ site.get(`/:id{[A-Za-z][A-Za-z0-9-]{${LINK_MIN - 1},${LINK_MAX - 1}}}`, async (c
 site.get("/:owner/:repo", async (c) => {
   const r = hostedRef(c.req.param("owner"), c.req.param("repo"));
   if (!r) return notFound(c);
-  const known = await c.env.DB.prepare("SELECT 1 FROM hosted_gizlets WHERE repo = ? UNION ALL SELECT 1 FROM gizlets WHERE repo = ? LIMIT 1").bind(r.key, r.key).first();
+  const known = await queryOne(
+    pgRead(c.env),
+    "SELECT 1 FROM hosted_gizlets WHERE repo = $1 UNION ALL SELECT 1 FROM gizlets WHERE repo = $1 LIMIT 1",
+    [r.key],
+  );
   return known ? gizletPage(c, r) : notFound(c);
 });
 

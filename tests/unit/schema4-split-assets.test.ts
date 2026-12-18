@@ -6,7 +6,7 @@ import { featured, getGizlet, getReleaseAssets, gizletDetail, listGizlets, packa
 import type { Env } from "../../src/env.ts";
 import { githubAssetKey, githubAssetTempPrefix, pruneRevisions, TAINTED_LINEAGE_CTE } from "../../src/r2.ts";
 import { assetFile, parseGizletToml } from "../../src/schema.ts";
-import { d1, migrated } from "./d1-sqlite.ts";
+import { createTestPg, testEnv } from "./pg-test.ts";
 import { bucketEnv, zip } from "./zip-fixture.ts";
 
 const enc = new TextEncoder();
@@ -423,7 +423,7 @@ test("schema 4: checkAssetPack and checkPackage validate asset.json, CHECKSUMS, 
 });
 
 test("schema 4: db device split=1 gating, packageJson assets[], and r2 lineage/prune helpers", async () => {
-  const db = migrated();
+  const db = await createTestPg();
   try {
     const repo = "github.com/owner/split-app";
     const tag = "v1.0.0";
@@ -431,18 +431,18 @@ test("schema 4: db device split=1 gating, packageJson assets[], and r2 lineage/p
     const pkgSha = "b".repeat(64);
     const assetFilename = assetFile("io.gizlet.split-app", "audio");
 
-    db.exec(`
+    await db.pglite.exec(`
       INSERT INTO gizlets (repo, repository_id, owner, name_repo, app_id, name, kind, category, version, visibility, latest_tag, stable_tag, created_at, updated_at, checked_at)
-      VALUES ('${repo}', 8001, 'owner', 'split-app', 'io.gizlet.split-app', 'Split App', 'app', 'game', '1.0.0', 'listed', '${tag}', '${tag}', 100, 100, 100);
+      VALUES ('${repo}', 8001, 'owner', 'split-app', 'io.gizlet.split-app', 'Split App', 'app', 'game', '1.0.0', 'listed', '${tag}', '${tag}', to_timestamp(100), to_timestamp(100), to_timestamp(100));
       INSERT INTO releases (repo, tag, revision, version, status, source, mirrored, spec_json, published_at, updated_at)
-      VALUES ('${repo}', '${tag}', 1, '1.0.0', 'ready', 'github', 1, '{}', 100, 100);
+      VALUES ('${repo}', '${tag}', 1, '1.0.0', 'ready', 'github', true, '{}'::jsonb, to_timestamp(100), to_timestamp(100));
       INSERT INTO packages (repo, tag, revision, target, tier, file, entry, size, sha256, object, assets_json, split)
-      VALUES ('${repo}', '${tag}', 1, '${OS_TARGET}', 'lite', 'app.gzl', 'bin/game', 2048, '${pkgSha}', '${repo}/${tag}/1/app.gzl', '["audio"]', 1);
+      VALUES ('${repo}', '${tag}', 1, '${OS_TARGET}', 'lite', 'app.gzl', 'bin/game', 2048, '${pkgSha}', '${repo}/${tag}/1/app.gzl', '["audio"]'::jsonb, 1);
       INSERT INTO release_assets (repo, tag, revision, name, mount, file, size, sha256, object)
       VALUES ('${repo}', '${tag}', 1, 'audio', 'assets/audio', '${assetFilename}', 65536, '${assetSha}', '${githubAssetKey(repo, assetSha)}');
     `);
 
-    const env = { DB: d1(db), SITE_URL: "https://gizlet.io", DL_ORIGIN: "https://gizlet.io/assets" } as unknown as Env;
+    const env = testEnv(db.pool) as unknown as Env;
 
     // Without split (maxSplit=0): hidden from device discovery & featured
     const hidden = await listGizlets(env, { target: OS_TARGET, tier: "lite", maxSplit: 0, limit: 20, offset: 0 });
@@ -461,7 +461,7 @@ test("schema 4: db device split=1 gating, packageJson assets[], and r2 lineage/p
     assert.equal(relAssets.length, 1);
     const row = await getGizlet(env, repo);
     assert.ok(row);
-    const pkgRow = db.prepare("SELECT * FROM packages WHERE repo = ?").get(repo) as never;
+    const pkgRow = (await db.pool.query("SELECT * FROM packages WHERE repo = $1", [repo])).rows[0] as never;
     const detail = await gizletDetail(env, row);
     assert.equal(detail.packages[0]?.assets?.length, 1);
     const pj = packageJson(env, pkgRow, undefined, relAssets);
@@ -480,7 +480,9 @@ test("schema 4: db device split=1 gating, packageJson assets[], and r2 lineage/p
     ]);
 
     // TAINTED_LINEAGE_CTE includes both package sha256 and release_assets sha256 for a reported revision
-    const tainted = db.prepare(`${TAINTED_LINEAGE_CTE} SELECT sha256 FROM tainted ORDER BY sha256`).all(repo, tag, 1);
+    const tainted = (
+      await db.pool.query<{ sha256: string }>(`${TAINTED_LINEAGE_CTE} SELECT sha256 FROM tainted ORDER BY sha256`, [repo, tag, 1])
+    ).rows;
     assert.deepEqual(
       tainted.map((r) => r.sha256),
       [assetSha, pkgSha],
@@ -510,6 +512,6 @@ test("schema 4: db device split=1 gating, packageJson assets[], and r2 lineage/p
     await pruneRevisions(r2Env, repo, tag, 2);
     assert.deepEqual(deletedKeys, [`${oldAssetPrefix}old.gzla`]);
   } finally {
-    db.close();
+    await db.close();
   }
 });

@@ -6,7 +6,25 @@
 import { canonicalCategory, findGenre, genrePlace, GENRES, LEARNING, type Genre } from "./categories";
 import type { CardData } from "./card";
 import { listComments } from "./community";
-import { exploreFacets, exploreTotal, featured, getGizlet, getPackages, gizletDetail, isBlocked, listGizlets, packageJson, parse, pickInstall, summary, type GizletRow, type ListSort } from "./db";
+import {
+  encodeListCursor,
+  exploreFacets,
+  exploreTotal,
+  featured,
+  getGizlet,
+  getPackages,
+  gizletDetail,
+  isBlocked,
+  listGizlets,
+  packageJson,
+  parse,
+  parseCursorOffset,
+  pickInstall,
+  summary,
+  type ExploreFacetBucket,
+  type GizletRow,
+  type ListSort,
+} from "./db";
 import { webArtUrl } from "./device-art";
 import { developerFor, developerJson, gizletLinks, mergeLinks, type Developer } from "./developers";
 import { DMCA_EMAIL } from "./dmca";
@@ -89,39 +107,46 @@ function exploreFilters(query: Record<string, string | undefined>) {
 export async function exploreData(env: Env, lang: Locale, query: Record<string, string | undefined>) {
   const pageSize = Math.min(Math.max(Number.parseInt(env.EXPLORE_PAGE_SIZE ?? "", 10) || 24, 1), 100);
   const f = exploreFilters(query);
-  const offset = Math.max(Number.parseInt(query.cursor ?? "0", 10) || 0, 0);
-  const [rows, published] = await Promise.all([
-    listGizlets(env, { q: f.q, kind: f.kind, category: f.category, platform: f.platform, genres: f.genre ? [f.genre] : undefined, sort: f.sort, scope: f.picks ? "device" : "web", limit: pageSize + 1, offset }),
+  const offset = parseCursorOffset(query.cursor);
+  const [rows, buckets] = await Promise.all([
+    listGizlets(env, {
+      q: f.q,
+      kind: f.kind,
+      category: f.category,
+      platform: f.platform,
+      genres: f.genre ? [f.genre] : undefined,
+      sort: f.sort,
+      scope: f.picks ? "device" : "web",
+      limit: pageSize + 1,
+      cursor: query.cursor,
+    }),
     exploreFacets(env, { q: f.q }),
   ]);
-  const facets = f.picks ? published.filter((row) => row.listed) : published;
   // The phone panel previews combinations across all pages without fetching each one. Keys are
   // platform then genre (empty = all), values are [published, store picks]. Send no individual rows.
   const totals: Record<string, Record<string, [number, number]>> = {};
-  const available = GENRES.filter((genre) => {
-    const { kind, category } = genrePlace(genre);
-    return (!f.kind || f.kind === kind) && (!f.category || f.category === category);
-  });
-  for (const row of published) {
-    if ((f.kind && f.kind !== row.kind) || (f.category && f.category !== row.category)) continue;
-    const tags = available.filter((g) => row.tags.includes(g.id)).map((g) => g.id);
-    for (const key of f.kind === "app" && row.platform ? ["", row.platform] : [""]) {
-      const group = totals[key] ??= {};
-      for (const tag of ["", ...tags]) {
-        const pair = group[tag] ??= [0, 0];
-        pair[0]++;
-        if (row.listed) pair[1]++;
-      }
+  for (const b of buckets) {
+    if ((f.kind && f.kind !== b.kind) || (f.category && f.category !== b.category)) continue;
+    for (const key of f.kind === "app" && b.platform ? ["", b.platform] : [""]) {
+      const group = (totals[key] ??= {});
+      const pair = (group[b.tag] ??= [0, 0]);
+      pair[0] += b.total_count;
+      pair[1] += b.listed_count;
     }
   }
-  const count = (where: { kind?: Kind; category?: Category; platform?: GamePlatform; genre?: Genre }) =>
-    facets.filter(
-      (g) =>
-        (!where.kind || g.kind === where.kind) &&
-        (!where.category || (g.kind === "app" && g.category === where.category)) &&
-        (!where.platform || (g.kind === "app" && g.platform === where.platform)) &&
-        (!where.genre || g.tags.includes(where.genre.id)),
-    ).length;
+  const val = (b: ExploreFacetBucket) => (f.picks ? b.listed_count : b.total_count);
+  const count = (where: { kind?: Kind; category?: Category; platform?: GamePlatform; genre?: Genre }) => {
+    const wantedTag = where.genre ? where.genre.id : "";
+    let n = 0;
+    for (const b of buckets) {
+      if (b.tag !== wantedTag) continue;
+      if (where.kind && b.kind !== where.kind) continue;
+      if (where.category && !(b.kind === "app" && b.category === where.category)) continue;
+      if (where.platform && !(b.kind === "app" && b.platform === where.platform)) continue;
+      n += val(b);
+    }
+    return n;
+  };
   const genres = (under: Genre["under"]) =>
     GENRES.filter((g) => g.under === under)
       .map((g) => ({
@@ -134,11 +159,15 @@ export async function exploreData(env: Env, lang: Locale, query: Record<string, 
       }))
       .filter(({ g, n }) => n > 0 || g === f.genre)
       .map(({ g, n }) => ({ id: g.id, name: g.names[lang], n, ...genrePlace(g) }));
+  const page = rows.slice(0, pageSize);
+  const more = rows.length > pageSize;
+  const nextCursor = more && page.length > 0 ? encodeListCursor(f.sort, page[page.length - 1]!, offset + pageSize) : null;
   return {
     f: { q: f.q, kind: f.kind, category: f.category, platform: f.platform, genre: f.genre?.id, sort: f.sort, picks: f.picks },
     offset,
     pageSize,
-    more: rows.length > pageSize,
+    more,
+    nextCursor,
     counts: {
       shown: count(f),
       all: count({}),
@@ -155,7 +184,7 @@ export async function exploreData(env: Env, lang: Locale, query: Record<string, 
       n: count({ kind: "app", ...(f.category ? { category: f.category } : {}), platform: id }),
     })),
     genres: { game: genres("game"), app: genres("app"), service: genres("service") },
-    gizlets: rows.slice(0, pageSize).map((g) => card(env, summary(env, g))),
+    gizlets: page.map((g) => card(env, summary(env, g))),
   };
 }
 
@@ -173,7 +202,7 @@ async function aboutHtml(env: Env, g: GizletRow, lang: Locale): Promise<string |
 
 /** Who made a gizlet, and the gizlet's links then theirs. */
 async function around(env: Env, g: GizletRow, d: Detail, ctx: Waiter) {
-  const developer = isHostedKey(g.repo) ? hostedDeveloper(env, g) : developerJson(env, g.owner, await developerFor(env, g.owner, ctx), g.private === 1);
+  const developer = isHostedKey(g.repo) ? hostedDeveloper(env, g) : developerJson(env, g.owner, await developerFor(env, g.owner, ctx), Boolean(g.private));
   return { developer, links: mergeLinks(gizletLinks(d.links), developer.links) };
 }
 

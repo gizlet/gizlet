@@ -67,7 +67,7 @@ export async function pruneRevisions(env: Env, repo: string, tag: string, revisi
 
 /**
  * Legacy read-only package-hash closure across `packages` and pre-migration `package_lineage`
- * for a reported release revision (?1 = repo, ?2 = tag, ?3 = revision). New uploads never write
+ * for a reported release revision ($1 = repo, $2 = tag, $3 = revision). New uploads never write
  * to `package_lineage` because `.gzl` bytes are never rewritten on the server, but keeping the
  * closure ensures pre-migration rewritten releases still quarantine when their source is reported.
  */
@@ -84,11 +84,11 @@ export const TAINTED_LINEAGE_CTE = `WITH RECURSIVE
      WHERE p.sha256 IS NOT NULL
   ),
   tainted(sha256) AS (
-    SELECT sha256 FROM packages WHERE repo = ?1 AND tag = ?2 AND revision = ?3 AND sha256 IS NOT NULL
+    SELECT sha256 FROM packages WHERE repo = $1 AND tag = $2 AND revision = $3 AND sha256 IS NOT NULL
     UNION
-    SELECT sha256 FROM release_assets WHERE repo = ?1 AND tag = ?2 AND revision = ?3 AND sha256 IS NOT NULL
+    SELECT sha256 FROM release_assets WHERE repo = $1 AND tag = $2 AND revision = $3 AND sha256 IS NOT NULL
     UNION
-    SELECT source_sha256 FROM package_lineage WHERE repo = ?1 AND tag = ?2
+    SELECT source_sha256 FROM package_lineage WHERE repo = $1 AND tag = $2
     UNION
     SELECT e.b FROM tainted t JOIN edges e ON e.a = t.sha256
   )`;

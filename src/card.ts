@@ -12,6 +12,7 @@ import { githubVerified, type HandleUser } from "./handles";
 import { CARD_FRAMES, CARD_SIDES, cardImage as storedCardImage, REDRAW_MS, type CardFrame, type CardImage, type CardSide } from "./card-image";
 import { renderDeviceArt } from "./device-art";
 import { readCapped } from "./github";
+import { pgRead, pgWrite, queryOne, toMs } from "./pg";
 
 /** The card's drawing: bump it when fame-card.js draws differently, so cards are drawn again. */
 export const CARD_DESIGN = "1";
@@ -32,9 +33,14 @@ const AVATAR_RECHECK_MS = DAY_MS;
  */
 export async function cardAvatar(env: Env, userId: string, source: string | null): Promise<string | null> {
   if (!source) return null;
-  const known = await env.DB.prepare("SELECT object, checked_at FROM fame_avatars WHERE user_id = ? AND source = ?").bind(userId, source).first<{ object: string | null; checked_at: number }>();
+  const db = pgWrite(env);
+  const known = await queryOne<{ object: string | null; checked_at: Date }>(
+    db,
+    "SELECT object, checked_at FROM fame_avatars WHERE user_id = $1 AND source = $2",
+    [userId, source],
+  );
   const url = (object: string) => `${env.DL_ORIGIN}/${object}`;
-  if (known && Date.now() - known.checked_at < AVATAR_RECHECK_MS) return known.object ? url(known.object) : null;
+  if (known && Date.now() - toMs(known.checked_at) < AVATAR_RECHECK_MS) return known.object ? url(known.object) : null;
   let object: string | null = null;
   try {
     const address = new URL(source);
@@ -55,11 +61,13 @@ export async function cardAvatar(env: Env, userId: string, source: string | null
     console.error("card avatar copy failed", e);
   }
   object ??= known?.object ?? null;
-  await env.DB.prepare("INSERT INTO fame_avatars (user_id, source, object, checked_at) VALUES (?, ?, ?, ?) ON CONFLICT (user_id, source) DO UPDATE SET object = excluded.object, checked_at = excluded.checked_at")
-    .bind(userId, source, object, Date.now())
-    .run();
+  await db.query(
+    `INSERT INTO fame_avatars (user_id, source, object, checked_at) VALUES ($1, $2, $3, $4)
+     ON CONFLICT (user_id, source) DO UPDATE SET object = EXCLUDED.object, checked_at = EXCLUDED.checked_at`,
+    [userId, source, object, new Date()],
+  );
   // The picture changed: its old copy goes, unless another account has the same picture.
-  if (known?.object && known.object !== object && !(await env.DB.prepare("SELECT 1 FROM fame_avatars WHERE object = ? LIMIT 1").bind(known.object).first())) {
+  if (known?.object && known.object !== object && !(await queryOne(db, "SELECT 1 FROM fame_avatars WHERE object = $1 LIMIT 1", [known.object]))) {
     await env.BUCKET.delete(known.object);
   }
   return object ? url(object) : null;
@@ -104,10 +112,14 @@ export async function cardData(env: Env, user: HandleUser, seasonNumber: number 
     seasonStats(env, season, user.id, login),
     cardAvatar(env, user.id, user.image),
     // Gizlets in its GitHub login's repositories, or hosted by the account.
-    env.DB.prepare(
+    queryOne(
+      pgRead(env),
       `SELECT 1 FROM gizlets WHERE visibility NOT IN ('unpublished', 'blocked')
-         AND ((?1 IS NOT NULL AND owner = ?1 COLLATE NOCASE AND repo LIKE 'github.com/%') OR repo IN (SELECT repo FROM hosted_gizlets WHERE owner_user_id = ?2)) LIMIT 1`,
-    ).bind(login, user.id).first(),
+         AND (($1::text IS NOT NULL AND lower(owner) = lower($1) AND repo LIKE 'github.com/%')
+           OR repo IN (SELECT repo FROM hosted_gizlets WHERE owner_user_id = $2))
+       LIMIT 1`,
+      [login, user.id],
+    ),
   ]);
   const thresholds = parseThresholds(season.tiers);
   const ring = ringDays(season, now);

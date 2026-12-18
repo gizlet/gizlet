@@ -1104,8 +1104,24 @@ export function storedClassification(spec: Listing, repo?: string) {
   return { kind, category, tags: browserReleaseTags(repo, spec, tags) };
 }
 
-export function storedSpec(json: string, repo?: string): GizletToml {
-  const spec = JSON.parse(json) as GizletToml;
+function deepEqualJson(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (a === null || b === null || typeof a !== typeof b) return false;
+  if (Array.isArray(a)) {
+    return Array.isArray(b) && a.length === b.length && a.every((v, i) => deepEqualJson(v, b[i]));
+  }
+  if (typeof a === "object") {
+    const ao = a as Record<string, unknown>;
+    const bo = b as Record<string, unknown>;
+    const ak = Object.keys(ao).filter((k) => ao[k] !== undefined);
+    const bk = Object.keys(bo).filter((k) => bo[k] !== undefined);
+    return ak.length === bk.length && ak.every((k) => Object.prototype.hasOwnProperty.call(bo, k) && deepEqualJson(ao[k], bo[k]));
+  }
+  return false;
+}
+
+export function storedSpec(json: string | GizletToml, repo?: string): GizletToml {
+  const spec = (typeof json === "string" ? JSON.parse(json) : json) as GizletToml;
   return { ...spec, ...storedClassification(spec, repo) };
 }
 
@@ -1113,14 +1129,14 @@ export function storedSpec(json: string, repo?: string): GizletToml {
  * Whether a stored release describes the same gizlet.toml as a freshly parsed one, including
  * releases whose stored metadata predates kinds or subcategories.
  */
-export function sameSpec(storedJson: string, spec: GizletToml, repo?: string): boolean {
-  if (storedJson === JSON.stringify(spec)) return true;
+export function sameSpec(storedJson: string | Partial<GizletToml>, spec: GizletToml, repo?: string): boolean {
+  if (typeof storedJson === "string" && storedJson === JSON.stringify(spec)) return true;
   try {
-    const stored = JSON.parse(storedJson) as Partial<GizletToml>;
+    const stored = (typeof storedJson === "string" ? JSON.parse(storedJson) : storedJson) as Partial<GizletToml>;
     const kind = stored.kind ?? "app";
     if (kind !== spec.kind) return false;
     const { category, tags } = storedClassification(stored, repo);
-    return JSON.stringify({ ...stored, category, tags }) === JSON.stringify({ ...spec, kind: stored.kind });
+    return deepEqualJson({ ...stored, category, tags }, { ...spec, kind: stored.kind });
   } catch {
     return false;
   }
@@ -1174,7 +1190,7 @@ export function channelOf(version: string): Channel {
 
 /** SQL: the version in column `col` is on the stable channel, as channelOf says. */
 export const stableVersionSql = (col: string) =>
-  `instr(CASE WHEN instr(${col}, '+') > 0 THEN substr(${col}, 1, instr(${col}, '+') - 1) ELSE ${col} END, '-') = 0`;
+  `strpos(split_part(${col}, '+', 1), '-') = 0`;
 
 const PRERELEASE = /^[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*$/;
 

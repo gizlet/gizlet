@@ -1,17 +1,26 @@
 /** DMCA takedown metadata, counter-notice restoration, and repeat-infringer strike enforcement. */
 import { isBlocked, type GizletRow, type Visibility } from "./db.ts";
 import type { Env } from "./env";
+import {
+  fromMs,
+  pgWrite,
+  queryAll,
+  queryOne,
+  sqlBinder,
+  toMs,
+  toMsOrNull,
+  withTransaction,
+  type PgExecutor,
+} from "./pg.ts";
 import { isHostedKey } from "./repo.ts";
 import { IndexError } from "./schema.ts";
 
-/** Thrown when an owner/account is suspended under Gizlet's repeat-infringer policy. */
 export class RepeatInfringerError extends IndexError {
   constructor(message = "this owner is suspended under Gizlet's repeat-infringer policy") {
     super(message);
   }
 }
 
-/** Thrown when a gizlet is blocked and cannot accept new releases. */
 export class RemovedReleaseError extends IndexError {
   readonly visibility: Visibility;
   constructor(visibility: Visibility, message: string) {
@@ -23,7 +32,6 @@ export class RemovedReleaseError extends IndexError {
 export type IndexingGizletCheck = Pick<GizletRow, "repo" | "owner" | "repository_id" | "visibility" | "visibility_reason" | "takedown_kind">;
 
 export const DMCA_EMAIL = "dmca@gizlet.io";
-/** Number of active DMCA takedowns before an owner/account is suspended as a repeat infringer. */
 export const REPEAT_INFRINGER_THRESHOLD = 3;
 export const TAKEDOWN_KINDS = ["dmca", "malware", "policy"] as const;
 export type TakedownKind = (typeof TAKEDOWN_KINDS)[number];
@@ -53,29 +61,39 @@ export interface StrikeRow {
 export const ownerKeyForUser = (userId: string) => `user:${userId}`;
 export const ownerKeyForGithub = (owner: string) => `github:${owner.toLowerCase()}`;
 
-/** Stable infringer-tracking key for a gizlet (`user:<id>` for hosted, `github:<owner>` for GitHub). */
 export async function ownerKeyForGizlet(env: Env, g: Pick<GizletRow, "repo" | "owner">): Promise<string> {
   if (isHostedKey(g.repo)) {
-    const hosted = await env.DB.prepare("SELECT owner_user_id FROM hosted_gizlets WHERE repo = ?").bind(g.repo).first<{ owner_user_id: string }>();
+    const hosted = await queryOne<{ owner_user_id: string | null }>(
+      pgWrite(env),
+      "SELECT owner_user_id FROM hosted_gizlets WHERE repo = $1",
+      [g.repo],
+    );
     if (hosted?.owner_user_id) return ownerKeyForUser(hosted.owner_user_id);
     return `hosted:${g.owner.toLowerCase()}`;
   }
   return ownerKeyForGithub(g.owner);
 }
 
-/** Build the atomic upsert statement that recomputes an owner's active DMCA strikes inside a D1 batch. */
-function strikeSyncStmt(env: Env, ownerKey: string, now: number): D1PreparedStatement {
-  return env.DB.prepare(
+async function lockOwner(exec: PgExecutor, ownerKey: string): Promise<void> {
+  await exec.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`dmca:${ownerKey}`]);
+}
+
+async function syncStrikes(exec: PgExecutor, ownerKey: string, now: number): Promise<number> {
+  const row = await queryOne<{ strike_count: number }>(
+    exec,
     `INSERT INTO infringer_strikes (owner_key, strike_count, last_takedown_at, blocked_at)
-     SELECT ?1, count(*), coalesce(max(created_at), ?2), CASE WHEN count(*) >= ?3 THEN ?2 ELSE NULL END
+     SELECT $1, COUNT(*)::integer, COALESCE(MAX(created_at), $2),
+            CASE WHEN COUNT(*) >= $3 THEN $2 ELSE NULL END
        FROM takedowns
-      WHERE owner_key = ?1 AND kind = 'dmca' AND reversed_at IS NULL
+      WHERE owner_key = $1 AND kind = 'dmca' AND reversed_at IS NULL
      ON CONFLICT (owner_key) DO UPDATE SET
        strike_count = excluded.strike_count,
        last_takedown_at = CASE WHEN excluded.strike_count > 0 THEN excluded.last_takedown_at ELSE infringer_strikes.last_takedown_at END,
-       blocked_at = CASE WHEN excluded.strike_count >= ?3 THEN coalesce(infringer_strikes.blocked_at, ?2) ELSE NULL END
+       blocked_at = CASE WHEN excluded.strike_count >= $3 THEN COALESCE(infringer_strikes.blocked_at, $2) ELSE NULL END
      RETURNING strike_count`,
-  ).bind(ownerKey, now, REPEAT_INFRINGER_THRESHOLD);
+    [ownerKey, fromMs(now), REPEAT_INFRINGER_THRESHOLD],
+  );
+  return Number(row?.strike_count ?? 0);
 }
 
 export interface TakedownInput {
@@ -87,7 +105,6 @@ export interface TakedownInput {
   actor: string | null;
 }
 
-/** Record takedown metadata on `gizlets` and `takedowns`, and update `infringer_strikes`. */
 export async function recordTakedown(
   env: Env,
   g: Pick<GizletRow, "repo" | "owner">,
@@ -95,48 +112,51 @@ export async function recordTakedown(
 ): Promise<{ ownerKey: string; strikeCount: number; repeatInfringer: boolean; at: number }> {
   const now = Date.now();
   const ownerKey = await ownerKeyForGizlet(env, g);
-  const [, , sync] = await env.DB.batch<{ strike_count: number }>([
-    env.DB.prepare(
+  const strikeCount = await withTransaction(env, async (client) => {
+    await lockOwner(client, ownerKey);
+    await client.query(
       `INSERT INTO takedowns (repo, owner_key, kind, visibility, claimant, reference, reason, actor, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    ).bind(g.repo, ownerKey, input.kind, input.visibility, input.claimant, input.reference, input.reason, input.actor, now),
-    env.DB.prepare(
-      "UPDATE gizlets SET takedown_kind = ?, takedown_reference = ?, takedown_claimant = ?, takedown_at = ? WHERE repo = ?",
-    ).bind(input.kind, input.reference, input.claimant, now, g.repo),
-    strikeSyncStmt(env, ownerKey, now),
-  ]);
-  const strikeCount = Number(sync?.results[0]?.strike_count ?? 0);
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+      [g.repo, ownerKey, input.kind, input.visibility, input.claimant, input.reference, input.reason, input.actor, fromMs(now)],
+    );
+    await client.query(
+      "UPDATE gizlets SET takedown_kind = $1, takedown_reference = $2, takedown_claimant = $3, takedown_at = $4 WHERE repo = $5",
+      [input.kind, input.reference, input.claimant, fromMs(now), g.repo],
+    );
+    return syncStrikes(client, ownerKey, now);
+  });
   return { ownerKey, strikeCount, repeatInfringer: strikeCount >= REPEAT_INFRINGER_THRESHOLD, at: now };
 }
 
-/** Mark any open takedowns on `repo` as reversed (e.g. valid counter-notice) and recompute strikes. */
 export async function clearTakedown(env: Env, g: Pick<GizletRow, "repo" | "owner">, reason: string | null): Promise<number> {
   const now = Date.now();
   const ownerKey = await ownerKeyForGizlet(env, g);
-  const [, , sync] = await env.DB.batch<{ strike_count: number }>([
-    env.DB.prepare("UPDATE gizlets SET takedown_kind = NULL, takedown_reference = NULL, takedown_claimant = NULL, takedown_at = NULL WHERE repo = ?")
-      .bind(g.repo),
-    env.DB.prepare("UPDATE takedowns SET reversed_at = ?, reversed_reason = ? WHERE repo = ? AND reversed_at IS NULL")
-      .bind(now, reason, g.repo),
-    strikeSyncStmt(env, ownerKey, now),
-  ]);
-  return Number(sync?.results[0]?.strike_count ?? 0);
+  return withTransaction(env, async (client) => {
+    await lockOwner(client, ownerKey);
+    await client.query(
+      "UPDATE gizlets SET takedown_kind = NULL, takedown_reference = NULL, takedown_claimant = NULL, takedown_at = NULL WHERE repo = $1",
+      [g.repo],
+    );
+    await client.query("UPDATE takedowns SET reversed_at = $1, reversed_reason = $2 WHERE repo = $3 AND reversed_at IS NULL", [
+      fromMs(now),
+      reason,
+      g.repo,
+    ]);
+    return syncStrikes(client, ownerKey, now);
+  });
 }
 
-/** Whether `ownerKey` has reached the repeat-infringer suspension threshold. */
 export async function strikeStatus(env: Env, ownerKey: string): Promise<{ blocked: boolean; strikeCount: number; blockedAt: number | null }> {
-  const row = await env.DB.prepare("SELECT strike_count, blocked_at FROM infringer_strikes WHERE owner_key = ?")
-    .bind(ownerKey)
-    .first<{ strike_count: number; blocked_at: number | null }>();
-  const strikeCount = row?.strike_count ?? 0;
-  return { blocked: Boolean(row?.blocked_at) || strikeCount >= REPEAT_INFRINGER_THRESHOLD, strikeCount, blockedAt: row?.blocked_at ?? null };
+  const row = await queryOne<{ strike_count: number; blocked_at: Date | null }>(
+    pgWrite(env),
+    "SELECT strike_count, blocked_at FROM infringer_strikes WHERE owner_key = $1",
+    [ownerKey],
+  );
+  const strikeCount = Number(row?.strike_count ?? 0);
+  const blockedAt = toMsOrNull(row?.blocked_at);
+  return { blocked: Boolean(blockedAt) || strikeCount >= REPEAT_INFRINGER_THRESHOLD, strikeCount, blockedAt };
 }
 
-/**
- * Enforce that `repo` is not blocked and that its owner/account is not suspended under
- * the repeat-infringer policy. `unpublished` gizlets remain hidden from all web/store
- * surfaces (with `visibility_locked = 1`) while still permitting private maintenance.
- */
 export async function assertIndexingAllowed(
   env: Env,
   ref: { repo: string; owner: string },
@@ -145,11 +165,11 @@ export async function assertIndexingAllowed(
   const existing =
     opts.existing !== undefined
       ? opts.existing
-      : await env.DB.prepare(
-          "SELECT repo, owner, repository_id, visibility, visibility_reason, takedown_kind FROM gizlets WHERE repo = ?",
-        )
-          .bind(ref.repo)
-          .first<IndexingGizletCheck>();
+      : await queryOne<IndexingGizletCheck>(
+          pgWrite(env),
+          "SELECT repo, owner, repository_id, visibility, visibility_reason, takedown_kind FROM gizlets WHERE repo = $1",
+          [ref.repo],
+        );
   if (existing && isBlocked(existing.visibility)) {
     throw new RemovedReleaseError(
       existing.visibility,
@@ -166,26 +186,32 @@ export async function assertIndexingAllowed(
   return { existing, ownerKey };
 }
 
-/** Recent takedowns and active repeat-infringer counts for admin reporting. */
 export async function listTakedowns(
   env: Env,
   { repo, ownerKey, activeOnly = false, limit = 50 }: { repo?: string; ownerKey?: string; activeOnly?: boolean; limit?: number } = {},
 ) {
   const where: string[] = [];
-  const binds: unknown[] = [];
-  const bind = (v: unknown) => {
-    binds.push(v);
-    return `?${binds.length}`;
-  };
+  const { params, bind } = sqlBinder();
   if (repo) where.push(`repo = ${bind(repo)}`);
   if (ownerKey) where.push(`owner_key = ${bind(ownerKey)}`);
   if (activeOnly) where.push("reversed_at IS NULL");
   const filter = where.length ? `WHERE ${where.join(" AND ")}` : "";
-  const { results } = await env.DB.prepare(`SELECT * FROM takedowns ${filter} ORDER BY created_at DESC, id DESC LIMIT ${bind(limit)}`)
-    .bind(...binds)
-    .all<TakedownRow>();
-  const { results: strikes } = await env.DB.prepare(
-    "SELECT * FROM infringer_strikes WHERE strike_count > 0 ORDER BY strike_count DESC, last_takedown_at DESC LIMIT 50",
-  ).all<StrikeRow>();
-  return { takedowns: results, strikes };
+  const db = pgWrite(env);
+  const [rawTakedowns, rawStrikes] = await Promise.all([
+    queryAll(db, `SELECT * FROM takedowns ${filter} ORDER BY created_at DESC, id DESC LIMIT ${bind(limit)}`, params),
+    queryAll(db, "SELECT * FROM infringer_strikes WHERE strike_count > 0 ORDER BY strike_count DESC, last_takedown_at DESC LIMIT 50"),
+  ]);
+  const takedowns: TakedownRow[] = rawTakedowns.map((r) => ({
+    ...(r as unknown as TakedownRow),
+    id: Number(r.id),
+    created_at: toMs(r.created_at as Date | string | number),
+    reversed_at: toMsOrNull(r.reversed_at as Date | string | number | null),
+  }));
+  const strikes: StrikeRow[] = rawStrikes.map((r) => ({
+    owner_key: String(r.owner_key),
+    strike_count: Number(r.strike_count),
+    last_takedown_at: toMs(r.last_takedown_at as Date | string | number),
+    blocked_at: toMsOrNull(r.blocked_at as Date | string | number | null),
+  }));
+  return { takedowns, strikes };
 }

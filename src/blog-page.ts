@@ -8,7 +8,7 @@
  * on every request, so publishing and withdrawing show at once (src/blog.ts).
  */
 import { BLOG_MAP, CATEGORY_ICONS, readingOrder } from "../public/static/app/blog-categories.js";
-import { postUrl, publishedBySlugs, publishedFront, publishedOverview, publishedPost, publishedPosts, publishedTags, type Category, type PublishedPost } from "./blog";
+import { blogTagList, postUrl, publishedBySlugs, publishedFront, publishedOverview, publishedPost, publishedPosts, publishedTags, type Category, type PublishedPost } from "./blog";
 import type { Env } from "./env";
 import { DEFAULT_LOCALE, MESSAGES, type Locale } from "./i18n";
 import { htmlMarkdown } from "./blog-text";
@@ -82,7 +82,7 @@ export async function blogSectionData(env: Env, category: Category | "", page: n
 function postSummary(post: PublishedPost) {
   return {
     slug: post.slug, title: post.title, summary: post.summary, locale: post.locale, category: post.category, format: post.format,
-    tags: JSON.parse(post.tags) as string[], published_at: iso(post.published_at), revised_at: iso(post.revised_at),
+    tags: blogTagList(post.tags), published_at: iso(post.published_at), revised_at: iso(post.revised_at),
   };
 }
 
@@ -185,7 +185,7 @@ export async function blogMarkdown(env: Env, slug: string, lang: Locale): Promis
     `title: ${JSON.stringify(p.title)}`,
     `summary: ${JSON.stringify(p.summary)}`,
     `category: ${p.category}`,
-    `tags: ${JSON.stringify(JSON.parse(p.tags))}`,
+    `tags: ${JSON.stringify(blogTagList(p.tags))}`,
     `language: ${p.locale}`,
     ...(p.format === "html" ? ["format: html"] : []),
     `published: ${date(p.published_at)}`,

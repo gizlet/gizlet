@@ -158,7 +158,7 @@ export function render(d, { t, lang }) {
     ${gizlets.length
       ? html`<div class="carts">${gizlets.map((g) => cart(g, t, lang))}</div>`
       : empty(ghostCart, f.q || filtered ? e.none : x.none, { action: recovery })}
-    ${d.more ? html`<p class="more"><a class="btn" href="${href(f, d.offset + d.pageSize)}">${e.more}</a></p>` : ""}
+    ${d.more ? html`<p class="more"><a class="btn" href="${href(f, d.nextCursor ?? d.offset + d.pageSize)}">${e.more}</a></p>` : ""}
     <p class="explore-note mobile-only">${x.lede}</p>
   </div>
 </div>

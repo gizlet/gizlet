@@ -19,8 +19,9 @@
  * An upload reserves its room in the quota before it is stored, under the account's lock. Rows
  * deleted put their R2 keys in cloud_trash, which keeps them until R2 has deleted them.
  */
-import { Pool, type PoolClient } from "pg";
+import { type Pool, type PoolClient } from "pg";
 import type { Env } from "./env";
+import { withPgPool } from "./pg.ts";
 
 export const PROFILE_ID = /^[0-9a-f]{24}$/;
 export const SHA256 = /^[0-9a-f]{64}$/;
@@ -58,13 +59,8 @@ export const profilePrefix = (userId: string, profileId: string) => `users/${use
 const newBlobKey = (userId: string, profileId: string, sha256: string) => `${profilePrefix(userId, profileId)}blobs/${sha256}/${crypto.randomUUID()}`;
 
 /** A connection of its own, for work that outlives a request's (deleting files after answering, the cron). */
-export async function withCloudPool(env: Pick<Env, "HYPERDRIVE">, fn: (pool: Pool) => Promise<void>): Promise<void> {
-  const pool = new Pool({ connectionString: env.HYPERDRIVE.connectionString, max: 1 });
-  try {
-    await fn(pool);
-  } finally {
-    await pool.end().catch(() => {});
-  }
+export async function withCloudPool(env: Pick<Env, "HYPERDRIVE" | "DEV_HOST_OVERRIDE">, fn: (pool: Pool) => Promise<void>): Promise<void> {
+  await withPgPool(env, fn);
 }
 
 /** Why `name` cannot name a cloud profile, as the launcher names its profiles; null when it can. */

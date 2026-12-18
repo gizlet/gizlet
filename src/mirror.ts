@@ -5,12 +5,21 @@
 import { checkAssetPack, checkPackage, type CheckedAssetPack, type ExpectedAsset } from "./check";
 import { KEEP_HOSTED } from "./hosted-keep";
 import { isHostedKey } from "./repo";
-import type { PackageRow, ReleaseAssetRow, ReleaseRow, ReleaseSource } from "./db";
+import {
+  normalizePackageRow,
+  normalizeReleaseAssetRow,
+  normalizeReleaseRow,
+  type PackageRow,
+  type ReleaseAssetRow,
+  type ReleaseRow,
+  type ReleaseSource,
+} from "./db";
 import { deviceArt, deviceArtKey, deviceRoot, storeDeviceArt, webRoot } from "./device-art";
 import type { Env, MirrorJob } from "./env";
 import { adoptRepositoryId } from "./links";
 import type { RepoRef } from "./repo";
 import { readCapped, reader, repositoryIdAt, UpstreamError, type Reader } from "./github";
+import { fromMs, pgWrite, queryAll, queryExec, queryOne, toMs, withTransaction } from "./pg";
 import { artKey, deletePrefix, githubAssetKey, githubAssetTempPrefix, newGithubAssetTempKey, newPackageKey, packagesPrefix, pruneRevisions, TAINTED_LINEAGE_CTE } from "./r2";
 import { refreshLatest } from "./registry";
 import { channelOf, compareVersions, MAX_PACKAGE_BYTES, storedSpec, type GizletToml } from "./schema";
@@ -50,7 +59,7 @@ class Superseded extends Error {}
 class Blocked extends Error {}
 
 const isBlockedOrGone = async (env: Env, repo: string) =>
-  !(await env.DB.prepare("SELECT 1 FROM gizlets WHERE repo = ? AND visibility != 'blocked'").bind(repo).first());
+  !(await queryOne(pgWrite(env), "SELECT 1 FROM gizlets WHERE repo = $1 AND visibility <> 'blocked'", [repo]));
 
 /** GitHub did not say which repository the path holds; the release waits until it does. */
 class Unverified extends UpstreamError {}
@@ -116,32 +125,32 @@ const INFECTED_PACKAGES = `SELECT 1 FROM packages p JOIN infected i ON i.sha256 
  * with infected packages never becomes ready.
  */
 async function setStatus(env: Env, job: MirrorJob, status: ReleaseRow["status"], error: string | null, warnings: string[] = [], mirrored = false): Promise<boolean> {
-  const res = await env.DB.prepare(
-    `UPDATE releases SET status = ?1, error = ?2, warnings = ?3, mirrored = ?4, updated_at = ?5
-      WHERE repo = ?6 AND tag = ?7 AND revision = ?8 AND status != 'failed'
-        AND (?1 != 'ready' OR NOT EXISTS (${INFECTED_PACKAGES}))`,
-  )
-    .bind(status, error, JSON.stringify(warnings), mirrored ? 1 : 0, Date.now(), job.repo, job.tag, job.revision)
-    .run();
-  return res.meta.changes > 0;
+  const changes = await queryExec(
+    pgWrite(env),
+    `UPDATE releases SET status = $1, error = $2, warnings = $3::jsonb, mirrored = $4, updated_at = $5
+      WHERE repo = $6 AND tag = $7 AND revision = $8 AND status <> 'failed'
+        AND ($1 <> 'ready' OR NOT EXISTS (${INFECTED_PACKAGES}))`,
+    [status, error, JSON.stringify(warnings), mirrored, new Date(), job.repo, job.tag, job.revision],
+  );
+  return changes > 0;
 }
 
 /** Why a revision may not be served: the report on one of its packages/assets (or legacy lineage), or null. */
 async function infectedError(env: Env, job: MirrorJob): Promise<string | null> {
-  const row = await env.DB.prepare(
+  const row = await queryOne<{ error: string }>(
+    pgWrite(env),
     `SELECT error FROM (
        SELECT i.error FROM packages p JOIN infected i ON i.sha256 = p.sha256
-        WHERE p.repo = ?1 AND p.tag = ?2 AND p.revision = ?3
+        WHERE p.repo = $1 AND p.tag = $2 AND p.revision = $3
        UNION ALL
        SELECT i.error FROM release_assets a JOIN infected i ON i.sha256 = a.sha256
-        WHERE a.repo = ?1 AND a.tag = ?2 AND a.revision = ?3 AND a.sha256 IS NOT NULL
+        WHERE a.repo = $1 AND a.tag = $2 AND a.revision = $3 AND a.sha256 IS NOT NULL
        UNION ALL
        SELECT i.error FROM package_lineage l JOIN infected i ON i.sha256 = l.source_sha256
-        WHERE l.repo = ?1 AND l.tag = ?2
-     ) LIMIT 1`,
-  )
-    .bind(job.repo, job.tag, job.revision)
-    .first<{ error: string }>();
+        WHERE l.repo = $1 AND l.tag = $2
+     ) AS sub LIMIT 1`,
+    [job.repo, job.tag, job.revision],
+  );
   return row?.error ?? null;
 }
 
@@ -159,18 +168,23 @@ async function checkRepository(env: Env, src: Reader, ref: RepoRef, pinned: numb
 }
 
 async function learnRepository(env: Env, job: MirrorJob, id: number): Promise<void> {
-  await env.DB.prepare("UPDATE releases SET repository_id = ? WHERE repo = ? AND tag = ? AND revision = ? AND repository_id IS NULL")
-    .bind(id, job.repo, job.tag, job.revision)
-    .run();
-  const g = await env.DB.prepare("SELECT repo, repository_id FROM gizlets WHERE repo = ?").bind(job.repo).first<{ repo: string; repository_id: number | null }>();
+  const db = pgWrite(env);
+  await db.query(
+    "UPDATE releases SET repository_id = $1 WHERE repo = $2 AND tag = $3 AND revision = $4 AND repository_id IS NULL",
+    [id, job.repo, job.tag, job.revision],
+  );
+  const g = await queryOne<{ repo: string; repository_id: number | null }>(db, "SELECT repo, repository_id FROM gizlets WHERE repo = $1", [job.repo]);
   if (g && g.repository_id == null) await adoptRepositoryId(env, g, id);
 }
 
 /** Verify an uploaded blob exists whole in R2 and (for multi-part blobs not yet verified) matches its sha256. */
 async function verifyUploadedBlob(env: Env, repo: string, sha256: string, size: number, object: string, what: string): Promise<void> {
-  const b = await env.DB.prepare("SELECT object, size, complete, verified FROM hosted_blobs WHERE repo = ? AND sha256 = ?")
-    .bind(repo, sha256)
-    .first<{ object: string; size: number; complete: number; verified: number }>();
+  const db = pgWrite(env);
+  const b = await queryOne<{ object: string; size: number; complete: boolean; verified: boolean }>(
+    db,
+    "SELECT object, size, complete, verified FROM hosted_blobs WHERE repo = $1 AND sha256 = $2",
+    [repo, sha256],
+  );
   if (!b || !b.complete) throw new Rejected(`${what} was never uploaded whole`);
   if (b.size !== size || b.object !== object) throw new Rejected(`${what} is not the size it was uploaded as`);
   if (b.verified) {
@@ -189,20 +203,21 @@ async function verifyUploadedBlob(env: Env, repo: string, sha256: string, size: 
   if (hex(await digest.digest) !== sha256) {
     throw new Rejected(`${what}: the uploaded bytes do not match their sha256 (blob_mismatch); upload the build again`);
   }
-  await env.DB.prepare("UPDATE hosted_blobs SET verified = 1 WHERE repo = ? AND sha256 = ?").bind(repo, sha256).run();
+  await db.query("UPDATE hosted_blobs SET verified = true WHERE repo = $1 AND sha256 = $2", [repo, sha256]);
 }
 
 /** Read a store art file belonging to an uploaded build from its blob in R2, verifying its sha256 once. */
 async function readUploadedArtBytes(env: Env, repo: string, tag: string, path: string): Promise<Uint8Array | null> {
-  const row = await env.DB.prepare(
+  const db = pgWrite(env);
+  const row = await queryOne<{ sha256: string; size: number; object: string; complete: boolean; verified: boolean }>(
+    db,
     `SELECT f.sha256, f.size, b.object, b.complete, b.verified
        FROM hosted_tags t
-       JOIN hosted_build_files f ON f.repo = t.repo AND f.build = t.build AND f.kind = 'art' AND f.path = ?3
+       JOIN hosted_build_files f ON f.repo = t.repo AND f.build = t.build AND f.kind = 'art' AND f.path = $3
        JOIN hosted_blobs b ON b.repo = f.repo AND b.sha256 = f.sha256
-      WHERE t.repo = ?1 AND t.tag = ?2`,
-  )
-    .bind(repo, tag, path)
-    .first<{ sha256: string; size: number; object: string; complete: number; verified: number }>();
+      WHERE t.repo = $1 AND t.tag = $2`,
+    [repo, tag, path],
+  );
   if (!row) return null;
   if (!row.complete) throw new Rejected(`${path} was never uploaded whole`);
   if (row.size > MAX_ART_BYTES) throw new Rejected(`${path} is larger than 10 MiB`);
@@ -214,22 +229,30 @@ async function readUploadedArtBytes(env: Env, repo: string, tag: string, path: s
     if (hex(await crypto.subtle.digest("SHA-256", bytes)) !== row.sha256) {
       throw new Rejected(`${path}: the uploaded bytes do not match their sha256 (blob_mismatch); upload the build again`);
     }
-    await env.DB.prepare("UPDATE hosted_blobs SET verified = 1 WHERE repo = ? AND sha256 = ?").bind(repo, row.sha256).run();
+    await db.query("UPDATE hosted_blobs SET verified = true WHERE repo = $1 AND sha256 = $2", [repo, row.sha256]);
   }
   return bytes;
 }
 
 export async function mirrorRelease(env: Env, job: MirrorJob, attempt: number): Promise<void> {
-  const rel = await env.DB.prepare("SELECT * FROM releases WHERE repo = ? AND tag = ?").bind(job.repo, job.tag).first<ReleaseRow>();
+  const db = pgWrite(env);
+  const relRaw = await queryOne<Record<string, unknown>>(db, "SELECT * FROM releases WHERE repo = $1 AND tag = $2", [job.repo, job.tag]);
+  const rel = relRaw ? normalizeReleaseRow(relRaw) : null;
   if (!rel || rel.revision !== job.revision) return;
   if (rel.status === "ready" || rel.status === "failed") return settle(env, job, rel.status);
-  const g = await env.DB.prepare("SELECT owner, name_repo, visibility FROM gizlets WHERE repo = ?").bind(job.repo).first<{ owner: string; name_repo: string; visibility: string }>();
+  const g = await queryOne<{ owner: string; name_repo: string; visibility: string }>(
+    db,
+    "SELECT owner, name_repo, visibility FROM gizlets WHERE repo = $1",
+    [job.repo],
+  );
   if (!g || g.visibility === "blocked") return;
   const spec = storedSpec(rel.spec_json);
-  const [{ results: pkgs }, { results: assets }] = await Promise.all([
-    env.DB.prepare("SELECT * FROM packages WHERE repo = ? AND tag = ? AND revision = ?").bind(job.repo, job.tag, job.revision).all<PackageRow>(),
-    env.DB.prepare("SELECT * FROM release_assets WHERE repo = ? AND tag = ? AND revision = ?").bind(job.repo, job.tag, job.revision).all<ReleaseAssetRow>(),
+  const [rawPkgs, rawAssets] = await Promise.all([
+    queryAll<Record<string, unknown>>(db, "SELECT * FROM packages WHERE repo = $1 AND tag = $2 AND revision = $3", [job.repo, job.tag, job.revision]),
+    queryAll<Record<string, unknown>>(db, "SELECT * FROM release_assets WHERE repo = $1 AND tag = $2 AND revision = $3", [job.repo, job.tag, job.revision]),
   ]);
+  const pkgs = rawPkgs.map(normalizePackageRow);
+  const assets = rawAssets.map(normalizeReleaseAssetRow);
   const warnings: string[] = [];
   const uploaded = isHostedKey(job.repo) || rel.source === "uploaded";
   try {
@@ -241,7 +264,7 @@ export async function mirrorRelease(env: Env, job: MirrorJob, attempt: number): 
     if (uploaded) {
       // Zero-copy fast path: packages and hosted .gzla assets stay at hosted/<repo>/blobs/<sha256> and are checked read-only by range.
       for (const a of assets) {
-        if (a.download === 0) continue;
+        if (!a.download) continue;
         if (!a.object || !a.sha256 || !a.size) throw new Rejected(`${a.file} was never uploaded whole`);
         await verifyUploadedBlob(env, job.repo, a.sha256, a.size, a.object, a.file);
         const bad = await infectedError(env, job);
@@ -276,7 +299,7 @@ export async function mirrorRelease(env: Env, job: MirrorJob, attempt: number): 
       const first = await checkRepository(env, src, ref, rel.repository_id, job.tag);
       let reused = false;
       for (const a of assets) {
-        if (a.download === 0) continue;
+        if (!a.download) continue;
         if (a.object && a.sha256 && a.size && (await env.BUCKET.head(a.object))?.size === a.size) {
           reused = true;
           continue;
@@ -309,18 +332,20 @@ export async function mirrorRelease(env: Env, job: MirrorJob, attempt: number): 
             await env.BUCKET.delete(tmpKey).catch(() => {});
           }
         }
-        const won = await env.DB.prepare(
-          "UPDATE release_assets SET size = ?, sha256 = ?, object = ? WHERE repo = ? AND tag = ? AND revision = ? AND name = ? AND object IS ?",
-        )
-          .bind(got.size, got.sha256, destKey, job.repo, job.tag, job.revision, a.name, a.object ?? null)
-          .run();
-        if (won.meta.changes > 0) {
+        const won = await queryExec(
+          db,
+          "UPDATE release_assets SET size = $1, sha256 = $2, object = $3 WHERE repo = $4 AND tag = $5 AND revision = $6 AND name = $7 AND object IS NOT DISTINCT FROM $8",
+          [got.size, got.sha256, destKey, job.repo, job.tag, job.revision, a.name, a.object ?? null],
+        );
+        if (won > 0) {
           Object.assign(a, got, { object: destKey });
         } else {
           reused = true;
-          const mine = await env.DB.prepare("SELECT size, sha256, object FROM release_assets WHERE repo = ? AND tag = ? AND revision = ? AND name = ?")
-            .bind(job.repo, job.tag, job.revision, a.name)
-            .first<Pick<ReleaseAssetRow, "size" | "sha256" | "object">>();
+          const mine = await queryOne<Pick<ReleaseAssetRow, "size" | "sha256" | "object">>(
+            db,
+            "SELECT size, sha256, object FROM release_assets WHERE repo = $1 AND tag = $2 AND revision = $3 AND name = $4",
+            [job.repo, job.tag, job.revision, a.name],
+          );
           if (!mine?.object) throw new Superseded();
           Object.assign(a, mine);
         }
@@ -334,20 +359,22 @@ export async function mirrorRelease(env: Env, job: MirrorJob, attempt: number): 
         }
         const key = newPackageKey(job.repo, job.tag, job.revision, p.file);
         const got = await copyToR2(env, await src.asset(job.tag, p.file), key, p.file);
-        const won = await env.DB.prepare(
-          "UPDATE packages SET size = ?, sha256 = ?, object = ? WHERE repo = ? AND tag = ? AND file = ? AND revision = ? AND object IS ?",
-        )
-          .bind(got.size, got.sha256, key, job.repo, job.tag, p.file, job.revision, p.object ?? null)
-          .run();
-        if (won.meta.changes > 0) {
+        const won = await queryExec(
+          db,
+          "UPDATE packages SET size = $1, sha256 = $2, object = $3 WHERE repo = $4 AND tag = $5 AND file = $6 AND revision = $7 AND object IS NOT DISTINCT FROM $8",
+          [got.size, got.sha256, key, job.repo, job.tag, p.file, job.revision, p.object ?? null],
+        );
+        if (won > 0) {
           if (p.object) await env.BUCKET.delete(p.object);
           Object.assign(p, got, { object: key });
         } else {
           reused = true;
           await env.BUCKET.delete(key);
-          const mine = await env.DB.prepare("SELECT size, sha256, object FROM packages WHERE repo = ? AND tag = ? AND file = ? AND revision = ?")
-            .bind(job.repo, job.tag, p.file, job.revision)
-            .first<Pick<PackageRow, "size" | "sha256" | "object">>();
+          const mine = await queryOne<Pick<PackageRow, "size" | "sha256" | "object">>(
+            db,
+            "SELECT size, sha256, object FROM packages WHERE repo = $1 AND tag = $2 AND file = $3 AND revision = $4",
+            [job.repo, job.tag, p.file, job.revision],
+          );
           if (!mine?.object) throw new Superseded();
           Object.assign(p, mine);
         }
@@ -391,7 +418,7 @@ export async function mirrorRelease(env: Env, job: MirrorJob, attempt: number): 
     const specAssetByName = new Map((spec.assets ?? []).map((a) => [a.name, a]));
     const checkedByKey = new Map<string, { errors: string[]; warnings: string[]; pack: CheckedAssetPack | null }>();
     for (const a of assets) {
-      if (a.download === 0) continue;
+      if (!a.download) continue;
       const cacheKey = `${a.sha256!}:${a.name}:${a.mount}:${a.kind}`;
       let found = checkedByKey.get(cacheKey);
       if (!found) {
@@ -487,12 +514,12 @@ export async function mirrorRelease(env: Env, job: MirrorJob, attempt: number): 
     if (e instanceof Blocked || (await isBlockedOrGone(env, job.repo))) {
       await deletePrefix(env, `${job.repo}/`);
       await deletePrefix(env, `hosted/${job.repo}/`);
-      await env.DB.batch([
-        env.DB.prepare("UPDATE packages SET size = NULL, sha256 = NULL, object = NULL WHERE repo = ? AND tag = ? AND revision = ?").bind(job.repo, job.tag, job.revision),
-        env.DB.prepare("UPDATE release_assets SET size = NULL, sha256 = NULL, object = NULL WHERE repo = ? AND tag = ? AND revision = ?").bind(job.repo, job.tag, job.revision),
-        env.DB.prepare("UPDATE hosted_blobs SET complete = 0, verified = 0, upload_id = NULL WHERE repo = ?").bind(job.repo),
-        env.DB.prepare("DELETE FROM hosted_blob_parts WHERE repo = ?").bind(job.repo),
-      ]);
+      await withTransaction(env, async (client) => {
+        await client.query("UPDATE packages SET size = NULL, sha256 = NULL, object = NULL WHERE repo = $1 AND tag = $2 AND revision = $3", [job.repo, job.tag, job.revision]);
+        await client.query("UPDATE release_assets SET size = NULL, sha256 = NULL, object = NULL WHERE repo = $1 AND tag = $2 AND revision = $3", [job.repo, job.tag, job.revision]);
+        await client.query("UPDATE hosted_blobs SET complete = false, verified = false, upload_id = NULL WHERE repo = $1", [job.repo]);
+        await client.query("DELETE FROM hosted_blob_parts WHERE repo = $1", [job.repo]);
+      });
       await setStatus(env, job, "pending", "blocked while mirroring");
       return;
     }
@@ -532,65 +559,73 @@ export async function mirrorRelease(env: Env, job: MirrorJob, attempt: number): 
  * `previous_stable_tag` (when ready) or clear `stable_tag`.
  */
 export async function reportInfected(env: Env, job: MirrorJob, report: string, error: string): Promise<boolean> {
-  const now = Date.now();
-  const [res] = (await env.DB.batch([
-    env.DB.prepare("UPDATE releases SET scan = 'infected', scan_report = ?, status = 'failed', error = ?, updated_at = ? WHERE repo = ? AND tag = ? AND revision = ?").bind(
-      report,
-      error,
-      now,
-      job.repo,
-      job.tag,
-      job.revision,
-    ),
-    env.DB.prepare(
+  const nowDate = new Date();
+  const changed = await withTransaction(env, async (client) => {
+    const res = await queryExec(
+      client,
+      "UPDATE releases SET scan = 'infected', scan_report = $1::jsonb, status = 'failed', error = $2, updated_at = $3 WHERE repo = $4 AND tag = $5 AND revision = $6",
+      [report, error, nowDate, job.repo, job.tag, job.revision],
+    );
+    await client.query(
       `${TAINTED_LINEAGE_CTE}
-       INSERT OR IGNORE INTO infected (sha256, repo, tag, error, created_at)
-       SELECT sha256, ?1, ?2, ?4, ?5 FROM tainted
-        WHERE EXISTS (SELECT 1 FROM releases WHERE repo = ?1 AND tag = ?2 AND revision = ?3)`,
-    ).bind(job.repo, job.tag, job.revision, error, now),
-    env.DB.prepare(
-      `UPDATE releases SET status = 'failed', error = ?1, updated_at = ?2
-        WHERE status != 'failed'
-          AND EXISTS (SELECT 1 FROM releases WHERE repo = ?3 AND tag = ?4 AND revision = ?5)
+       INSERT INTO infected (sha256, repo, tag, error, created_at)
+       SELECT sha256, $1, $2, $4, $5 FROM tainted
+        WHERE EXISTS (SELECT 1 FROM releases WHERE repo = $1 AND tag = $2 AND revision = $3)
+       ON CONFLICT (sha256) DO NOTHING`,
+      [job.repo, job.tag, job.revision, error, nowDate],
+    );
+    await client.query(
+      `UPDATE releases SET status = 'failed', error = $1, updated_at = $2
+        WHERE status <> 'failed'
+          AND EXISTS (SELECT 1 FROM releases WHERE repo = $3 AND tag = $4 AND revision = $5)
           AND EXISTS (${INFECTED_PACKAGES})`,
-    ).bind(error, now, job.repo, job.tag, job.revision),
-  ])) as D1Result[];
-  if (!res!.meta.changes) return false;
+      [error, nowDate, job.repo, job.tag, job.revision],
+    );
+    return res;
+  });
+  if (!changed) return false;
 
-  const { results: taintedRows } = await env.DB.prepare(`${TAINTED_LINEAGE_CTE} SELECT sha256 FROM tainted`)
-    .bind(job.repo, job.tag, job.revision)
-    .all<{ sha256: string }>();
-  const tainted = JSON.stringify(taintedRows.map((r) => r.sha256));
+  const db = pgWrite(env);
+  const taintedRows = await queryAll<{ sha256: string }>(
+    db,
+    `${TAINTED_LINEAGE_CTE} SELECT sha256 FROM tainted`,
+    [job.repo, job.tag, job.revision],
+  );
+  const tainted = taintedRows.map((r) => r.sha256);
 
-  const { results: affected } = await env.DB.prepare(
+  const affected = await queryAll<MirrorJob>(
+    db,
     `SELECT DISTINCT r.repo, r.tag, r.revision FROM releases r
       WHERE r.status = 'failed'
         AND (
-          (r.repo = ?1 AND r.tag = ?2 AND r.revision = ?3)
-          OR EXISTS (SELECT 1 FROM packages p WHERE p.repo = r.repo AND p.tag = r.tag AND p.revision = r.revision AND p.sha256 IN (SELECT value FROM json_each(?4)))
-          OR EXISTS (SELECT 1 FROM release_assets a WHERE a.repo = r.repo AND a.tag = r.tag AND a.revision = r.revision AND a.sha256 IS NOT NULL AND a.sha256 IN (SELECT value FROM json_each(?4)))
-          OR EXISTS (SELECT 1 FROM package_lineage l WHERE l.repo = r.repo AND l.tag = r.tag AND l.source_sha256 IN (SELECT value FROM json_each(?4)))
+          (r.repo = $1 AND r.tag = $2 AND r.revision = $3)
+          OR EXISTS (SELECT 1 FROM packages p WHERE p.repo = r.repo AND p.tag = r.tag AND p.revision = r.revision AND p.sha256 = ANY($4::text[]))
+          OR EXISTS (SELECT 1 FROM release_assets a WHERE a.repo = r.repo AND a.tag = r.tag AND a.revision = r.revision AND a.sha256 IS NOT NULL AND a.sha256 = ANY($4::text[]))
+          OR EXISTS (SELECT 1 FROM package_lineage l WHERE l.repo = r.repo AND l.tag = r.tag AND l.source_sha256 = ANY($4::text[]))
         )`,
-  )
-    .bind(job.repo, job.tag, job.revision, tainted)
-    .all<MirrorJob>();
+    [job.repo, job.tag, job.revision, tainted],
+  );
 
   // Delete any infected uploaded blobs and GitHub-mirrored asset packs from R2 immediately.
-  if (taintedRows.length) {
-    const [{ results: badBlobs }, { results: badAssets }] = await Promise.all([
-      env.DB.prepare("SELECT repo, sha256, object FROM hosted_blobs WHERE sha256 IN (SELECT value FROM json_each(?))")
-        .bind(tainted)
-        .all<{ repo: string; sha256: string; object: string }>(),
-      env.DB.prepare("SELECT DISTINCT object FROM release_assets WHERE object IS NOT NULL AND sha256 IN (SELECT value FROM json_each(?))")
-        .bind(tainted)
-        .all<{ object: string }>(),
+  if (tainted.length) {
+    const [badBlobs, badAssets] = await Promise.all([
+      queryAll<{ repo: string; sha256: string; object: string }>(
+        db,
+        "SELECT repo, sha256, object FROM hosted_blobs WHERE sha256 = ANY($1::text[])",
+        [tainted],
+      ),
+      queryAll<{ object: string }>(
+        db,
+        "SELECT DISTINCT object FROM release_assets WHERE object IS NOT NULL AND sha256 = ANY($1::text[])",
+        [tainted],
+      ),
     ]);
     for (const b of badBlobs) {
       await env.BUCKET.delete(b.object).catch(() => {});
-      await env.DB.batch([
-        env.DB.prepare("UPDATE hosted_blobs SET complete = 0, verified = 0, upload_id = NULL WHERE repo = ? AND sha256 = ?").bind(b.repo, b.sha256),
-        env.DB.prepare("DELETE FROM hosted_blob_parts WHERE repo = ? AND sha256 = ?").bind(b.repo, b.sha256),
-      ]).catch(() => {});
+      await withTransaction(env, async (client) => {
+        await client.query("UPDATE hosted_blobs SET complete = false, verified = false, upload_id = NULL WHERE repo = $1 AND sha256 = $2", [b.repo, b.sha256]);
+        await client.query("DELETE FROM hosted_blob_parts WHERE repo = $1 AND sha256 = $2", [b.repo, b.sha256]);
+      }).catch(() => {});
     }
     for (const a of badAssets) {
       await env.BUCKET.delete(a.object).catch(() => {});
@@ -600,25 +635,27 @@ export async function reportInfected(env: Env, job: MirrorJob, report: string, e
   // Clear or roll back stable_tag / previous_stable_tag on every repo whose pointer hit a failed release.
   const affectedRepos = [...new Set(affected.map((a) => a.repo))];
   for (const repo of affectedRepos) {
-    await env.DB.batch([
-      env.DB.prepare(
+    await withTransaction(env, async (client) => {
+      await client.query(
         `UPDATE gizlets SET previous_stable_tag = NULL
-          WHERE repo = ?1 AND previous_stable_tag IS NOT NULL
-            AND NOT EXISTS (SELECT 1 FROM releases r WHERE r.repo = ?1 AND r.tag = gizlets.previous_stable_tag AND r.status = 'ready')`,
-      ).bind(repo),
-      env.DB.prepare(
+          WHERE repo = $1 AND previous_stable_tag IS NOT NULL
+            AND NOT EXISTS (SELECT 1 FROM releases r WHERE r.repo = $1 AND r.tag = gizlets.previous_stable_tag AND r.status = 'ready')`,
+        [repo],
+      );
+      await client.query(
         `UPDATE gizlets
             SET stable_tag = CASE
                   WHEN previous_stable_tag IS NOT NULL
-                   AND EXISTS (SELECT 1 FROM releases r WHERE r.repo = ?1 AND r.tag = gizlets.previous_stable_tag AND r.status = 'ready')
+                   AND EXISTS (SELECT 1 FROM releases r WHERE r.repo = $1 AND r.tag = gizlets.previous_stable_tag AND r.status = 'ready')
                   THEN previous_stable_tag
                   ELSE NULL
                 END,
                 previous_stable_tag = NULL
-          WHERE repo = ?1 AND stable_tag IS NOT NULL
-            AND NOT EXISTS (SELECT 1 FROM releases r WHERE r.repo = ?1 AND r.tag = gizlets.stable_tag AND r.status = 'ready')`,
-      ).bind(repo),
-    ]);
+          WHERE repo = $1 AND stable_tag IS NOT NULL
+            AND NOT EXISTS (SELECT 1 FROM releases r WHERE r.repo = $1 AND r.tag = gizlets.stable_tag AND r.status = 'ready')`,
+        [repo],
+      );
+    });
   }
 
   for (const one of affected) {
@@ -639,60 +676,70 @@ export async function reportInfected(env: Env, job: MirrorJob, report: string, e
  * queue deliveries can never undo a subsequent manual rollback.
  */
 async function advanceGithubStable(env: Env, repo: string, tag: string, revision: number, version: string): Promise<void> {
+  const db = pgWrite(env);
   for (let attempt = 0; attempt < 4; attempt++) {
     const [g, rel] = await Promise.all([
-      env.DB.prepare("SELECT stable_tag FROM gizlets WHERE repo = ?").bind(repo).first<{ stable_tag: string | null }>(),
-      env.DB.prepare("SELECT status, stable_checked_revision FROM releases WHERE repo = ? AND tag = ? AND revision = ?")
-        .bind(repo, tag, revision)
-        .first<{ status: string; stable_checked_revision: number | null }>(),
+      queryOne<{ stable_tag: string | null }>(db, "SELECT stable_tag FROM gizlets WHERE repo = $1", [repo]),
+      queryOne<{ status: string; stable_checked_revision: number | null }>(
+        db,
+        "SELECT status, stable_checked_revision FROM releases WHERE repo = $1 AND tag = $2 AND revision = $3",
+        [repo, tag, revision],
+      ),
     ]);
     if (!g || !rel || rel.status !== "ready" || rel.stable_checked_revision === revision) return;
     if (g.stable_tag === tag) {
-      await env.DB.prepare("UPDATE releases SET stable_checked_revision = ?1 WHERE repo = ?2 AND tag = ?3 AND revision = ?1").bind(revision, repo, tag).run();
+      await db.query("UPDATE releases SET stable_checked_revision = $1 WHERE repo = $2 AND tag = $3 AND revision = $1", [revision, repo, tag]);
       return;
     }
     if (g.stable_tag) {
-      const cur = await env.DB.prepare("SELECT version, status FROM releases WHERE repo = ? AND tag = ?")
-        .bind(repo, g.stable_tag)
-        .first<{ version: string; status: string }>();
+      const cur = await queryOne<{ version: string; status: string }>(
+        db,
+        "SELECT version, status FROM releases WHERE repo = $1 AND tag = $2",
+        [repo, g.stable_tag],
+      );
       if (cur && cur.status === "ready" && compareVersions(version, cur.version) <= 0) {
-        await env.DB.prepare("UPDATE releases SET stable_checked_revision = ?1 WHERE repo = ?2 AND tag = ?3 AND revision = ?1").bind(revision, repo, tag).run();
+        await db.query("UPDATE releases SET stable_checked_revision = $1 WHERE repo = $2 AND tag = $3 AND revision = $1", [revision, repo, tag]);
         return;
       }
     }
-    const [advanced] = (await env.DB.batch([
-      env.DB.prepare(
+    const advanced = await withTransaction(env, async (client) => {
+      const n = await queryExec(
+        client,
         `UPDATE gizlets
-            SET previous_stable_tag = CASE WHEN stable_tag IS NOT NULL AND stable_tag != ?1 THEN stable_tag ELSE previous_stable_tag END,
-                stable_tag = ?1
-          WHERE repo = ?2 AND stable_tag IS ?3
+            SET previous_stable_tag = CASE WHEN stable_tag IS NOT NULL AND stable_tag <> $1 THEN stable_tag ELSE previous_stable_tag END,
+                stable_tag = $1
+          WHERE repo = $2 AND stable_tag IS NOT DISTINCT FROM $3
             AND EXISTS (
               SELECT 1 FROM releases
-               WHERE repo = ?2 AND tag = ?1 AND revision = ?4 AND status = 'ready'
-                 AND (stable_checked_revision IS NULL OR stable_checked_revision != ?4)
+               WHERE repo = $2 AND tag = $1 AND revision = $4 AND status = 'ready'
+                 AND (stable_checked_revision IS NULL OR stable_checked_revision <> $4)
             )`,
-      ).bind(tag, repo, g.stable_tag, revision),
-      env.DB.prepare(
-        `UPDATE releases SET stable_checked_revision = ?1
-          WHERE repo = ?2 AND tag = ?3 AND revision = ?1 AND status = 'ready'
-            AND EXISTS (SELECT 1 FROM gizlets WHERE repo = ?2 AND stable_tag = ?3)`,
-      ).bind(revision, repo, tag),
-    ])) as D1Result[];
-    if (advanced!.meta.changes > 0) return;
+        [tag, repo, g.stable_tag, revision],
+      );
+      await client.query(
+        `UPDATE releases SET stable_checked_revision = $1
+          WHERE repo = $2 AND tag = $3 AND revision = $1 AND status = 'ready'
+            AND EXISTS (SELECT 1 FROM gizlets WHERE repo = $2 AND stable_tag = $3)`,
+        [revision, repo, tag],
+      );
+      return n;
+    });
+    if (advanced > 0) return;
   }
 }
 
 /**
  * Immediately delete R2 asset pack objects (both `hosted/<repo>/blobs/<sha256>` and GitHub-mirrored
  * `<repo>/assets/<sha256>.gzla`) that are no longer referenced by any active release, package,
- * or non-expired upload build. Atomically guards D1 before deleting from R2.
+ * or non-expired upload build. Atomically guards Postgres before deleting from R2.
  */
 export async function pruneUnreferencedAssetObjects(
   env: Env,
   repo: string,
   candidates: readonly { sha256: string | null; object: string | null }[],
 ): Promise<void> {
-  const now = Date.now();
+  const db = pgWrite(env);
+  const nowDate = new Date();
   const seen = new Set<string>();
   const hostedPrefix = `hosted/${repo}/blobs/`;
   const githubPrefix = `${repo}/assets/`;
@@ -700,40 +747,40 @@ export async function pruneUnreferencedAssetObjects(
     if (!c.object || !c.sha256 || seen.has(c.object)) continue;
     seen.add(c.object);
     if (c.object.startsWith(hostedPrefix)) {
-      const deleted = await env.DB.prepare(
+      const deleted = await queryExec(
+        db,
         `DELETE FROM hosted_blobs
-          WHERE repo = ?1 AND sha256 = ?2 AND object = ?3
-            AND NOT EXISTS (SELECT 1 FROM packages p WHERE p.repo = ?1 AND p.object = ?3)
-            AND NOT EXISTS (SELECT 1 FROM release_assets a WHERE a.repo = ?1 AND a.object = ?3)
+          WHERE repo = $1 AND sha256 = $2 AND object = $3
+            AND NOT EXISTS (SELECT 1 FROM packages p WHERE p.repo = $1 AND p.object = $3)
+            AND NOT EXISTS (SELECT 1 FROM release_assets a WHERE a.repo = $1 AND a.object = $3)
             AND NOT EXISTS (
               SELECT 1 FROM hosted_build_files f
                 JOIN hosted_builds h ON h.repo = f.repo AND h.build = f.build
-               WHERE f.repo = ?1 AND f.sha256 = ?2
+               WHERE f.repo = $1 AND f.sha256 = $2
                  AND (
-                   (h.status IN ('reserved', 'uploading') AND h.expires_at > ?4)
+                   (h.status IN ('reserved', 'uploading') AND h.expires_at > $4)
                    OR EXISTS (SELECT 1 FROM hosted_tags t WHERE t.repo = h.repo AND t.build = h.build)
                  )
             )`,
-      )
-        .bind(repo, c.sha256, c.object, now)
-        .run();
-      if (deleted.meta.changes > 0) {
-        await env.DB.prepare("DELETE FROM hosted_blob_parts WHERE repo = ? AND sha256 = ?").bind(repo, c.sha256).run().catch(() => {});
+        [repo, c.sha256, c.object, nowDate],
+      );
+      if (deleted > 0) {
+        await db.query("DELETE FROM hosted_blob_parts WHERE repo = $1 AND sha256 = $2", [repo, c.sha256]).catch(() => {});
         await env.BUCKET.delete(c.object).catch(() => {});
       }
     } else if (c.object.startsWith(githubPrefix)) {
-      const stillUsed = await env.DB.prepare(
+      const stillUsed = await queryOne(
+        db,
         `SELECT 1 FROM release_assets a
            JOIN releases r ON r.repo = a.repo AND r.tag = a.tag
-          WHERE a.repo = ?1 AND a.object = ?2
+          WHERE a.repo = $1 AND a.object = $2
             AND (
-              (a.revision = r.revision AND r.mirrored = 1 AND r.status != 'failed')
+              (a.revision = r.revision AND r.mirrored = true AND r.status <> 'failed')
               OR (a.revision <= r.revision AND r.status IN ('pending', 'mirroring', 'checking'))
             )
           LIMIT 1`,
-      )
-        .bind(repo, c.object)
-        .first();
+        [repo, c.object],
+      );
       if (!stillUsed) {
         await env.BUCKET.delete(c.object).catch(() => {});
       }
@@ -750,17 +797,25 @@ export async function pruneUnreferencedAssetObjects(
  * exact same `.gzla`, rollback stays intact with 1 copy in R2.
  */
 export async function enforceSingleVersionAssets(env: Env, repo: string): Promise<void> {
-  const [g, { results: rels }, { results: allAssets }] = await Promise.all([
-    env.DB.prepare("SELECT stable_tag, previous_stable_tag FROM gizlets WHERE repo = ?")
-      .bind(repo)
-      .first<{ stable_tag: string | null; previous_stable_tag: string | null }>(),
-    env.DB.prepare("SELECT tag, version, revision, status, source, mirrored, published_at FROM releases WHERE repo = ?")
-      .bind(repo)
-      .all<Pick<ReleaseRow, "tag" | "version" | "revision" | "status" | "source" | "mirrored" | "published_at">>(),
-    env.DB.prepare("SELECT tag, revision, sha256, object FROM release_assets WHERE repo = ? AND object IS NOT NULL")
-      .bind(repo)
-      .all<Pick<ReleaseAssetRow, "tag" | "revision" | "sha256" | "object">>(),
+  const db = pgWrite(env);
+  const [g, rawRels, allAssets] = await Promise.all([
+    queryOne<{ stable_tag: string | null; previous_stable_tag: string | null }>(
+      db,
+      "SELECT stable_tag, previous_stable_tag FROM gizlets WHERE repo = $1",
+      [repo],
+    ),
+    queryAll<{ tag: string; version: string; revision: number; status: ReleaseRow["status"]; source: ReleaseSource; mirrored: boolean; published_at: Date }>(
+      db,
+      "SELECT tag, version, revision, status, source, mirrored, published_at FROM releases WHERE repo = $1",
+      [repo],
+    ),
+    queryAll<Pick<ReleaseAssetRow, "tag" | "revision" | "sha256" | "object">>(
+      db,
+      "SELECT tag, revision, sha256, object FROM release_assets WHERE repo = $1 AND object IS NOT NULL",
+      [repo],
+    ),
   ]);
+  const rels = rawRels.map((r) => ({ ...r, published_at: toMs(r.published_at) }));
   if (!g?.stable_tag || !allAssets.length) return;
   const stableRel = rels.find((r) => r.tag === g.stable_tag);
   if (!stableRel) return;
@@ -798,32 +853,37 @@ export async function enforceSingleVersionAssets(env: Env, repo: string): Promis
 
     const r2Only = isHostedKey(repo) || (rel.source ?? "github") === "uploaded";
     if (r2Only) {
-      const [, deleted] = (await env.DB.batch([
-        env.DB.prepare("UPDATE gizlets SET previous_stable_tag = NULL WHERE repo = ?1 AND previous_stable_tag = ?2").bind(repo, rel.tag),
-        env.DB.prepare(
+      const deleted = await withTransaction(env, async (client) => {
+        await client.query("UPDATE gizlets SET previous_stable_tag = NULL WHERE repo = $1 AND previous_stable_tag = $2", [repo, rel.tag]);
+        const n = await queryExec(
+          client,
           `DELETE FROM releases
-            WHERE repo = ?1 AND tag = ?2 AND revision = ?3 AND status IN ('ready', 'failed')
-              AND NOT EXISTS (SELECT 1 FROM gizlets WHERE repo = ?1 AND stable_tag = ?2)`,
-        ).bind(repo, rel.tag, rel.revision),
-        env.DB.prepare("DELETE FROM packages WHERE repo = ?1 AND tag = ?2 AND NOT EXISTS (SELECT 1 FROM releases WHERE repo = ?1 AND tag = ?2)").bind(repo, rel.tag),
-        env.DB.prepare("DELETE FROM release_assets WHERE repo = ?1 AND tag = ?2 AND NOT EXISTS (SELECT 1 FROM releases WHERE repo = ?1 AND tag = ?2)").bind(repo, rel.tag),
-        env.DB.prepare("DELETE FROM hosted_tags WHERE repo = ?1 AND tag = ?2 AND NOT EXISTS (SELECT 1 FROM releases WHERE repo = ?1 AND tag = ?2)").bind(repo, rel.tag),
-        env.DB.prepare("DELETE FROM package_lineage WHERE repo = ?1 AND tag = ?2 AND NOT EXISTS (SELECT 1 FROM releases WHERE repo = ?1 AND tag = ?2)").bind(repo, rel.tag),
-      ])) as D1Result[];
-      if (deleted!.meta.changes > 0) {
+            WHERE repo = $1 AND tag = $2 AND revision = $3 AND status IN ('ready', 'failed')
+              AND NOT EXISTS (SELECT 1 FROM gizlets WHERE repo = $1 AND stable_tag = $2)`,
+          [repo, rel.tag, rel.revision],
+        );
+        await client.query("DELETE FROM packages WHERE repo = $1 AND tag = $2 AND NOT EXISTS (SELECT 1 FROM releases WHERE repo = $1 AND tag = $2)", [repo, rel.tag]);
+        await client.query("DELETE FROM release_assets WHERE repo = $1 AND tag = $2 AND NOT EXISTS (SELECT 1 FROM releases WHERE repo = $1 AND tag = $2)", [repo, rel.tag]);
+        await client.query("DELETE FROM hosted_tags WHERE repo = $1 AND tag = $2 AND NOT EXISTS (SELECT 1 FROM releases WHERE repo = $1 AND tag = $2)", [repo, rel.tag]);
+        await client.query("DELETE FROM package_lineage WHERE repo = $1 AND tag = $2 AND NOT EXISTS (SELECT 1 FROM releases WHERE repo = $1 AND tag = $2)", [repo, rel.tag]);
+        return n;
+      });
+      if (deleted > 0) {
         await deletePrefix(env, `${repo}/${rel.tag}/`);
         reclaimedAssets.push(...relAssets);
       }
     } else {
-      const [, unmarked] = (await env.DB.batch([
-        env.DB.prepare("UPDATE gizlets SET previous_stable_tag = NULL WHERE repo = ?1 AND previous_stable_tag = ?2").bind(repo, rel.tag),
-        env.DB.prepare(
-          `UPDATE releases SET mirrored = 0
-            WHERE repo = ?1 AND tag = ?2 AND revision = ?3 AND status IN ('ready', 'failed') AND mirrored = 1
-              AND NOT EXISTS (SELECT 1 FROM gizlets WHERE repo = ?1 AND stable_tag = ?2)`,
-        ).bind(repo, rel.tag, rel.revision),
-      ])) as D1Result[];
-      if (unmarked!.meta.changes > 0) {
+      const unmarked = await withTransaction(env, async (client) => {
+        await client.query("UPDATE gizlets SET previous_stable_tag = NULL WHERE repo = $1 AND previous_stable_tag = $2", [repo, rel.tag]);
+        return queryExec(
+          client,
+          `UPDATE releases SET mirrored = false
+            WHERE repo = $1 AND tag = $2 AND revision = $3 AND status IN ('ready', 'failed') AND mirrored = true
+              AND NOT EXISTS (SELECT 1 FROM gizlets WHERE repo = $1 AND stable_tag = $2)`,
+          [repo, rel.tag, rel.revision],
+        );
+      });
+      if (unmarked > 0) {
         await deletePrefix(env, `${repo}/${rel.tag}/`);
         reclaimedAssets.push(...relAssets);
       }
@@ -835,11 +895,14 @@ export async function enforceSingleVersionAssets(env: Env, repo: string): Promis
 }
 
 async function settle(env: Env, job: MirrorJob, status: "ready" | "failed"): Promise<void> {
+  const db = pgWrite(env);
   if (status === "failed") {
     // Only deletes GitHub-mirrored package/temp copies under <repo>/<tag>/; never touches hosted/<repo>/blobs/.
-    const { results: failedAssets } = await env.DB.prepare("SELECT sha256, object FROM release_assets WHERE repo = ? AND tag = ? AND revision = ? AND object IS NOT NULL")
-      .bind(job.repo, job.tag, job.revision)
-      .all<{ sha256: string | null; object: string | null }>();
+    const failedAssets = await queryAll<{ sha256: string | null; object: string | null }>(
+      db,
+      "SELECT sha256, object FROM release_assets WHERE repo = $1 AND tag = $2 AND revision = $3 AND object IS NOT NULL",
+      [job.repo, job.tag, job.revision],
+    );
     await deletePrefix(env, packagesPrefix(job.repo, job.tag, job.revision));
     await deletePrefix(env, githubAssetTempPrefix(job.repo, job.tag, job.revision));
     await pruneUnreferencedAssetObjects(
@@ -851,33 +914,31 @@ async function settle(env: Env, job: MirrorJob, status: "ready" | "failed"): Pro
   await pruneRevisions(env, job.repo, job.tag, job.revision);
   // Drop previous revisions' release_assets rows for this tag and reclaim any R2 asset objects
   // that are no longer referenced by the replacement revision or any other active release.
-  const { results: supersededRevAssets } = await env.DB.prepare(
-    "SELECT sha256, object FROM release_assets WHERE repo = ? AND tag = ? AND revision < ? AND object IS NOT NULL",
-  )
-    .bind(job.repo, job.tag, job.revision)
-    .all<{ sha256: string | null; object: string | null }>();
+  const supersededRevAssets = await queryAll<{ sha256: string | null; object: string | null }>(
+    db,
+    "SELECT sha256, object FROM release_assets WHERE repo = $1 AND tag = $2 AND revision < $3 AND object IS NOT NULL",
+    [job.repo, job.tag, job.revision],
+  );
+  await db.query("DELETE FROM release_assets WHERE repo = $1 AND tag = $2 AND revision < $3", [job.repo, job.tag, job.revision]);
   if (supersededRevAssets.length) {
-    await env.DB.prepare("DELETE FROM release_assets WHERE repo = ? AND tag = ? AND revision < ?")
-      .bind(job.repo, job.tag, job.revision)
-      .run();
     await pruneUnreferencedAssetObjects(env, job.repo, supersededRevAssets);
-  } else {
-    await env.DB.prepare("DELETE FROM release_assets WHERE repo = ? AND tag = ? AND revision < ?")
-      .bind(job.repo, job.tag, job.revision)
-      .run();
   }
   if (status === "ready") {
-    const rel = await env.DB.prepare("SELECT source, version, tag, stable_checked_revision FROM releases WHERE repo = ? AND tag = ? AND revision = ?")
-      .bind(job.repo, job.tag, job.revision)
-      .first<{ source: ReleaseSource | null; version: string; tag: string; stable_checked_revision: number | null }>();
+    const rel = await queryOne<{ source: ReleaseSource | null; version: string; tag: string; stable_checked_revision: number | null }>(
+      db,
+      "SELECT source, version, tag, stable_checked_revision FROM releases WHERE repo = $1 AND tag = $2 AND revision = $3",
+      [job.repo, job.tag, job.revision],
+    );
     if (rel && rel.stable_checked_revision !== job.revision) {
       if ((rel.source ?? "github") === "github" && channelOf(rel.version) === "stable") {
         await advanceGithubStable(env, job.repo, rel.tag, job.revision, rel.version);
         await enforceSingleVersionAssets(env, job.repo);
       } else {
-        await env.DB.prepare("UPDATE releases SET stable_checked_revision = ?1 WHERE repo = ?2 AND tag = ?3 AND revision = ?1")
-          .bind(job.revision, job.repo, rel.tag)
-          .run();
+        await db.query("UPDATE releases SET stable_checked_revision = $1 WHERE repo = $2 AND tag = $3 AND revision = $1", [
+          job.revision,
+          job.repo,
+          rel.tag,
+        ]);
       }
     }
   }
@@ -894,17 +955,25 @@ async function settle(env: Env, job: MirrorJob, status: "ready" | "failed"): Pro
  * capping R2 to at most 2 asset versions during dev/stable divergence.
  */
 export async function removeSupersededDev(env: Env, repo: string): Promise<void> {
-  const [g, { results }, { results: allAssets }] = await Promise.all([
-    env.DB.prepare("SELECT stable_tag, previous_stable_tag FROM gizlets WHERE repo = ?")
-      .bind(repo)
-      .first<{ stable_tag: string | null; previous_stable_tag: string | null }>(),
-    env.DB.prepare("SELECT tag, version, revision, status, source, published_at FROM releases WHERE repo = ?")
-      .bind(repo)
-      .all<Pick<ReleaseRow, "tag" | "version" | "revision" | "status" | "source" | "published_at">>(),
-    env.DB.prepare("SELECT tag, revision, sha256, object FROM release_assets WHERE repo = ? AND object IS NOT NULL")
-      .bind(repo)
-      .all<Pick<ReleaseAssetRow, "tag" | "revision" | "sha256" | "object">>(),
+  const db = pgWrite(env);
+  const [g, rawResults, allAssets] = await Promise.all([
+    queryOne<{ stable_tag: string | null; previous_stable_tag: string | null }>(
+      db,
+      "SELECT stable_tag, previous_stable_tag FROM gizlets WHERE repo = $1",
+      [repo],
+    ),
+    queryAll<{ tag: string; version: string; revision: number; status: ReleaseRow["status"]; source: ReleaseSource; published_at: Date }>(
+      db,
+      "SELECT tag, version, revision, status, source, published_at FROM releases WHERE repo = $1",
+      [repo],
+    ),
+    queryAll<Pick<ReleaseAssetRow, "tag" | "revision" | "sha256" | "object">>(
+      db,
+      "SELECT tag, revision, sha256, object FROM release_assets WHERE repo = $1 AND object IS NOT NULL",
+      [repo],
+    ),
   ]);
+  const results = rawResults.map((r) => ({ ...r, published_at: toMs(r.published_at) }));
   const assetsOf = (tag: string, revision: number) => allAssets.filter((a) => a.tag === tag && a.revision === revision);
   const protectedTags = new Set([g?.stable_tag, g?.previous_stable_tag].filter((t): t is string => Boolean(t)));
   const dev = results
@@ -934,18 +1003,21 @@ export async function removeSupersededDev(env: Env, repo: string): Promise<void>
   for (const r of dev) {
     if (kept.includes(r) || protectedTags.has(r.tag) || (r.status !== "ready" && r.status !== "failed") || compareVersions(r.version, newestKept.version) > 0) continue;
     const rAssets = assetsOf(r.tag, r.revision);
-    const [deleted] = (await env.DB.batch([
-      env.DB.prepare(
+    const deleted = await withTransaction(env, async (client) => {
+      const n = await queryExec(
+        client,
         `DELETE FROM releases
-          WHERE repo = ?1 AND tag = ?2 AND revision = ?3 AND status IN ('ready', 'failed')
-            AND NOT EXISTS (SELECT 1 FROM gizlets WHERE repo = ?1 AND (stable_tag = ?2 OR previous_stable_tag = ?2))`,
-      ).bind(repo, r.tag, r.revision),
-      env.DB.prepare("DELETE FROM packages WHERE repo = ?1 AND tag = ?2 AND NOT EXISTS (SELECT 1 FROM releases WHERE repo = ?1 AND tag = ?2)").bind(repo, r.tag),
-      env.DB.prepare("DELETE FROM release_assets WHERE repo = ?1 AND tag = ?2 AND NOT EXISTS (SELECT 1 FROM releases WHERE repo = ?1 AND tag = ?2)").bind(repo, r.tag),
-      env.DB.prepare("DELETE FROM hosted_tags WHERE repo = ?1 AND tag = ?2 AND NOT EXISTS (SELECT 1 FROM releases WHERE repo = ?1 AND tag = ?2)").bind(repo, r.tag),
-      env.DB.prepare("DELETE FROM package_lineage WHERE repo = ?1 AND tag = ?2 AND NOT EXISTS (SELECT 1 FROM releases WHERE repo = ?1 AND tag = ?2)").bind(repo, r.tag),
-    ])) as D1Result[];
-    if (!deleted!.meta.changes) continue;
+          WHERE repo = $1 AND tag = $2 AND revision = $3 AND status IN ('ready', 'failed')
+            AND NOT EXISTS (SELECT 1 FROM gizlets WHERE repo = $1 AND (stable_tag = $2 OR previous_stable_tag = $2))`,
+        [repo, r.tag, r.revision],
+      );
+      await client.query("DELETE FROM packages WHERE repo = $1 AND tag = $2 AND NOT EXISTS (SELECT 1 FROM releases WHERE repo = $1 AND tag = $2)", [repo, r.tag]);
+      await client.query("DELETE FROM release_assets WHERE repo = $1 AND tag = $2 AND NOT EXISTS (SELECT 1 FROM releases WHERE repo = $1 AND tag = $2)", [repo, r.tag]);
+      await client.query("DELETE FROM hosted_tags WHERE repo = $1 AND tag = $2 AND NOT EXISTS (SELECT 1 FROM releases WHERE repo = $1 AND tag = $2)", [repo, r.tag]);
+      await client.query("DELETE FROM package_lineage WHERE repo = $1 AND tag = $2 AND NOT EXISTS (SELECT 1 FROM releases WHERE repo = $1 AND tag = $2)", [repo, r.tag]);
+      return n;
+    });
+    if (!deleted) continue;
     await deletePrefix(env, `${repo}/${r.tag}/`);
     await pruneUnreferencedAssetObjects(env, repo, rAssets);
   }
@@ -956,34 +1028,46 @@ export async function queueMirror(env: Env, repo: string, tag: string, revision:
 }
 
 export async function requeueStuck(env: Env): Promise<void> {
-  const { results } = await env.DB.prepare(
-    "SELECT repo, tag, revision FROM releases WHERE status IN ('pending', 'mirroring', 'checking') AND updated_at < ? ORDER BY updated_at LIMIT 50",
-  )
-    .bind(Date.now() - STUCK_AFTER_MS)
-    .all<{ repo: string; tag: string; revision: number }>();
+  const db = pgWrite(env);
+  const results = await queryAll<{ repo: string; tag: string; revision: number }>(
+    db,
+    "SELECT repo, tag, revision FROM releases WHERE status IN ('pending', 'mirroring', 'checking') AND updated_at < $1 ORDER BY updated_at LIMIT 50",
+    [fromMs(Date.now() - STUCK_AFTER_MS)],
+  );
   for (const r of results) {
-    await env.DB.prepare("UPDATE releases SET status = 'pending', updated_at = ? WHERE repo = ? AND tag = ? AND revision = ?").bind(Date.now(), r.repo, r.tag, r.revision).run();
+    await db.query("UPDATE releases SET status = 'pending', updated_at = $1 WHERE repo = $2 AND tag = $3 AND revision = $4", [
+      new Date(),
+      r.repo,
+      r.tag,
+      r.revision,
+    ]);
     await queueMirror(env, r.repo, r.tag, r.revision);
   }
 }
 
 /**
  * Keep only the newest mirrored releases in R2, permanently skipping `stable_tag` and `previous_stable_tag`.
- * Atomically removes or marks `mirrored = 0` in D1 guarded against `stable_tag`/`previous_stable_tag`
+ * Atomically removes or marks `mirrored = false` in Postgres guarded against `stable_tag`/`previous_stable_tag`
  * BEFORE deleting R2 objects so concurrent stable promotions can never race with cleanup.
  */
 export async function pruneMirrors(env: Env, repo: string): Promise<void> {
+  const db = pgWrite(env);
   const hosted = isHostedKey(repo);
   const keep = hosted ? KEEP_HOSTED.stable : Math.max(1, Number.parseInt(env.KEEP_MIRRORED_RELEASES, 10) || 2);
-  const [g, { results }, { results: allAssets }] = await Promise.all([
-    env.DB.prepare("SELECT stable_tag, previous_stable_tag FROM gizlets WHERE repo = ?")
-      .bind(repo)
-      .first<{ stable_tag: string | null; previous_stable_tag: string | null }>(),
-    env.DB.prepare("SELECT * FROM releases WHERE repo = ? AND status = 'ready' AND mirrored = 1").bind(repo).all<ReleaseRow>(),
-    env.DB.prepare("SELECT tag, revision, sha256, object FROM release_assets WHERE repo = ? AND object IS NOT NULL")
-      .bind(repo)
-      .all<Pick<ReleaseAssetRow, "tag" | "revision" | "sha256" | "object">>(),
+  const [g, rawResults, allAssets] = await Promise.all([
+    queryOne<{ stable_tag: string | null; previous_stable_tag: string | null }>(
+      db,
+      "SELECT stable_tag, previous_stable_tag FROM gizlets WHERE repo = $1",
+      [repo],
+    ),
+    queryAll<Record<string, unknown>>(db, "SELECT * FROM releases WHERE repo = $1 AND status = 'ready' AND mirrored = true", [repo]),
+    queryAll<Pick<ReleaseAssetRow, "tag" | "revision" | "sha256" | "object">>(
+      db,
+      "SELECT tag, revision, sha256, object FROM release_assets WHERE repo = $1 AND object IS NOT NULL",
+      [repo],
+    ),
   ]);
+  const results = rawResults.map(normalizeReleaseRow);
   const assetsOf = (tag: string, revision: number) => allAssets.filter((a) => a.tag === tag && a.revision === revision);
   const protectedTags = new Set([g?.stable_tag, g?.previous_stable_tag].filter((t): t is string => Boolean(t)));
   const newestFirst = results.sort((a, b) => compareVersions(b.version, a.version) || b.published_at - a.published_at);
@@ -1001,27 +1085,30 @@ export async function pruneMirrors(env: Env, repo: string): Promise<void> {
     const rAssets = assetsOf(r.tag, r.revision);
     const r2Only = hosted || (r.source as ReleaseSource | undefined) === "uploaded";
     if (r2Only) {
-      const [deleted] = (await env.DB.batch([
-        env.DB.prepare(
+      const deleted = await withTransaction(env, async (client) => {
+        const n = await queryExec(
+          client,
           `DELETE FROM releases
-            WHERE repo = ?1 AND tag = ?2 AND revision = ?3 AND status = 'ready'
-              AND NOT EXISTS (SELECT 1 FROM gizlets WHERE repo = ?1 AND (stable_tag = ?2 OR previous_stable_tag = ?2))`,
-        ).bind(repo, r.tag, r.revision),
-        env.DB.prepare("DELETE FROM packages WHERE repo = ?1 AND tag = ?2 AND NOT EXISTS (SELECT 1 FROM releases WHERE repo = ?1 AND tag = ?2)").bind(repo, r.tag),
-        env.DB.prepare("DELETE FROM release_assets WHERE repo = ?1 AND tag = ?2 AND NOT EXISTS (SELECT 1 FROM releases WHERE repo = ?1 AND tag = ?2)").bind(repo, r.tag),
-        env.DB.prepare("DELETE FROM hosted_tags WHERE repo = ?1 AND tag = ?2 AND NOT EXISTS (SELECT 1 FROM releases WHERE repo = ?1 AND tag = ?2)").bind(repo, r.tag),
-        env.DB.prepare("DELETE FROM package_lineage WHERE repo = ?1 AND tag = ?2 AND NOT EXISTS (SELECT 1 FROM releases WHERE repo = ?1 AND tag = ?2)").bind(repo, r.tag),
-      ])) as D1Result[];
-      if (!deleted!.meta.changes) continue;
+            WHERE repo = $1 AND tag = $2 AND revision = $3 AND status = 'ready'
+              AND NOT EXISTS (SELECT 1 FROM gizlets WHERE repo = $1 AND (stable_tag = $2 OR previous_stable_tag = $2))`,
+          [repo, r.tag, r.revision],
+        );
+        await client.query("DELETE FROM packages WHERE repo = $1 AND tag = $2 AND NOT EXISTS (SELECT 1 FROM releases WHERE repo = $1 AND tag = $2)", [repo, r.tag]);
+        await client.query("DELETE FROM release_assets WHERE repo = $1 AND tag = $2 AND NOT EXISTS (SELECT 1 FROM releases WHERE repo = $1 AND tag = $2)", [repo, r.tag]);
+        await client.query("DELETE FROM hosted_tags WHERE repo = $1 AND tag = $2 AND NOT EXISTS (SELECT 1 FROM releases WHERE repo = $1 AND tag = $2)", [repo, r.tag]);
+        await client.query("DELETE FROM package_lineage WHERE repo = $1 AND tag = $2 AND NOT EXISTS (SELECT 1 FROM releases WHERE repo = $1 AND tag = $2)", [repo, r.tag]);
+        return n;
+      });
+      if (!deleted) continue;
     } else {
-      const unmarked = await env.DB.prepare(
-        `UPDATE releases SET mirrored = 0
-          WHERE repo = ?1 AND tag = ?2 AND revision = ?3 AND mirrored = 1
-            AND NOT EXISTS (SELECT 1 FROM gizlets WHERE repo = ?1 AND (stable_tag = ?2 OR previous_stable_tag = ?2))`,
-      )
-        .bind(repo, r.tag, r.revision)
-        .run();
-      if (!unmarked.meta.changes) continue;
+      const unmarked = await queryExec(
+        db,
+        `UPDATE releases SET mirrored = false
+          WHERE repo = $1 AND tag = $2 AND revision = $3 AND mirrored = true
+            AND NOT EXISTS (SELECT 1 FROM gizlets WHERE repo = $1 AND (stable_tag = $2 OR previous_stable_tag = $2))`,
+        [repo, r.tag, r.revision],
+      );
+      if (!unmarked) continue;
     }
     await deletePrefix(env, `${repo}/${r.tag}/`);
     await pruneUnreferencedAssetObjects(env, repo, rAssets);

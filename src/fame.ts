@@ -15,9 +15,23 @@
  * plus the downloads counted before seasons (`gizlets.fame_base`). The contributor ranking, the cards
  * and the flames all add up the same records.
  */
-import type { Pool } from "pg";
+import type { Pool, PoolClient } from "pg";
 import type { GizletRow } from "./db";
 import type { Env } from "./env";
+import {
+  asJson,
+  fromMs,
+  pgRead,
+  pgWrite,
+  queryAll,
+  queryExec,
+  queryOne,
+  toMs,
+  toMsOrNull,
+  withTransaction,
+  type PgEnv,
+  type PgExecutor,
+} from "./pg.ts";
 import {
   DAY_MS,
   dayOf,
@@ -46,7 +60,22 @@ export interface SeasonRow {
   purged_at: number | null;
 }
 
-export const listSeasons = async (env: Env) => (await env.DB.prepare("SELECT * FROM seasons ORDER BY number").all<SeasonRow>()).results;
+function normalizeSeasonRow(raw: Record<string, unknown>): SeasonRow {
+  return {
+    number: Number(raw.number),
+    started_at: toMs(raw.started_at as Date | string | number),
+    ends_at: toMsOrNull(raw.ends_at as Date | string | number | null),
+    tiers: typeof raw.tiers === "string" ? raw.tiers : JSON.stringify(raw.tiers ?? []),
+    backfilled_at: toMsOrNull(raw.backfilled_at as Date | string | number | null),
+    settled_at: toMsOrNull(raw.settled_at as Date | string | number | null),
+    purged_at: toMsOrNull(raw.purged_at as Date | string | number | null),
+  };
+}
+
+export async function listSeasons(env: Env): Promise<SeasonRow[]> {
+  const rows = await queryAll<Record<string, unknown>>(pgWrite(env), "SELECT * FROM seasons ORDER BY number");
+  return rows.map(normalizeSeasonRow);
+}
 
 /** The season running at `now`: the newest one that has started. */
 export function seasonAt(seasons: SeasonRow[], now: number): SeasonRow {
@@ -70,7 +99,7 @@ export const seasonJson = (s: SeasonRow, now = Date.now()) => ({
 
 /** Listed, not kept out of the lists by its developer, and not a runtime: only then does anything on it earn points. */
 export const isListed = (g: Pick<GizletRow, "visibility" | "publish"> & { kind?: GizletRow["kind"] }) =>
-  g.visibility === "listed" && g.publish !== 0 && g.kind !== "runtime";
+  g.visibility === "listed" && Boolean(g.publish) && g.kind !== "runtime";
 
 /** Who did something, as they were then. */
 export interface Actor {
@@ -100,61 +129,84 @@ export interface NewEvent {
  * seasons' totals and its points in the seasons not yet settled.
  */
 const FLAME = `fame_base
-  + coalesce((SELECT sum(sg.fame) FROM fame_season_gizlets sg JOIN seasons s ON s.number = sg.season WHERE sg.repo = gizlets.repo AND s.settled_at IS NOT NULL), 0)
-  + coalesce((SELECT sum(r.gizlet_points) FROM fame_records r JOIN seasons s ON s.number = r.season WHERE r.repo = gizlets.repo AND s.settled_at IS NULL), 0)`;
+  + COALESCE((SELECT sum(sg.fame)::bigint FROM fame_season_gizlets sg JOIN seasons s ON s.number = sg.season WHERE sg.repo = gizlets.repo AND s.settled_at IS NOT NULL), 0)
+  + COALESCE((SELECT sum(r.gizlet_points)::bigint FROM fame_records r JOIN seasons s ON s.number = r.season WHERE r.repo = gizlets.repo AND s.settled_at IS NULL), 0)`;
 
 /**
  * SQL: the record's gizlet is still on Gizlet. A gizlet taken down or blocked, or deleted, stops adding
  * to its developer's Fame (cards and the ranking alike); its own flame no longer shows anywhere.
  */
-const STILL_SHOWN = "EXISTS (SELECT 1 FROM gizlets shown WHERE shown.repo = fame_records.repo AND shown.visibility NOT IN ('unpublished', 'blocked') AND shown.kind != 'runtime')";
+const STILL_SHOWN = "EXISTS (SELECT 1 FROM gizlets shown WHERE shown.repo = fame_records.repo AND shown.visibility NOT IN ('unpublished', 'blocked') AND shown.kind <> 'runtime')";
 
 /** The gizlets `g` a developer's page shows (developerListed in src/db.ts): public, not opted out, runtime or taken down, with a ready release. */
 const ON_PAGES = (g: string) =>
-  `${g}.visibility NOT IN ('unpublished', 'blocked') AND ${g}.publish = 1 AND ${g}.kind != 'runtime' AND ${g}.private = 0 AND ${g}.latest_tag IS NOT NULL
+  `${g}.visibility NOT IN ('unpublished', 'blocked') AND ${g}.publish = true AND ${g}.kind <> 'runtime' AND ${g}.private = false AND ${g}.latest_tag IS NOT NULL
    AND EXISTS (SELECT 1 FROM releases lr WHERE lr.repo = ${g}.repo AND lr.tag = ${g}.latest_tag AND lr.status = 'ready')`;
 
-const recountFlame = (env: Env, repo: string) => env.DB.prepare(`UPDATE gizlets SET flame = ${FLAME} WHERE repo = ?`).bind(repo);
+const recountFlame = (exec: PgExecutor, repo: string) =>
+  exec.query(`UPDATE gizlets SET flame = ${FLAME} WHERE repo = $1`, [repo]);
 
 type GizletState = Pick<GizletRow, "repo" | "owner" | "visibility" | "publish" | "kind">;
-const gizletState = (env: Env, repo: string) => env.DB.prepare("SELECT repo, owner, visibility, publish, kind FROM gizlets WHERE repo = ?").bind(repo).first<GizletState>();
+const gizletState = (env: Env, repo: string) =>
+  queryOne<GizletState>(pgWrite(env), "SELECT repo, owner, visibility, publish, kind FROM gizlets WHERE repo = $1", [repo]);
 
 /** The day a record counts on: the event's, unless it happened before the season it is scored in. */
 const creditDay = (season: SeasonRow, at: number, now: number) => dayOf(at >= season.started_at ? at : now);
 
-/** The statement writing a record for `kind`, for the event inserted just before it (or `eventId`), unless its key has one. */
-/**
- * The record an event earns. `judgedFor` (an event judged again) writes it only while the event's
- * verdict is still for `userId`, in the same batch: two judging it at once cannot both score it.
- */
-/** A record's columns, as fame_records orders them: key, season, kind, repo, owner, user_id, points, event_id, day, created_at. */
-function recordValues(season: SeasonRow, kind: ScoredKind, g: Pick<GizletState, "repo" | "owner">, userId: string | null, eventId: number | null, day: string, now: number) {
+interface FameRecordInput {
+  key: string;
+  season: number;
+  kind: ScoredKind;
+  repo: string;
+  owner: string;
+  user_id: string | null;
+  user_points: number;
+  gizlet_points: number;
+  event_id: number | null;
+  day: string;
+  created_at: string;
+}
+
+function recordRow(season: SeasonRow, kind: ScoredKind, g: Pick<GizletState, "repo" | "owner">, userId: string | null, eventId: number | null, day: string, now: number): FameRecordInput {
   const points = FAME_POINTS[kind];
   const once = kind === "list";
-  return [recordKey(season.number, kind, g.repo, userId), season.number, kind, g.repo, g.owner.toLowerCase(), once ? null : userId, once ? 0 : points.user, points.gizlet, eventId, day, now];
+  return {
+    key: recordKey(season.number, kind, g.repo, userId),
+    season: season.number,
+    kind,
+    repo: g.repo,
+    owner: g.owner.toLowerCase(),
+    user_id: once ? null : userId,
+    user_points: once ? 0 : points.user,
+    gizlet_points: points.gizlet,
+    event_id: eventId,
+    day,
+    created_at: new Date(now).toISOString(),
+  };
 }
 
-/** Rows written a few hundred to a statement, from one JSON parameter: a handful of D1 queries, however many rows. */
+/** Rows written in bulk batches via jsonb_to_recordset. */
 const ROWS_PER_STATEMENT = 400;
 
-/** `insert` (an INSERT INTO with its columns) for each row of `rows`, as few statements; `tail` follows each (ON CONFLICT ...). */
-function insertRows(env: Env, insert: string, rows: unknown[][], tail = ""): D1PreparedStatement[] {
-  if (!rows.length) return [];
-  const values = rows[0]!.map((_, i) => `json_extract(value, '$[${i}]')`).join(", ");
-  const statements: D1PreparedStatement[] = [];
-  for (let i = 0; i < rows.length; i += ROWS_PER_STATEMENT) {
-    statements.push(env.DB.prepare(`${insert} SELECT ${values} FROM json_each(?) WHERE true ${tail}`).bind(JSON.stringify(rows.slice(i, i + ROWS_PER_STATEMENT))));
-  }
-  return statements;
-}
-
-function recordStatement(env: Env, season: SeasonRow, kind: ScoredKind, g: GizletState, userId: string | null, eventId: number | null, day: string, now: number, judgedFor: number | null = null) {
-  return env.DB.prepare(
+async function insertRecord(
+  exec: PgExecutor,
+  season: SeasonRow,
+  kind: ScoredKind,
+  g: GizletState,
+  userId: string | null,
+  eventId: number,
+  day: string,
+  now: number,
+  judgedFor: number | null = null,
+) {
+  const r = recordRow(season, kind, g, userId, eventId, day, now);
+  await exec.query(
     `INSERT INTO fame_records (key, season, kind, repo, owner, user_id, user_points, gizlet_points, event_id, day, created_at)
-     SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, coalesce(?9, last_insert_rowid()), ?10, ?11
-      WHERE ?12 IS NULL OR EXISTS (SELECT 1 FROM fame_verdicts WHERE event_id = ?12 AND user_id IS ?13)
+     SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11
+      WHERE $12::bigint IS NULL OR EXISTS (SELECT 1 FROM fame_verdicts WHERE event_id = $12 AND user_id IS NOT DISTINCT FROM $13::text)
      ON CONFLICT (key) DO NOTHING`,
-  ).bind(...recordValues(season, kind, g, userId, eventId, day, now), judgedFor, userId);
+    [r.key, r.season, r.kind, r.repo, r.owner, r.user_id, r.user_points, r.gizlet_points, r.event_id, r.day, fromMs(now), judgedFor, userId],
+  );
 }
 
 /**
@@ -170,50 +222,55 @@ export async function recordEvent(env: Env, e: NewEvent): Promise<Outcome | null
   const author = e.author ?? null;
   const verdict = judge({ action: e.action, listed: isListed(g), userId: actor?.id ?? null, author, reply: e.reply });
   const key = verdict.kind ? recordKey(season.number, verdict.kind, g.repo, actor?.id ?? null) : "";
-  const insert = env.DB.prepare(
-    `INSERT INTO fame_events (created_at, user_id, device_id, repo, action, detail, author, outcome, user_name, user_image, user_github, user_handle)
-     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, CASE WHEN ?8 = 'scored' AND EXISTS (SELECT 1 FROM fame_records WHERE key = ?13) THEN 'repeat' ELSE ?8 END, ?9, ?10, ?11, ?12)
-     RETURNING outcome`,
-  ).bind(
-    now,
+  const insertSql = `INSERT INTO fame_events (created_at, user_id, device_id, repo, action, detail, author, outcome, user_name, user_image, user_github, user_handle)
+     VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, CASE WHEN $8::text = 'scored' AND EXISTS (SELECT 1 FROM fame_records WHERE key = $13) THEN 'repeat' ELSE $8::text END, $9, $10, $11, $12)
+     RETURNING id, outcome`;
+  const insertParams = [
+    fromMs(now),
     actor?.id ?? null,
     e.deviceId ?? null,
     g.repo,
     e.action,
     JSON.stringify(e.detail ?? {}),
-    author === null ? null : author ? 1 : 0,
+    author,
     verdict.outcome,
     actor?.name?.slice(0, 80) ?? null,
     actor?.image ?? null,
     actor?.github ?? null,
     actor?.handle ?? null,
     key,
-  );
+  ];
   if (!verdict.kind) {
     // A handheld's download without its session, from a handheld that signed in already (logged as
     // it signed in, say): the cron claims it for that account, as signing in claims those before.
     if (e.action === "download" && !actor && e.deviceId) {
-      const [written] = await env.DB.batch<{ outcome: Outcome }>([insert, queueClaim(env, e.deviceId, now)]);
-      return written?.results[0]?.outcome ?? verdict.outcome;
+      return withTransaction(env, async (client) => {
+        const written = await queryOne<{ id: number; outcome: Outcome }>(client, insertSql, insertParams);
+        await queueClaim(client, e.deviceId!, now);
+        return written?.outcome ?? verdict.outcome;
+      });
     }
-    const row = await insert.first<{ outcome: Outcome }>();
+    const row = await queryOne<{ id: number; outcome: Outcome }>(pgWrite(env), insertSql, insertParams);
     return row?.outcome ?? verdict.outcome;
   }
-  const [written] = await env.DB.batch<{ outcome: Outcome }>([
-    insert,
-    recordStatement(env, season, verdict.kind, g, actor?.id ?? null, null, dayOf(now), now),
-    recountFlame(env, g.repo),
-  ]);
-  return written?.results[0]?.outcome ?? verdict.outcome;
+  return withTransaction(env, async (client) => {
+    const written = await queryOne<{ id: number; outcome: Outcome }>(client, insertSql, insertParams);
+    if (written) {
+      await insertRecord(client, season, verdict.kind!, g, actor?.id ?? null, written.id, dayOf(now), now);
+      await recountFlame(client, g.repo);
+    }
+    return written?.outcome ?? verdict.outcome;
+  });
 }
 
 /** Ask the cron to claim a handheld's unclaimed downloads for the account it signed in to, if it did. */
-const queueClaim = (env: Env, deviceId: string, now: number) =>
-  env.DB.prepare(
+const queueClaim = (exec: PgExecutor, deviceId: string, now: number) =>
+  exec.query(
     `INSERT INTO fame_pending (kind, target, user_id, after_id, created_at)
-     SELECT 'device', device_id, user_id, 0, ?2 FROM fame_devices WHERE device_id = ?1
-     ON CONFLICT (kind, target, user_id) DO UPDATE SET created_at = max(fame_pending.created_at, excluded.created_at)`,
-  ).bind(deviceId, now);
+     SELECT 'device', device_id, user_id, 0, $2 FROM fame_devices WHERE device_id = $1
+     ON CONFLICT (kind, target, user_id) DO UPDATE SET created_at = GREATEST(fame_pending.created_at, EXCLUDED.created_at)`,
+    [deviceId, fromMs(now)],
+  );
 
 /** Log an event without holding up the answer to the request. */
 export function logEvent(env: Env, ctx: { waitUntil(p: Promise<unknown>): void }, e: NewEvent): void {
@@ -233,39 +290,33 @@ export type AuthorCheck = (user: Someone, repo: string) => Promise<boolean>;
 
 interface EventRow {
   id: number;
-  created_at: number;
+  created_at: Date | string | number;
   user_id: string | null;
   device_id: string | null;
   repo: string;
   action: FameAction;
-  detail: string;
-  author: number | null;
+  detail: Record<string, unknown> | string;
+  author: boolean | number | null;
   outcome: Outcome;
   user_github: string | null;
   v_user_id: string | null;
-  v_author: number | null;
+  v_author: boolean | number | null;
   v_outcome: Outcome | null;
 }
 
 const EVENT_COLUMNS = "e.*, v.user_id AS v_user_id, v.author AS v_author, v.outcome AS v_outcome";
 
-const parseDetail = (s: string): Record<string, unknown> => {
-  try {
-    const v = JSON.parse(s) as unknown;
-    return v && typeof v === "object" ? (v as Record<string, unknown>) : {};
-  } catch {
-    return {};
-  }
-};
+const parseDetail = (s: unknown): Record<string, unknown> => asJson<Record<string, unknown>>(s, {});
 
 /** Whether the like, comment or rating an event made is still there. */
 async function stillThere(env: Env, e: EventRow, userId: string | null): Promise<boolean> {
   if (userId === null) return true;
-  if (e.action === "like") return Boolean(await env.DB.prepare("SELECT 1 FROM likes WHERE repo = ? AND user_id = ?").bind(e.repo, userId).first());
-  if (e.action === "rate") return Boolean(await env.DB.prepare("SELECT 1 FROM ratings WHERE repo = ? AND user_id = ?").bind(e.repo, userId).first());
+  const db = pgWrite(env);
+  if (e.action === "like") return Boolean(await queryOne(db, "SELECT 1 FROM likes WHERE repo = $1 AND user_id = $2", [e.repo, userId]));
+  if (e.action === "rate") return Boolean(await queryOne(db, "SELECT 1 FROM ratings WHERE repo = $1 AND user_id = $2", [e.repo, userId]));
   if (e.action === "comment") {
     const id = parseDetail(e.detail).comment_id;
-    return typeof id === "number" && Boolean(await env.DB.prepare("SELECT 1 FROM comments WHERE id = ? AND deleted_at IS NULL").bind(id).first());
+    return typeof id === "number" && Boolean(await queryOne(db, "SELECT 1 FROM comments WHERE id = $1 AND deleted_at IS NULL", [id]));
   }
   return true;
 }
@@ -273,7 +324,7 @@ async function stillThere(env: Env, e: EventRow, userId: string | null): Promise
 /**
  * Judge events again, as they stand now: `userFor` and `authorFor` settle who an event counts for
  * where the event did not know. Each new verdict, and the record it earns in the current season,
- * is one batch.
+ * is one transaction.
  */
 async function rejudge(env: Env, rows: EventRow[], userFor: (e: EventRow) => string | null, authorFor: (e: EventRow, userId: string) => Promise<boolean>): Promise<number> {
   if (!rows.length) return 0;
@@ -287,26 +338,30 @@ async function rejudge(env: Env, rows: EventRow[], userFor: (e: EventRow) => str
     if (!g) continue;
     const userId = e.user_id ?? e.v_user_id ?? userFor(e);
     const known = e.author ?? e.v_author;
-    const author = userId === null ? null : known !== null ? known === 1 : await authorFor(e, userId);
+    const author = userId === null ? null : known !== null ? Boolean(known) : await authorFor(e, userId);
     const detail = parseDetail(e.detail);
     let verdict = judge({ action: e.action, listed: isListed(g), userId, author, reply: e.action === "comment" && detail.parent_id != null });
     if (verdict.kind && !(await stillThere(env, e, userId))) verdict = { outcome: "withdrawn" };
     const before = e.v_outcome ?? e.outcome;
     if (!verdict.kind && verdict.outcome === before && (e.v_user_id ?? e.user_id) === userId) continue;
     const key = verdict.kind ? recordKey(season.number, verdict.kind, g.repo, userId) : "";
-    const writeVerdict = env.DB.prepare(
-      `INSERT INTO fame_verdicts (event_id, user_id, author, outcome, judged_at)
-       VALUES (?1, ?2, ?3, CASE WHEN ?4 = 'scored' AND EXISTS (SELECT 1 FROM fame_records WHERE key = ?5) THEN 'repeat' ELSE ?4 END, ?6)
-       ON CONFLICT (event_id) DO UPDATE SET user_id = excluded.user_id, author = excluded.author, outcome = excluded.outcome, judged_at = excluded.judged_at
-         WHERE fame_verdicts.user_id IS NULL OR fame_verdicts.user_id = excluded.user_id
-       RETURNING outcome`,
-    ).bind(e.id, userId, author === null ? null : author ? 1 : 0, verdict.outcome, key, now);
+    const verdictSql = `INSERT INTO fame_verdicts (event_id, user_id, author, outcome, judged_at)
+       VALUES ($1, $2, $3, CASE WHEN $4::text = 'scored' AND EXISTS (SELECT 1 FROM fame_records WHERE key = $5) THEN 'repeat' ELSE $4::text END, $6)
+       ON CONFLICT (event_id) DO UPDATE SET user_id = EXCLUDED.user_id, author = EXCLUDED.author, outcome = EXCLUDED.outcome, judged_at = EXCLUDED.judged_at
+         WHERE fame_verdicts.user_id IS NULL OR fame_verdicts.user_id = EXCLUDED.user_id
+       RETURNING outcome`;
+    const verdictParams = [e.id, userId, author, verdict.outcome, key, fromMs(now)];
     if (!verdict.kind) {
-      await writeVerdict.run();
+      await pgWrite(env).query(verdictSql, verdictParams);
       continue;
     }
-    const [written] = await env.DB.batch<{ outcome: Outcome }>([writeVerdict, recordStatement(env, season, verdict.kind, g, userId, e.id, creditDay(season, e.created_at, now), now, e.id), recountFlame(env, g.repo)]);
-    if (written?.results[0]?.outcome === "scored") scored++;
+    const outcome = await withTransaction(env, async (client) => {
+      const written = await queryOne<{ outcome: Outcome }>(client, verdictSql, verdictParams);
+      await insertRecord(client, season, verdict.kind!, g, userId, e.id, creditDay(season, toMs(e.created_at), now), now, e.id);
+      await recountFlame(client, g.repo);
+      return written?.outcome;
+    });
+    if (outcome === "scored") scored++;
   }
   return scored;
 }
@@ -314,8 +369,7 @@ async function rejudge(env: Env, rows: EventRow[], userFor: (e: EventRow) => str
 const windowStart = (now = Date.now()) => now - LOG_DAYS * DAY_MS;
 const PENDING = PENDING_OUTCOMES.map((o) => `'${o}'`).join(", ");
 /**
- * Events judged again in one request, and in one cron run: each takes a few D1 queries, and a
- * Worker invocation may make only so many. What is left waits in `fame_pending` for the cron.
+ * Events judged again in one request, and in one cron run. What is left waits in `fame_pending` for the cron.
  */
 export const JUDGE_BUDGET = 100;
 export const CRON_JUDGE_BUDGET = 150;
@@ -331,19 +385,16 @@ const workKey = (w: Work) => (w.kind === "gizlet" ? [w.kind, w.repo, ""] : [w.ki
  * nothing waits. The events judged, and how many scored.
  */
 async function judgeWork(env: Env, work: Work, from: number, budget: number, authorFor: AuthorCheck): Promise<{ judged: number; scored: number }> {
+  const db = pgWrite(env);
   const now = Date.now();
-  const query =
+  const sql =
     work.kind === "gizlet"
-      ? env.DB.prepare(
-          `SELECT ${EVENT_COLUMNS} FROM fame_events e LEFT JOIN fame_verdicts v ON v.event_id = e.id
-            WHERE e.repo = ?1 AND e.created_at > ?2 AND e.id > ?3 AND coalesce(v.outcome, e.outcome) IN (${PENDING})
-              AND NOT (e.user_id IS NULL AND v.user_id IS NULL AND e.action = 'download')
-            ORDER BY e.id LIMIT ?4`,
-        )
-      : env.DB.prepare(
-          `SELECT ${EVENT_COLUMNS} FROM fame_events e LEFT JOIN fame_verdicts v ON v.event_id = e.id
-            WHERE e.device_id = ?1 AND e.user_id IS NULL AND v.user_id IS NULL AND e.created_at > ?2 AND e.id > ?3 ORDER BY e.id LIMIT ?4`,
-        );
+      ? `SELECT ${EVENT_COLUMNS} FROM fame_events e LEFT JOIN fame_verdicts v ON v.event_id = e.id
+          WHERE e.repo = $1 AND e.created_at > $2 AND e.id > $3 AND COALESCE(v.outcome, e.outcome) IN (${PENDING})
+            AND NOT (e.user_id IS NULL AND v.user_id IS NULL AND e.action = 'download')
+          ORDER BY e.id LIMIT $4`
+      : `SELECT ${EVENT_COLUMNS} FROM fame_events e LEFT JOIN fame_verdicts v ON v.event_id = e.id
+          WHERE e.device_id = $1 AND e.user_id IS NULL AND v.user_id IS NULL AND e.created_at > $2 AND e.id > $3 ORDER BY e.id LIMIT $4`;
   const target = work.kind === "gizlet" ? work.repo : work.deviceId;
   const judgeAgain = (rows: EventRow[]) =>
     work.kind === "gizlet"
@@ -351,12 +402,11 @@ async function judgeWork(env: Env, work: Work, from: number, budget: number, aut
       : rejudge(env, rows, () => work.userId, (e) => authorFor({ id: work.userId }, e.repo));
   const [kind, key, userId] = workKey(work);
   const save = (after: number) =>
-    env.DB.prepare(
-      `INSERT INTO fame_pending (kind, target, user_id, after_id, created_at) VALUES (?, ?, ?, ?, ?)
-       ON CONFLICT (kind, target, user_id) DO UPDATE SET after_id = excluded.after_id`,
-    )
-      .bind(kind, key, userId, after, now)
-      .run();
+    db.query(
+      `INSERT INTO fame_pending (kind, target, user_id, after_id, created_at) VALUES ($1, $2, $3, $4, $5)
+       ON CONFLICT (kind, target, user_id) DO UPDATE SET after_id = EXCLUDED.after_id`,
+      [kind, key, userId, after, fromMs(now)],
+    );
   // Kept before anything is judged, and moved on after each page: work cut short by a failure is
   // carried on by the cron from the last page done. Judging an event twice changes nothing.
   await save(from);
@@ -366,7 +416,7 @@ async function judgeWork(env: Env, work: Work, from: number, budget: number, aut
   let done = false;
   while (!done && judged < budget) {
     const size = Math.min(PAGE, budget - judged);
-    const { results } = await query.bind(target, windowStart(now), after, size).all<EventRow>();
+    const results = await queryAll<EventRow>(db, sql, [target, fromMs(windowStart(now)), after, size]);
     scored += await judgeAgain(results);
     judged += results.length;
     if (results.length) after = results[results.length - 1]!.id;
@@ -374,7 +424,9 @@ async function judgeWork(env: Env, work: Work, from: number, budget: number, aut
     if (!done) await save(after);
   }
   // Done, unless a download asked for this claim again meanwhile (queueClaim): the cron carries on then.
-  if (done) await env.DB.prepare("DELETE FROM fame_pending WHERE kind = ? AND target = ? AND user_id = ? AND created_at <= ?").bind(kind, key, userId, now).run();
+  if (done) {
+    await db.query("DELETE FROM fame_pending WHERE kind = $1 AND target = $2 AND user_id = $3 AND created_at <= $4", [kind, key, userId, fromMs(now)]);
+  }
   return { judged, scored };
 }
 
@@ -396,15 +448,20 @@ export async function rejudgeGizlet(env: Env, repo: string, authorFor: AuthorChe
  * scored now.
  */
 export async function claimDevice(env: Env, deviceId: string, user: Someone, authorFor: AuthorCheck): Promise<number> {
-  await env.DB.prepare("INSERT INTO fame_devices (device_id, user_id, linked_at) VALUES (?, ?, ?) ON CONFLICT (device_id) DO UPDATE SET user_id = excluded.user_id, linked_at = excluded.linked_at")
-    .bind(deviceId, user.id, Date.now())
-    .run();
+  await pgWrite(env).query(
+    `INSERT INTO fame_devices (device_id, user_id, linked_at) VALUES ($1, $2, $3)
+     ON CONFLICT (device_id) DO UPDATE SET user_id = EXCLUDED.user_id, linked_at = EXCLUDED.linked_at`,
+    [deviceId, user.id, new Date()],
+  );
   return (await judgeWork(env, { kind: "device", deviceId, userId: user.id }, 0, JUDGE_BUDGET, (who, repo) => authorFor(who.id === user.id ? user : who, repo))).scored;
 }
 
 /** Carry on with judging again that requests left, up to CRON_JUDGE_BUDGET events, oldest first. */
 async function judgePending(env: Env, authorFor: AuthorCheck): Promise<number> {
-  const { results } = await env.DB.prepare("SELECT kind, target, user_id, after_id FROM fame_pending WHERE kind IN ('gizlet', 'device') ORDER BY created_at LIMIT 20").all<{ kind: string; target: string; user_id: string; after_id: number }>();
+  const results = await queryAll<{ kind: string; target: string; user_id: string; after_id: number }>(
+    pgWrite(env),
+    "SELECT kind, target, user_id, after_id FROM fame_pending WHERE kind IN ('gizlet', 'device') ORDER BY created_at LIMIT 20",
+  );
   let left = CRON_JUDGE_BUDGET;
   for (const row of results) {
     if (left <= 0) break;
@@ -416,7 +473,7 @@ async function judgePending(env: Env, authorFor: AuthorCheck): Promise<number> {
 
 /** The handheld's download, signed in: link it to the account first if it was not, which claims what it did before. */
 export async function linkDevice(env: Env, deviceId: string, user: Someone, authorFor: AuthorCheck): Promise<void> {
-  const linked = await env.DB.prepare("SELECT user_id FROM fame_devices WHERE device_id = ?").bind(deviceId).first<{ user_id: string }>();
+  const linked = await queryOne<{ user_id: string }>(pgWrite(env), "SELECT user_id FROM fame_devices WHERE device_id = $1", [deviceId]);
   if (linked?.user_id !== user.id) await claimDevice(env, deviceId, user, authorFor);
 }
 
@@ -465,30 +522,41 @@ const zero = (): Omit<SeasonStats, "tier"> => ({ fame: 0, own: 0, crafted: 0, da
  * An account's own gizlets among the records: those in its GitHub login's repositories (?3, lowercase)
  * and those it hosts (?2, its user id). A hosted gizlet's owner is a handle, never taken for a login.
  */
-const WORKS_OF = "((fame_records.repo LIKE 'github.com/%' AND fame_records.owner = ?3) OR fame_records.repo IN (SELECT repo FROM hosted_gizlets WHERE owner_user_id = ?2))";
+const WORKS_OF = "((fame_records.repo LIKE 'github.com/%' AND fame_records.owner = $3) OR fame_records.repo IN (SELECT repo FROM hosted_gizlets WHERE owner_user_id = $2))";
 
 /** An account's season while it runs, from the records: by its user id, and its gizlets (WORKS_OF). */
 async function liveStats(env: Env, season: number, userId: string, login: string | null): Promise<Omit<SeasonStats, "tier">> {
+  const db = pgWrite(env);
   const owner = login?.toLowerCase() ?? "";
-  const [own, crafted, counts] = await env.DB.batch<{ day: string; p: number; collected: number; downloads: number; likes: number }>([
-    env.DB.prepare("SELECT day, sum(user_points) AS p FROM fame_records WHERE season = ? AND user_id = ? GROUP BY day").bind(season, userId),
-    env.DB.prepare(`SELECT day, sum(gizlet_points) AS p FROM fame_records WHERE season = ?1 AND ${WORKS_OF} AND ${STILL_SHOWN} GROUP BY day`).bind(season, userId, owner),
-    env.DB.prepare(
-      `SELECT (SELECT count(*) FROM fame_records WHERE season = ?1 AND user_id = ?2 AND kind = 'download') AS collected,
-              (SELECT count(*) FROM fame_records WHERE season = ?1 AND ${WORKS_OF} AND kind = 'download' AND ${STILL_SHOWN}) AS downloads,
-              (SELECT count(*) FROM fame_records WHERE season = ?1 AND ${WORKS_OF} AND kind = 'like' AND ${STILL_SHOWN}) AS likes`,
-    ).bind(season, userId, owner),
+  const [own, crafted, counts] = await Promise.all([
+    queryAll<{ day: string; p: number }>(
+      db,
+      "SELECT day, sum(user_points)::bigint AS p FROM fame_records WHERE season = $1 AND user_id = $2 GROUP BY day",
+      [season, userId],
+    ),
+    queryAll<{ day: string; p: number }>(
+      db,
+      `SELECT day, sum(gizlet_points)::bigint AS p FROM fame_records WHERE season = $1 AND ${WORKS_OF} AND ${STILL_SHOWN} GROUP BY day`,
+      [season, userId, owner],
+    ),
+    queryOne<{ collected: number; downloads: number; likes: number }>(
+      db,
+      `SELECT (SELECT count(*) FROM fame_records WHERE season = $1 AND user_id = $2 AND kind = 'download') AS collected,
+              (SELECT count(*) FROM fame_records WHERE season = $1 AND ${WORKS_OF} AND kind = 'download' AND ${STILL_SHOWN}) AS downloads,
+              (SELECT count(*) FROM fame_records WHERE season = $1 AND ${WORKS_OF} AND kind = 'like' AND ${STILL_SHOWN}) AS likes`,
+      [season, userId, owner],
+    ),
   ]);
   const stats = zero();
-  for (const r of own!.results) {
+  for (const r of own) {
     stats.daily[r.day] = (stats.daily[r.day] ?? 0) + r.p;
     stats.own += r.p;
   }
-  for (const r of crafted!.results) {
+  for (const r of crafted) {
     stats.daily[r.day] = (stats.daily[r.day] ?? 0) + r.p;
     stats.crafted += r.p;
   }
-  const c = counts!.results[0]!;
+  const c = counts!;
   stats.fame = stats.own + stats.crafted;
   stats.collected = c.collected;
   stats.crafted_downloads = c.downloads;
@@ -501,7 +569,7 @@ interface SeasonUserRow {
   own: number;
   crafted: number;
   tier: number;
-  daily: string;
+  daily: Record<string, number> | string;
   collected: number;
   crafted_downloads: number;
   crafted_likes: number;
@@ -510,9 +578,22 @@ interface SeasonUserRow {
 /** An account's Fame in a season: from its settled totals, or from the records while it runs. */
 export async function seasonStats(env: Env, season: SeasonRow, userId: string, login: string | null): Promise<SeasonStats> {
   if (season.settled_at !== null) {
-    const row = await env.DB.prepare("SELECT * FROM fame_season_users WHERE season = ? AND user_id = ?").bind(season.number, userId).first<SeasonUserRow>();
+    const row = await queryOne<SeasonUserRow>(
+      pgWrite(env),
+      "SELECT * FROM fame_season_users WHERE season = $1 AND user_id = $2",
+      [season.number, userId],
+    );
     if (!row) return { ...zero(), tier: 0 };
-    return { fame: row.fame, own: row.own, crafted: row.crafted, daily: JSON.parse(row.daily) as Record<string, number>, collected: row.collected, crafted_downloads: row.crafted_downloads, crafted_likes: row.crafted_likes, tier: row.tier };
+    return {
+      fame: row.fame,
+      own: row.own,
+      crafted: row.crafted,
+      daily: asJson<Record<string, number>>(row.daily, {}),
+      collected: row.collected,
+      crafted_downloads: row.crafted_downloads,
+      crafted_likes: row.crafted_likes,
+      tier: row.tier,
+    };
   }
   const stats = await liveStats(env, season.number, userId, login);
   return { ...stats, tier: tierIndex(stats.fame, parseThresholds(season.tiers)) };
@@ -546,7 +627,7 @@ export async function fameOfLogins(env: Env, pool: Pool | null, logins: string[]
 }
 
 /** SQL: a settled season's gizlet row whose gizlet is still shown on Gizlet. */
-const SHOWN_SG = "EXISTS (SELECT 1 FROM gizlets shown WHERE shown.repo = sg.repo AND shown.visibility NOT IN ('unpublished', 'blocked') AND shown.kind != 'runtime')";
+const SHOWN_SG = "EXISTS (SELECT 1 FROM gizlets shown WHERE shown.repo = sg.repo AND shown.visibility NOT IN ('unpublished', 'blocked') AND shown.kind <> 'runtime')";
 
 export type FameCandidateSource = "own" | "hosted" | "github";
 
@@ -567,72 +648,87 @@ export async function fameCandidatePage(
   offsets: Partial<Record<FameCandidateSource, number>>,
   limit = 200,
 ): Promise<{ current: SeasonRow; pages: Partial<Record<FameCandidateSource, FameCandidateRow[]>> }> {
+  const db = pgRead(env);
   const seasons = await listSeasons(env);
   const current = seasonAt(seasons, Date.now());
   const live = scope === "season" ? [current.number] : seasons.filter((s) => s.settled_at === null).map((s) => s.number);
-  const seasonsJson = JSON.stringify(live);
-  const queries: [FameCandidateSource, D1PreparedStatement][] = [];
+  const queries: [FameCandidateSource, Promise<FameCandidateRow[]>][] = [];
   if (offsets.own !== undefined) {
     queries.push([
       "own",
       scope === "season"
-        ? env.DB.prepare(
-            `SELECT user_id AS k, sum(user_points) AS p FROM fame_records WHERE season IN (SELECT value FROM json_each(?1)) AND user_id IS NOT NULL
-              GROUP BY user_id HAVING p > 0 ORDER BY p DESC, k ASC LIMIT ?2 OFFSET ?3`,
-          ).bind(seasonsJson, limit, offsets.own)
-        : env.DB.prepare(
-            `SELECT k, sum(p) AS p FROM (
-               SELECT user_id AS k, sum(user_points) AS p FROM fame_records WHERE season IN (SELECT value FROM json_each(?1)) AND user_id IS NOT NULL GROUP BY user_id
+        ? queryAll<FameCandidateRow>(
+            db,
+            `SELECT user_id AS k, sum(user_points)::bigint AS p FROM fame_records WHERE season = ANY($1::integer[]) AND user_id IS NOT NULL
+              GROUP BY user_id HAVING sum(user_points) > 0 ORDER BY p DESC, k ASC LIMIT $2 OFFSET $3`,
+            [live, limit, offsets.own],
+          )
+        : queryAll<FameCandidateRow>(
+            db,
+            `SELECT k, sum(p)::bigint AS p FROM (
+               SELECT user_id AS k, sum(user_points)::bigint AS p FROM fame_records WHERE season = ANY($1::integer[]) AND user_id IS NOT NULL GROUP BY user_id
                UNION ALL
-               SELECT user_id AS k, sum(own) AS p FROM fame_season_users GROUP BY user_id
-             ) GROUP BY k HAVING sum(p) > 0 ORDER BY p DESC, k ASC LIMIT ?2 OFFSET ?3`,
-          ).bind(seasonsJson, limit, offsets.own),
+               SELECT user_id AS k, sum(own)::bigint AS p FROM fame_season_users GROUP BY user_id
+             ) AS sub GROUP BY k HAVING sum(p) > 0 ORDER BY p DESC, k ASC LIMIT $2 OFFSET $3`,
+            [live, limit, offsets.own],
+          ),
     ]);
   }
   if (offsets.hosted !== undefined) {
     queries.push([
       "hosted",
       scope === "season"
-        ? env.DB.prepare(
-            `SELECT h.owner_user_id AS k, sum(fame_records.gizlet_points) AS p FROM fame_records JOIN hosted_gizlets h ON h.repo = fame_records.repo
-              WHERE fame_records.season IN (SELECT value FROM json_each(?1)) AND ${STILL_SHOWN}
-              GROUP BY h.owner_user_id HAVING p > 0 ORDER BY p DESC, k ASC LIMIT ?2 OFFSET ?3`,
-          ).bind(seasonsJson, limit, offsets.hosted)
-        : env.DB.prepare(
-            `SELECT k, sum(p) AS p FROM (
-               SELECT h.owner_user_id AS k, sum(fame_records.gizlet_points) AS p FROM fame_records JOIN hosted_gizlets h ON h.repo = fame_records.repo
-                WHERE fame_records.season IN (SELECT value FROM json_each(?1)) AND ${STILL_SHOWN} GROUP BY h.owner_user_id
+        ? queryAll<FameCandidateRow>(
+            db,
+            `SELECT h.owner_user_id AS k, sum(fame_records.gizlet_points)::bigint AS p
+               FROM fame_records JOIN hosted_gizlets h ON h.repo = fame_records.repo
+              WHERE fame_records.season = ANY($1::integer[]) AND h.owner_user_id IS NOT NULL AND ${STILL_SHOWN}
+              GROUP BY h.owner_user_id HAVING sum(fame_records.gizlet_points) > 0 ORDER BY p DESC, k ASC LIMIT $2 OFFSET $3`,
+            [live, limit, offsets.hosted],
+          )
+        : queryAll<FameCandidateRow>(
+            db,
+            `SELECT k, sum(p)::bigint AS p FROM (
+               SELECT h.owner_user_id AS k, sum(fame_records.gizlet_points)::bigint AS p
+                 FROM fame_records JOIN hosted_gizlets h ON h.repo = fame_records.repo
+                WHERE fame_records.season = ANY($1::integer[]) AND h.owner_user_id IS NOT NULL AND ${STILL_SHOWN} GROUP BY h.owner_user_id
                UNION ALL
-               SELECT h.owner_user_id AS k, sum(sg.fame) AS p FROM fame_season_gizlets sg JOIN seasons s ON s.number = sg.season JOIN hosted_gizlets h ON h.repo = sg.repo
-                WHERE s.settled_at IS NOT NULL AND ${SHOWN_SG} GROUP BY h.owner_user_id
-             ) GROUP BY k HAVING sum(p) > 0 ORDER BY p DESC, k ASC LIMIT ?2 OFFSET ?3`,
-          ).bind(seasonsJson, limit, offsets.hosted),
+               SELECT h.owner_user_id AS k, sum(sg.fame)::bigint AS p
+                 FROM fame_season_gizlets sg JOIN seasons s ON s.number = sg.season JOIN hosted_gizlets h ON h.repo = sg.repo
+                WHERE s.settled_at IS NOT NULL AND h.owner_user_id IS NOT NULL AND ${SHOWN_SG} GROUP BY h.owner_user_id
+             ) AS sub GROUP BY k HAVING sum(p) > 0 ORDER BY p DESC, k ASC LIMIT $2 OFFSET $3`,
+            [live, limit, offsets.hosted],
+          ),
     ]);
   }
   if (offsets.github !== undefined) {
     queries.push([
       "github",
       scope === "season"
-        ? env.DB.prepare(
-            `SELECT owner AS k, sum(gizlet_points) AS p FROM fame_records WHERE season IN (SELECT value FROM json_each(?1)) AND repo LIKE 'github.com/%' AND ${STILL_SHOWN}
-              GROUP BY owner HAVING p > 0 ORDER BY p DESC, k ASC LIMIT ?2 OFFSET ?3`,
-          ).bind(seasonsJson, limit, offsets.github)
-        : env.DB.prepare(
-            `SELECT k, sum(p) AS p FROM (
-               SELECT owner AS k, sum(gizlet_points) AS p FROM fame_records
-                WHERE season IN (SELECT value FROM json_each(?1)) AND repo LIKE 'github.com/%' AND ${STILL_SHOWN} GROUP BY owner
+        ? queryAll<FameCandidateRow>(
+            db,
+            `SELECT owner AS k, sum(gizlet_points)::bigint AS p FROM fame_records WHERE season = ANY($1::integer[]) AND repo LIKE 'github.com/%' AND ${STILL_SHOWN}
+              GROUP BY owner HAVING sum(gizlet_points) > 0 ORDER BY p DESC, k ASC LIMIT $2 OFFSET $3`,
+            [live, limit, offsets.github],
+          )
+        : queryAll<FameCandidateRow>(
+            db,
+            `SELECT k, sum(p)::bigint AS p FROM (
+               SELECT owner AS k, sum(gizlet_points)::bigint AS p FROM fame_records
+                WHERE season = ANY($1::integer[]) AND repo LIKE 'github.com/%' AND ${STILL_SHOWN} GROUP BY owner
                UNION ALL
-               SELECT sg.owner AS k, sum(sg.fame) AS p FROM fame_season_gizlets sg JOIN seasons s ON s.number = sg.season
+               SELECT sg.owner AS k, sum(sg.fame)::bigint AS p FROM fame_season_gizlets sg JOIN seasons s ON s.number = sg.season
                 WHERE s.settled_at IS NOT NULL AND sg.repo LIKE 'github.com/%' AND ${SHOWN_SG} GROUP BY sg.owner
-             ) GROUP BY k HAVING sum(p) > 0 ORDER BY p DESC, k ASC LIMIT ?2 OFFSET ?3`,
-          ).bind(seasonsJson, limit, offsets.github),
+             ) AS sub GROUP BY k HAVING sum(p) > 0 ORDER BY p DESC, k ASC LIMIT $2 OFFSET $3`,
+            [live, limit, offsets.github],
+          ),
     ]);
   }
   const pages: Partial<Record<FameCandidateSource, FameCandidateRow[]>> = {};
   if (!queries.length) return { current, pages };
-  const results = await env.DB.batch<FameCandidateRow>(queries.map(([, s]) => s));
+  const results = await Promise.all(queries.map(([, q]) => q));
   queries.forEach(([source], i) => {
-    const rows = results[i]!.results;
+    const rows = results[i]!;
     pages[source] = source === "github" ? rows.map((r) => ({ k: r.k.toLowerCase(), p: r.p })) : rows;
   });
   return { current, pages };
@@ -648,55 +744,109 @@ export async function fameParts(env: Env, logins: string[], userIds: string[], s
   const byLogin = new Map<string, number>(logins.map((l) => [l.toLowerCase(), 0]));
   const byAccount = new Map<string, number>(userIds.map((id) => [id, 0]));
   if (!byLogin.size && !byAccount.size) return { byLogin, byAccount };
+  const db = pgRead(env);
   const seasons = await listSeasons(env);
   const current = seasonAt(seasons, Date.now());
   const live = scope === "season" ? [current.number] : seasons.filter((s) => s.settled_at === null).map((s) => s.number);
-  const usersJson = JSON.stringify([...byAccount.keys()]);
-  const seasonsJson = JSON.stringify(live);
-  const loginsJson = JSON.stringify([...byLogin.keys()]);
-  const parts: [Map<string, number>, D1PreparedStatement][] = [
-    [byLogin, env.DB.prepare(
-      `SELECT owner AS k, sum(gizlet_points) AS p FROM fame_records WHERE season IN (SELECT value FROM json_each(?1)) AND repo LIKE 'github.com/%'
-         AND owner IN (SELECT value FROM json_each(?2)) AND ${STILL_SHOWN} GROUP BY owner`,
-    ).bind(seasonsJson, loginsJson)],
-    [byAccount, env.DB.prepare("SELECT user_id AS k, sum(user_points) AS p FROM fame_records WHERE season IN (SELECT value FROM json_each(?1)) AND user_id IN (SELECT value FROM json_each(?2)) GROUP BY user_id").bind(seasonsJson, usersJson)],
-    [byAccount, env.DB.prepare(
-      `SELECT h.owner_user_id AS k, sum(fame_records.gizlet_points) AS p FROM fame_records JOIN hosted_gizlets h ON h.repo = fame_records.repo
-        WHERE fame_records.season IN (SELECT value FROM json_each(?1)) AND h.owner_user_id IN (SELECT value FROM json_each(?2)) AND ${STILL_SHOWN}
-        GROUP BY h.owner_user_id`,
-    ).bind(seasonsJson, usersJson)],
-  ];
-  if (scope === "total") {
+  const userList = [...byAccount.keys()];
+  const loginList = [...byLogin.keys()];
+  const parts: [Map<string, number>, Promise<{ k: string; p: number }[]>][] = [];
+  if (loginList.length) {
+    parts.push([
+      byLogin,
+      queryAll<{ k: string; p: number }>(
+        db,
+        `SELECT owner AS k, sum(gizlet_points)::bigint AS p FROM fame_records WHERE season = ANY($1::integer[]) AND repo LIKE 'github.com/%'
+           AND owner = ANY($2::text[]) AND ${STILL_SHOWN} GROUP BY owner`,
+        [live, loginList],
+      ),
+    ]);
+  }
+  if (userList.length) {
     parts.push(
-      [byLogin, env.DB.prepare(
-        `SELECT sg.owner AS k, sum(sg.fame) AS p FROM fame_season_gizlets sg JOIN seasons s ON s.number = sg.season
-          WHERE s.settled_at IS NOT NULL AND sg.repo LIKE 'github.com/%' AND sg.owner IN (SELECT value FROM json_each(?1)) AND ${SHOWN_SG}
-          GROUP BY sg.owner`,
-      ).bind(loginsJson)],
-      [byAccount, env.DB.prepare("SELECT user_id AS k, sum(own) AS p FROM fame_season_users WHERE user_id IN (SELECT value FROM json_each(?1)) GROUP BY user_id").bind(usersJson)],
-      [byAccount, env.DB.prepare(
-        `SELECT h.owner_user_id AS k, sum(sg.fame) AS p FROM fame_season_gizlets sg JOIN seasons s ON s.number = sg.season JOIN hosted_gizlets h ON h.repo = sg.repo
-          WHERE s.settled_at IS NOT NULL AND h.owner_user_id IN (SELECT value FROM json_each(?1)) AND ${SHOWN_SG}
-          GROUP BY h.owner_user_id`,
-      ).bind(usersJson)],
+      [
+        byAccount,
+        queryAll<{ k: string; p: number }>(
+          db,
+          "SELECT user_id AS k, sum(user_points)::bigint AS p FROM fame_records WHERE season = ANY($1::integer[]) AND user_id = ANY($2::text[]) GROUP BY user_id",
+          [live, userList],
+        ),
+      ],
+      [
+        byAccount,
+        queryAll<{ k: string; p: number }>(
+          db,
+          `SELECT h.owner_user_id AS k, sum(fame_records.gizlet_points)::bigint AS p FROM fame_records JOIN hosted_gizlets h ON h.repo = fame_records.repo
+            WHERE fame_records.season = ANY($1::integer[]) AND h.owner_user_id = ANY($2::text[]) AND ${STILL_SHOWN}
+            GROUP BY h.owner_user_id`,
+          [live, userList],
+        ),
+      ],
     );
   }
-  const results = await env.DB.batch<{ k: string; p: number }>(parts.map(([, statement]) => statement));
-  results.forEach((res, i) => {
+  if (scope === "total") {
+    if (loginList.length) {
+      parts.push([
+        byLogin,
+        queryAll<{ k: string; p: number }>(
+          db,
+          `SELECT sg.owner AS k, sum(sg.fame)::bigint AS p FROM fame_season_gizlets sg JOIN seasons s ON s.number = sg.season
+            WHERE s.settled_at IS NOT NULL AND sg.repo LIKE 'github.com/%' AND sg.owner = ANY($1::text[]) AND ${SHOWN_SG}
+            GROUP BY sg.owner`,
+          [loginList],
+        ),
+      ]);
+    }
+    if (userList.length) {
+      parts.push(
+        [
+          byAccount,
+          queryAll<{ k: string; p: number }>(
+            db,
+            "SELECT user_id AS k, sum(own)::bigint AS p FROM fame_season_users WHERE user_id = ANY($1::text[]) GROUP BY user_id",
+            [userList],
+          ),
+        ],
+        [
+          byAccount,
+          queryAll<{ k: string; p: number }>(
+            db,
+            `SELECT h.owner_user_id AS k, sum(sg.fame)::bigint AS p FROM fame_season_gizlets sg JOIN seasons s ON s.number = sg.season JOIN hosted_gizlets h ON h.repo = sg.repo
+              WHERE s.settled_at IS NOT NULL AND h.owner_user_id = ANY($1::text[]) AND ${SHOWN_SG}
+              GROUP BY h.owner_user_id`,
+            [userList],
+          ),
+        ],
+      );
+    }
+  }
+  const results = await Promise.all(parts.map(([, q]) => q));
+  results.forEach((rows, i) => {
     const into = parts[i]![0];
-    for (const row of res.results) if (into.has(row.k)) into.set(row.k, into.get(row.k)! + row.p);
+    for (const row of rows) if (into.has(row.k)) into.set(row.k, into.get(row.k)! + row.p);
   });
   return { byLogin, byAccount };
 }
 
 // --- Seasons: settling, purging, the log's retention, and season 0's start ---------------------------
 
-interface SettleRow {
+interface SettleUserRow {
   user_id: string;
-  /** The account that hosts the gizlet; null for one in a GitHub repository. */
+  day: string;
+  p: number;
+  dl: number;
+}
+interface SettleOwnerRow {
   hosted_by: string | null;
   owner: string;
+  day: string;
+  p: number;
+  dl: number;
+  lk: number;
+}
+interface SettleGizletRow {
   repo: string;
+  owner: string;
   day: string;
   p: number;
   dl: number;
@@ -707,18 +857,31 @@ interface SettleRow {
 
 /** Write a settled season's totals for every account and gizlet with points in it. */
 async function settleSeason(env: Env, pool: Pool, season: SeasonRow): Promise<void> {
+  const db = pgWrite(env);
   const thresholds = parseThresholds(season.tiers);
-  const [users, owners, gizlets] = await env.DB.batch<SettleRow>([
-    env.DB.prepare("SELECT user_id, day, sum(user_points) AS p, sum(kind = 'download') AS dl FROM fame_records WHERE season = ? AND user_id IS NOT NULL GROUP BY user_id, day").bind(season.number),
-    env.DB.prepare(
-      `SELECT h.owner_user_id AS hosted_by, fame_records.owner, day, sum(gizlet_points) AS p, sum(kind = 'download') AS dl, sum(kind = 'like') AS lk
+  const [users, owners, gizlets] = await Promise.all([
+    queryAll<SettleUserRow>(
+      db,
+      `SELECT user_id, day, sum(user_points)::bigint AS p, count(*) FILTER (WHERE kind = 'download') AS dl
+         FROM fame_records WHERE season = $1 AND user_id IS NOT NULL GROUP BY user_id, day`,
+      [season.number],
+    ),
+    queryAll<SettleOwnerRow>(
+      db,
+      `SELECT h.owner_user_id AS hosted_by, fame_records.owner, day, sum(gizlet_points)::bigint AS p,
+              count(*) FILTER (WHERE kind = 'download') AS dl, count(*) FILTER (WHERE kind = 'like') AS lk
          FROM fame_records LEFT JOIN hosted_gizlets h ON h.repo = fame_records.repo
-        WHERE season = ? AND ${STILL_SHOWN} GROUP BY h.owner_user_id, fame_records.owner, day`,
-    ).bind(season.number),
-    env.DB.prepare(
-      `SELECT repo, owner, day, sum(gizlet_points) AS p, sum(kind = 'download') AS dl, sum(kind = 'like') AS lk, sum(kind = 'comment') AS cm, sum(kind = 'rate') AS rt
-         FROM fame_records WHERE season = ? GROUP BY repo, owner, day`,
-    ).bind(season.number),
+        WHERE season = $1 AND ${STILL_SHOWN} GROUP BY h.owner_user_id, fame_records.owner, day`,
+      [season.number],
+    ),
+    queryAll<SettleGizletRow>(
+      db,
+      `SELECT repo, owner, day, sum(gizlet_points)::bigint AS p,
+              count(*) FILTER (WHERE kind = 'download') AS dl, count(*) FILTER (WHERE kind = 'like') AS lk,
+              count(*) FILTER (WHERE kind = 'comment') AS cm, count(*) FILTER (WHERE kind = 'rate') AS rt
+         FROM fame_records WHERE season = $1 GROUP BY repo, owner, day`,
+      [season.number],
+    ),
   ]);
   const people = new Map<string, Omit<SeasonStats, "tier"> & { login: string | null }>();
   const person = (id: string) => {
@@ -726,7 +889,7 @@ async function settleSeason(env: Env, pool: Pool, season: SeasonRow): Promise<vo
     if (!p) people.set(id, (p = { ...zero(), login: null }));
     return p;
   };
-  for (const r of users!.results) {
+  for (const r of users) {
     const p = person(r.user_id);
     p.own += r.p;
     p.fame += r.p;
@@ -736,10 +899,10 @@ async function settleSeason(env: Env, pool: Pool, season: SeasonRow): Promise<vo
   // A gizlet in a GitHub repository is its owner login's account's; a hosted one, the account hosting
   // it, while that account exists: a deleted account's hosted gizlets stay, its totals do not come back.
   const [accounts, hosts] = await Promise.all([
-    accountsByLogin(pool, [...new Set(owners!.results.flatMap((r) => (r.hosted_by ? [] : [r.owner])))]),
-    existingAccounts(pool, [...new Set(owners!.results.flatMap((r) => (r.hosted_by ? [r.hosted_by] : [])))]),
+    accountsByLogin(pool, [...new Set(owners.flatMap((r) => (r.hosted_by ? [] : [r.owner])))]),
+    existingAccounts(pool, [...new Set(owners.flatMap((r) => (r.hosted_by ? [r.hosted_by] : [])))]),
   ]);
-  for (const r of owners!.results) {
+  for (const r of owners) {
     const id = r.hosted_by ? (hosts.has(r.hosted_by) ? r.hosted_by : null) : accounts.get(r.owner);
     if (!id) continue;
     const p = person(id);
@@ -751,7 +914,7 @@ async function settleSeason(env: Env, pool: Pool, season: SeasonRow): Promise<vo
     p.daily[r.day] = (p.daily[r.day] ?? 0) + r.p;
   }
   const works = new Map<string, { owner: string; fame: number; downloads: number; likes: number; comments: number; ratings: number; daily: Record<string, number> }>();
-  for (const r of gizlets!.results) {
+  for (const r of gizlets) {
     let w = works.get(r.repo);
     if (!w) works.set(r.repo, (w = { owner: r.owner, fame: 0, downloads: 0, likes: 0, comments: 0, ratings: 0, daily: {} }));
     w.fame += r.p;
@@ -761,71 +924,120 @@ async function settleSeason(env: Env, pool: Pool, season: SeasonRow): Promise<vo
     w.ratings += r.rt;
     w.daily[r.day] = (w.daily[r.day] ?? 0) + r.p;
   }
-  // The totals, the flames moving from the records to them, and the season marked settled: one batch.
-  await env.DB.batch([
-    ...insertRows(
-      env,
-      "INSERT OR REPLACE INTO fame_season_users (season, user_id, github_login, fame, own, crafted, tier, daily, collected, crafted_downloads, crafted_likes)",
-      [...people].map(([id, p]) => [season.number, id, p.login, p.fame, p.own, p.crafted, tierIndex(p.fame, thresholds), JSON.stringify(p.daily), p.collected, p.crafted_downloads, p.crafted_likes]),
-    ),
-    ...insertRows(
-      env,
-      "INSERT OR REPLACE INTO fame_season_gizlets (season, repo, owner, fame, downloads, likes, comments, ratings, daily)",
-      [...works].map(([repo, w]) => [season.number, repo, w.owner, w.fame, w.downloads, w.likes, w.comments, w.ratings, JSON.stringify(w.daily)]),
-    ),
-    env.DB.prepare("UPDATE seasons SET settled_at = ? WHERE number = ? AND settled_at IS NULL").bind(Date.now(), season.number),
-    env.DB.prepare(`UPDATE gizlets SET flame = ${FLAME} WHERE repo IN (SELECT DISTINCT repo FROM fame_records WHERE season = ?)`).bind(season.number),
-  ]);
+  const userRows = [...people].map(([id, p]) => ({
+    season: season.number,
+    user_id: id,
+    github_login: p.login,
+    fame: p.fame,
+    own: p.own,
+    crafted: p.crafted,
+    tier: tierIndex(p.fame, thresholds),
+    daily: p.daily,
+    collected: p.collected,
+    crafted_downloads: p.crafted_downloads,
+    crafted_likes: p.crafted_likes,
+  }));
+  const workRows = [...works].map(([repo, w]) => ({
+    season: season.number,
+    repo,
+    owner: w.owner,
+    fame: w.fame,
+    downloads: w.downloads,
+    likes: w.likes,
+    comments: w.comments,
+    ratings: w.ratings,
+    daily: w.daily,
+  }));
+  // The totals, the flames moving from the records to them, and the season marked settled: one transaction.
+  await withTransaction(env, async (client) => {
+    for (let i = 0; i < userRows.length; i += ROWS_PER_STATEMENT) {
+      await client.query(
+        `INSERT INTO fame_season_users (season, user_id, github_login, fame, own, crafted, tier, daily, collected, crafted_downloads, crafted_likes)
+         SELECT x.season, x.user_id, x.github_login, x.fame, x.own, x.crafted, x.tier, x.daily, x.collected, x.crafted_downloads, x.crafted_likes
+           FROM jsonb_to_recordset($1::jsonb) AS x(
+             season integer, user_id text, github_login text, fame integer, own integer, crafted integer,
+             tier integer, daily jsonb, collected integer, crafted_downloads integer, crafted_likes integer
+           )
+         ON CONFLICT (season, user_id) DO UPDATE SET
+           github_login = EXCLUDED.github_login, fame = EXCLUDED.fame, own = EXCLUDED.own, crafted = EXCLUDED.crafted,
+           tier = EXCLUDED.tier, daily = EXCLUDED.daily, collected = EXCLUDED.collected,
+           crafted_downloads = EXCLUDED.crafted_downloads, crafted_likes = EXCLUDED.crafted_likes`,
+        [JSON.stringify(userRows.slice(i, i + ROWS_PER_STATEMENT))],
+      );
+    }
+    for (let i = 0; i < workRows.length; i += ROWS_PER_STATEMENT) {
+      await client.query(
+        `INSERT INTO fame_season_gizlets (season, repo, owner, fame, downloads, likes, comments, ratings, daily)
+         SELECT x.season, x.repo, x.owner, x.fame, x.downloads, x.likes, x.comments, x.ratings, x.daily
+           FROM jsonb_to_recordset($1::jsonb) AS x(
+             season integer, repo text, owner text, fame integer, downloads integer, likes integer,
+             comments integer, ratings integer, daily jsonb
+           )
+         ON CONFLICT (season, repo) DO UPDATE SET
+           owner = EXCLUDED.owner, fame = EXCLUDED.fame, downloads = EXCLUDED.downloads, likes = EXCLUDED.likes,
+           comments = EXCLUDED.comments, ratings = EXCLUDED.ratings, daily = EXCLUDED.daily`,
+        [JSON.stringify(workRows.slice(i, i + ROWS_PER_STATEMENT))],
+      );
+    }
+    await client.query("UPDATE seasons SET settled_at = $1 WHERE number = $2 AND settled_at IS NULL", [new Date(), season.number]);
+    await client.query(`UPDATE gizlets SET flame = ${FLAME} WHERE repo IN (SELECT DISTINCT repo FROM fame_records WHERE season = $1)`, [season.number]);
+  });
 }
 
 interface BackfillRow {
   repo: string;
   owner: string;
   user_id?: string;
-  at: number;
+  at: Date | string | number;
 }
 
-/**
- * Season 0's start: the likes, top-level comments, ratings and listings that were
- * there before seasons, scored as the rules score them now, on listed gizlets, never for their
- * developers (by their linked GitHub login, and comments by their developer mark). Downloads from
- * before have nobody to credit; they stay in the flames only (`fame_base`).
- */
 /** Accounts asked whether they develop a gizlet in one run of season 0's start: a few queries each. */
 const BACKFILL_AUTHOR_CHECKS = 40;
 
 export async function backfillSeasonZero(env: Env, pool: Pool | null, authorFor: AuthorCheck | null = null): Promise<boolean> {
-  const s0 = await env.DB.prepare("SELECT * FROM seasons WHERE number = 0").first<SeasonRow>();
-  // Accounts are in Postgres: without it, wait for a run that has it.
+  const db = pgWrite(env);
+  const s0Raw = await queryOne<Record<string, unknown>>(db, "SELECT * FROM seasons WHERE number = 0");
+  const s0 = s0Raw ? normalizeSeasonRow(s0Raw) : null;
   if (!s0 || s0.backfilled_at !== null || !pool) return false;
-  const listed = "g.visibility = 'listed' AND g.publish != 0";
+  const listed = "g.visibility = 'listed' AND g.publish = true";
   // What came after season 0 began is in the log, judged as it happened.
-  const before = s0.started_at;
-  const [list, likes, comments, ratings] = await env.DB.batch<BackfillRow>([
-    env.DB.prepare(`SELECT g.repo, g.owner, g.updated_at AS at FROM gizlets g WHERE ${listed}`),
-    env.DB.prepare(`SELECT g.repo, g.owner, l.user_id, l.created_at AS at FROM likes l JOIN gizlets g ON g.repo = l.repo WHERE l.created_at < ? AND ${listed}`).bind(before),
-    env.DB.prepare(
+  const beforeDate = fromMs(s0.started_at);
+  const [list, likes, comments, ratings] = await Promise.all([
+    queryAll<BackfillRow>(db, `SELECT g.repo, g.owner, g.updated_at AS at FROM gizlets g WHERE ${listed}`),
+    queryAll<BackfillRow>(
+      db,
+      `SELECT g.repo, g.owner, l.user_id, l.created_at AS at FROM likes l JOIN gizlets g ON g.repo = l.repo WHERE l.created_at < $1 AND ${listed}`,
+      [beforeDate],
+    ),
+    queryAll<BackfillRow>(
+      db,
       `SELECT g.repo, g.owner, c.user_id, min(c.created_at) AS at FROM comments c JOIN gizlets g ON g.repo = c.repo
-        WHERE ${listed} AND c.created_at < ? AND c.parent_id IS NULL AND c.deleted_at IS NULL AND c.developer = 0 GROUP BY g.repo, g.owner, c.user_id`,
-    ).bind(before),
-    env.DB.prepare(`SELECT g.repo, g.owner, r.user_id, r.created_at AS at FROM ratings r JOIN gizlets g ON g.repo = r.repo WHERE r.created_at < ? AND ${listed}`).bind(before),
+        WHERE ${listed} AND c.created_at < $1 AND c.parent_id IS NULL AND c.deleted_at IS NULL AND c.developer = false AND c.user_id IS NOT NULL
+        GROUP BY g.repo, g.owner, c.user_id`,
+      [beforeDate],
+    ),
+    queryAll<BackfillRow>(
+      db,
+      `SELECT g.repo, g.owner, r.user_id, r.created_at AS at FROM ratings r JOIN gizlets g ON g.repo = r.repo WHERE r.created_at < $1 AND ${listed}`,
+      [beforeDate],
+    ),
   ]);
-  const userIds = [...new Set([...likes!.results, ...comments!.results, ...ratings!.results].map((r) => r.user_id!))];
+  const userIds = [...new Set([...likes, ...comments, ...ratings].map((r) => r.user_id!))];
   const logins = new Map<string, string>();
   for (let i = 0; i < userIds.length; i += 500) {
     const { rows } = await pool.query<{ id: string; login: string | null }>(`SELECT id, lower("githubLogin") AS login FROM "user" WHERE id = ANY($1::text[])`, [userIds.slice(i, i + 500)]);
     for (const r of rows) if (r.login) logins.set(r.id, r.login);
   }
-  // Who develops a gizlet scores nothing on it, as live: its owner by the linked login, and its
-  // repository's admins and maintainers as GitHub answers (authorFor), asked a few each run and kept
-  // in fame_pending ('author') until the start is done, so a run cut short carries on.
   const pair = (repo: string, userId: string) => `${repo}\n${userId}`;
   const suspects = new Map<string, { repo: string; userId: string; login: string }>();
-  for (const r of [...likes!.results, ...comments!.results, ...ratings!.results]) {
+  for (const r of [...likes, ...comments, ...ratings]) {
     const login = r.user_id ? logins.get(r.user_id) : undefined;
     if (login && login !== r.owner.toLowerCase()) suspects.set(pair(r.repo, r.user_id!), { repo: r.repo, userId: r.user_id!, login });
   }
-  const { results: asked } = await env.DB.prepare("SELECT target, user_id, after_id FROM fame_pending WHERE kind = 'author'").all<{ target: string; user_id: string; after_id: number }>();
+  const asked = await queryAll<{ target: string; user_id: string; after_id: number }>(
+    db,
+    "SELECT target, user_id, after_id FROM fame_pending WHERE kind = 'author'",
+  );
   const developers = new Set(asked.filter((a) => a.after_id === 1).map((a) => pair(a.target, a.user_id)));
   const answered = new Set(asked.map((a) => pair(a.target, a.user_id)));
   const unasked = [...suspects].filter(([key]) => !answered.has(key));
@@ -833,35 +1045,44 @@ export async function backfillSeasonZero(env: Env, pool: Pool | null, authorFor:
     if (!authorFor) return false;
     for (const [key, s] of unasked.slice(0, BACKFILL_AUTHOR_CHECKS)) {
       const developer = await authorFor({ id: s.userId, githubLogin: s.login }, s.repo);
-      await env.DB.prepare(
-        `INSERT INTO fame_pending (kind, target, user_id, after_id, created_at) VALUES ('author', ?, ?, ?, ?)
-         ON CONFLICT (kind, target, user_id) DO UPDATE SET after_id = excluded.after_id`,
-      )
-        .bind(s.repo, s.userId, developer ? 1 : 0, Date.now())
-        .run();
+      await db.query(
+        `INSERT INTO fame_pending (kind, target, user_id, after_id, created_at) VALUES ('author', $1, $2, $3, $4)
+         ON CONFLICT (kind, target, user_id) DO UPDATE SET after_id = EXCLUDED.after_id`,
+        [s.repo, s.userId, developer ? 1 : 0, new Date()],
+      );
       if (developer) developers.add(key);
     }
     if (unasked.length > BACKFILL_AUTHOR_CHECKS) return false;
   }
   const now = Date.now();
-  const rows: unknown[][] = [];
+  const rows: FameRecordInput[] = [];
   const add = (kind: ScoredKind, found: BackfillRow[]) => {
     for (const r of found) {
       if (r.user_id && (logins.get(r.user_id) === r.owner.toLowerCase() || developers.has(pair(r.repo, r.user_id)))) continue;
-      rows.push(recordValues(s0, kind, r, r.user_id ?? null, null, dayOf(Math.min(r.at, now)), now));
+      rows.push(recordRow(s0, kind, r, r.user_id ?? null, null, dayOf(Math.min(toMs(r.at), now)), now));
     }
   };
-  add("list", list!.results);
-  add("like", likes!.results);
-  add("comment", comments!.results);
-  add("rate", ratings!.results);
-  // A few hundred records a statement, and all of it in one batch: done whole, or tried again whole.
-  await env.DB.batch([
-    ...insertRows(env, "INSERT INTO fame_records (key, season, kind, repo, owner, user_id, user_points, gizlet_points, event_id, day, created_at)", rows, "ON CONFLICT (key) DO NOTHING"),
-    env.DB.prepare(`UPDATE gizlets SET flame = ${FLAME}`),
-    env.DB.prepare("UPDATE seasons SET backfilled_at = ? WHERE number = 0").bind(now),
-    env.DB.prepare("DELETE FROM fame_pending WHERE kind = 'author'"),
-  ]);
+  add("list", list);
+  add("like", likes);
+  add("comment", comments);
+  add("rate", ratings);
+  await withTransaction(env, async (client) => {
+    for (let i = 0; i < rows.length; i += ROWS_PER_STATEMENT) {
+      await client.query(
+        `INSERT INTO fame_records (key, season, kind, repo, owner, user_id, user_points, gizlet_points, event_id, day, created_at)
+         SELECT x.key, x.season, x.kind, x.repo, x.owner, x.user_id, x.user_points, x.gizlet_points, x.event_id, x.day, x.created_at
+           FROM jsonb_to_recordset($1::jsonb) AS x(
+             key text, season integer, kind text, repo text, owner text, user_id text,
+             user_points integer, gizlet_points integer, event_id bigint, day text, created_at timestamptz
+           )
+         ON CONFLICT (key) DO NOTHING`,
+        [JSON.stringify(rows.slice(i, i + ROWS_PER_STATEMENT))],
+      );
+    }
+    await client.query(`UPDATE gizlets SET flame = ${FLAME}`);
+    await client.query("UPDATE seasons SET backfilled_at = $1 WHERE number = 0", [fromMs(now)]);
+    await client.query("DELETE FROM fame_pending WHERE kind = 'author'");
+  });
   return true;
 }
 
@@ -874,11 +1095,11 @@ export async function fameWork(env: Env): Promise<"backfill" | "settle" | "judge
   if (seasons.some((s) => s.number === 0 && s.backfilled_at === null)) return "backfill";
   const now = Date.now();
   if (seasons.some((s) => readyToSettle(s, now))) return "settle";
-  return await env.DB.prepare("SELECT 1 FROM fame_pending WHERE kind IN ('gizlet', 'device') LIMIT 1").first() ? "judge" : null;
+  return (await queryOne(pgWrite(env), "SELECT 1 FROM fame_pending WHERE kind IN ('gizlet', 'device') LIMIT 1")) ? "judge" : null;
 }
 
 /**
- * The cron's part (every 10 minutes): start season 0, carry on judging again what requests left
+ * The cron's part: start season 0, carry on judging again what requests left
  * (with `authorFor`, which asks who develops a gizlet), settle seasons that ended, delete the records
  * of seasons settled GRACE_DAYS ago (but listings and awesome marks, which count once ever), and
  * forget events after LOG_DAYS.
@@ -889,7 +1110,6 @@ export async function maintainFame(env: Env, pool: Pool | null, authorFor: Autho
   const judged = authorFor ? await judgePending(env, authorFor) : 0;
   const seasons = await listSeasons(env);
   const settled: number[] = [];
-  // Accounts are in Postgres: settling needs it to credit gizlets' points to their developers.
   for (const s of pool ? seasons : []) {
     if (readyToSettle(s, now, backfilled)) {
       await settleSeason(env, pool!, s);
@@ -899,20 +1119,21 @@ export async function maintainFame(env: Env, pool: Pool | null, authorFor: Autho
   const purged: number[] = [];
   for (const s of settled.length ? await listSeasons(env) : seasons) {
     if (s.settled_at !== null && s.purged_at === null && s.settled_at <= now - GRACE_DAYS * DAY_MS) {
-      await env.DB.batch([
-        env.DB.prepare("DELETE FROM fame_records WHERE season = ? AND kind NOT IN ('list', 'awesome')").bind(s.number),
-        env.DB.prepare("UPDATE seasons SET purged_at = ? WHERE number = ?").bind(now, s.number),
-      ]);
+      await withTransaction(env, async (client) => {
+        await client.query("DELETE FROM fame_records WHERE season = $1 AND kind NOT IN ('list', 'awesome')", [s.number]);
+        await client.query("UPDATE seasons SET purged_at = $1 WHERE number = $2", [fromMs(now), s.number]);
+      });
       purged.push(s.number);
     }
   }
-  const [forgot] = await env.DB.batch([
-    env.DB.prepare("DELETE FROM fame_events WHERE created_at <= ?").bind(windowStart(now)),
-    env.DB.prepare("DELETE FROM fame_verdicts WHERE NOT EXISTS (SELECT 1 FROM fame_events e WHERE e.id = fame_verdicts.event_id)"),
-    env.DB.prepare("DELETE FROM fame_authors WHERE checked_at <= ?").bind(now - 7 * DAY_MS),
-    env.DB.prepare("UPDATE fame_cards SET rendering_at = NULL WHERE rendering_at <= ?").bind(now - 5 * 60 * 1000),
-  ]);
-  return { backfilled, judged, settled, purged, forgot: forgot?.meta.changes ?? 0 };
+  const forgot = await withTransaction(env, async (client) => {
+    const n = await queryExec(client, "DELETE FROM fame_events WHERE created_at <= $1", [fromMs(windowStart(now))]);
+    await client.query("DELETE FROM fame_verdicts WHERE NOT EXISTS (SELECT 1 FROM fame_events e WHERE e.id = fame_verdicts.event_id)");
+    await client.query("DELETE FROM fame_authors WHERE checked_at <= $1", [fromMs(now - 7 * DAY_MS)]);
+    await client.query("UPDATE fame_cards SET rendering_at = NULL WHERE rendering_at <= $1", [fromMs(now - 5 * 60 * 1000)]);
+    return n;
+  });
+  return { backfilled, judged, settled, purged, forgot };
 }
 
 /**
@@ -933,68 +1154,97 @@ export async function scheduleSeason(env: Env, number: number, startsAt: number,
   const following = seasons.find((s) => s.number === number + 1);
   if (following && startsAt >= following.started_at) return "too_late";
   const json = JSON.stringify(tiers ?? parseThresholds(existing?.tiers ?? previous.tiers));
-  await env.DB.batch([
-    env.DB.prepare("INSERT INTO seasons (number, started_at, tiers) VALUES (?1, ?2, ?3) ON CONFLICT (number) DO UPDATE SET started_at = excluded.started_at, tiers = excluded.tiers").bind(number, startsAt, json),
-    env.DB.prepare("UPDATE seasons SET ends_at = ? WHERE number = ?").bind(startsAt, number - 1),
-  ]);
+  const startsDate = fromMs(startsAt);
+  await withTransaction(env, async (client) => {
+    await client.query(
+      `INSERT INTO seasons (number, started_at, tiers) VALUES ($1, $2, $3::jsonb)
+       ON CONFLICT (number) DO UPDATE SET started_at = EXCLUDED.started_at, tiers = EXCLUDED.tiers`,
+      [number, startsDate, json],
+    );
+    await client.query("UPDATE seasons SET ends_at = $1 WHERE number = $2", [startsDate, number - 1]);
+  });
   return "ok";
 }
 
 // --- Deleted accounts (src/account-deletion.ts) ------------------------------------------------
 
 /**
- * Forget a deleted account in Fame: its name, picture and handles in the log, its own points and
- * season totals, its handhelds, and its cards' PNGs. What its likes, comments and downloads earned
- * gizlets stays theirs, so flames and developers' Fame do not change.
+ * Transactional Fame anonymization for a deleted account: returns candidate avatar R2 keys to purge
+ * after commit via `purgeFameR2Objects`. What its likes, comments and downloads earned gizlets stays
+ * theirs, so flames and developers' Fame do not change.
  */
-export async function forgetFameAccount(env: Pick<Env, "DB" | "BUCKET">, userId: string): Promise<void> {
-  const { results: pictures } = await env.DB.prepare("SELECT DISTINCT object FROM fame_avatars WHERE user_id = ? AND object IS NOT NULL").bind(userId).all<{ object: string }>();
-  await env.DB.batch([
-    env.DB.prepare(
-      `UPDATE fame_events SET user_id = NULL, device_id = NULL, user_name = NULL, user_image = NULL, user_github = NULL, user_handle = NULL
-        WHERE user_id = ?1`,
-    ).bind(userId),
-    // Its handhelds' downloads before they signed in, unless another account was credited with them: a
-    // handheld another account used keeps that account's own events as they were.
-    env.DB.prepare(
-      `UPDATE fame_events SET device_id = NULL
-        WHERE user_id IS NULL AND device_id IN (SELECT device_id FROM fame_devices WHERE user_id = ?1)
-          AND NOT EXISTS (SELECT 1 FROM fame_verdicts v WHERE v.event_id = fame_events.id AND v.user_id IS NOT NULL AND v.user_id <> ?1)`,
-    ).bind(userId),
-    // Downloads it was credited with leave their handheld first, so nobody claims them again.
-    env.DB.prepare("UPDATE fame_events SET device_id = NULL WHERE id IN (SELECT event_id FROM fame_verdicts WHERE user_id = ?)").bind(userId),
-    env.DB.prepare("UPDATE fame_verdicts SET user_id = NULL WHERE user_id = ?").bind(userId),
-    env.DB.prepare("UPDATE fame_records SET user_id = NULL, user_points = 0 WHERE user_id = ?").bind(userId),
-    env.DB.prepare("DELETE FROM fame_season_users WHERE user_id = ?").bind(userId),
-    env.DB.prepare("DELETE FROM fame_devices WHERE user_id = ?").bind(userId),
-    env.DB.prepare("DELETE FROM fame_pending WHERE kind = 'device' AND user_id = ?").bind(userId),
-    env.DB.prepare("DELETE FROM fame_authors WHERE user_id = ?").bind(userId),
-    env.DB.prepare("DELETE FROM fame_cards WHERE user_id = ?").bind(userId),
-    env.DB.prepare("DELETE FROM fame_avatars WHERE user_id = ?").bind(userId),
-  ]);
+export async function forgetFameAccountTx(client: PoolClient, userId: string): Promise<string[]> {
+  const pictures = await queryAll<{ object: string }>(
+    client,
+    "SELECT DISTINCT object FROM fame_avatars WHERE user_id = $1 AND object IS NOT NULL",
+    [userId],
+  );
+  await client.query(
+    `UPDATE fame_events SET user_id = NULL, device_id = NULL, user_name = NULL, user_image = NULL, user_github = NULL, user_handle = NULL
+      WHERE user_id = $1`,
+    [userId],
+  );
+  // Its handhelds' downloads before they signed in, unless another account was credited with them.
+  await client.query(
+    `UPDATE fame_events SET device_id = NULL
+      WHERE user_id IS NULL AND device_id IN (SELECT device_id FROM fame_devices WHERE user_id = $1)
+        AND NOT EXISTS (SELECT 1 FROM fame_verdicts v WHERE v.event_id = fame_events.id AND v.user_id IS NOT NULL AND v.user_id <> $1)`,
+    [userId],
+  );
+  // Downloads it was credited with leave their handheld first, so nobody claims them again.
+  await client.query("UPDATE fame_events SET device_id = NULL WHERE id IN (SELECT event_id FROM fame_verdicts WHERE user_id = $1)", [userId]);
+  await client.query("UPDATE fame_verdicts SET user_id = NULL WHERE user_id = $1", [userId]);
+  await client.query("UPDATE fame_records SET user_id = NULL, user_points = 0 WHERE user_id = $1", [userId]);
+  await client.query("DELETE FROM fame_season_users WHERE user_id = $1", [userId]);
+  await client.query("DELETE FROM fame_devices WHERE user_id = $1", [userId]);
+  await client.query("DELETE FROM fame_pending WHERE kind = 'device' AND user_id = $1", [userId]);
+  await client.query("DELETE FROM fame_authors WHERE user_id = $1", [userId]);
+  await client.query("DELETE FROM fame_cards WHERE user_id = $1", [userId]);
+  await client.query("DELETE FROM fame_avatars WHERE user_id = $1", [userId]);
+  return pictures.map((p) => p.object);
+}
+
+/** Asynchronous external R2 cleanup of cards and unshared avatar copies after account deletion. */
+export async function purgeFameR2Objects(
+  env: Pick<Env, "BUCKET">,
+  pool: Pool,
+  userId: string,
+  avatarObjects: readonly string[],
+): Promise<void> {
   for (;;) {
     const list = await env.BUCKET.list({ prefix: `cards/${userId}/` });
     if (!list.objects.length) break;
     await env.BUCKET.delete(list.objects.map((o) => o.key));
     if (!list.truncated) break;
   }
-  // A copy is named by its bytes, so another account with the same picture may share it.
-  const { results: shared } = await env.DB.prepare("SELECT DISTINCT object FROM fame_avatars WHERE object IN (SELECT value FROM json_each(?))")
-    .bind(JSON.stringify(pictures.map((p) => p.object)))
-    .all<{ object: string }>();
-  const gone = pictures.map((p) => p.object).filter((o) => !shared.some((s) => s.object === o));
-  if (gone.length) await env.BUCKET.delete(gone);
+  if (avatarObjects.length) {
+    // A copy is named by its bytes, so another account with the same picture may share it.
+    const shared = await queryAll<{ object: string }>(
+      pool,
+      "SELECT DISTINCT object FROM fame_avatars WHERE object = ANY($1::text[])",
+      [[...avatarObjects]],
+    );
+    const sharedSet = new Set(shared.map((s) => s.object));
+    const gone = avatarObjects.filter((o) => !sharedSet.has(o));
+    if (gone.length) await env.BUCKET.delete(gone);
+  }
+}
+
+/** Convenience wrapper performing transactional Fame anonymization followed by R2 card/avatar cleanup. */
+export async function forgetFameAccount(env: PgEnv & Pick<Env, "BUCKET">, userId: string): Promise<void> {
+  const avatarObjects = await withTransaction(env, (client) => forgetFameAccountTx(client, userId));
+  await purgeFameR2Objects(env, pgWrite(env), userId, avatarObjects);
 }
 
 // --- History ----------------------------------------------------------------------------------
 
 interface HistoryRow {
   id: number;
-  created_at: number;
+  created_at: Date | string | number;
   device_id: string | null;
   repo: string;
   action: FameAction;
-  detail: string;
+  detail: Record<string, unknown> | string;
   outcome: Outcome;
   user_name: string | null;
   user_image: string | null;
@@ -1016,14 +1266,25 @@ const STAFF_ACTIONS: string[] = ["list", "unlist", "awesome", "unawesome"];
  * showed themselves then. No account ids, devices or stars; nothing taken back.
  */
 export async function gizletHistory(env: Env, repo: string) {
-  const since = windowStart();
-  const [downloads, events] = await env.DB.batch<HistoryRow & { day: string; n: number }>([
-    env.DB.prepare("SELECT strftime('%Y-%m-%d', created_at / 1000, 'unixepoch') AS day, count(*) AS n FROM fame_events WHERE repo = ? AND action = 'download' AND created_at > ? GROUP BY day").bind(repo, since),
-    env.DB.prepare(
+  const db = pgRead(env);
+  const sinceDate = fromMs(windowStart());
+  const [downloads, events] = await Promise.all([
+    queryAll<{ day: string; n: number }>(
+      db,
+      `SELECT to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS day, count(*) AS n
+         FROM fame_events
+        WHERE repo = $1 AND action = 'download' AND created_at > $2
+        GROUP BY day`,
+      [repo, sinceDate],
+    ),
+    queryAll<HistoryRow>(
+      db,
       `SELECT e.id, e.created_at, e.action, e.detail, e.user_name, e.user_image, e.user_github, e.user_handle, r.gizlet_points
          FROM fame_events e LEFT JOIN fame_records r ON r.event_id = e.id
-        WHERE e.repo = ? AND e.created_at > ? AND e.action IN (SELECT value FROM json_each(?)) ORDER BY e.id DESC LIMIT 200`,
-    ).bind(repo, since, JSON.stringify(PUBLIC_ACTIONS)),
+        WHERE e.repo = $1 AND e.created_at > $2 AND e.action = ANY($3::text[])
+        ORDER BY e.id DESC LIMIT 200`,
+      [repo, sinceDate, PUBLIC_ACTIONS],
+    ),
   ]);
   type Entry = { at: string; action: string; user: { name: string | null; image: string | null; github_login: string | null; handle: string | null } | null; points: number };
   const days = new Map<string, { day: string; downloads: number; events: Entry[] }>();
@@ -1032,12 +1293,13 @@ export async function gizletHistory(env: Env, repo: string) {
     if (!d) days.set(day, (d = { day, downloads: 0, events: [] }));
     return d;
   };
-  for (const r of downloads!.results) dayEntry(r.day).downloads = r.n;
-  for (const r of events!.results) {
+  for (const r of downloads) dayEntry(r.day).downloads = r.n;
+  for (const r of events) {
     if (r.action === "comment" && parseDetail(r.detail).parent_id != null) continue;
     const staff = STAFF_ACTIONS.includes(r.action);
-    dayEntry(dayOf(r.created_at)).events.push({
-      at: new Date(r.created_at).toISOString(),
+    const createdAt = toMs(r.created_at);
+    dayEntry(dayOf(createdAt)).events.push({
+      at: new Date(createdAt).toISOString(),
       action: r.action === "rerate" ? "rate" : r.action,
       user: staff ? null : { name: r.user_name, image: r.user_image, github_login: r.user_github, handle: r.user_handle },
       points: r.gizlet_points ?? 0,
@@ -1055,25 +1317,25 @@ const deviceLabel = (id: string | null) => (id ? `…${id.slice(-6)}` : null);
  * points it earned. `before` is the id the previous page ended at.
  */
 export async function accountHistory(env: Env, userId: string, before: number | null, limit = 50) {
-  const { results } = await env.DB.prepare(
-    `SELECT e.id, e.created_at, e.device_id, e.repo, e.action, e.detail, coalesce(v.outcome, e.outcome) AS outcome, r.user_points, r.gizlet_points, g.name
+  const results = await queryAll<HistoryRow>(
+    pgWrite(env),
+    `SELECT e.id, e.created_at, e.device_id, e.repo, e.action, e.detail, COALESCE(v.outcome, e.outcome) AS outcome, r.user_points, r.gizlet_points, g.name
        FROM fame_events e
        LEFT JOIN fame_verdicts v ON v.event_id = e.id
        LEFT JOIN fame_records r ON r.event_id = e.id
        LEFT JOIN gizlets g ON g.repo = e.repo
-      WHERE e.created_at > ?2 AND (?3 IS NULL OR e.id < ?3)
-        AND (e.user_id = ?1 OR (e.user_id IS NULL AND (v.user_id = ?1 OR (v.user_id IS NULL AND e.device_id IN (SELECT device_id FROM fame_devices WHERE user_id = ?1)))))
-      ORDER BY e.id DESC LIMIT ?4`,
-  )
-    .bind(userId, windowStart(), before, limit + 1)
-    .all<HistoryRow>();
+      WHERE e.created_at > $2 AND ($3::bigint IS NULL OR e.id < $3)
+        AND (e.user_id = $1 OR (e.user_id IS NULL AND (v.user_id = $1 OR (v.user_id IS NULL AND e.device_id IN (SELECT device_id FROM fame_devices WHERE user_id = $1)))))
+      ORDER BY e.id DESC LIMIT $4`,
+    [userId, fromMs(windowStart()), before, limit + 1],
+  );
   const page = results.slice(0, limit);
   return {
     events: page.map((r) => {
       const detail = parseDetail(r.detail);
       return {
         id: r.id,
-        at: new Date(r.created_at).toISOString(),
+        at: new Date(toMs(r.created_at)).toISOString(),
         action: r.action,
         repo: r.repo,
         name: r.name,
@@ -1095,21 +1357,27 @@ export async function accountHistory(env: Env, userId: string, before: number | 
  * a developer's page shows (public, not opted out or taken down), so the page names no other.
  */
 export async function publicActivity(env: Env, userId: string, login: string | null, limit = 20) {
-  const { results } = await env.DB.prepare(
+  const results = await queryAll<HistoryRow>(
+    pgRead(env),
     `SELECT e.id, e.created_at, e.repo, e.action, e.detail, g.name, r.user_points, r.gizlet_points
        FROM fame_events e
        LEFT JOIN fame_records r ON r.event_id = e.id
        JOIN gizlets g ON g.repo = e.repo
-      WHERE e.created_at > ?1 AND ${ON_PAGES("g")}
-        AND ((e.user_id = ?2 AND e.action IN ('like', 'comment', 'rate'))
-          OR (e.action IN ('list', 'awesome') AND ((?3 IS NOT NULL AND lower(g.owner) = ?3 AND g.repo LIKE 'github.com/%')
-            OR g.repo IN (SELECT repo FROM hosted_gizlets WHERE owner_user_id = ?2))))
-      ORDER BY e.id DESC LIMIT ?4`,
-  )
-    .bind(windowStart(), userId, login?.toLowerCase() ?? null, limit * 2)
-    .all<HistoryRow>();
+      WHERE e.created_at > $1 AND ${ON_PAGES("g")}
+        AND ((e.user_id = $2 AND e.action IN ('like', 'comment', 'rate'))
+          OR (e.action IN ('list', 'awesome') AND (($3::text IS NOT NULL AND lower(g.owner) = $3 AND g.repo LIKE 'github.com/%')
+            OR g.repo IN (SELECT repo FROM hosted_gizlets WHERE owner_user_id = $2))))
+      ORDER BY e.id DESC LIMIT $4`,
+    [fromMs(windowStart()), userId, login?.toLowerCase() ?? null, limit * 2],
+  );
   return results
     .filter((r) => !(r.action === "comment" && parseDetail(r.detail).parent_id != null))
     .slice(0, limit)
-    .map((r) => ({ at: new Date(r.created_at).toISOString(), action: r.action, repo: r.repo, name: r.name, points: STAFF_ACTIONS.includes(r.action) ? r.gizlet_points ?? 0 : r.user_points ?? 0 }));
+    .map((r) => ({
+      at: new Date(toMs(r.created_at)).toISOString(),
+      action: r.action,
+      repo: r.repo,
+      name: r.name,
+      points: STAFF_ACTIONS.includes(r.action) ? r.gizlet_points ?? 0 : r.user_points ?? 0,
+    }));
 }

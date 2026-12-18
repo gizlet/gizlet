@@ -17,9 +17,6 @@ SITE="http://gizlet.test"
 source scripts/local-env.sh
 start_local_services
 
-pnpm exec wrangler d1 migrations apply gizlet --local --persist-to "$STATE/wrangler" >"$STATE/migrate.log" 2>&1 \
-  || { cat "$STATE/migrate.log"; exit 1; }
-
 pnpm exec wrangler r2 object put gizlet-assets/releases/v0.2.10/manifest.json \
   --file tests/fixtures/os-release.json --local --persist-to "$STATE/wrangler"
 pnpm exec wrangler r2 object put gizlet-assets/releases/v0.2.10/manifest.json.sig \

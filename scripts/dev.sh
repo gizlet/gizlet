@@ -20,7 +20,6 @@ node scripts/card-renderer.ts 0 >"$STATE/renderer.log" 2>&1 &
 renderer_job=$!
 LOCAL_JOBS+=("$renderer_job")
 RENDERER=$(wait_for_address "$renderer_job" "$STATE/renderer.log" 'http://127\.0\.0\.1:[0-9]+')
-pnpm exec wrangler d1 migrations apply gizlet --local --persist-to "$STATE/wrangler" >/dev/null
 pnpm exec wrangler r2 object put gizlet-assets/releases/v0.2.10/manifest.json \
   --file tests/fixtures/os-release.json --local --persist-to "$STATE/wrangler" >/dev/null
 pnpm exec wrangler r2 object put gizlet-assets/releases/v0.2.10/manifest.json.sig \

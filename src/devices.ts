@@ -5,6 +5,7 @@
  * handheld, or vote for one) and handheld.js (that handheld's four-step guide).
  */
 import type { Env } from "./env";
+import { pgRead, queryAll } from "./pg.ts";
 import catalogData from "./handheld-catalog.json" with { type: "json" };
 import { pickBoardRelease, type OsBoardRelease, type OsReleaseSet } from "./os-release.ts";
 
@@ -798,12 +799,18 @@ const CATALOG_PAGE_SIZE = 40;
 
 /** How many accounts want each handheld. */
 export async function wantCounts(env: Env): Promise<Map<string, number>> {
-  const { results } = await env.DB.prepare("SELECT handheld, COUNT(*) AS n FROM wants GROUP BY handheld").all<{ handheld: string; n: number }>();
-  return new Map(results.map((r) => [r.handheld, r.n]));
+  const results = await queryAll<{ handheld: string; n: number }>(
+    pgRead(env),
+    "SELECT handheld, COUNT(*)::integer AS n FROM wants GROUP BY handheld",
+  );
+  return new Map(results.map((r) => [r.handheld, Number(r.n)]));
 }
 
 export async function portProgress(env: Env): Promise<Map<string, Port>> {
-  const { results } = await env.DB.prepare("SELECT handheld, progress, estimated_release_date FROM handheld_ports").all<Port & { handheld: string }>();
+  const results = await queryAll<Port & { handheld: string }>(
+    pgRead(env),
+    "SELECT handheld, progress, estimated_release_date FROM handheld_ports",
+  );
   return new Map(results.map(({ handheld, ...port }) => [handheld, port]));
 }
 
