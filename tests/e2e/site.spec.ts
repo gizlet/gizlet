@@ -1207,6 +1207,27 @@ test("Flash renders its final cartridge layout before install-fan.js loads and k
     await spaContext.close();
   }
 
+  // If install-fan.js or router.js fails to load in a scripted browser, reveal the static drawer fallback.
+  for (const blocked of ["**/app/behaviors/install-fan.js", "**/app/router.js"]) {
+    const failedCtx = await browser.newContext({ baseURL, viewport: { width: 1280, height: 900 }, serviceWorkers: "block" });
+    try {
+      const failedPage = await failedCtx.newPage();
+      await failedPage.route(blocked, (route) => route.abort());
+      await failedPage.goto("/install?lang=zh-CN");
+      await expect(failedPage.locator("#choose")).toHaveClass(/fan-failed/);
+      const state = await snapshot(failedPage);
+      expect(state.visibleDrawers, `blocked ${blocked} visible drawers`).toBe(3);
+      expect(state.overflow, `blocked ${blocked} overflow`).toBeLessThanOrEqual(1);
+      for (const cart of state.carts) {
+        expect(cart.width, `blocked ${blocked} cart width`).toBeLessThanOrEqual(261);
+        expect(cart.height, `blocked ${blocked} cart height`).toBeLessThan(400);
+      }
+      await expect(failedPage.locator('#fan-panel-rk3326 a.m-card[href="/install/r36s"]').first()).toBeVisible();
+    } finally {
+      await failedCtx.close();
+    }
+  }
+
   // With scripting disabled, all drawers stay readable while desktop cartridges remain cartridge-sized.
   const noJs = await browser.newContext({ baseURL, javaScriptEnabled: false });
   try {

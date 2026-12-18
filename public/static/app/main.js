@@ -21,6 +21,7 @@ const start = () =>
     },
     () => {
       failed = true;
+      document.querySelector("#choose")?.classList.add("fan-failed");
       clearPending();
     },
   ));

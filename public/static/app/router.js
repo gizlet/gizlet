@@ -235,6 +235,11 @@ async function mount(view) {
       if ("error" in result) throw result.error;
       await result.behavior.mount(main, controller.signal);
     } catch (e) {
+      if (name === "install-fan") {
+        const choose = main.querySelector("#choose");
+        choose?.classList.remove("fan-enhanced");
+        choose?.classList.add("fan-failed");
+      }
       console.error("page script failed", name, e);
     }
   }
