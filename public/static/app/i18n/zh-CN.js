@@ -252,8 +252,8 @@ export default {
     copied: "已复制",
     panels: {
       v30p4: "R36S V30 主板，NV3051D",
-      panel0: "原版 R36S，Panel 0（ST7703）",
-      variants: "R36S V12、V20 和 G80C / G80CA，Panel 8（ST7703）或 Panel 9（NV3051D）",
+      panel0: "原版 R36S（双内存，含原版 R36S-V12），Panel 0（ST7703）",
+      variants: "克隆主板 R36S V12（8 GB eMMC）、V20 和 G80C / G80CA，Panel 8（ST7703）或 Panel 9（NV3051D）",
       max2: "R36MAX2，1024×768",
       k36: "Kinhank K36（Clone Type 1 外置功放），Panel 8（ST7703）或 Panel 9（NV3051D）",
       h700_40h: "Anbernic RG40XX H（标准屏与 V2 屏，支持 LPDDR4 与 LPDDR3 批次，已实机验证）",
@@ -305,8 +305,8 @@ export default {
         community: "同平台 · 待实测",
       },
       cards: {
-        "r36s-v30": { sub: "3.5\" 640×480 · 原版 / V30", note: "原版双内存颗粒与 V30 主板（含板载 Wi-Fi），自动探测 Panel 0（ST7703）与 Panel 4（NV3051D）。" },
-        "r36s-v12": { sub: "3.5\" 640×480 · 8GB eMMC", note: "Clone Type 2（8 GB 内置 eMMC + 外置功放），开机自动识别，不改写内置存储。" },
+        "r36s-v30": { sub: "3.5\" 640×480 · 原版 / V30", note: "原版双内存颗粒（含原版 R36S-V12）与 V30 主板（含板载 Wi-Fi），自动探测 Panel 0（ST7703）与 Panel 4（NV3051D）。" },
+        "r36s-v12": { sub: "3.5\" 640×480 · 8GB eMMC", note: "Clone Type 2（8 GB 内置 eMMC + 外置功放，非原版双内存 R36S-V12），开机自动识别，不改写内置存储。" },
         "r36s-v20": { sub: "3.5\" 640×480 · Clone Type 1", note: "R36S-V20 2025-05-18 主板（无内置存储），开机自动探测主板与 Panel 8 / 9。" },
         "r36s-g80c": { sub: "3.5\" 640×480 · Clone Type 2", note: "常见无 eMMC 克隆主板 G80C / G80CA-MB V1.1–V1.3，开机自动识别。" },
         r36max2: { sub: "4.5\" 1024×768 · 自动识别", note: "自动切换 1024×768 高分屏与启动器排版，原生驱动板载 Wi-Fi 与耳机自动切换。" },
