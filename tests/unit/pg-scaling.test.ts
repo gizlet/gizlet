@@ -380,6 +380,7 @@ test("seeded blog posts populate published source-locale copy and concurrent lin
     const zhPost = await publishedPost(env, "flash-gizlet-os-r36s", "zh-CN");
     assert.ok(zhPost && zhPost.title.length > 0 && zhPost.body.length > 0, "expected non-empty source-locale zh-CN post");
 
+    await seedUser(db.pool, "u1");
     await seedCatalogGizlet(db.pool, { repo: "github.com/org/link-race", visibility: "listed", createdAt: Date.now(), updatedAt: Date.now() });
     const g = { repo: "github.com/org/link-race", repository_id: 9001 };
     const [r1, r2] = await Promise.all([

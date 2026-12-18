@@ -1008,8 +1008,8 @@ SELECT
 FROM base b
 CROSS JOIN LATERAL (
   SELECT DISTINCT m.genre_id
-    FROM unnest(b.ctags) AS raw_tag
-    JOIN genre_map m ON m.gkind = b.kind AND m.gcat = b.category AND m.raw_tag = lower(raw_tag)
+    FROM unnest(b.ctags) AS u(tag_val)
+    JOIN genre_map m ON m.gkind = b.kind AND m.gcat = b.category AND m.raw_tag = lower(u.tag_val)
 ) g
 GROUP BY b.kind, b.category, b.platform, g.genre_id;
 
