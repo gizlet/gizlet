@@ -12,10 +12,11 @@ export const title = (d, t) => `${t.devices.title} · Gizlet`;
 
 const DECK_SHELLS = { rk3326: "s1", h700: "s3", a133: "s4" };
 
-const href = (d, selected, pageNumber = 1) => {
+const href = (d, selected, pageNumber = 1, soc = selected === d.view ? d.soc : "") => {
   const p = new URLSearchParams();
   if (d.q) p.set("q", d.q);
   if (selected && selected !== "voting") p.set("status", selected);
+  if (soc) p.set("soc", soc);
   if (pageNumber > 1) p.set("page", String(pageNumber));
   const str = p.toString();
   return `/install${str ? `?${str}` : ""}#handhelds`;
@@ -25,19 +26,26 @@ const href = (d, selected, pageNumber = 1) => {
 export function results(d, { t: all, lang }) {
   const t = all.devices;
   const js = all.js;
-  const { view, rows, page, pages, isCatalog } = d;
+  const { view, rows, page, pages, isCatalog, soc, socGroups = [], socTotal = rows.length } = d;
   const votesFormat = new Intl.NumberFormat(lang);
   const wantsText = (votes) => (votes === 1 ? js.wants.one : js.wants.other).replace("{n}", votesFormat.format(votes));
+  const socLabel = (id, fallback) => t.socGroups?.[id] ?? fallback ?? id;
+  const showSocTabs = socGroups.length > 1 || Boolean(soc);
   return html`<div id="handheld-results">
   <div class="hh-list-card">
+    ${showSocTabs ? html`<nav class="soc-tabs" aria-label="${t.socFilter}">
+      <a class="soc-tab" href="${href(d, view, 1, "")}"${!soc ? raw(' aria-current="page"') : ""}>${t.socAll}<span class="n">${votesFormat.format(socTotal)}</span></a>
+      ${socGroups.map((g) => html`<a class="soc-tab${g.osDeck ? " is-os" : ""}" href="${href(d, view, 1, g.id)}"${soc === g.id ? raw(' aria-current="page"') : ""}>${socLabel(g.id, g.label)}<span class="n">${votesFormat.format(g.count)}</span></a>`)}
+    </nav>` : ""}
     <ul class="hh-list" aria-label="${t.filters[view]}"${isCatalog ? "" : raw(" data-live-search")}>
         ${rows.map((h) => {
-          const details = [h.name, h.maker, h.estimate && `${t.estimatedRelease} ${h.estimate}`].filter(Boolean).join(" · ");
-          return html`<li class="is-${view}" data-search="${h.search}"${h.matches ? "" : raw(" hidden")}>
+          const details = [h.name, h.maker, h.soc, h.estimate && `${t.estimatedRelease} ${h.estimate}`].filter(Boolean).join(" · ");
+          return html`<li class="is-${view}" data-search="${h.search}" data-soc-group="${h.socGroup}"${h.matches ? "" : raw(" hidden")}>
             <div class="hh-info">
               <span class="hh-description" title="${details}">
                 <strong>${h.name}</strong>
                 ${h.maker ? html`<span>${h.maker}</span>` : ""}
+                ${h.soc ? html`<span class="hh-soc${h.osImage ? " is-os" : ""}">${h.soc}</span>` : ""}
                 ${h.estimate ? html`<span>${t.estimatedRelease} <time datetime="${h.estimate}">${h.estimate}</time></span>` : ""}
               </span>
               ${h.wiki ? html`<a href="https://handhelds.wiki/${h.wiki}">Wiki</a>` : ""}
@@ -197,6 +205,7 @@ export function render(d, ctx) {
         ${icon("magnifying-glass")}
         <input id="device-q" name="q" type="search" value="${q}" placeholder="${t.placeholder}" autocomplete="off">
         ${view !== "voting" ? html`<input type="hidden" name="status" value="${view}">` : ""}
+        ${d.soc ? html`<input type="hidden" name="soc" value="${d.soc}">` : ""}
         <button type="submit">${t.search}</button>
       </div>
     </form>

@@ -127,7 +127,7 @@ import { resolvePackageRuntimes } from "./runtimes";
 import { checkInstalledUpdates, type InstalledCheckItem } from "./updates";
 import { developerFor, developerJson } from "./developers";
 import { fameLeaderboard, myContributions, socialContributors, type RankingScope } from "./contributors";
-import { deviceView, findCatalogHandheld, findHandheld, handheldCatalog, handheldImage, handheldJson, listHandhelds, needsOsReleases, portProgress, wantCounts } from "./devices";
+import { deviceView, findCatalogHandheld, findHandheld, handheldCatalog, handheldImage, handheldJson, listHandhelds, needsOsReleases, parseSocGroup, portProgress, SOC_GROUPS, wantCounts } from "./devices";
 import type { Env } from "./env";
 import { appCanManage, canManage, githubUser, NotFound, repositoryIdAt, reader, UpstreamError, UserTokenRejected } from "./github";
 import { adoptRepositoryId, claimLink, getLink, LINK_MAX, LINK_MIN, linkProblem, minLengthOf, normalizeLinkId, releaseLink, resolveLink, shortLinkIn, shortUrl, type LinkProblem } from "./links";
@@ -284,7 +284,7 @@ api.get("/api/v1", (c) =>
       "GET /api/v1/asset-rules.json",
       "GET /api/v1/resolve?url=",
       "GET /api/v1/links/{id}",
-      "GET /api/v1/handhelds?status=&q=&page=",
+      "GET /api/v1/handhelds?status=&soc=&q=&page=",
       "GET /api/v1/handhelds/catalog",
       "GET /api/v1/os/releases/latest?channel=",
       "POST /api/v1/publish",
@@ -846,15 +846,27 @@ api.get("/api/v1/resolve", async (c) => {
 });
 
 api.get("/api/v1/handhelds/catalog", (c) =>
-  c.json({ handhelds: handheldCatalog() }, 200, { "cache-control": "public, max-age=300" }),
+  c.json(
+    {
+      handhelds: handheldCatalog(),
+      soc_groups: SOC_GROUPS.map(({ id, label, osDeck }) => ({ id, label, os_deck: osDeck })),
+    },
+    200,
+    { "cache-control": "public, max-age=300" },
+  ),
 );
 
 api.get("/api/v1/handhelds", async (c) => {
   const requested = c.req.query("status");
   const view = deviceView(requested);
   if (requested !== undefined && !view) return apiError(c, 400, "bad_request", "status must be released, developing, voting or unpicked");
+  const requestedSoc = c.req.query("soc");
+  const soc = parseSocGroup(requestedSoc);
+  if (requestedSoc !== undefined && requestedSoc !== "" && !soc) {
+    return apiError(c, 400, "bad_request", `soc must be one of ${SOC_GROUPS.map((g) => g.id).join(", ")}`);
+  }
   const [counts, ports] = await Promise.all([wantCounts(c.env), portProgress(c.env)]);
-  const listing = listHandhelds(view ?? "tracked", { q: c.req.query("q"), page: c.req.query("page") }, counts, ports);
+  const listing = listHandhelds(view ?? "tracked", { q: c.req.query("q"), page: c.req.query("page"), soc }, counts, ports);
   const releases = needsOsReleases(listing.rows) ? await availableOsReleases(c.env.BUCKET, c.env.DL_ORIGIN) : null;
   const handhelds = listing.rows.flatMap((entry) => {
     const download_url = handheldImage(entry, releases);
@@ -868,8 +880,27 @@ api.get("/api/v1/handhelds", async (c) => {
       download_url,
     }];
   });
+  const socGroups =
+    view === "released"
+      ? (() => {
+          const allReleased = listHandhelds("released", { q: c.req.query("q") }, counts, ports).rows.filter((entry) =>
+            Boolean(handheldImage(entry, releases)),
+          );
+          const bySoc = new Map<string, number>();
+          for (const entry of allReleased) {
+            const g = handheldJson(entry, 0, ports).soc_group;
+            bySoc.set(g, (bySoc.get(g) ?? 0) + 1);
+          }
+          return SOC_GROUPS.flatMap(({ id, label, osDeck }) => {
+            const count = bySoc.get(id) ?? 0;
+            return count > 0 || id === soc ? [{ id, label, os_deck: osDeck, count }] : [];
+          });
+        })()
+      : listing.socGroups.map(({ id, label, osDeck, count }) => ({ id, label, os_deck: osDeck, count }));
   return c.json({
     handhelds,
+    soc: soc ?? null,
+    soc_groups: socGroups,
     page: listing.page,
     pages: listing.pages,
     total: view === "released" ? handhelds.length : listing.total,

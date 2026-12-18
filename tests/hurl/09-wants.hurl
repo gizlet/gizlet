@@ -214,15 +214,41 @@ jsonpath "$.total" == 12
 GET {{base}}/api/v1/handhelds?status=catalog
 HTTP 200
 [Asserts]
-jsonpath "$.total" == 584
+jsonpath "$.total" == 578
 jsonpath "$.pages" == 15
+jsonpath "$.soc" == null
+jsonpath "$.soc_groups[0].id" == "rk3326"
+jsonpath "$.soc_groups[0].os_deck" == "rk3326"
 jsonpath "$.handhelds[0].id" == "batlexp-g350"
+jsonpath "$.handhelds[0].soc_group" == "rk3326"
 jsonpath "$.handhelds[0].wants" == 1
 jsonpath "$.handhelds[*].id" not contains "r36h"
 jsonpath "$.handhelds[*].id" not contains "k36"
 jsonpath "$.handhelds[*].id" not contains "r36s"
 jsonpath "$.handhelds[*].id" not contains "rg-35xx-pro"
 jsonpath "$.handhelds[*].id" not contains "wiki:R36MAX_2"
+jsonpath "$.handhelds[*].id" not contains "wiki:GameForce_Chi"
+jsonpath "$.handhelds[*].id" not contains "wiki:Anbernic_RG_ARC"
+
+GET {{base}}/api/v1/handhelds?status=unpicked&soc=rk3566
+HTTP 200
+[Asserts]
+jsonpath "$.soc" == "rk3566"
+jsonpath "$.total" > 20
+jsonpath "$.handhelds[0].soc_group" == "rk3566"
+
+GET {{base}}/api/v1/handhelds?status=unpicked&soc=bogus
+HTTP 400
+
+GET {{base}}/api/v1/handhelds/catalog
+HTTP 200
+[Asserts]
+jsonpath "$.soc_groups[0].id" == "rk3326"
+jsonpath "$.soc_groups[1].id" == "h700"
+jsonpath "$.soc_groups[2].id" == "a133"
+jsonpath "$.handhelds[?(@.id == 'r36s')].soc_group" == "rk3326"
+jsonpath "$.handhelds[?(@.id == 'rg40xxh')].soc_group" == "h700"
+jsonpath "$.handhelds[?(@.id == 'trimui-brick-pro')].soc_group" == "a133"
 
 GET {{base}}/install?status=catalog&lang=en
 HTTP 200

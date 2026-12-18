@@ -416,6 +416,15 @@ xpath "count(//li[@data-search])" == 40
 xpath "count(//li[@class='is-released'])" == 0
 xpath "string(//nav[@class='catalog-pages']/span)" == "Page 2 of 15"
 
+GET {{base}}/install?status=unpicked&soc=rk3326&lang=en
+HTTP 200
+[Asserts]
+xpath "count(//nav[@class='soc-tabs']/a[@aria-current='page'])" == 1
+xpath "string(//nav[@class='soc-tabs']/a[@aria-current='page'])" contains "RK3326"
+xpath "count(//li[@data-search and @data-soc-group='rk3326'])" == 40
+xpath "count(//li[@data-search and @data-soc-group!='rk3326'])" == 0
+xpath "count(//section[@id='handhelds']//input[@name='soc' and @value='rk3326'])" == 1
+
 GET {{base}}/install?status=unpicked&q=SF2000&lang=en
 HTTP 200
 [Asserts]
