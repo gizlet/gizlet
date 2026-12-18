@@ -218,7 +218,7 @@ export default {
     macNote: "Apple 晶片和 Intel，macOS 14 以上",
     macAppleSilicon: "Apple 晶片",
     win: "Windows",
-    winNote: "x64，Windows 10 2004 以上",
+    winNote: "x64，Windows 10 1809 以上",
     download: "下載",
     handheldsTitle: "沒有你的掌機？",
     count: (supported, total) => `已支援 ${supported} 款 · 目錄收錄 ${total} 筆`,
