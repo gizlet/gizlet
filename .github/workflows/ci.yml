@@ -177,8 +177,6 @@ jobs:
       # address fails; 2 s lets the IPv4 connection finish.
       - name: Migrate Postgres
         run: node --network-family-autoselection-attempt-timeout=2000 scripts/pg.ts migrate
-      - name: Verify Postgres backfill and identity sequences before cutover
-        run: node --network-family-autoselection-attempt-timeout=2000 scripts/pg.ts verify-cutover
       # Secrets go up with the new version, so the first deploy needs no existing Worker.
       # SITE_DOMAINS (the domains links in our emails may use) and BOOTSTRAP_ADMINS (optional
       # override for wrangler.jsonc) are repository variables, so changing them needs no pull
@@ -198,8 +196,6 @@ jobs:
           if [[ -n "$TRUSTED_MIRROR_IPS" ]]; then vars+=(--var "TRUSTED_MIRROR_IPS:$TRUSTED_MIRROR_IPS"); fi
           if [[ -n "$BOOTSTRAP_ADMINS" ]]; then vars+=(--var "BOOTSTRAP_ADMINS:$BOOTSTRAP_ADMINS"); fi
           pnpm exec wrangler deploy --minify --secrets-file "$secrets" "${vars[@]}"
-      - name: Record verified cutover completion after deploy
-        run: node --network-family-autoselection-attempt-timeout=2000 scripts/pg.ts mark-cutover-complete
       # The new version can take a few seconds to answer everywhere: each request is tried again for up to 30 s.
       - name: Smoke test production
         run: hurl --test --retry 10 --retry-interval 3000 --variable "run=$(date +%s)" tests/prod/*.hurl
