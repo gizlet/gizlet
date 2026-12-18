@@ -1052,6 +1052,9 @@ test("the Flash cartridge decks fan out responsively, open guides on click, and 
   }
   await expect(page.locator('#choose')).toHaveAttribute("data-mode", "mobile");
   await expect(page.locator('[data-mobile-host="h700"] #fan-panel-h700')).toBeVisible();
+  const arrowBox = await drawer.locator(".rail-arrow").first().boundingBox();
+  expect(arrowBox && Math.round(arrowBox.width)).toBe(28);
+  expect(arrowBox && Math.round(arrowBox.height)).toBe(28);
   // On touch/mobile widths, first tap on an unselected model previews it in the dock without leaving /install.
   await drawer.locator('.m-card[data-card-key="rg-35xx-pro"]').click();
   await expect(page).toHaveURL(/\/install/);
