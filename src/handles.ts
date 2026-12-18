@@ -43,27 +43,26 @@ export interface HandleUser {
 const COLUMNS = `id, name, image, "githubLogin", handle, "handleChangedAt"`;
 
 /** Whether a GitHub account with that login has gizlets on Gizlet that are not taken down. */
-async function isDeveloperLogin(env: Env, login: string): Promise<boolean> {
-  return Boolean(await env.DB.prepare("SELECT 1 FROM gizlets WHERE owner = ? COLLATE NOCASE AND visibility NOT IN ('unpublished', 'blocked') LIMIT 1").bind(login).first());
+async function isDeveloperLogin(db: Db, login: string): Promise<boolean> {
+  const { rows } = await db.query("SELECT 1 FROM gizlets WHERE lower(owner) = lower($1) AND visibility NOT IN ('unpublished', 'blocked') LIMIT 1", [login]);
+  return rows.length > 0;
 }
 
 /** A pool, or a client in a transaction. */
 type Db = { query: PoolClient["query"] };
 
 /** Whether `userId` may take `handle` now, regardless of when it last changed its own. */
-async function availableTo(env: Env, db: Db, handle: string, user: Pick<HandleUser, "id" | "githubLogin">): Promise<HandleProblem | null> {
+async function availableTo(_env: Env, db: Db, handle: string, user: Pick<HandleUser, "id" | "githubLogin">): Promise<HandleProblem | null> {
   const format = handleFormatProblem(handle);
   if (format) return format;
-  const { rows } = await db.query<{ taken: boolean; held: boolean }>(
+  const { rows } = await db.query<{ taken: boolean; held: boolean; hosted_taken: boolean }>(
     `SELECT EXISTS (SELECT 1 FROM "user" WHERE lower(handle) = lower($1) AND id <> $2) AS taken,
-            EXISTS (SELECT 1 FROM "handleHold" WHERE handle = lower($1) AND "userId" <> $2 AND "expiresAt" > now()) AS held`,
+            EXISTS (SELECT 1 FROM "handleHold" WHERE handle = lower($1) AND "userId" <> $2 AND "expiresAt" > now()) AS held,
+            EXISTS (SELECT 1 FROM hosted_gizlets WHERE lower(owner) = lower($1) AND owner_user_id IS DISTINCT FROM $2) AS hosted_taken`,
     [handle, user.id],
   );
-  if (rows[0]?.taken || rows[0]?.held) return "taken";
-  // A handle that owns hosted gizlets (gizlet.io/<owner>/<slug>) stays its account's for good.
-  const owner = await env.DB.prepare("SELECT 1 FROM hosted_gizlets WHERE owner = ? COLLATE NOCASE AND owner_user_id != ? LIMIT 1").bind(handle, user.id).first();
-  if (owner) return "taken";
-  if (handle.toLowerCase() !== user.githubLogin?.toLowerCase() && (await isDeveloperLogin(env, handle))) return "protected";
+  if (rows[0]?.taken || rows[0]?.held || rows[0]?.hosted_taken) return "taken";
+  if (handle.toLowerCase() !== user.githubLogin?.toLowerCase() && (await isDeveloperLogin(db, handle))) return "protected";
   return null;
 }
 

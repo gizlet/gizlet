@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
 import { PGlite } from "@electric-sql/pglite";
+import { pg_trgm } from "@electric-sql/pglite/contrib/pg_trgm";
 import pg from "pg";
 import { servePGlite } from "../../scripts/pg-server.ts";
 import { cleanup } from "../../src/maintenance.ts";
@@ -58,7 +59,7 @@ let env: Env;
 let users = 0;
 
 before(async () => {
-  db = await PGlite.create();
+  db = await PGlite.create(undefined, { extensions: { pg_trgm } });
   for (const f of readdirSync(DIR).filter((f) => f.endsWith(".sql")).sort()) await db.exec(readFileSync(new URL(f, DIR), "utf8"));
   server = await servePGlite(db, 0);
   pool = new pg.Pool({ connectionString: server.url, max: 1 });

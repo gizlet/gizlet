@@ -11,6 +11,7 @@ import type { DownloadStats } from "./download-session";
 import type { AuthorCheck, Someone } from "./fame";
 import { DAY_MS } from "./fame-rules";
 import { appCanManage, canManage, githubUser } from "./github";
+import { fromMs, pgWrite, queryOne, toMs } from "./pg";
 import { isHostedKey } from "./repo";
 
 type GizletRef = Pick<GizletRow, "owner" | "name_repo" | "repo" | "repository_id" | "private">;
@@ -29,7 +30,7 @@ export async function developsGizlet(env: Env, pool: Pool, userId: string, g: Gi
     const repo = { owner: g.owner, name: g.name_repo, key: g.repo };
     if ((await canManage(env, account.token, repo, g.repository_id ?? null)) !== null) return true;
     // Users' tokens do not see private repositories; the app installed there asks for this login.
-    return g.private === 1 && (await appCanManage(env, repo, me.login, g.repository_id ?? null)) !== null;
+    return Boolean(g.private) && (await appCanManage(env, repo, me.login, g.repository_id ?? null)) !== null;
   } catch {
     return null;
   }
@@ -46,26 +47,33 @@ const AUTHOR_CHECK_MS = DAY_MS;
  */
 export async function authorOf(env: Env, pool: Pool | null, user: Someone, repo: string, { fresh = false, stats }: { fresh?: boolean; stats?: DownloadStats } = {}): Promise<boolean> {
   if (stats) stats.author = "local";
+  const db = pgWrite(env);
   if (isHostedKey(repo)) {
-    const h = await env.DB.prepare("SELECT owner_user_id FROM hosted_gizlets WHERE repo = ?").bind(repo).first<{ owner_user_id: string }>();
+    const h = await queryOne<{ owner_user_id: string | null }>(db, "SELECT owner_user_id FROM hosted_gizlets WHERE repo = $1", [repo]);
     return h?.owner_user_id === user.id;
   }
-  const g = await env.DB.prepare("SELECT owner, name_repo, repo, repository_id, private FROM gizlets WHERE repo = ?").bind(repo).first<GizletRef>();
+  const g = await queryOne<GizletRef>(db, "SELECT owner, name_repo, repo, repository_id, private FROM gizlets WHERE repo = $1", [repo]);
   if (!g) return false;
   if (!fresh && user.githubLogin && user.githubLogin.toLowerCase() === g.owner.toLowerCase()) return true;
   const now = Date.now();
-  const known = await env.DB.prepare("SELECT developer, checked_at FROM fame_authors WHERE repo = ? AND user_id = ?").bind(repo, user.id).first<{ developer: number; checked_at: number }>();
-  if (known && ((!fresh && now - known.checked_at < AUTHOR_CHECK_MS) || !pool)) {
+  const known = await queryOne<{ developer: boolean; checked_at: Date }>(
+    db,
+    "SELECT developer, checked_at FROM fame_authors WHERE repo = $1 AND user_id = $2",
+    [repo, user.id],
+  );
+  if (known && ((!fresh && now - toMs(known.checked_at) < AUTHOR_CHECK_MS) || !pool)) {
     if (stats) stats.author = "hit";
-    return known.developer === 1;
+    return Boolean(known.developer);
   }
   if (stats) stats.author = "miss";
   if (!pool) return false;
   const answer = await developsGizlet(env, pool, user.id, g);
-  if (answer === null) return !fresh && known?.developer === 1;
-  await env.DB.prepare("INSERT INTO fame_authors (repo, user_id, developer, checked_at) VALUES (?, ?, ?, ?) ON CONFLICT (repo, user_id) DO UPDATE SET developer = excluded.developer, checked_at = excluded.checked_at")
-    .bind(repo, user.id, answer ? 1 : 0, now)
-    .run();
+  if (answer === null) return !fresh && Boolean(known?.developer);
+  await db.query(
+    `INSERT INTO fame_authors (repo, user_id, developer, checked_at) VALUES ($1, $2, $3, $4)
+     ON CONFLICT (repo, user_id) DO UPDATE SET developer = EXCLUDED.developer, checked_at = EXCLUDED.checked_at`,
+    [repo, user.id, answer, fromMs(now)],
+  );
   return answer;
 }
 

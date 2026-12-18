@@ -2,13 +2,14 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { PGlite } from "@electric-sql/pglite";
+import { pg_trgm } from "@electric-sql/pglite/contrib/pg_trgm";
 import { makeSignature } from "better-auth/crypto";
 import { servePGlite } from "../../scripts/pg-server.ts";
 import { createAuth, PUBLISH_CLIENT } from "../../src/auth.ts";
 import { downloadStats, downloadUser } from "../../src/download-session.ts";
 
 test("downloads use live Better Auth sessions and exclude revoked and publishing sessions", async (t) => {
-  const db = await PGlite.create();
+  const db = await PGlite.create(undefined, { extensions: { pg_trgm } });
   const server = await servePGlite(db, 0);
   const env = { SITE_ORIGIN: "https://example.test", GITHUB_API: "https://api.github.com", MAIL_FROM: "test@example.test",
     BETTER_AUTH_SECRET: crypto.randomUUID(), HYPERDRIVE: { connectionString: server.url } as Hyperdrive };

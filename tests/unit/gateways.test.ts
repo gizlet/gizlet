@@ -3,6 +3,7 @@ import { generateKeyPairSync } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { PGlite } from "@electric-sql/pglite";
+import { pg_trgm } from "@electric-sql/pglite/contrib/pg_trgm";
 import { createLocalJWKSet, jwtVerify } from "jose";
 import pg from "pg";
 import { servePGlite } from "../../scripts/pg-server.ts";
@@ -31,7 +32,7 @@ import {
 } from "../../src/gateways.ts";
 import { GW_TICKET_SECONDS, GW_TICKET_TYP, lanKeys, signGatewayTicket } from "../../src/lan.ts";
 import type { Env } from "../../src/env.ts";
-import { d1, migrated } from "./d1-sqlite.ts";
+import { testEnv } from "./pg-test.ts";
 
 const EP_A = "a".repeat(64);
 const EP_B = "b".repeat(64);
@@ -114,12 +115,11 @@ test("gateway EdDSA ticket uses distinct typ and gateway:<id> audience", async (
 });
 
 test("Postgres 0014_lan_gateways lifecycle: mutual consent, kick/re-invite, single host, tickets, cap & cascade", async () => {
-  const database = await PGlite.create();
+  const database = await PGlite.create(undefined, { extensions: { pg_trgm } });
   const server = await servePGlite(database, 0);
   const pool = new pg.Pool({ connectionString: server.url });
-  const sqlite = migrated();
   const pem = generateKeyPairSync("ed25519").privateKey.export({ type: "pkcs8", format: "pem" }) as string;
-  const env = { DB: d1(sqlite), LAN_TICKET_KEY: pem } as unknown as Env;
+  const env = testEnv(pool, { LAN_TICKET_KEY: pem }) as unknown as Env;
   try {
     const migrations = new URL("../../migrations/pg/", import.meta.url);
     for (const file of (await readdir(migrations)).filter((name) => name.endsWith(".sql")).sort()) {
@@ -292,7 +292,6 @@ test("Postgres 0014_lan_gateways lifecycle: mutual consent, kick/re-invite, sing
     const left = await pool.query(`SELECT count(*)::int AS n FROM "lanGateway"`);
     assert.equal(left.rows[0]!.n, 0);
   } finally {
-    sqlite.close();
     await pool.end();
     await server.stop();
     await database.close();

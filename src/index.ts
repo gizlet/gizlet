@@ -2,12 +2,13 @@ import { recordHttpRequest } from "./analytics.ts";
 import { api } from "./api";
 import { blogFrame, isBlogFrame } from "./blog-frame";
 import { RESOLVED_IP_HEADER } from "./client-ip.ts";
-import { cleanup, scheduledFame } from "./maintenance";
+import { cleanup, flushDownloadsAndRankings, scheduledFame } from "./maintenance";
 import { dl } from "./dl";
 import type { Env, MirrorJob } from "./env";
 import { sweepHosted } from "./hosted";
 import { authorCheck } from "./fame-authors";
 import { mirrorRelease, requeueStuck } from "./mirror";
+import { withPgScope } from "./pg.ts";
 import { isPlayFile, playFile } from "./play";
 import { sdkAsset } from "./sdk";
 import { refreshStale, retryDeletedFiles } from "./registry";
@@ -81,6 +82,13 @@ async function routeRequest(
 export default {
   async fetch(request, env, ctx) {
     const startedAt = Date.now();
+    // During planned read-only maintenance windows, block mutating methods immediately.
+    if (env.READ_ONLY_MAINTENANCE === "1" && request.method !== "GET" && request.method !== "HEAD" && request.method !== "OPTIONS") {
+      return new Response(
+        JSON.stringify({ error: { code: "maintenance", message: "Gizlet is briefly in read-only maintenance; please retry shortly." } }),
+        { status: 503, headers: { "content-type": "application/json; charset=utf-8", "retry-after": "60", "cache-control": "no-store" } },
+      );
+    }
     // Never allow callers to spoof our internal resolved-IP header.
     let incoming = request;
     if (request.headers.has(RESOLVED_IP_HEADER)) {
@@ -88,32 +96,42 @@ export default {
       headers.delete(RESOLVED_IP_HEADER);
       incoming = new Request(request, { headers });
     }
-    const response = await routeRequest(incoming, env, ctx);
+    const response = await withPgScope(env, ctx, (trackedCtx) => routeRequest(incoming, env, trackedCtx));
     recordHttpRequest(request, response, env, ctx, startedAt);
     return response;
   },
 
   async queue(batch, env) {
-    for (const msg of batch.messages) {
-      try {
-        await mirrorRelease(env, msg.body, msg.attempts);
-        msg.ack();
-      } catch (e) {
-        console.error("mirror failed", msg.body, e);
-        msg.retry({ delaySeconds: Math.min(30 * msg.attempts, 300) });
-      }
+    if (env.READ_ONLY_MAINTENANCE === "1") {
+      for (const msg of batch.messages) msg.retry({ delaySeconds: 60 });
+      return;
     }
+    await withPgScope(env, undefined, async () => {
+      for (const msg of batch.messages) {
+        try {
+          await mirrorRelease(env, msg.body, msg.attempts);
+          msg.ack();
+        } catch (e) {
+          console.error("mirror failed", msg.body, e);
+          msg.retry({ delaySeconds: Math.min(30 * msg.attempts, 300) });
+        }
+      }
+    });
   },
 
   async scheduled(event, env, ctx) {
-    ctx.waitUntil(requeueStuck(env));
-    ctx.waitUntil(sweepHosted(env).catch((e: unknown) => console.error("hosted sweep failed", e)));
-    ctx.waitUntil(retryDeletedFiles(env));
-    if (event.cron === REFRESH_CRON) {
-      ctx.waitUntil(refreshStale(env));
-    } else {
-      ctx.waitUntil(cleanup(env));
-      ctx.waitUntil(scheduledFame(env, authorCheck).catch((e: unknown) => console.error("fame maintenance failed", e)));
-    }
+    if (env.READ_ONLY_MAINTENANCE === "1") return;
+    await withPgScope(env, ctx, async (trackedCtx) => {
+      trackedCtx.waitUntil(requeueStuck(env));
+      trackedCtx.waitUntil(sweepHosted(env).catch((e: unknown) => console.error("hosted sweep failed", e)));
+      trackedCtx.waitUntil(retryDeletedFiles(env));
+      trackedCtx.waitUntil(flushDownloadsAndRankings(env, event.cron === REFRESH_CRON).catch((e: unknown) => console.error("rankings/downloads maintenance failed", e)));
+      if (event.cron === REFRESH_CRON) {
+        trackedCtx.waitUntil(refreshStale(env));
+      } else {
+        trackedCtx.waitUntil(cleanup(env));
+        trackedCtx.waitUntil(scheduledFame(env, authorCheck).catch((e: unknown) => console.error("fame maintenance failed", e)));
+      }
+    });
   },
 } satisfies ExportedHandler<Env & { ASSETS: Fetcher }, MirrorJob>;

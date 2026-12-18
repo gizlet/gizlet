@@ -2,7 +2,8 @@
 import { Hono, type Context } from "hono";
 import { withAuth } from "./api";
 import { downloadStats, downloadUser } from "./download-session";
-import { dlUrl, isBlocked, isWebHidden, packageUrl, type ReleaseRow } from "./db";
+import { dlUrl, isBlocked, isWebHidden, packageUrl, parse, type ReleaseRow } from "./db";
+import { pgRead, pgWrite, queryOne } from "./pg.ts";
 import { deviceArt, deviceArtKey, storeDeviceArt, WEB_DIR, webArt, webArtKey } from "./device-art";
 import type { Env } from "./env";
 import { deviceIdOf, linkDevice, recordEvent } from "./fame";
@@ -274,14 +275,34 @@ async function resizedArt(c: Context<App>, web: boolean) {
   const tag = c.req.param("tag")!;
   const name = c.req.param("name")!;
   if (!r || !TAG.test(tag)) return c.text("Not found", 404);
-  const [g, rel] = await Promise.all([
-    c.env.DB.prepare("SELECT owner, name_repo, visibility FROM gizlets WHERE repo = ?").bind(r.key).first<{ owner: string; name_repo: string; visibility: string }>(),
-    c.env.DB.prepare("SELECT status, revision, spec_json, source FROM releases WHERE repo = ? AND tag = ?").bind(r.key, tag).first<Pick<ReleaseRow, "status" | "revision" | "spec_json" | "source">>(),
-  ]);
-  if (!g || !rel) return c.text("Not found", 404);
+  const row = await queryOne<{
+    owner: string;
+    name_repo: string;
+    visibility: string;
+    status: ReleaseRow["status"];
+    revision: number;
+    spec_json: GizletToml | string;
+    source: ReleaseRow["source"];
+    is_infected: boolean;
+  }>(
+    pgWrite(c.env),
+    `SELECT g.owner, g.name_repo, g.visibility, r.status, r.revision, r.spec_json, r.source,
+            (
+              EXISTS (SELECT 1 FROM packages p JOIN infected i ON i.sha256 = p.sha256 WHERE p.repo = r.repo AND p.tag = r.tag AND p.revision = r.revision)
+              OR EXISTS (SELECT 1 FROM release_assets a JOIN infected i ON i.sha256 = a.sha256 WHERE a.repo = r.repo AND a.tag = r.tag AND a.revision = r.revision AND a.sha256 IS NOT NULL)
+              OR EXISTS (SELECT 1 FROM package_lineage l JOIN infected i ON i.sha256 = l.source_sha256 WHERE l.repo = r.repo AND l.tag = r.tag)
+            ) AS is_infected
+       FROM gizlets g
+       JOIN releases r ON r.repo = g.repo AND r.tag = $2
+      WHERE g.repo = $1`,
+    [r.key, tag],
+  );
+  if (!row) return c.text("Not found", 404);
+  const g = row;
+  const rel = row;
   if (web ? isWebHidden(g.visibility) : isBlocked(g.visibility)) return c.text(`${r.key} is ${g.visibility}`, 403);
-  if (rel.status === "failed") return c.text(`${r.key} ${tag} failed its checks`, 410);
-  const spec = JSON.parse(rel.spec_json) as GizletToml;
+  if (rel.status === "failed" || rel.is_infected) return c.text(`${r.key} ${tag} failed its checks`, 410);
+  const spec = parse<GizletToml>(rel.spec_json, {} as GizletToml);
   const art = (web ? webArt(spec) : deviceArt(spec)).get(name);
   if (!art) return c.text("Not found", 404);
   const key = web ? webArtKey(r.key, tag, rel.revision, name) : deviceArtKey(r.key, tag, rel.revision, name);
@@ -311,7 +332,7 @@ async function resizedArt(c: Context<App>, web: boolean) {
   if (!source && mirrored && labelled === undefined) source = (await c.env.BUCKET.get(artKey(r.key, tag, art.source)))?.body ?? null;
   if (source && (await storeDeviceArt(c.env, key, art, source))) {
     // Blocked (or hidden from web for ~web art) while the art was being made: none is served, and a blocked gizlet's is not kept.
-    const current = await c.env.DB.prepare("SELECT visibility FROM gizlets WHERE repo = ?").bind(r.key).first<{ visibility: string }>();
+    const current = await queryOne<{ visibility: string }>(pgWrite(c.env), "SELECT visibility FROM gizlets WHERE repo = $1", [r.key]);
     if (!current) {
       await c.env.BUCKET.delete(key);
       return c.text("Not found", 404);
@@ -340,26 +361,46 @@ dl.on(["GET", "HEAD"], `/${KEY}/:tag/:file{.+}`, async (c) => {
     return c.text("Not found", 404);
   }
   if (!r || !TAG.test(tag) || !isRepoPath(file)) return c.text("Not found", 404);
-  // One statement, so the status, the index and the package row all belong to one revision.
-  const [g, rel] = await Promise.all([
-    c.env.DB.prepare("SELECT owner, name_repo, visibility, private FROM gizlets WHERE repo = ?")
-      .bind(r.key)
-      .first<{ owner: string; name_repo: string; visibility: string; private: number }>(),
-    c.env.DB.prepare(
-      `SELECT r.status, r.spec_json, r.source, p.sha256, p.object, a.sha256 AS asset_sha256, a.object AS asset_object FROM releases r
-         LEFT JOIN packages p ON p.repo = r.repo AND p.tag = r.tag AND p.revision = r.revision AND p.file = ?1
-         LEFT JOIN release_assets a ON a.repo = r.repo AND a.tag = r.tag AND a.revision = r.revision AND a.download = 1 AND a.file = ?1
-        WHERE r.repo = ?2 AND r.tag = ?3`,
-    )
-      .bind(file, r.key, tag)
-      .first<Pick<ReleaseRow, "status" | "spec_json" | "source"> & { sha256: string | null; object: string | null; asset_sha256: string | null; asset_object: string | null }>(),
-  ]);
-  if (!g || !rel) return c.text("Not found", 404);
+  // Single JOIN query via uncached HYPERDRIVE so blocked gizlets, failed releases, and infected hashes are refused immediately.
+  const row = await queryOne<{
+    owner: string;
+    name_repo: string;
+    visibility: string;
+    private: boolean;
+    status: ReleaseRow["status"];
+    spec_json: GizletToml | string;
+    source: ReleaseRow["source"];
+    sha256: string | null;
+    object: string | null;
+    asset_sha256: string | null;
+    asset_object: string | null;
+    is_infected: boolean;
+  }>(
+    pgWrite(c.env),
+    `SELECT g.owner, g.name_repo, g.visibility, g.private,
+            r.status, r.spec_json, r.source,
+            p.sha256, p.object,
+            a.sha256 AS asset_sha256, a.object AS asset_object,
+            (
+              EXISTS (SELECT 1 FROM packages ip JOIN infected i ON i.sha256 = ip.sha256 WHERE ip.repo = r.repo AND ip.tag = r.tag AND ip.revision = r.revision)
+              OR EXISTS (SELECT 1 FROM release_assets ia JOIN infected i ON i.sha256 = ia.sha256 WHERE ia.repo = r.repo AND ia.tag = r.tag AND ia.revision = r.revision AND ia.sha256 IS NOT NULL)
+              OR EXISTS (SELECT 1 FROM package_lineage l JOIN infected i ON i.sha256 = l.source_sha256 WHERE l.repo = r.repo AND l.tag = r.tag)
+            ) AS is_infected
+       FROM gizlets g
+       JOIN releases r ON r.repo = g.repo AND r.tag = $3
+       LEFT JOIN packages p ON p.repo = r.repo AND p.tag = r.tag AND p.revision = r.revision AND p.file = $1
+       LEFT JOIN release_assets a ON a.repo = r.repo AND a.tag = r.tag AND a.revision = r.revision AND a.download AND a.file = $1
+      WHERE g.repo = $2`,
+    [file, r.key, tag],
+  );
+  if (!row) return c.text("Not found", 404);
+  const g = row;
+  const rel = row;
   if (isBlocked(g.visibility)) return c.text(`${r.key} is ${g.visibility}`, 403);
-  // Nothing of a failed release is served. Of the others, only files gizlet.toml names: its
+  // Nothing of a failed or infected release is served. Of the others, only files gizlet.toml names: its
   // packages and shared asset packs once checked, and its art (images and about pages: see parseSpec).
-  if (rel.status === "failed") return c.text(`${r.key} ${tag} failed its checks`, 410);
-  const files = indexedFiles(JSON.parse(rel.spec_json) as GizletToml);
+  if (rel.status === "failed" || rel.is_infected) return c.text(`${r.key} ${tag} failed its checks`, 410);
+  const files = indexedFiles(parse<GizletToml>(rel.spec_json, {} as GizletToml));
   const isPackage = files.packages.has(file) && isAssetName(file);
   const isAssetPack = !isPackage && files.assets.has(file) && isAssetName(file);
   let key: string;
@@ -395,7 +436,16 @@ dl.on(["GET", "HEAD"], `/${KEY}/:tag/:file{.+}`, async (c) => {
   }
   const countDownload = () => {
     if (isPackage && c.req.method === "GET" && !c.req.header("range")) {
-      c.executionCtx.waitUntil(c.env.DB.prepare("UPDATE gizlets SET downloads = downloads + 1 WHERE repo = ?").bind(r.key).run());
+      const shard = Math.floor(Math.random() * 16);
+      c.executionCtx.waitUntil(
+        pgWrite(c.env)
+          .query(
+            `INSERT INTO download_counters (repo, shard, delta) VALUES ($1, $2, 1)
+             ON CONFLICT (repo, shard) DO UPDATE SET delta = download_counters.delta + 1`,
+            [r.key, shard],
+          )
+          .catch((e: unknown) => console.error("download counter failed", r.key, e)),
+      );
       c.executionCtx.waitUntil(logDownload(c, r.key, tag, file).catch((e: unknown) => console.error("download event failed", r.key, e)));
     }
   };

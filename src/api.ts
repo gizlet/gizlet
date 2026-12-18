@@ -121,7 +121,38 @@ import {
 import { authorCheck, authorOf } from "./fame-authors";
 import { parseThresholds, TIERS } from "./fame-rules";
 import { ensureHandle, findHandle, githubVerified, setHandle, userById, type HandleProblem } from "./handles";
-import { featured, getGizlet, getReleaseAssets, gizletDetail, installTags, isBlocked, isWebHidden, listAssetRules, LIST_SORTS, listChannel, shownReason, shownVisibility, listGizlets, listReleases, packageJson, packageSpecOf, releaseChannels, releaseJson, rowClassification, summary, VISIBILITIES, type Channels, type GizletRow, type ListSort, type PackageRow, type ReleaseRow, type Visibility } from "./db";
+import {
+  encodeListCursor,
+  featured,
+  getGizlet,
+  getReleaseAssets,
+  gizletDetail,
+  installTags,
+  isBlocked,
+  isWebHidden,
+  listAssetRules,
+  LIST_SORTS,
+  listChannel,
+  listGizlets,
+  listReleases,
+  normalizePackageRow,
+  normalizeReleaseRow,
+  packageJson,
+  packageSpecOf,
+  parse,
+  parseCursorOffset,
+  releaseChannels,
+  releaseJson,
+  rowClassification,
+  shownReason,
+  shownVisibility,
+  summary,
+  VISIBILITIES,
+  type Channels,
+  type GizletRow,
+  type ListSort,
+  type Visibility,
+} from "./db";
 import { assertIndexingAllowed, DMCA_EMAIL, listTakedowns, ownerKeyForGithub, recordTakedown, RemovedReleaseError, RepeatInfringerError, TAKEDOWN_KINDS, type TakedownKind } from "./dmca";
 import { resolvePackageRuntimes } from "./runtimes";
 import { checkInstalledUpdates, type InstalledCheckItem } from "./updates";
@@ -141,6 +172,7 @@ import { MARKS, ratingAverage, rescore, type Mark } from "./score";
 import { HOSTED_HOST, hostedRef, isHostedKey, pagePath, parseRepoAddress, repoRef, type RepoRef } from "./repo";
 import { canonicalCategory, GENRES } from "./categories";
 import { CATEGORIES, CHANNELS, DISCOVERY_KINDS, GAME_PLATFORMS, IndexError, KINDS, parseSplitBody, parseSplitQuery, storedSpec, type Category, type Channel, type GamePlatform, type Kind, type Tier } from "./schema";
+import { asJson, fromMs, isGizletDeletedError, isPgCode, pgRead, pgWrite, queryAll, queryExec, queryOne, toMs, withTransaction } from "./pg";
 
 export const VERSION = "2.5.0";
 
@@ -262,7 +294,7 @@ api.use("*", async (c, next) => {
 
 api.onError((e, c) => {
   if (e instanceof UpstreamError) return apiError(c, 502, "upstream_error", e.message);
-  if (e.message.includes("D1_ERROR: gizlet_deleted")) return apiError(c, 404, "not_found", "gizlet was deleted");
+  if (isGizletDeletedError(e)) return apiError(c, 404, "not_found", "gizlet was deleted");
   console.error(e);
   return c.json({ error: { code: "internal", message: "internal error" } }, 500);
 });
@@ -359,7 +391,7 @@ api.get("/api/v1", (c) =>
   }),
 );
 api.get("/api/v1/healthz", async (c) => {
-  await c.env.DB.prepare("SELECT 1").first();
+  await queryOne(pgWrite(c.env), "SELECT 1");
   return c.json({ ok: true }, 200, { "cache-control": "no-store" });
 });
 
@@ -468,8 +500,9 @@ api.get("/api/v1/gizlets", async (c) => {
   if (platform && !GAME_PLATFORMS.includes(platform as GamePlatform)) return apiError(c, 400, "bad_request", `platform must be one of ${GAME_PLATFORMS.join(", ")}`);
   if (platform && kind === "service") return apiError(c, 400, "bad_request", "platform is for apps; services have none");
   const limit = Math.min(Math.max(Number.parseInt(c.req.query("limit") ?? "24", 10) || 24, 1), 100);
-  const offset = Math.max(Number.parseInt(c.req.query("cursor") ?? "0", 10) || 0, 0);
+  const cursor = c.req.query("cursor") || undefined;
   const genres = tag ? GENRES.filter((genre) => genre.tags.includes(tag)) : undefined;
+  const effectiveSort: ListSort = sort ?? "default";
   const rows = await listGizlets(c.env, {
     q,
     kind,
@@ -478,17 +511,19 @@ api.get("/api/v1/gizlets", async (c) => {
     target,
     tier,
     mark,
-    sort,
+    sort: effectiveSort,
     scope,
     genres,
     channel: listChannel(channel),
     hosted: c.req.query("hosted") === "1",
     maxSplit: scope === "device" ? parseSplitQuery(c.req.query("split")) : undefined,
     limit: limit + 1,
-    offset,
+    cursor,
   });
-  const cards = rows.slice(0, limit).map((g) => summary(c.env, g));
-  return c.json({ gizlets: channel === "dev" ? cards.map(await addChannels(c.env, cards)) : cards, next_cursor: rows.length > limit ? String(offset + limit) : null });
+  const page = rows.slice(0, limit);
+  const cards = page.map((g) => summary(c.env, g));
+  const nextCursor = rows.length > limit && page.length > 0 ? encodeListCursor(effectiveSort, page[page.length - 1]!, parseCursorOffset(cursor) + limit) : null;
+  return c.json({ gizlets: channel === "dev" ? cards.map(await addChannels(c.env, cards)) : cards, next_cursor: nextCursor });
 });
 
 /** Why a blocked gizlet is not served: 403 `blocked`. */
@@ -505,9 +540,11 @@ async function gizletOr404(c: C): Promise<{ gizlet: GizletRow } | { error: Respo
   if (!r) return { error: apiError(c, 400, "bad_request", "not a GitHub repository") };
   const g = await ensureGizlet(c.env, r, c.executionCtx);
   if (!g) {
-    const failed = await c.env.DB.prepare("SELECT tag, error FROM releases WHERE repo = ? AND status = 'failed' ORDER BY updated_at DESC LIMIT 1")
-      .bind(r.key)
-      .first<{ tag: string; error: string | null }>();
+    const failed = await queryOne<{ tag: string; error: string | null }>(
+      pgRead(c.env),
+      "SELECT tag, error FROM releases WHERE repo = $1 AND status = 'failed' ORDER BY updated_at DESC LIMIT 1",
+      [r.key],
+    );
     if (failed) return { error: apiError(c, 404, "failed_checks", `${r.key} has no release that passed its checks; ${failed.tag}: ${failed.error ?? "failed"}`) };
     return { error: apiError(c, 404, "not_found", `${r.key} has no release with a gizlet.toml`) };
   }
@@ -520,7 +557,7 @@ const GIZLET = `/api/v1/gizlets/${KEY}`;
 api.get(GIZLET, async (c) => {
   const r = await gizletOr404(c);
   if ("error" in r) return r.error;
-  const developer = developerJson(c.env, r.gizlet.owner, await developerFor(c.env, r.gizlet.owner, c.executionCtx), r.gizlet.private === 1);
+  const developer = developerJson(c.env, r.gizlet.owner, await developerFor(c.env, r.gizlet.owner, c.executionCtx), Boolean(r.gizlet.private));
   return c.json({ ...(await gizletDetail(c.env, r.gizlet)), developer, visibility_reason: shownReason(r.gizlet) });
 });
 
@@ -648,15 +685,17 @@ api.get(`${GIZLET}/releases/:tag`, async (c) => {
   const r = ref(c);
   if (!r) return apiError(c, 400, "bad_request", "not a GitHub repository");
   const tag = c.req.param("tag");
-  const rel = await c.env.DB.prepare("SELECT * FROM releases WHERE repo = ? AND tag = ?").bind(r.key, tag).first<ReleaseRow>();
-  if (!rel) return apiError(c, 404, "not_found", `${r.key} has no indexed release ${tag}`);
-  const [{ results }, assets, g] = await Promise.all([
-    c.env.DB.prepare("SELECT * FROM packages WHERE repo = ? AND tag = ? AND revision = ?").bind(r.key, tag, rel.revision).all<PackageRow>(),
+  const db = pgWrite(c.env);
+  const rawRel = await queryOne<Record<string, unknown>>(db, "SELECT * FROM releases WHERE repo = $1 AND tag = $2", [r.key, tag]);
+  if (!rawRel) return apiError(c, 404, "not_found", `${r.key} has no indexed release ${tag}`);
+  const rel = normalizeReleaseRow(rawRel);
+  const [rawPkgs, assets, g] = await Promise.all([
+    queryAll<Record<string, unknown>>(db, "SELECT * FROM packages WHERE repo = $1 AND tag = $2 AND revision = $3", [r.key, tag, rel.revision]),
     getReleaseAssets(c.env, r.key, tag, rel.revision),
     getGizlet(c.env, r.key),
   ]);
   return c.json({
-    ...releaseJson(c.env, rel, results, assets),
+    ...releaseJson(c.env, rel, rawPkgs.map(normalizePackageRow), assets),
     visibility: g ? shownVisibility(g) : null,
     visibility_reason: g ? shownReason(g) : null,
   }, 200, noStore);
@@ -1073,7 +1112,7 @@ async function managedGithubForUpload(c: C, caller: Extract<HostedCaller, { kind
   let id: number | null;
   try {
     id = await canManage(c.env, account.token, repo, g.repository_id ?? null);
-    if (id === null && g.private === 1) {
+    if (id === null && Boolean(g.private)) {
       const me = await githubUser(c.env, account.token);
       if (String(me.id) === account.githubId) id = await appCanManage(c.env, repo, me.login, g.repository_id ?? null);
     }
@@ -1205,7 +1244,11 @@ api.post(`${GIZLET}/builds/:build/submit`, async (c) => {
     if (c.req.param("host") === HOSTED_HOST) {
       const row = await hostedFor(c, caller);
       if (caller.kind === "actions") {
-        const mine = await c.env.DB.prepare("SELECT 1 FROM hosted_builds WHERE repo = ? AND build = ? AND created_by = ?").bind(row.repo, n, `github:${caller.claims.repository_id}`).first();
+        const mine = await queryOne(
+          pgWrite(c.env),
+          "SELECT 1 FROM hosted_builds WHERE repo = $1 AND build = $2 AND created_by = $3",
+          [row.repo, n, `github:${caller.claims.repository_id}`],
+        );
         if (!mine) throw new HostedProblem(403, "not_bound", "GitHub Actions can only submit the builds they opened");
       }
       return c.json(await submitBuildByNumber(c.env, row.repo, n), 202, noStore);
@@ -2158,7 +2201,7 @@ async function managedGizlet(c: C, u: MeUser, pool: AuthPool): Promise<{ gizlet:
   const repo = { owner: g.owner, name: g.name_repo, key: g.repo };
   try {
     id = await canManage(c.env, account.token, repo, g.repository_id ?? null);
-    if (id === null && g.private === 1) {
+    if (id === null && Boolean(g.private)) {
       // The app is asked by login, which GitHub lets people change and others then take: use the
       // login the token's owner has now, once GitHub's id for them is the linked account's.
       const me = await githubUser(c.env, account.token);
@@ -2208,10 +2251,12 @@ const ratingOf = (g: Pick<GizletRow, "rating_count" | "rating_sum">) => ({ avera
 /** The user's ratings, newest first. */
 api.get("/api/v1/me/ratings", (c) =>
   signedIn(c, async (u) => {
-    const { results } = await c.env.DB.prepare("SELECT repo, stars, updated_at FROM ratings WHERE user_id = ? ORDER BY updated_at DESC LIMIT 200")
-      .bind(u.id)
-      .all<{ repo: string; stars: number; updated_at: number }>();
-    return c.json({ ratings: results.map((r) => ({ repo: r.repo, stars: r.stars, updated_at: new Date(r.updated_at).toISOString() })) }, 200, { "cache-control": "no-store" });
+    const results = await queryAll<{ repo: string; stars: number; updated_at: Date }>(
+      pgWrite(c.env),
+      "SELECT repo, stars, updated_at FROM ratings WHERE user_id = $1 ORDER BY updated_at DESC LIMIT 200",
+      [u.id],
+    );
+    return c.json({ ratings: results.map((r) => ({ repo: r.repo, stars: r.stars, updated_at: new Date(toMs(r.updated_at)).toISOString() })) }, 200, { "cache-control": "no-store" });
   }),
 );
 
@@ -2231,7 +2276,7 @@ api.get(RATING, (c) =>
   signedIn(c, async (u) => {
     const r = await rateable(c);
     if ("error" in r) return r.error;
-    const mine = await c.env.DB.prepare("SELECT stars FROM ratings WHERE repo = ? AND user_id = ?").bind(r.gizlet.repo, u.id).first<{ stars: number }>();
+    const mine = await queryOne<{ stars: number }>(pgWrite(c.env), "SELECT stars FROM ratings WHERE repo = $1 AND user_id = $2", [r.gizlet.repo, u.id]);
     return c.json({ repo: r.gizlet.repo, stars: mine?.stars ?? null, rating: ratingOf(r.gizlet) }, 200, { "cache-control": "no-store" });
   }),
 );
@@ -2245,19 +2290,21 @@ api.put(RATING, (c) =>
     const stars = b?.stars;
     if (typeof stars !== "number" || !Number.isInteger(stars) || stars < 1 || stars > 5) return apiError(c, 400, "bad_request", 'body must be {"stars": 1-5}');
     if (isHostedKey(r.gizlet.repo)) {
-      const h = await c.env.DB.prepare("SELECT owner_user_id FROM hosted_gizlets WHERE repo = ?").bind(r.gizlet.repo).first<{ owner_user_id: string }>();
+      const h = await queryOne<{ owner_user_id: string | null }>(pgWrite(c.env), "SELECT owner_user_id FROM hosted_gizlets WHERE repo = $1", [r.gizlet.repo]);
       if (h?.owner_user_id === u.id) return apiError(c, 403, "own_gizlet", "you cannot rate your own gizlet");
     } else if (u.githubLogin && u.githubLogin.toLowerCase() === r.gizlet.owner.toLowerCase()) {
       return apiError(c, 403, "own_gizlet", "you cannot rate your own gizlet");
     }
-    const now = Date.now();
-    const [before] = await c.env.DB.batch<{ stars: number }>([
-      c.env.DB.prepare("SELECT stars FROM ratings WHERE repo = ? AND user_id = ?").bind(r.gizlet.repo, u.id),
-      c.env.DB.prepare(
-        "INSERT INTO ratings (repo, user_id, stars, created_at, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (repo, user_id) DO UPDATE SET stars = excluded.stars, updated_at = excluded.updated_at",
-      ).bind(r.gizlet.repo, u.id, stars, now, now),
-    ]);
-    const previous = before?.results[0]?.stars ?? null;
+    const nowDate = new Date();
+    const previous = await withTransaction(c.env, async (client) => {
+      const prev = await queryOne<{ stars: number }>(client, "SELECT stars FROM ratings WHERE repo = $1 AND user_id = $2", [r.gizlet.repo, u.id]);
+      await client.query(
+        `INSERT INTO ratings (repo, user_id, stars, created_at, updated_at) VALUES ($1, $2, $3, $4, $4)
+         ON CONFLICT (repo, user_id) DO UPDATE SET stars = EXCLUDED.stars, updated_at = EXCLUDED.updated_at`,
+        [r.gizlet.repo, u.id, stars, nowDate],
+      );
+      return prev?.stars ?? null;
+    });
     if (previous !== stars) {
       const repo = r.gizlet.repo;
       // Asked before answering: the database connection closes with the request.
@@ -2274,7 +2321,7 @@ api.delete(RATING, (c) =>
   signedIn(c, async (u) => {
     const r = ref(c);
     if (!r) return apiError(c, 400, "bad_request", "not a GitHub repository");
-    await c.env.DB.prepare("DELETE FROM ratings WHERE repo = ? AND user_id = ?").bind(r.key, u.id).run();
+    await pgWrite(c.env).query("DELETE FROM ratings WHERE repo = $1 AND user_id = $2", [r.key, u.id]);
     await rescore(c.env, r.key);
     return c.body(null, 204);
   }),
@@ -2392,8 +2439,12 @@ const MAX_INPUT_BYTES = 16 * 1024;
 /** The account's mapping (device-input's input.json), or null for Gizlet's defaults. */
 api.get("/api/v1/me/input", (c) =>
   signedIn(c, async (u) => {
-    const row = await c.env.DB.prepare("SELECT mapping, updated_at FROM input_mappings WHERE user_id = ?").bind(u.id).first<{ mapping: string; updated_at: number }>();
-    return c.json({ mapping: row ? JSON.parse(row.mapping) : null, updated_at: row ? new Date(row.updated_at).toISOString() : null }, 200, noStore);
+    const row = await queryOne<{ mapping: unknown; updated_at: Date }>(
+      pgWrite(c.env),
+      "SELECT mapping, updated_at FROM input_mappings WHERE user_id = $1",
+      [u.id],
+    );
+    return c.json({ mapping: row ? asJson(row.mapping, null) : null, updated_at: row ? new Date(toMs(row.updated_at)).toISOString() : null }, 200, noStore);
   }),
 );
 
@@ -2417,13 +2468,15 @@ api.put("/api/v1/me/input", (c) =>
     }
     const normalized = normalizeMapping(mapping);
     if (normalized === null) {
-      await c.env.DB.prepare("DELETE FROM input_mappings WHERE user_id = ?").bind(u.id).run();
+      await pgWrite(c.env).query("DELETE FROM input_mappings WHERE user_id = $1", [u.id]);
       return c.json({ mapping: null, updated_at: null }, 200, noStore);
     }
     const now = Date.now();
-    await c.env.DB.prepare(
-      "INSERT INTO input_mappings (user_id, mapping, updated_at) VALUES (?, ?, ?) ON CONFLICT (user_id) DO UPDATE SET mapping = excluded.mapping, updated_at = excluded.updated_at",
-    ).bind(u.id, JSON.stringify(normalized), now).run();
+    await pgWrite(c.env).query(
+      `INSERT INTO input_mappings (user_id, mapping, updated_at) VALUES ($1, $2::jsonb, $3)
+       ON CONFLICT (user_id) DO UPDATE SET mapping = EXCLUDED.mapping, updated_at = EXCLUDED.updated_at`,
+      [u.id, JSON.stringify(normalized), fromMs(now)],
+    );
     return c.json({ mapping: normalized, updated_at: new Date(now).toISOString() }, 200, noStore);
   }),
 );
@@ -2431,7 +2484,7 @@ api.put("/api/v1/me/input", (c) =>
 /** Back to Gizlet's defaults. */
 api.delete("/api/v1/me/input", (c) =>
   signedIn(c, async (u) => {
-    await c.env.DB.prepare("DELETE FROM input_mappings WHERE user_id = ?").bind(u.id).run();
+    await pgWrite(c.env).query("DELETE FROM input_mappings WHERE user_id = $1", [u.id]);
     return c.json({ mapping: null, updated_at: null }, 200, noStore);
   }),
 );
@@ -2444,7 +2497,7 @@ api.get("/api/v1/me/wants", (c) => signedIn(c, async (u) => c.json({ wants: awai
 const WANT = "/api/v1/me/wants/:handheld";
 
 async function wantState(c: C, id: string, wanted: boolean) {
-  const row = await c.env.DB.prepare("SELECT COUNT(*) AS n FROM wants WHERE handheld = ?").bind(id).first<{ n: number }>();
+  const row = await queryOne<{ n: number }>(pgWrite(c.env), "SELECT COUNT(*) AS n FROM wants WHERE handheld = $1", [id]);
   return c.json({ handheld: id, wanted, wants: row?.n ?? 0 }, 200, { "cache-control": "no-store" });
 }
 
@@ -2455,7 +2508,10 @@ api.put(WANT, (c) =>
     const entry = findCatalogHandheld(id);
     if (!entry) return apiError(c, 404, "not_found", `no handheld ${id}; see GET /api/v1/handhelds?status=unpicked`);
     if (findHandheld(id)?.status === "supported") return apiError(c, 409, "supported", `${entry.name} is supported already: ${c.env.SITE_ORIGIN}/install/${id}`);
-    await c.env.DB.prepare("INSERT INTO wants (handheld, user_id, created_at) VALUES (?, ?, ?) ON CONFLICT (handheld, user_id) DO NOTHING").bind(id, u.id, Date.now()).run();
+    await pgWrite(c.env).query(
+      "INSERT INTO wants (handheld, user_id, created_at) VALUES ($1, $2, $3) ON CONFLICT (handheld, user_id) DO NOTHING",
+      [id, u.id, new Date()],
+    );
     return wantState(c, id, true);
   }),
 );
@@ -2465,7 +2521,7 @@ api.delete(WANT, (c) =>
   signedIn(c, async (u) => {
     const id = c.req.param("handheld");
     if (!findCatalogHandheld(id)) return apiError(c, 404, "not_found", `no handheld ${id}; see GET /api/v1/handhelds?status=unpicked`);
-    await c.env.DB.prepare("DELETE FROM wants WHERE handheld = ? AND user_id = ?").bind(id, u.id).run();
+    await pgWrite(c.env).query("DELETE FROM wants WHERE handheld = $1 AND user_id = $2", [id, u.id]);
     return wantState(c, id, false);
   }),
 );
@@ -2568,7 +2624,7 @@ async function devPostWrite(c: C, write: () => Promise<PostWrite | PostRow | nul
   try {
     w = await write();
   } catch (e) {
-    if (e instanceof Error && /UNIQUE constraint failed/i.test(e.message)) w = { problem: "slug_taken" };
+    if (isPgCode(e, "23505")) w = { problem: "slug_taken" };
     else throw e;
   }
   const post = w && "problem" in w ? null : w && "post" in w ? w.post : w;
@@ -2635,10 +2691,14 @@ api.put("/api/v1/dev/handhelds/:handheld/port", async (c) => {
   if (progress !== "developing" && estimate) {
     return apiError(c, 400, "bad_request", "only a developing handheld can have an estimated release date");
   }
-  const port = await c.env.DB.prepare(`INSERT INTO handheld_ports (handheld, progress, estimated_release_date) VALUES (?, ?, ?)
-    ON CONFLICT (handheld) DO UPDATE SET progress = excluded.progress,
-      estimated_release_date = CASE WHEN ? THEN excluded.estimated_release_date ELSE handheld_ports.estimated_release_date END
-    RETURNING estimated_release_date`).bind(id, progress, estimate ?? null, progress !== "developing" || estimate !== undefined ? 1 : 0).first<{ estimated_release_date: string | null }>();
+  const port = await queryOne<{ estimated_release_date: string | null }>(
+    pgWrite(c.env),
+    `INSERT INTO handheld_ports (handheld, progress, estimated_release_date) VALUES ($1, $2, $3)
+     ON CONFLICT (handheld) DO UPDATE SET progress = EXCLUDED.progress,
+       estimated_release_date = CASE WHEN $4 THEN EXCLUDED.estimated_release_date ELSE handheld_ports.estimated_release_date END
+     RETURNING estimated_release_date`,
+    [id, progress, estimate ?? null, progress !== "developing" || estimate !== undefined],
+  );
   return c.json({ handheld: id, progress, estimated_release_date: port?.estimated_release_date ?? null });
 });
 
@@ -2660,8 +2720,8 @@ api.post(`${DEV_GIZLET}/visibility`, async (c) => {
     repo: g.repo,
     visibility: shownVisibility(g),
     visibility_reason: shownReason(g),
-    locked: g.visibility_locked === 1,
-    publish: g.publish !== 0,
+    locked: Boolean(g.visibility_locked),
+    publish: Boolean(g.publish),
     ...(takedown ? { takedown, repeat_infringer_count: takedown.strikeCount, repeat_infringer: takedown.repeatInfringer } : {}),
   });
 });
@@ -2705,7 +2765,9 @@ api.delete("/api/v1/dev/comments/:id", async (c) => {
   logEvent(c.env, c.executionCtx, {
     action: "uncomment",
     repo: deleted.repo,
-    actor: { id: deleted.user_id, name: deleted.author_name, image: deleted.author_image, github: deleted.author_github, handle: null },
+    actor: deleted.user_id
+      ? { id: deleted.user_id, name: deleted.author_name, image: deleted.author_image, github: deleted.author_github, handle: null }
+      : null,
     detail: { comment_id: id, parent_id: deleted.parent_id, by: "staff" },
   });
   return c.body(null, 204);
@@ -2750,8 +2812,8 @@ api.put("/api/v1/dev/links/:id", async (c) => {
 });
 
 api.delete("/api/v1/dev/links/:id", async (c) => {
-  const res = await c.env.DB.prepare("DELETE FROM links WHERE id = ?").bind(normalizeLinkId(c.req.param("id"))).run();
-  if (!res.meta.changes) return apiError(c, 404, "not_found", "no such link");
+  const changes = await queryExec(pgWrite(c.env), "DELETE FROM links WHERE id = $1", [normalizeLinkId(c.req.param("id"))]);
+  if (!changes) return apiError(c, 404, "not_found", "no such link");
   return c.body(null, 204);
 });
 
@@ -2786,8 +2848,10 @@ api.post(`${DEV_GIZLET}/releases/:tag/scan`, async (c) => {
   const r = ref(c);
   if (!r) return apiError(c, 404, "not_found", "gizlet is not indexed");
   const tag = c.req.param("tag");
-  const rel = await c.env.DB.prepare("SELECT * FROM releases WHERE repo = ? AND tag = ?").bind(r.key, tag).first<ReleaseRow>();
-  if (!rel) return apiError(c, 404, "not_found", `${r.key} has no indexed release ${tag}`);
+  const db = pgWrite(c.env);
+  const rawRel = await queryOne<Record<string, unknown>>(db, "SELECT * FROM releases WHERE repo = $1 AND tag = $2", [r.key, tag]);
+  if (!rawRel) return apiError(c, 404, "not_found", `${r.key} has no indexed release ${tag}`);
+  const rel = normalizeReleaseRow(rawRel);
   const b = await c.req.json<{ result?: unknown; revision?: unknown; engine?: unknown; report_url?: unknown; note?: unknown }>().catch(() => null);
   if (!b || (b.result !== "clean" && b.result !== "infected")) return apiError(c, 400, "bad_request", "result must be clean or infected");
   if (b.revision !== undefined && b.revision !== rel.revision) return apiError(c, 409, "revision_changed", `${tag} is at revision ${rel.revision} now; scan it again`, { revision: rel.revision });
@@ -2801,15 +2865,17 @@ api.post(`${DEV_GIZLET}/releases/:tag/scan`, async (c) => {
   if (b.result === "infected") {
     recorded = await reportInfected(c.env, job, JSON.stringify(report), `malware scan${report.engine ? ` (${report.engine})` : ""}: ${report.note ?? "infected"}`);
   } else {
-    const res = await c.env.DB.prepare("UPDATE releases SET scan = 'clean', scan_report = ? WHERE repo = ? AND tag = ? AND revision = ? AND status = 'ready'")
-      .bind(JSON.stringify(report), r.key, tag, rel.revision)
-      .run();
-    recorded = res.meta.changes > 0;
+    const changes = await queryExec(
+      db,
+      "UPDATE releases SET scan = 'clean', scan_report = $1::jsonb WHERE repo = $2 AND tag = $3 AND revision = $4 AND status = 'ready'",
+      [JSON.stringify(report), r.key, tag, rel.revision],
+    );
+    recorded = changes > 0;
     if (recorded) await rescore(c.env, r.key);
   }
   if (!recorded) return apiError(c, 409, "revision_changed", `${tag} was indexed again or changed state; scan it again`);
-  const fresh = (await c.env.DB.prepare("SELECT * FROM releases WHERE repo = ? AND tag = ?").bind(r.key, tag).first<ReleaseRow>())!;
-  const { results } = await c.env.DB.prepare("SELECT * FROM packages WHERE repo = ? AND tag = ?").bind(r.key, tag).all<PackageRow>();
+  const fresh = normalizeReleaseRow((await queryOne<Record<string, unknown>>(db, "SELECT * FROM releases WHERE repo = $1 AND tag = $2", [r.key, tag]))!);
+  const rawPkgs = await queryAll<Record<string, unknown>>(db, "SELECT * FROM packages WHERE repo = $1 AND tag = $2", [r.key, tag]);
   const g = await getGizlet(c.env, r.key);
-  return c.json({ ...releaseJson(c.env, fresh, results), marks: g ? (JSON.parse(g.marks) as string[]) : [] });
+  return c.json({ ...releaseJson(c.env, fresh, rawPkgs.map(normalizePackageRow)), marks: g ? parse<string[]>(g.marks, []) : [] });
 });

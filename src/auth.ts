@@ -22,6 +22,7 @@ import { Pool } from "pg";
 // With its extension: Node runs this file too (tests, scripts/pg.ts).
 import { MAIL, requestLocale } from "./i18n.ts";
 import { DEFAULT_LINK_MIN_LENGTH, RESERVED } from "./links.ts";
+import { pgWrite } from "./pg.ts";
 
 /** The settings auth needs; a subset of the Worker's Env so scripts can build the same schema. */
 export interface AuthEnv {
@@ -455,10 +456,17 @@ export function authOptions(
   };
 }
 
-/** One Better Auth instance per request: Workers cannot share a database connection between requests. */
+/** One Better Auth instance per request: reuses the request-scoped `pgWrite` pool when inside `withPgScope`. */
 export function createAuth(env: AuthEnv & { HYPERDRIVE: Hyperdrive }, request?: Request) {
   useDevGithub(env);
-  const pool = new Pool({ connectionString: env.HYPERDRIVE.connectionString, max: 1 });
+  let ownedPool: Pool | null = null;
+  let pool: Pool;
+  try {
+    pool = pgWrite(env);
+  } catch {
+    ownedPool = new Pool({ connectionString: env.HYPERDRIVE.connectionString, max: 1 });
+    pool = ownedPool;
+  }
   const background: Promise<unknown>[] = [];
   const track = (promise: Promise<unknown>) => {
     background.push(promise.catch(() => {}));
@@ -468,7 +476,7 @@ export function createAuth(env: AuthEnv & { HYPERDRIVE: Hyperdrive }, request?: 
     pool,
     close: async () => {
       while (background.length) await Promise.allSettled(background.splice(0));
-      await pool.end().catch(() => {});
+      if (ownedPool) await ownedPool.end().catch(() => {});
     },
   };
 }

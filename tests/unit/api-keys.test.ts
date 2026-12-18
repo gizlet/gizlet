@@ -3,12 +3,13 @@ import { createHash } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { PGlite } from "@electric-sql/pglite";
+import { pg_trgm } from "@electric-sql/pglite/contrib/pg_trgm";
 import pg from "pg";
 import { servePGlite } from "../../scripts/pg-server.ts";
 import { apiKeyUser, createApiKey } from "../../src/api-keys.ts";
 
 test("the database stores a key digest, and deleting its owner removes the credential", async () => {
-  const database = await PGlite.create();
+  const database = await PGlite.create(undefined, { extensions: { pg_trgm } });
   const server = await servePGlite(database, 0);
   const pool = new pg.Pool({ connectionString: server.url });
   try {

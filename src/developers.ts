@@ -1,18 +1,16 @@
 /**
  * The people and organizations gizlets come from, as GitHub describes them: name, bio, picture,
- * website and social accounts. A gizlet's developer is the owner of its repository, which
- * publishing proves (src/oidc.ts), so nobody claims a profile. Profiles are kept in D1 and read
- * again a day later in the background of a view. The picture is copied into R2 as a 128×128 PNG,
- * so pages and handhelds load it from Gizlet, through mirrors too.
+ * website and social accounts. Profiles live in Neon Postgres (`developers`) and refresh daily in
+ * the background; avatars are copied into R2 as 128×128 PNGs.
  */
 import { parse } from "./db";
 import { renderDeviceArt } from "./device-art";
 import type { Env, Waiter } from "./env";
 import { ghFetch, githubProfile, readCapped, type GithubProfile } from "./github";
+import { fromMs, pgRead, pgWrite, queryOne, toMs } from "./pg.ts";
 import { LINK_KINDS } from "./schema";
 
 const REFRESH_MS = 24 * 60 * 60 * 1000;
-/** After GitHub did not answer, ask again this soon. */
 const RETRY_MS = 60 * 60 * 1000;
 const MAX_AVATAR_BYTES = 4 * 1024 * 1024;
 const MAX_LINKS = 8;
@@ -20,21 +18,26 @@ const MAX_LINKS = 8;
 export interface DeveloperRow {
   login: string;
   github_id: number | null;
-  /** GitHub's account type: User or Organization; null until read, or when GitHub has no such account. */
   kind: string | null;
   name: string | null;
   bio: string | null;
   blog: string | null;
   location: string | null;
   followers: number | null;
-  /** JSON array of Link. */
-  links: string;
-  /** R2 key of the picture, a PNG named by its hash. */
+  links: Link[] | string;
   avatar: string | null;
   checked_at: number;
 }
 
-/** Link kinds a profile can show besides the ones gizlet.toml names, recognised by host. */
+function normalizeDeveloper(raw: Record<string, unknown>): DeveloperRow {
+  return {
+    ...(raw as unknown as DeveloperRow),
+    github_id: raw.github_id == null ? null : Number(raw.github_id),
+    followers: raw.followers == null ? null : Number(raw.followers),
+    checked_at: toMs(raw.checked_at as Date | string | number),
+  };
+}
+
 const PROFILE_KINDS: readonly { key: string; name: string; hosts?: string[] }[] = [
   ...LINK_KINDS,
   { key: "github", name: "GitHub", hosts: ["github.com"] },
@@ -48,7 +51,6 @@ const PROFILE_KINDS: readonly { key: string; name: string; hosts?: string[] }[] 
   { key: "zhihu", name: "知乎", hosts: ["zhihu.com"] },
 ];
 
-/** A link as pages and handhelds show it: what it is (`website` when no service is recognised), where, and a short form of where. */
 export interface Link {
   kind: string;
   name: string;
@@ -56,10 +58,6 @@ export interface Link {
   shown: string;
 }
 
-/**
- * A link from a URL, recognised by its host, or by GitHub's provider name for services on any host
- * (Mastodon). Null when it is not an http(s) URL.
- */
 export function linkOf(raw: string, provider?: string): Link | null {
   let url: URL;
   try {
@@ -76,7 +74,6 @@ export function linkOf(raw: string, provider?: string): Link | null {
   return { kind: kind.key, name: kind.name, url: url.href, shown: `${host}${path}` };
 }
 
-/** A gizlet's own links (gizlet.toml `[links]`), in the order the store shows them. */
 export function gizletLinks(links: Record<string, string>): Link[] {
   return LINK_KINDS.flatMap((k) => {
     const url = links[k.key];
@@ -85,14 +82,12 @@ export function gizletLinks(links: Record<string, string>): Link[] {
   });
 }
 
-/** Where a URL leads, as two links to the same place share it: its host without case, its path and query with it. */
 function sameUrl(url: string): string {
   const rest = url.replace(/^https?:\/\/(www\.)?/i, "").replace(/\/$/, "");
   const slash = rest.indexOf("/");
   return slash < 0 ? rest.toLowerCase() : rest.slice(0, slash).toLowerCase() + rest.slice(slash);
 }
 
-/** The gizlet's links, then its developer's that are not among them. */
 export function mergeLinks(...lists: Link[][]): Link[] {
   const seen = new Set<string>();
   return lists.flat().filter((l) => {
@@ -103,7 +98,6 @@ export function mergeLinks(...lists: Link[][]): Link[] {
   });
 }
 
-/** A profile's links: its website, its X account and the social accounts it lists. */
 export function profileLinks(p: Pick<GithubProfile, "blog" | "twitter_username" | "social">): Link[] {
   const found = [
     p.blog ? linkOf(p.blog) : null,
@@ -115,7 +109,6 @@ export function profileLinks(p: Pick<GithubProfile, "blog" | "twitter_username" 
 
 export type Developer = ReturnType<typeof developerJson>;
 
-/** What the API and pages show of a developer; `owner` when GitHub has not been read yet. */
 export function developerJson(env: Env, owner: string, d: DeveloperRow | null, privateRepo = false) {
   const login = d?.login ?? owner;
   return {
@@ -127,18 +120,16 @@ export function developerJson(env: Env, owner: string, d: DeveloperRow | null, p
     followers: d?.followers ?? null,
     github_url: `https://github.com/${login}`,
     page_url: privateRepo ? null : `${env.SITE_ORIGIN}/github.com/${login}`,
-    /** 128×128 PNG, for pages and handhelds alike. */
     avatar_url: d?.avatar ? `${env.DL_ORIGIN}/developers/github.com/${login.toLowerCase()}/${d.avatar.split("/").pop()}` : null,
     links: parse<Link[]>(d?.links ?? null, []),
   };
 }
 
-export const getDeveloper = (env: Env, login: string) => env.DB.prepare("SELECT * FROM developers WHERE login = ?").bind(login).first<DeveloperRow>();
+export async function getDeveloper(env: Env, login: string, strong = false): Promise<DeveloperRow | null> {
+  const row = await queryOne(strong ? pgWrite(env) : pgRead(env), "SELECT * FROM developers WHERE lower(login) = lower($1)", [login]);
+  return row ? normalizeDeveloper(row) : null;
+}
 
-/**
- * The developer of a gizlet. A profile older than a day is read again in the background of `ctx`;
- * one never read is read now.
- */
 export async function developerFor(env: Env, login: string, ctx?: Waiter): Promise<DeveloperRow | null> {
   const row = await getDeveloper(env, login);
   if (row && Date.now() - row.checked_at < REFRESH_MS) return row;
@@ -154,37 +145,41 @@ export async function developerFor(env: Env, login: string, ctx?: Waiter): Promi
   }
 }
 
-/**
- * Read a developer's profile from GitHub. The read is claimed first, in one statement, so a burst
- * of views reads GitHub once; when GitHub does not answer, the profile read before stays.
- */
 export async function refreshDeveloper(env: Env, login: string): Promise<DeveloperRow | null> {
   const now = Date.now();
-  const claimed = await env.DB.prepare(
-    `INSERT INTO developers (login, checked_at) VALUES (?1, ?2)
-     ON CONFLICT (login) DO UPDATE SET checked_at = ?2 WHERE developers.checked_at <= ?3 RETURNING login`,
-  )
-    .bind(login, now, now - REFRESH_MS)
-    .first();
-  const before = await getDeveloper(env, login);
+  const db = pgWrite(env);
+  const claimed = await queryOne<{ login: string }>(
+    db,
+    `INSERT INTO developers (login, checked_at) VALUES ($1, $2)
+     ON CONFLICT ((lower(login))) DO UPDATE SET checked_at = $2 WHERE developers.checked_at <= $3
+     RETURNING login`,
+    [login, fromMs(now), fromMs(now - REFRESH_MS)],
+  );
+  const before = await getDeveloper(env, login, true);
   if (!claimed) return before;
   const p = await githubProfile(env, login);
   if (p === undefined) {
-    await env.DB.prepare("UPDATE developers SET checked_at = ? WHERE login = ?").bind(now - REFRESH_MS + RETRY_MS, login).run();
-    return getDeveloper(env, login);
+    await db.query("UPDATE developers SET checked_at = $1 WHERE lower(login) = lower($2)", [fromMs(now - REFRESH_MS + RETRY_MS), login]);
+    return getDeveloper(env, login, true);
   }
   if (p === null) {
-    await env.DB.prepare("UPDATE developers SET github_id = NULL, kind = NULL, name = NULL, bio = NULL, blog = NULL, location = NULL, followers = NULL, links = '[]', avatar = NULL WHERE login = ?")
-      .bind(login)
-      .run();
-    return getDeveloper(env, login);
+    await db.query(
+      `UPDATE developers
+          SET github_id = NULL, kind = NULL, name = NULL, bio = NULL, blog = NULL,
+              location = NULL, followers = NULL, links = '[]'::jsonb, avatar = NULL
+        WHERE lower(login) = lower($1)`,
+      [login],
+    );
+    return getDeveloper(env, login, true);
   }
   const avatar = await storeAvatar(env, p, before?.avatar ?? null);
   const clip = (s: string | null, n: number) => (s?.trim() ? s.trim().slice(0, n) : null);
-  await env.DB.prepare(
-    "UPDATE developers SET login = ?, github_id = ?, kind = ?, name = ?, bio = ?, blog = ?, location = ?, followers = ?, links = ?, avatar = ? WHERE login = ?",
-  )
-    .bind(
+  await db.query(
+    `UPDATE developers
+        SET login = $1, github_id = $2, kind = $3, name = $4, bio = $5, blog = $6,
+            location = $7, followers = $8, links = $9::jsonb, avatar = $10
+      WHERE lower(login) = lower($11)`,
+    [
       p.login.toLowerCase() === login.toLowerCase() ? p.login : login,
       p.id,
       p.type,
@@ -196,14 +191,13 @@ export async function refreshDeveloper(env: Env, login: string): Promise<Develop
       JSON.stringify(profileLinks(p)),
       avatar,
       login,
-    )
-    .run();
-  return getDeveloper(env, login);
+    ],
+  );
+  return getDeveloper(env, login, true);
 }
 
 const hex = (b: ArrayBuffer) => [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, "0")).join("");
 
-/** Copy the profile's picture into R2 as a PNG named by its hash; the previous key when it cannot be read. */
 async function storeAvatar(env: Env, p: GithubProfile, previous: string | null): Promise<string | null> {
   if (!p.avatar_url) return null;
   try {

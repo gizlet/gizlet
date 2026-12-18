@@ -5,11 +5,12 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
 import { PGlite } from "@electric-sql/pglite";
+import { pg_trgm } from "@electric-sql/pglite/contrib/pg_trgm";
 import pg from "pg";
 import { servePGlite } from "../../scripts/pg-server.ts";
 import type { Env } from "../../src/env.ts";
 import { ensureHandle, findHandle, githubVerified, HANDLE_CHANGE_MS, HANDLE_HOLD_MS, handleFormatProblem, resolveHandle, setHandle, userById } from "../../src/handles.ts";
-import { d1, migrated } from "./d1-sqlite.ts";
+import { testEnv } from "./pg-test.ts";
 
 const DIR = new URL("../../migrations/pg/", import.meta.url);
 
@@ -19,14 +20,15 @@ let pool: pg.Pool;
 let env: Env;
 
 before(async () => {
-  db = await PGlite.create();
+  db = await PGlite.create(undefined, { extensions: { pg_trgm } });
   for (const f of readdirSync(DIR).filter((f) => f.endsWith(".sql")).sort()) await db.exec(readFileSync(new URL(f, DIR), "utf8"));
   server = await servePGlite(db, 0);
   pool = new pg.Pool({ connectionString: server.url, max: 1 });
-  const registry = migrated();
   // fixture-org has a gizlet on Gizlet; its login is for the account linked to it.
-  registry.exec("INSERT INTO gizlets (repo, owner, name_repo, app_id, name, created_at, updated_at, checked_at) VALUES ('github.com/fixture-org/game', 'fixture-org', 'game', 'game', 'game', 0, 0, 0)");
-  env = { DB: d1(registry) } as unknown as Env;
+  await pool.query(
+    "INSERT INTO gizlets (repo, owner, name_repo, app_id, name, created_at, updated_at, checked_at) VALUES ('github.com/fixture-org/game', 'fixture-org', 'game', 'game', 'game', to_timestamp(0), to_timestamp(0), to_timestamp(0))",
+  );
+  env = testEnv(pool) as unknown as Env;
 });
 
 after(async () => {

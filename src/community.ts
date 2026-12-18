@@ -1,9 +1,13 @@
 /**
  * Likes and comments on published gizlets. Signed-in people like a gizlet once and comment on its
- * page; editors read both to choose what to list on handhelds. Each change recounts the gizlet's
- * likes or comments in the same batch, so the counts on its row never drift from the tables.
+ * page; editors read both to choose what to list on handhelds.
+ *
+ * Uses PG advisory transaction locks (`pg_advisory_xact_lock`) to enforce burst/daily/thread-cap
+ * limits cleanly under MVCC, and atomic delta updates on `like_count` / `comment_count` so popular
+ * gizlets never scan thousands of rows per write.
  */
 import type { Env } from "./env";
+import { fromMs, pgRead, pgWrite, queryAll, queryOne, toMs, toMsOrNull, withTransaction } from "./pg.ts";
 
 export const MAX_COMMENT_CHARS = 2000;
 export const COMMENTS_PAGE = 20;
@@ -13,38 +17,67 @@ export const MAX_REPLIES = 50;
 const BURST = { windowMs: 10 * 60 * 1000, max: 8 };
 const DAILY = { windowMs: 24 * 60 * 60 * 1000, max: 60 };
 
-const recountLikes = (env: Env, repo: string) =>
-  env.DB.prepare("UPDATE gizlets SET like_count = (SELECT COUNT(*) FROM likes WHERE repo = ?1) WHERE repo = ?1").bind(repo);
-const recountComments = (env: Env, repo: string) =>
-  env.DB.prepare("UPDATE gizlets SET comment_count = (SELECT COUNT(*) FROM comments WHERE repo = ?1 AND deleted_at IS NULL) WHERE repo = ?1").bind(repo);
-
 /** Like or unlike a gizlet; its likes after, and whether this changed anything (liking twice does not). */
 export async function setLike(env: Env, repo: string, userId: string, liked: boolean): Promise<{ likes: number; changed: boolean }> {
-  const write = liked
-    ? env.DB.prepare("INSERT INTO likes (repo, user_id, created_at) VALUES (?, ?, ?) ON CONFLICT (repo, user_id) DO NOTHING").bind(repo, userId, Date.now())
-    : env.DB.prepare("DELETE FROM likes WHERE repo = ? AND user_id = ?").bind(repo, userId);
-  const [written, , count] = await env.DB.batch<{ like_count: number }>([write, recountLikes(env, repo), env.DB.prepare("SELECT like_count FROM gizlets WHERE repo = ?").bind(repo)]);
-  return { likes: count?.results[0]?.like_count ?? 0, changed: (written?.meta.changes ?? 0) > 0 };
+  return withTransaction(env, async (client) => {
+    const res = liked
+      ? await client.query(
+          "INSERT INTO likes (repo, user_id, created_at) VALUES ($1, $2, $3) ON CONFLICT (repo, user_id) DO NOTHING",
+          [repo, userId, new Date()],
+        )
+      : await client.query("DELETE FROM likes WHERE repo = $1 AND user_id = $2", [repo, userId]);
+    const changed = (res.rowCount ?? 0) > 0;
+    if (changed) {
+      const updated = await queryOne<{ like_count: number }>(
+        client,
+        "UPDATE gizlets SET like_count = GREATEST(0, like_count + $2) WHERE repo = $1 RETURNING like_count",
+        [repo, liked ? 1 : -1],
+      );
+      return { likes: Number(updated?.like_count ?? 0), changed: true };
+    }
+    const cur = await queryOne<{ like_count: number }>(client, "SELECT like_count FROM gizlets WHERE repo = $1", [repo]);
+    return { likes: Number(cur?.like_count ?? 0), changed: false };
+  });
 }
 
 /** The gizlets a user liked, newest first. */
 export async function myLikes(env: Env, userId: string): Promise<string[]> {
-  const { results } = await env.DB.prepare("SELECT repo FROM likes WHERE user_id = ? ORDER BY created_at DESC LIMIT 1000").bind(userId).all<{ repo: string }>();
-  return results.map((r) => r.repo);
+  const rows = await queryAll<{ repo: string }>(
+    pgWrite(env),
+    "SELECT repo FROM likes WHERE user_id = $1 ORDER BY created_at DESC LIMIT 1000",
+    [userId],
+  );
+  return rows.map((r) => r.repo);
 }
 
 export interface CommentRow {
   id: number;
   repo: string;
   parent_id: number | null;
-  user_id: string;
+  user_id: string | null;
   author_name: string;
   author_image: string | null;
   author_github: string | null;
-  developer: number;
+  developer: boolean | number;
   body: string;
   created_at: number;
   deleted_at: number | null;
+}
+
+function normalizeComment(raw: Record<string, unknown>): CommentRow {
+  return {
+    id: Number(raw.id),
+    repo: String(raw.repo),
+    parent_id: raw.parent_id == null ? null : Number(raw.parent_id),
+    user_id: (raw.user_id as string | null) ?? null,
+    author_name: String(raw.author_name ?? ""),
+    author_image: (raw.author_image as string | null) ?? null,
+    author_github: (raw.author_github as string | null) ?? null,
+    developer: Boolean(raw.developer),
+    body: String(raw.body ?? ""),
+    created_at: toMs(raw.created_at as Date | string | number),
+    deleted_at: toMsOrNull(raw.deleted_at as Date | string | number | null),
+  };
 }
 
 export interface Comment {
@@ -63,7 +96,9 @@ export function commentJson(c: CommentRow): Comment {
   return {
     id: c.id,
     parent_id: c.parent_id,
-    author: deleted ? { name: "", image: null, github_login: null, developer: false } : { name: c.author_name, image: c.author_image, github_login: c.author_github, developer: c.developer === 1 },
+    author: deleted
+      ? { name: "", image: null, github_login: null, developer: false }
+      : { name: c.author_name, image: c.author_image, github_login: c.author_github, developer: Boolean(c.developer) },
     body: deleted ? null : c.body,
     deleted,
     created_at: new Date(c.created_at).toISOString(),
@@ -74,19 +109,35 @@ export function commentJson(c: CommentRow): Comment {
  * A page of a gizlet's comments, newest first, each with its replies, oldest first. A deleted
  * comment shows only while it has replies. `before` is the id the previous page ended at.
  */
-export async function listComments(env: Env, repo: string, before: number | null, limit = COMMENTS_PAGE): Promise<{ comments: Comment[]; next_cursor: string | null }> {
-  const { results: top } = await env.DB.prepare(
-    `SELECT * FROM comments c WHERE repo = ?1 AND parent_id IS NULL AND (?2 IS NULL OR id < ?2)
-       AND (deleted_at IS NULL OR EXISTS (SELECT 1 FROM comments r WHERE r.repo = ?1 AND r.parent_id = c.id AND r.deleted_at IS NULL))
-     ORDER BY id DESC LIMIT ?3`,
-  )
-    .bind(repo, before, limit + 1)
-    .all<CommentRow>();
+export async function listComments(
+  env: Env,
+  repo: string,
+  before: number | null,
+  limit = COMMENTS_PAGE,
+): Promise<{ comments: Comment[]; next_cursor: string | null }> {
+  const db = pgRead(env);
+  const topRaw = await queryAll(
+    db,
+    `SELECT * FROM comments c
+      WHERE c.repo = $1 AND c.parent_id IS NULL AND ($2::bigint IS NULL OR c.id < $2::bigint)
+        AND (c.deleted_at IS NULL OR EXISTS (
+          SELECT 1 FROM comments r WHERE r.repo = $1 AND r.parent_id = c.id AND r.deleted_at IS NULL
+        ))
+      ORDER BY c.id DESC LIMIT $3`,
+    [repo, before, limit + 1],
+  );
+  const top = topRaw.map(normalizeComment);
   const page = top.slice(0, limit);
   const ids = page.map((c) => c.id);
-  const { results: replies } = ids.length
-    ? await env.DB.prepare("SELECT * FROM comments WHERE repo = ? AND parent_id IN (SELECT value FROM json_each(?)) AND deleted_at IS NULL ORDER BY id").bind(repo, JSON.stringify(ids)).all<CommentRow>()
-    : { results: [] as CommentRow[] };
+  const replies = ids.length
+    ? (
+        await queryAll(
+          db,
+          "SELECT * FROM comments WHERE repo = $1 AND parent_id = ANY($2::bigint[]) AND deleted_at IS NULL ORDER BY id ASC",
+          [repo, ids],
+        )
+      ).map(normalizeComment)
+    : [];
   return {
     comments: page.map((c) => ({ ...commentJson(c), replies: replies.filter((r) => r.parent_id === c.id).map(commentJson) })),
     next_cursor: top.length > limit ? String(page[page.length - 1]!.id) : null,
@@ -103,7 +154,6 @@ export interface NewComment {
   github: string | null;
   developer: boolean;
   body: string;
-  /** The comment it answers; a reply to a reply answers that reply's comment. */
   parentId: number | null;
 }
 
@@ -117,53 +167,74 @@ export function cleanComment(body: string): string {
 }
 
 /**
- * Post a comment. The limits are checked in the statement that inserts it, so comments posted at
- * the same moment cannot all pass them: D1 runs one write at a time.
+ * Post a comment. Serializes per-user and per-thread checks using PG transaction advisory locks so
+ * concurrent requests cannot bypass burst/daily limits or MAX_REPLIES under MVCC.
  */
 export async function addComment(env: Env, c: NewComment): Promise<{ comment: Comment } | { problem: CommentProblem }> {
   const body = cleanComment(c.body);
   if (!body) return { problem: "empty" };
   if ([...body].length > MAX_COMMENT_CHARS) return { problem: "too_long" };
   const now = Date.now();
-  let parent: number | null = null;
-  if (c.parentId !== null) {
-    const p = await env.DB.prepare("SELECT id, parent_id FROM comments WHERE id = ? AND repo = ? AND deleted_at IS NULL").bind(c.parentId, c.repo).first<{ id: number; parent_id: number | null }>();
-    if (!p) return { problem: "no_parent" };
-    parent = p.parent_id ?? p.id;
-  }
-  const [inserted] = await env.DB.batch<CommentRow>([
-    env.DB.prepare(
+  return withTransaction(env, async (client) => {
+    await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`comment:user:${c.userId}`]);
+    let parent: number | null = null;
+    if (c.parentId !== null) {
+      const p = await queryOne<{ id: number; parent_id: number | null }>(
+        client,
+        "SELECT id, parent_id FROM comments WHERE id = $1 AND repo = $2 AND deleted_at IS NULL",
+        [c.parentId, c.repo],
+      );
+      if (!p) return { problem: "no_parent" as const };
+      parent = p.parent_id ?? p.id;
+      await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`comment:parent:${parent}`]);
+    }
+    const counts = await queryOne<{ burst: number; daily: number; replies: number }>(
+      client,
+      `SELECT
+         (SELECT COUNT(*)::integer FROM comments WHERE user_id = $1 AND created_at > $2) AS burst,
+         (SELECT COUNT(*)::integer FROM comments WHERE user_id = $1 AND created_at > $3) AS daily,
+         CASE WHEN $4::bigint IS NULL THEN 0
+              ELSE (SELECT COUNT(*)::integer FROM comments WHERE repo = $5 AND parent_id = $4::bigint AND deleted_at IS NULL)
+         END AS replies`,
+      [c.userId, fromMs(now - BURST.windowMs), fromMs(now - DAILY.windowMs), parent, c.repo],
+    );
+    if ((counts?.burst ?? 0) >= BURST.max || (counts?.daily ?? 0) >= DAILY.max) {
+      return { problem: "rate_limited" as const };
+    }
+    if (parent !== null && (counts?.replies ?? 0) >= MAX_REPLIES) {
+      return { problem: "thread_full" as const };
+    }
+    const inserted = await queryOne(
+      client,
       `INSERT INTO comments (repo, parent_id, user_id, author_name, author_image, author_github, developer, body, created_at)
-       SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9
-        WHERE (SELECT COUNT(*) FROM comments WHERE user_id = ?3 AND created_at > ?10) < ?11
-          AND (SELECT COUNT(*) FROM comments WHERE user_id = ?3 AND created_at > ?12) < ?13
-          AND (?2 IS NULL OR (SELECT COUNT(*) FROM comments WHERE repo = ?1 AND parent_id = ?2 AND deleted_at IS NULL) < ?14)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
        RETURNING *`,
-    ).bind(c.repo, parent, c.userId, c.name.slice(0, 80) || "?", c.image, c.github, c.developer ? 1 : 0, body, now, now - BURST.windowMs, BURST.max, now - DAILY.windowMs, DAILY.max, MAX_REPLIES),
-    recountComments(env, c.repo),
-  ]);
-  const row = inserted?.results[0];
-  if (row) return { comment: commentJson(row) };
-  if (parent !== null) {
-    const replies = await env.DB.prepare("SELECT COUNT(*) AS n FROM comments WHERE repo = ? AND parent_id = ? AND deleted_at IS NULL").bind(c.repo, parent).first<{ n: number }>();
-    if ((replies?.n ?? 0) >= MAX_REPLIES) return { problem: "thread_full" };
-  }
-  return { problem: "rate_limited" };
+      [c.repo, parent, c.userId, c.name.slice(0, 80) || "?", c.image, c.github, c.developer, body, fromMs(now)],
+    );
+    await client.query("UPDATE gizlets SET comment_count = comment_count + 1 WHERE repo = $1", [c.repo]);
+    return { comment: commentJson(normalizeComment(inserted!)) };
+  });
 }
 
-/**
- * Delete a comment: its author may, or an admin (`userId` null). Its replies stay; it keeps its
- * place while they do. The comment as it was, or null when there is no such comment of theirs.
- */
+/** Delete a comment: its author may, or an admin (`userId` null). */
 export async function deleteComment(env: Env, id: number, userId: string | null): Promise<CommentRow | null> {
-  const row = await env.DB.prepare("SELECT * FROM comments WHERE id = ? AND deleted_at IS NULL").bind(id).first<CommentRow>();
-  if (!row || (userId !== null && row.user_id !== userId)) return null;
-  await env.DB.batch([env.DB.prepare("UPDATE comments SET deleted_at = ?, body = '' WHERE id = ?").bind(Date.now(), id), recountComments(env, row.repo)]);
-  return row;
+  return withTransaction(env, async (client) => {
+    const existing = await queryOne(client, "SELECT * FROM comments WHERE id = $1 AND deleted_at IS NULL FOR UPDATE", [id]);
+    if (!existing) return null;
+    const row = normalizeComment(existing);
+    if (userId !== null && row.user_id !== userId) return null;
+    await client.query("UPDATE comments SET deleted_at = $1, body = '' WHERE id = $2", [new Date(), id]);
+    await client.query("UPDATE gizlets SET comment_count = GREATEST(0, comment_count - 1) WHERE repo = $1", [row.repo]);
+    return row;
+  });
 }
 
 /** Ids of the user's comments on a gizlet, so pages offer to delete them. */
 export async function myComments(env: Env, repo: string, userId: string): Promise<number[]> {
-  const { results } = await env.DB.prepare("SELECT id FROM comments WHERE repo = ? AND user_id = ? AND deleted_at IS NULL ORDER BY id DESC LIMIT 500").bind(repo, userId).all<{ id: number }>();
-  return results.map((r) => r.id);
+  const rows = await queryAll<{ id: number }>(
+    pgWrite(env),
+    "SELECT id FROM comments WHERE repo = $1 AND user_id = $2 AND deleted_at IS NULL ORDER BY id DESC LIMIT 500",
+    [repo, userId],
+  );
+  return rows.map((r) => Number(r.id));
 }

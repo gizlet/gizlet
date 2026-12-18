@@ -1,6 +1,18 @@
 /** Indexing releases into the registry, and deciding what is listed. */
 import { WEB_TARGET } from "./check";
-import { channelState, isBlocked, notBlocked, parse, pickInstall, type GizletRow, type ReleaseRow, type ReleaseSource, type Visibility } from "./db";
+import {
+  channelState,
+  isBlocked,
+  normalizeGizletRow,
+  normalizeReleaseRow,
+  notBlocked,
+  parse,
+  pickInstall,
+  type GizletRow,
+  type ReleaseRow,
+  type ReleaseSource,
+  type Visibility,
+} from "./db";
 import {
   assertIndexingAllowed,
   clearTakedown,
@@ -16,6 +28,17 @@ import { fetchGizletToml, NotFound, reader, repositoryById, repositoryIdAt, type
 import type { Pool } from "pg";
 import { bindLinks } from "./links";
 import { queueMirror } from "./mirror";
+import {
+  fromMs,
+  isGizletDeletedError,
+  markExploreFacetsDirty,
+  pgWrite,
+  queryAll,
+  queryExec,
+  queryOne,
+  toMs,
+  withTransaction,
+} from "./pg";
 import { deletePrefix } from "./r2";
 import { isHostedKey, repoRef, type RepoRef } from "./repo";
 import { validateSpecDependencies } from "./runtimes";
@@ -81,8 +104,11 @@ export async function indexRelease(env: Env, ref: RepoRef, tag: string, opts: In
   const source: ReleaseSource = opts.source ?? (isHostedKey(ref.key) ? "uploaded" : "github");
   if (opts.validateDependencies) await validateSpecDependencies(env, ref.key, spec, source === "uploaded" ? "dev" : channelOf(spec.version));
   const now = Date.now();
+  const nowDate = fromMs(now);
   const specJson = JSON.stringify(spec);
-  const existing = await env.DB.prepare("SELECT * FROM releases WHERE repo = ? AND tag = ?").bind(ref.key, tag).first<ReleaseRow>();
+  const db = pgWrite(env);
+  const existingRaw = await queryOne<Record<string, unknown>>(db, "SELECT * FROM releases WHERE repo = $1 AND tag = $2", [ref.key, tag]);
+  const existing = existingRaw ? normalizeReleaseRow(existingRaw) : null;
   // Passive refreshes from GitHub must not overwrite a release created via in-page upload or promotion;
   // an explicit CI publish passes force: true and takes precedence.
   if (!opts.force && existing && existing.source && existing.source !== "github" && source === "github") return existing;
@@ -99,84 +125,90 @@ export async function indexRelease(env: Env, ref: RepoRef, tag: string, opts: In
   const display = opts.display ?? (opts.info ? { owner: opts.info.owner, name: opts.info.name } : undefined);
   const owner = display?.owner ?? ref.owner;
   const name = display?.name ?? ref.name;
-  const isPrivate = opts.info ? (opts.info.private ? 1 : 0) : null;
+  const isPrivate = opts.info ? Boolean(opts.info.private) : null;
 
   const learned = learnedId;
-  const stmts: D1PreparedStatement[] = [
-    env.DB.prepare(
-      `INSERT INTO gizlets (repo, owner, name_repo, repository_id, app_id, name, created_at, updated_at, checked_at, private)
-       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, coalesce(?11, 0))
-       ON CONFLICT (repo) DO UPDATE SET checked_at = excluded.checked_at,
-         repository_id = coalesce(excluded.repository_id, gizlets.repository_id),
-         owner = CASE WHEN ?10 THEN excluded.owner ELSE gizlets.owner END,
-         name_repo = CASE WHEN ?10 THEN excluded.name_repo ELSE gizlets.name_repo END,
-         private = coalesce(?11, gizlets.private)`,
-    ).bind(ref.key, owner, name, learned, spec.id, spec.name, now, now, now, display ? 1 : 0, isPrivate),
-    env.DB.prepare("DELETE FROM misses WHERE repo = ?").bind(ref.key),
-    // Short links set while the id was unknown follow the repository from now on (src/links.ts).
-    ...(learned != null ? bindLinks(env, ref.key, learned) : []),
-  ];
-  if (!unchanged) {
-    stmts.push(
-      env.DB.prepare(
-        // The repository it is indexed from: the id learnt now, else the gizlet's, as the statement above left it.
-        `INSERT INTO releases (repo, tag, version, status, error, warnings, spec_json, mirrored, published_at, updated_at, repository_id, source)
-         VALUES (?1, ?2, ?3, 'pending', NULL, '[]', ?4, 0, ?5, ?6, coalesce(?7, (SELECT repository_id FROM gizlets WHERE repo = ?1)), ?8)
-         ON CONFLICT (repo, tag) DO UPDATE SET version = excluded.version, status = 'pending', error = NULL, warnings = '[]',
-           spec_json = excluded.spec_json, mirrored = 0, updated_at = excluded.updated_at, revision = releases.revision + 1,
-           scan = NULL, scan_report = NULL, repository_id = excluded.repository_id, source = excluded.source`,
-      ).bind(ref.key, tag, spec.version, specJson, now, now, learned, source),
-      env.DB.prepare("DELETE FROM packages WHERE repo = ? AND tag = ?").bind(ref.key, tag),
-      // Keep older revisions' release_assets rows until settle() cleans revision < current, so
-      // force-republishing a tag can reclaim superseded <repo>/assets/<sha256>.gzla objects.
-      // For uploaded builds, size, sha256 and direct blob object are known immediately; GitHub releases learn them during mirroring.
-      ...spec.packages.map((p) => {
-        const up = opts.uploadedPackages?.get(`${p.target} ${p.tier}`);
-        const assetsJson = JSON.stringify(p.assets ?? []);
-        const split = packageSplitLevel(spec, p);
-        return env.DB.prepare(
-          "INSERT INTO packages (repo, tag, file, target, tier, entry, size, sha256, object, revision, assets_json, split) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, (SELECT revision FROM releases WHERE repo = ?1 AND tag = ?2), ?10, ?11)",
-        ).bind(ref.key, tag, p.file, p.target, p.tier, p.entry ?? "", up?.size ?? null, up?.sha256 ?? null, up?.object ?? null, assetsJson, split);
-      }),
-      ...(spec.assets ?? []).map((a) => {
-        const hosted = a.download !== false;
-        const up = hosted ? opts.uploadedAssets?.get(a.name) : undefined;
-        return env.DB.prepare(
-          `INSERT INTO release_assets (
-             repo, tag, revision, name, file, mount, size, sha256, object,
-             kind, download, required, title, titles_json, detect_json
-           ) VALUES (
-             ?1, ?2, (SELECT revision FROM releases WHERE repo = ?1 AND tag = ?2),
-             ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14
-           )`,
-        ).bind(
-          ref.key,
-          tag,
-          a.name,
-          hosted ? a.file : "",
-          a.mount,
-          up?.size ?? null,
-          up?.sha256 ?? null,
-          up?.object ?? null,
-          a.kind ?? "dir",
-          hosted ? 1 : 0,
-          a.required === false ? 0 : 1,
-          a.title ?? null,
-          a.titles && Object.keys(a.titles).length ? JSON.stringify(a.titles) : null,
-          a.detect?.length ? JSON.stringify(a.detect) : null,
-        );
-      }),
-    );
-  }
   try {
-    await env.DB.batch(stmts);
+    await withTransaction(env, async (client) => {
+      await client.query(
+        `INSERT INTO gizlets (repo, owner, name_repo, repository_id, app_id, name, created_at, updated_at, checked_at, private)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, COALESCE($11, false))
+         ON CONFLICT (repo) DO UPDATE SET checked_at = EXCLUDED.checked_at,
+           repository_id = COALESCE(EXCLUDED.repository_id, gizlets.repository_id),
+           owner = CASE WHEN $10 THEN EXCLUDED.owner ELSE gizlets.owner END,
+           name_repo = CASE WHEN $10 THEN EXCLUDED.name_repo ELSE gizlets.name_repo END,
+           private = COALESCE($11, gizlets.private)`,
+        [ref.key, owner, name, learned, spec.id, spec.name, nowDate, nowDate, nowDate, Boolean(display), isPrivate],
+      );
+      await client.query("DELETE FROM misses WHERE repo = $1", [ref.key]);
+      // Short links set while the id was unknown follow the repository from now on (src/links.ts).
+      if (learned != null) await bindLinks(client, ref.key, learned);
+      if (!unchanged) {
+        // The repository it is indexed from: the id learnt now, else the gizlet's, as the statement above left it.
+        const revRow = await queryOne<{ revision: number }>(
+          client,
+          `INSERT INTO releases (repo, tag, version, status, error, warnings, spec_json, mirrored, published_at, updated_at, repository_id, source)
+           VALUES ($1, $2, $3, 'pending', NULL, '[]'::jsonb, $4::jsonb, false, $5, $6, COALESCE($7, (SELECT repository_id FROM gizlets WHERE repo = $1)), $8)
+           ON CONFLICT (repo, tag) DO UPDATE SET version = EXCLUDED.version, status = 'pending', error = NULL, warnings = '[]'::jsonb,
+             spec_json = EXCLUDED.spec_json, mirrored = false, updated_at = EXCLUDED.updated_at, revision = releases.revision + 1,
+             scan = NULL, scan_report = NULL, repository_id = EXCLUDED.repository_id, source = EXCLUDED.source
+           RETURNING revision`,
+          [ref.key, tag, spec.version, specJson, nowDate, nowDate, learned, source],
+        );
+        const revision = revRow!.revision;
+        await client.query("DELETE FROM packages WHERE repo = $1 AND tag = $2", [ref.key, tag]);
+        // Keep older revisions' release_assets rows until settle() cleans revision < current, so
+        // force-republishing a tag can reclaim superseded <repo>/assets/<sha256>.gzla objects.
+        // For uploaded builds, size, sha256 and direct blob object are known immediately; GitHub releases learn them during mirroring.
+        for (const p of spec.packages) {
+          const up = opts.uploadedPackages?.get(`${p.target} ${p.tier}`);
+          const assetsJson = JSON.stringify(p.assets ?? []);
+          const split = packageSplitLevel(spec, p);
+          await client.query(
+            `INSERT INTO packages (repo, tag, file, target, tier, entry, size, sha256, object, revision, assets_json, split)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12)`,
+            [ref.key, tag, p.file, p.target, p.tier, p.entry ?? "", up?.size ?? null, up?.sha256 ?? null, up?.object ?? null, revision, assetsJson, split],
+          );
+        }
+        for (const a of spec.assets ?? []) {
+          const hosted = a.download !== false;
+          const up = hosted ? opts.uploadedAssets?.get(a.name) : undefined;
+          await client.query(
+            `INSERT INTO release_assets (
+               repo, tag, revision, name, file, mount, size, sha256, object,
+               kind, download, required, title, titles_json, detect_json
+             ) VALUES (
+               $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14::jsonb, $15::jsonb
+             )`,
+            [
+              ref.key,
+              tag,
+              revision,
+              a.name,
+              hosted ? a.file : "",
+              a.mount,
+              up?.size ?? null,
+              up?.sha256 ?? null,
+              up?.object ?? null,
+              a.kind ?? "dir",
+              hosted,
+              a.required !== false,
+              a.title ?? null,
+              a.titles && Object.keys(a.titles).length ? JSON.stringify(a.titles) : null,
+              a.detect?.length ? JSON.stringify(a.detect) : null,
+            ],
+          );
+        }
+      }
+    });
   } catch (error) {
-    if (await isDeletedGizlet(env, ref.key)) throw new NotFound(`${ref.key} was deleted`);
+    if (isGizletDeletedError(error) || (await isDeletedGizlet(env, ref.key))) throw new NotFound(`${ref.key} was deleted`);
     throw error;
   }
   await refreshLatest(env, ref.key);
-  const rel = await env.DB.prepare("SELECT * FROM releases WHERE repo = ? AND tag = ?").bind(ref.key, tag).first<ReleaseRow>();
-  if (!rel) throw new NotFound(`${ref.key} ${tag} is no longer indexed`);
+  const relRaw = await queryOne<Record<string, unknown>>(db, "SELECT * FROM releases WHERE repo = $1 AND tag = $2", [ref.key, tag]);
+  if (!relRaw) throw new NotFound(`${ref.key} ${tag} is no longer indexed`);
+  const rel = normalizeReleaseRow(relRaw);
   // A new revision needs a job; a lost one is queued again by the cron (requeueStuck).
   if (!unchanged) await queueMirror(env, ref.key, tag, rel.revision);
   return rel;
@@ -200,6 +232,7 @@ export async function refreshLatest(env: Env, repo: string): Promise<void> {
   }
   await updateVisibility(env, repo, newestReady);
   await rescore(env, repo);
+  await markExploreFacetsDirty(env).catch((e: unknown) => console.error("facets dirty failed", repo, e));
   // A release that opts out of the lists, or back in, unlists or lists it.
   await noteListing(env, repo, before, null, authorCheck(env, null)).catch((e: unknown) => console.error("listing event failed", repo, e));
 }
@@ -213,12 +246,13 @@ const COPY_ATTEMPTS = 4;
  * or before one changed state, must not overwrite what a newer refresh derived, such as an opt-out.
  */
 async function copyLatest(env: Env, repo: string): Promise<{ written: boolean; newestReady: ReleaseRow | null }> {
-  const [g, { results: all }] = await Promise.all([
-    env.DB.prepare("SELECT stable_tag FROM gizlets WHERE repo = ?").bind(repo).first<{ stable_tag: string | null }>(),
-    env.DB.prepare("SELECT * FROM releases WHERE repo = ?").bind(repo).all<ReleaseRow>(),
+  const db = pgWrite(env);
+  const [g, rawAll] = await Promise.all([
+    queryOne<{ stable_tag: string | null }>(db, "SELECT stable_tag FROM gizlets WHERE repo = $1", [repo]),
+    queryAll<Record<string, unknown>>(db, "SELECT * FROM releases WHERE repo = $1", [repo]),
   ]);
+  const all = rawAll.map(normalizeReleaseRow);
   const stableTag = g?.stable_tag ?? null;
-  const unchanged = `${releasesSnapshotSql("?")} = ? AND stable_tag IS ?`;
   const snapshot = releasesSnapshot(all);
   const results = all.filter((r) => r.status !== "failed");
   const ready = results.filter((r) => r.status === "ready").sort(byVersion);
@@ -232,24 +266,31 @@ async function copyLatest(env: Env, repo: string): Promise<{ written: boolean; n
       ? [...all].filter((r) => r.tag === latest.tag || ((r.source ?? "github") === "github" && channelOf(r.version) === "stable")).sort(byVersion)[0]
       : [...all].sort(byVersion)[0]
     : undefined;
-  let written: D1Result;
+  let changes: number;
   if (!latest) {
-    written = await env.DB.prepare(`UPDATE gizlets SET latest_tag = NULL, version = NULL WHERE repo = ? AND ${unchanged}`)
-      .bind(repo, repo, snapshot, stableTag)
-      .run();
+    changes = await queryExec(
+      db,
+      `UPDATE gizlets SET latest_tag = NULL, version = NULL
+        WHERE repo = $1 AND ${releasesSnapshotSql("$1")} = $2 AND stable_tag IS NOT DISTINCT FROM $3`,
+      [repo, snapshot, stableTag],
+    );
   } else {
     const idx = storedSpec(latest.spec_json, repo);
     const publish = idx.publish !== false && optedIn(newest!);
     const targets = [...new Set(idx.packages.map((p) => p.target))].sort();
     const tiers = [...new Set(idx.packages.map((p) => p.tier))].sort();
     const requiresLocalAssets = (idx.assets ?? []).some((a) => a.download === false && a.required !== false);
-    written = await env.DB.prepare(
-      `UPDATE gizlets SET app_id = ?, name = ?, names = ?, description = ?, descriptions = ?, kind = ?, category = ?, platform = ?, tags = ?, color = ?, license = ?, links = ?,
-         icon = ?, cover = ?, pattern = ?, screenshots = ?, about = ?, controls = ?, targets = ?, tiers = ?, version = ?, publish = ?, web_play = ?, background = ?, permissions = ?,
-         updated_at = CASE WHEN latest_tag IS ? THEN updated_at ELSE ? END, latest_tag = ?
-       WHERE repo = ? AND ${unchanged}`,
-    )
-      .bind(
+    const webPlay = latest.status === "ready" && !requiresLocalAssets && (idx.web_play || targets.includes(WEB_TARGET));
+    changes = await queryExec(
+      db,
+      `UPDATE gizlets SET app_id = $1, name = $2, names = $3::jsonb, description = $4, descriptions = $5::jsonb,
+         kind = $6, category = $7, platform = $8, tags = $9::text[], color = $10, license = $11, links = $12::jsonb,
+         icon = $13, cover = $14, pattern = $15, screenshots = $16::jsonb, about = $17::jsonb, controls = $18::jsonb,
+         targets = $19::text[], tiers = $20::text[], version = $21, publish = $22, web_play = $23,
+         background = $24::text[], permissions = $25::text[],
+         updated_at = CASE WHEN latest_tag IS NOT DISTINCT FROM $26 THEN updated_at ELSE $27 END, latest_tag = $26
+       WHERE repo = $28 AND ${releasesSnapshotSql("$28")} = $29 AND stable_tag IS NOT DISTINCT FROM $30`,
+      [
         idx.id,
         idx.name,
         JSON.stringify(idx.names),
@@ -258,7 +299,7 @@ async function copyLatest(env: Env, repo: string): Promise<{ written: boolean; n
         idx.kind,
         idx.category,
         idx.kind === "app" ? (idx.platform ?? null) : null,
-        JSON.stringify(idx.tags),
+        idx.tags,
         idx.color,
         idx.license,
         JSON.stringify(idx.links ?? {}),
@@ -268,26 +309,22 @@ async function copyLatest(env: Env, repo: string): Promise<{ written: boolean; n
         JSON.stringify(idx.screenshots),
         JSON.stringify(idx.about),
         JSON.stringify(idx.controls),
-        JSON.stringify(targets),
-        JSON.stringify(tiers),
+        targets,
+        tiers,
         latest.version,
-        publish ? 1 : 0,
-        // Playable online: the shown release is ready, has no required local-only asset slot,
-        // and ships a web package or a GitHub Pages game.
-        latest.status === "ready" && !requiresLocalAssets && (idx.web_play || targets.includes(WEB_TARGET)) ? 1 : 0,
-        JSON.stringify(idx.background ?? []),
-        JSON.stringify(idx.kind === "app" ? (idx.permissions ?? []) : []),
+        publish,
+        webPlay,
+        idx.background ?? [],
+        idx.kind === "app" ? (idx.permissions ?? []) : [],
         latest.tag,
-        latest.published_at,
-        latest.tag,
-        repo,
+        fromMs(latest.published_at),
         repo,
         snapshot,
         stableTag,
-      )
-      .run();
+      ],
+    );
   }
-  return { written: written.meta.changes > 0, newestReady: shownReady ?? null };
+  return { written: changes > 0, newestReady: shownReady ?? null };
 }
 
 const byVersion = (a: Pick<ReleaseRow, "version" | "published_at">, b: Pick<ReleaseRow, "version" | "published_at">) =>
@@ -318,7 +355,10 @@ async function updateVisibility(env: Env, repo: string, newestReady: ReleaseRow 
     const warnings = parse<string[]>(newestReady.warnings, []);
     reason = warnings.length ? `${newestReady.tag}: ${warnings.join("; ")}` : AWAITING_APPROVAL;
   }
-  await env.DB.prepare("UPDATE gizlets SET visibility = 'published', visibility_reason = ? WHERE repo = ? AND visibility_locked = 0").bind(reason, repo).run();
+  await pgWrite(env).query(
+    "UPDATE gizlets SET visibility = 'published', visibility_reason = $1 WHERE repo = $2 AND visibility_locked = false",
+    [reason, repo],
+  );
 }
 
 /**
@@ -343,51 +383,67 @@ export async function setVisibility(
   reason: string | null,
   { keepBlocked = false, actor = null, pool = null }: { keepBlocked?: boolean; actor?: Actor | null; pool?: Pool | null } = {},
 ): Promise<boolean> {
-  const unblocked = keepBlocked ? " AND visibility != 'blocked'" : "";
-  const target = await env.DB.prepare("SELECT repo, owner FROM gizlets WHERE repo = ?").bind(repo).first<Pick<GizletRow, "repo" | "owner">>();
+  const db = pgWrite(env);
+  const unblocked = keepBlocked ? " AND visibility <> 'blocked'" : "";
+  const target = await queryOne<Pick<GizletRow, "repo" | "owner">>(db, "SELECT repo, owner FROM gizlets WHERE repo = $1", [repo]);
   if (visibility === "auto") {
-    const res = await env.DB.prepare(`UPDATE gizlets SET visibility_locked = 0 WHERE repo = ?${unblocked}`).bind(repo).run();
-    if (!res.meta.changes) return false;
+    const changes = await queryExec(db, `UPDATE gizlets SET visibility_locked = false WHERE repo = $1${unblocked}`, [repo]);
+    if (!changes) return false;
     if (target) await clearTakedown(env, target, reason);
     await refreshLatest(env, repo);
     return true;
   }
   const before = await listingState(env, repo);
-  const res = await env.DB.prepare(`UPDATE gizlets SET visibility = ?, visibility_reason = ?, visibility_locked = 1 WHERE repo = ?${unblocked}`).bind(visibility, reason, repo).run();
-  if (!res.meta.changes) return false;
+  const changes = await queryExec(
+    db,
+    `UPDATE gizlets SET visibility = $1, visibility_reason = $2, visibility_locked = true WHERE repo = $3${unblocked}`,
+    [visibility, reason, repo],
+  );
+  if (!changes) return false;
   if (visibility === "blocked") {
     await deletePrefix(env, `${repo}/`);
     await deletePrefix(env, `hosted/${repo}/`);
-    await env.DB.batch([
-      env.DB.prepare("UPDATE hosted_blobs SET complete = 0, verified = 0, upload_id = NULL WHERE repo = ?").bind(repo),
-      env.DB.prepare("DELETE FROM hosted_blob_parts WHERE repo = ?").bind(repo),
-    ]);
+    await withTransaction(env, async (client) => {
+      await client.query("UPDATE hosted_blobs SET complete = false, verified = false, upload_id = NULL WHERE repo = $1", [repo]);
+      await client.query("DELETE FROM hosted_blob_parts WHERE repo = $1", [repo]);
+    });
   }
+  await markExploreFacetsDirty(env).catch((e: unknown) => console.error("facets dirty failed", repo, e));
   if ((visibility === "published" || visibility === "listed") && target) await clearTakedown(env, target, reason);
   await noteListing(env, repo, before, actor, authorCheck(env, pool)).catch((e: unknown) => console.error("listing event failed", repo, e));
   return true;
 }
 
-export const isDeletedGizlet = (env: Env, repo: string) =>
-  env.DB.prepare("SELECT 1 FROM deleted_gizlets WHERE repo = ?").bind(repo).first<number>("1");
+export async function isDeletedGizlet(env: Env, repo: string): Promise<number | null> {
+  const row = await queryOne<{ ok: number }>(pgWrite(env), "SELECT 1 AS ok FROM deleted_gizlets WHERE repo = $1", [repo]);
+  return row?.ok ?? null;
+}
 
 async function purgeDeletedFiles(env: Env, repo: string) {
   await deletePrefix(env, `${repo}/`);
   await deletePrefix(env, `hosted/${repo}/`);
-  await env.DB.prepare("UPDATE deleted_gizlets SET purged_at = ? WHERE repo = ?").bind(Date.now(), repo).run();
+  await pgWrite(env).query("UPDATE deleted_gizlets SET purged_at = $1 WHERE repo = $2", [new Date(), repo]);
 }
 
 export async function deleteGizlet(env: Env, repo: string): Promise<boolean> {
-  await env.DB.prepare("INSERT OR IGNORE INTO deleted_gizlets (repo) SELECT repo FROM gizlets WHERE repo = ?").bind(repo).run();
-  const deleted = await env.DB.prepare("SELECT purged_at FROM deleted_gizlets WHERE repo = ?").bind(repo).first<{ purged_at: number }>();
+  const db = pgWrite(env);
+  await db.query(
+    "INSERT INTO deleted_gizlets (repo) SELECT repo FROM gizlets WHERE repo = $1 ON CONFLICT (repo) DO NOTHING",
+    [repo],
+  );
+  const deleted = await queryOne<{ purged_at: Date | null }>(db, "SELECT purged_at FROM deleted_gizlets WHERE repo = $1", [repo]);
   if (!deleted) return false;
+  await markExploreFacetsDirty(env).catch((e: unknown) => console.error("facets dirty failed", repo, e));
   if (!deleted.purged_at) await purgeDeletedFiles(env, repo);
   return true;
 }
 
 export async function retryDeletedFiles(env: Env) {
-  const { results } = await env.DB.prepare("SELECT repo FROM deleted_gizlets WHERE purged_at < ? ORDER BY purged_at LIMIT 20")
-    .bind(Date.now() - 86_400_000).all<{ repo: string }>();
+  const results = await queryAll<{ repo: string }>(
+    pgWrite(env),
+    "SELECT repo FROM deleted_gizlets WHERE purged_at IS NULL OR purged_at < $1 ORDER BY purged_at NULLS FIRST LIMIT 20",
+    [fromMs(Date.now() - 86_400_000)],
+  );
   for (const { repo } of results) {
     await purgeDeletedFiles(env, repo).catch((error: unknown) => console.error("deleted gizlet cleanup failed", repo, error));
   }
@@ -414,7 +470,9 @@ export function scheduleRefreshIfStale(env: Env, g: GizletRow, ref: RepoRef, ctx
  * the background, at most once per REFRESH_AFTER_SECONDS however many views come in.
  */
 export async function ensureGizlet(env: Env, ref: RepoRef, ctx?: Waiter): Promise<GizletRow | null> {
-  const g = await env.DB.prepare("SELECT * FROM gizlets WHERE repo = ?").bind(ref.key).first<GizletRow>();
+  const db = pgWrite(env);
+  const raw = await queryOne<Record<string, unknown>>(db, "SELECT * FROM gizlets WHERE repo = $1", [ref.key]);
+  const g = raw ? normalizeGizletRow(raw) : null;
   // A hosted gizlet changes only when its developer submits a build: there is nothing to look up.
   if (isHostedKey(ref.key)) return g && (g.latest_tag || isBlocked(g.visibility)) ? g : null;
   if (g?.latest_tag) {
@@ -422,11 +480,11 @@ export async function ensureGizlet(env: Env, ref: RepoRef, ctx?: Waiter): Promis
     return g;
   }
   if (g && isBlocked(g.visibility)) return g;
-  if (!g && await isDeletedGizlet(env, ref.key)) return null;
+  if (!g && (await isDeletedGizlet(env, ref.key))) return null;
   // Known repository whose releases all failed: don't refetch on every visit.
   if (g && Date.now() - g.checked_at < MISS_TTL_MS) return null;
-  const miss = await env.DB.prepare("SELECT checked_at FROM misses WHERE repo = ?").bind(ref.key).first<{ checked_at: number }>();
-  if (miss && Date.now() - miss.checked_at < MISS_TTL_MS) return null;
+  const miss = await queryOne<{ checked_at: Date }>(db, "SELECT checked_at FROM misses WHERE repo = $1", [ref.key]);
+  if (miss && Date.now() - toMs(miss.checked_at) < MISS_TTL_MS) return null;
   if ((await strikeStatus(env, ownerKeyForGithub(ref.owner))).blocked) return null;
   try {
     const src = await reader(env, ref);
@@ -436,12 +494,16 @@ export async function ensureGizlet(env: Env, ref: RepoRef, ctx?: Waiter): Promis
   } catch (e) {
     if (e instanceof RepeatInfringerError || e instanceof RemovedReleaseError) return null;
     if (e instanceof NotFound || e instanceof IndexError) {
-      await env.DB.prepare("INSERT OR REPLACE INTO misses (repo, checked_at) VALUES (?, ?)").bind(ref.key, Date.now()).run();
+      await db.query(
+        "INSERT INTO misses (repo, checked_at) VALUES ($1, $2) ON CONFLICT (repo) DO UPDATE SET checked_at = EXCLUDED.checked_at",
+        [ref.key, new Date()],
+      );
       return null;
     }
     throw e;
   }
-  const fresh = await env.DB.prepare("SELECT * FROM gizlets WHERE repo = ?").bind(ref.key).first<GizletRow>();
+  const freshRaw = await queryOne<Record<string, unknown>>(db, "SELECT * FROM gizlets WHERE repo = $1", [ref.key]);
+  const fresh = freshRaw ? normalizeGizletRow(freshRaw) : null;
   return fresh?.latest_tag ? fresh : null;
 }
 
@@ -461,11 +523,14 @@ export async function ensureGizlet(env: Env, ref: RepoRef, ctx?: Waiter): Promis
  * and nothing is indexed this time.
  */
 export async function refreshGizlet(env: Env, ref: RepoRef, olderThanMs: number): Promise<boolean> {
+  const db = pgWrite(env);
   const now = Date.now();
-  const claim = await env.DB.prepare(`UPDATE gizlets SET checked_at = ? WHERE repo = ? AND checked_at <= ? AND ${notBlocked("gizlets")}`)
-    .bind(now, ref.key, now - olderThanMs)
-    .run();
-  if (!claim.meta.changes) return false;
+  const claim = await queryExec(
+    db,
+    `UPDATE gizlets SET checked_at = $1 WHERE repo = $2 AND checked_at <= $3 AND ${notBlocked("gizlets")}`,
+    [fromMs(now), ref.key, fromMs(now - olderThanMs)],
+  );
+  if (!claim) return false;
   if (isHostedKey(ref.key)) {
     // Nothing to read again; downloads still move its score.
     await rescore(env, ref.key);
@@ -474,7 +539,7 @@ export async function refreshGizlet(env: Env, ref: RepoRef, olderThanMs: number)
   try {
     const src = await reader(env, ref);
     const [tag, info] = await Promise.all([src.latestTag(), src.info()]);
-    const bound = await env.DB.prepare("SELECT repository_id FROM gizlets WHERE repo = ?").bind(ref.key).first<{ repository_id: number | null }>();
+    const bound = await queryOne<{ repository_id: number | null }>(db, "SELECT repository_id FROM gizlets WHERE repo = $1", [ref.key]);
     if (bound?.repository_id != null) {
       // The app reads the repository with its id; the public web has none, so ask GitHub.
       const id = info ? info.id : await repositoryIdAt(env, ref);
@@ -485,19 +550,14 @@ export async function refreshGizlet(env: Env, ref: RepoRef, olderThanMs: number)
         const moved = await repositoryById(env, bound.repository_id);
         if (moved === undefined) return true;
         if (moved) await keepMoved(env, ref, bound.repository_id, moved);
-        await env.DB.prepare("UPDATE gizlets SET repository_id = ? WHERE repo = ?").bind(id, ref.key).run();
+        await db.query("UPDATE gizlets SET repository_id = $1 WHERE repo = $2", [id, ref.key]);
       }
     }
     if (info) {
-      await env.DB.batch([
-        env.DB.prepare("UPDATE gizlets SET private = ?, repository_id = coalesce(repository_id, ?), owner = ?, name_repo = ? WHERE repo = ?").bind(
-          info.private ? 1 : 0,
-          info.id,
-          info.owner,
-          info.name,
-          ref.key,
-        ),
-      ]);
+      await db.query(
+        "UPDATE gizlets SET private = $1, repository_id = COALESCE(repository_id, $2), owner = $3, name_repo = $4 WHERE repo = $5",
+        [Boolean(info.private), info.id, info.owner, info.name, ref.key],
+      );
     }
     if (tag) {
       await indexRelease(env, ref, tag, { reader: src, info }).catch((e: unknown) => {
@@ -522,14 +582,18 @@ async function keepMoved(env: Env, from: RepoRef, id: number, now: RepoInfo): Pr
       if (!(e instanceof NotFound || e instanceof IndexError)) throw e;
     });
   }
-  await env.DB.prepare("UPDATE gizlets SET repository_id = ? WHERE repo = ? AND repository_id IS NULL").bind(id, ref.key).run();
+  await pgWrite(env).query("UPDATE gizlets SET repository_id = $1 WHERE repo = $2 AND repository_id IS NULL", [id, ref.key]);
 }
 
-/** Cron: refresh gizlets nobody viewed recently. */
+/** Cron: refresh GitHub gizlets nobody viewed recently (uses gizlets_github_stale_idx). */
 export async function refreshStale(env: Env): Promise<void> {
-  const { results } = await env.DB.prepare(`SELECT owner, name_repo, repo FROM gizlets WHERE ${notBlocked("gizlets")} AND checked_at < ? ORDER BY checked_at LIMIT 40`)
-    .bind(Date.now() - STALE_AFTER_MS)
-    .all<{ owner: string; name_repo: string; repo: string }>();
+  const results = await queryAll<{ owner: string; name_repo: string; repo: string }>(
+    pgWrite(env),
+    `SELECT owner, name_repo, repo FROM gizlets
+      WHERE ${notBlocked("gizlets")} AND repo LIKE 'github.com/%' AND checked_at < $1
+      ORDER BY checked_at ASC LIMIT 40`,
+    [fromMs(Date.now() - STALE_AFTER_MS)],
+  );
   for (const g of results) {
     await refreshGizlet(env, { owner: g.owner, name: g.name_repo, key: g.repo }, STALE_AFTER_MS).catch((e: unknown) => console.error("refresh failed", g.repo, e));
   }
@@ -545,12 +609,12 @@ export async function refreshStale(env: Env): Promise<void> {
 export async function pickInstallRecovering(env: Env, g: GizletRow, target: string, tier: Tier, channel: Channel = "stable") {
   const pkg = await pickInstall(env, g.repo, target, tier, { channel });
   if (pkg || g.repository_id == null) return pkg;
-  const { results } = await env.DB.prepare(
+  const results = await queryAll<{ tag: string; version: string; source: ReleaseSource; tier: Tier }>(
+    pgWrite(env),
     `SELECT r.tag, r.version, r.source, p.tier FROM releases r JOIN packages p ON p.repo = r.repo AND p.tag = r.tag AND p.revision = r.revision
-      WHERE r.repo = ? AND p.target = ? AND r.status = 'ready' AND r.repository_id IS NOT ?`,
-  )
-    .bind(g.repo, target, g.repository_id)
-    .all<{ tag: string; version: string; source: ReleaseSource; tier: Tier }>();
+      WHERE r.repo = $1 AND p.target = $2 AND r.status = 'ready' AND r.repository_id IS DISTINCT FROM $3`,
+    [g.repo, target, g.repository_id],
+  );
   const eligible = (p: { tag: string; version: string; source: ReleaseSource }) =>
     channel === "dev" ||
     (g.stable_tag != null &&

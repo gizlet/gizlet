@@ -12,4 +12,4 @@ export function releasesSnapshot(rows: readonly { tag: string; revision: number;
 
 /** SQL: the same fingerprint of the releases of the repository bound to `param`, read when the statement runs. */
 export const releasesSnapshotSql = (param: string) =>
-  `(SELECT coalesce(group_concat(s, char(10)), '') FROM (SELECT tag || ' ' || revision || ' ' || status AS s FROM releases WHERE repo = ${param} ORDER BY s))`;
+  `(SELECT COALESCE(string_agg(s, E'\\n' ORDER BY s), '') FROM (SELECT tag || ' ' || revision || ' ' || status AS s FROM releases WHERE repo = ${param}) t)`;

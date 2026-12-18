@@ -23,6 +23,18 @@ import { hostedRef, isHostedKey, pagePath, repoRef, slugOk, type RepoRef } from 
 import { validateSpecDependencies } from "./runtimes";
 import { compareVersions, IndexError, MAX_PACKAGE_BYTES, MAX_TOML_BYTES, packageAssetsSchema, parseGizletToml, platformOf, storedSpec, type AssetKind, type Category, type DetectRule, type GamePlatform, type GizletToml, type Kind, type Platform, type Tier } from "./schema";
 import { MAX_WEB_PACKAGE, WEB_TARGET } from "./check";
+import {
+  fromMs,
+  fromMsOrNull,
+  isPgCode,
+  pgWrite,
+  queryAll,
+  queryExec,
+  queryOne,
+  toMs,
+  toMsOrNull,
+  withTransaction,
+} from "./pg";
 
 /** Every part of a blob except its last is 16 MiB (over R2's 5 MiB minimum, <20s on slow links). */
 export const DEFAULT_PART_SIZE = 16 * 1024 * 1024;
@@ -64,13 +76,28 @@ export interface HostedRow {
   promoting_at: number | null;
   github_repository_id: number | null;
   github_repo: string | null;
-  github_private: number | null;
+  github_private: boolean | number | null;
   github_default_branch: string | null;
   github_branch_checked_at: number | null;
   github_bound_by: string | null;
   github_bound_at: number | null;
   created_at: number;
   deleted_at: number | null;
+}
+
+function normalizeHostedRow(raw: Record<string, unknown>): HostedRow {
+  return {
+    ...(raw as unknown as HostedRow),
+    repository_id: Number(raw.repository_id),
+    next_build: Number(raw.next_build ?? 1),
+    github_repository_id: raw.github_repository_id == null ? null : Number(raw.github_repository_id),
+    github_private: raw.github_private == null ? null : Boolean(raw.github_private),
+    promoting_at: toMsOrNull(raw.promoting_at as Date | string | number | null),
+    github_branch_checked_at: toMsOrNull(raw.github_branch_checked_at as Date | string | number | null),
+    github_bound_at: toMsOrNull(raw.github_bound_at as Date | string | number | null),
+    created_at: toMs(raw.created_at as Date | string | number),
+    deleted_at: toMsOrNull(raw.deleted_at as Date | string | number | null),
+  };
 }
 
 export interface BuildRow {
@@ -87,6 +114,16 @@ export interface BuildRow {
   created_at: number;
   expires_at: number;
   submitted_at: number | null;
+}
+
+function normalizeBuildRow(raw: Record<string, unknown>): BuildRow {
+  return {
+    ...(raw as unknown as BuildRow),
+    build: Number(raw.build),
+    created_at: toMs(raw.created_at as Date | string | number),
+    expires_at: toMs(raw.expires_at as Date | string | number),
+    submitted_at: toMsOrNull(raw.submitted_at as Date | string | number | null),
+  };
 }
 
 /** A refusal the API answers as `{"error": {"code", "message", ...extra}}`. */
@@ -135,7 +172,7 @@ export function extractUploadToken(req: Request): string | null {
 }
 
 /**
- * Verify a build-scoped `gzu_...` upload token against D1 only (zero Postgres / GitHub API calls).
+ * Verify a build-scoped `gzu_...` upload token against Postgres (zero GitHub API calls).
  */
 export async function verifyBuildUploadToken(
   env: Env,
@@ -147,22 +184,26 @@ export async function verifyBuildUploadToken(
   const token = extractUploadToken(req);
   if (!token) throw new HostedProblem(401, "unauthorized", "send the build upload_token: Authorization: Bearer gzu_...");
   if (!Number.isSafeInteger(buildNumber) || buildNumber < 1) throw new HostedProblem(404, "not_found", `${repo} has no build ${buildNumber}`);
+  const db = pgWrite(env);
   const hash = await sha256Hex(token);
-  const row = await env.DB.prepare("SELECT * FROM hosted_builds WHERE repo = ?1 AND build = ?2 AND upload_token_hash = ?3")
-    .bind(repo, buildNumber, hash)
-    .first<BuildRow>();
-  if (!row) throw new HostedProblem(401, "unauthorized", "invalid or expired upload token");
+  const rawRow = await queryOne<Record<string, unknown>>(
+    db,
+    "SELECT * FROM hosted_builds WHERE repo = $1 AND build = $2 AND upload_token_hash = $3",
+    [repo, buildNumber, hash],
+  );
+  if (!rawRow) throw new HostedProblem(401, "unauthorized", "invalid or expired upload token");
+  const row = normalizeBuildRow(rawRow);
 
   // Confirm the gizlet has not been deleted or blocked since the build was opened.
   if (isHostedKey(repo)) {
     const [h, g] = await Promise.all([
-      env.DB.prepare("SELECT 1 FROM hosted_gizlets WHERE repo = ? AND deleted_at IS NULL").bind(repo).first(),
-      env.DB.prepare("SELECT visibility FROM gizlets WHERE repo = ?").bind(repo).first<{ visibility: string }>(),
+      queryOne(db, "SELECT 1 FROM hosted_gizlets WHERE repo = $1 AND deleted_at IS NULL", [repo]),
+      queryOne<{ visibility: string }>(db, "SELECT visibility FROM gizlets WHERE repo = $1", [repo]),
     ]);
     if (!h) throw new HostedProblem(404, "not_found", "no such hosted gizlet");
     if (g && isBlocked(g.visibility)) throw new HostedProblem(403, g.visibility, `${repo} is ${g.visibility}`);
   } else {
-    const g = await env.DB.prepare("SELECT visibility FROM gizlets WHERE repo = ?").bind(repo).first<{ visibility: string }>();
+    const g = await queryOne<{ visibility: string }>(db, "SELECT visibility FROM gizlets WHERE repo = $1", [repo]);
     if (!g) throw new HostedProblem(404, "not_found", `${repo} is not a gizlet`);
     if (isBlocked(g.visibility)) throw new HostedProblem(403, g.visibility, `${repo} is ${g.visibility}`);
   }
@@ -178,7 +219,12 @@ export async function verifyBuildUploadToken(
 }
 
 export async function getHosted(env: Env, repo: string): Promise<HostedRow | null> {
-  return env.DB.prepare("SELECT * FROM hosted_gizlets WHERE repo = ? AND deleted_at IS NULL").bind(repo).first<HostedRow>();
+  const row = await queryOne<Record<string, unknown>>(
+    pgWrite(env),
+    "SELECT * FROM hosted_gizlets WHERE repo = $1 AND deleted_at IS NULL",
+    [repo],
+  );
+  return row ? normalizeHostedRow(row) : null;
 }
 
 /** The hosted gizlet a route names, for its owner; HostedProblem otherwise. */
@@ -191,15 +237,15 @@ export async function ownHosted(env: Env, ref: RepoRef | null, userId: string): 
 
 /** Fallback art read for src/dl.ts resizedArt when an uploaded release's art is fetched from its blob. */
 export async function readUploadedArt(env: Env, repo: string, tag: string, path: string): Promise<Uint8Array | null> {
-  const row = await env.DB.prepare(
+  const row = await queryOne<{ size: number; object: string; complete: boolean }>(
+    pgWrite(env),
     `SELECT f.size, b.object, b.complete
        FROM hosted_tags t
-       JOIN hosted_build_files f ON f.repo = t.repo AND f.build = t.build AND f.kind = 'art' AND f.path = ?3
+       JOIN hosted_build_files f ON f.repo = t.repo AND f.build = t.build AND f.kind = 'art' AND f.path = $3
        JOIN hosted_blobs b ON b.repo = f.repo AND b.sha256 = f.sha256
-      WHERE t.repo = ?1 AND t.tag = ?2`,
-  )
-    .bind(repo, tag, path)
-    .first<{ size: number; object: string; complete: number }>();
+      WHERE t.repo = $1 AND t.tag = $2`,
+    [repo, tag, path],
+  );
   if (!row || !row.complete || row.size > MAX_ART_BYTES) return null;
   const obj = await env.BUCKET.get(row.object);
   if (!obj) return null;
@@ -308,6 +354,7 @@ export async function createHosted(
   if (typeof version !== "string" || !NEXT_VERSION.test(version)) throw new HostedProblem(400, "bad_version", "version must be X.Y.Z");
   const name = typeof body?.name === "string" && body.name.trim() ? [...body.name.trim()].slice(0, 80).join("") : slug;
 
+  const db = pgWrite(env);
   const rawGithub = typeof body?.github_repo === "string" ? body.github_repo.trim() : "";
   let bound: { details: { id: number; owner: string; name: string; private: boolean; default_branch: string } } | null = null;
   if (rawGithub) {
@@ -315,74 +362,82 @@ export async function createHosted(
       throw new HostedProblem(403, "browser_required", "use gizlet.io or the Launcher to bind a GitHub repository");
     }
     const { ref: ghRef, details } = await managedRepo(env, opts.pool, user.id, rawGithub);
-    const store = await env.DB.prepare("SELECT 1 FROM gizlets WHERE repo = ? OR (repository_id = ? AND repo LIKE 'github.com/%') LIMIT 1").bind(ghRef.key, details.id).first();
+    const store = await queryOne(db, "SELECT 1 FROM gizlets WHERE repo = $1 OR (repository_id = $2 AND repo LIKE 'github.com/%') LIMIT 1", [
+      ghRef.key,
+      details.id,
+    ]);
     if (store) throw new HostedProblem(409, "repo_taken", `${details.owner}/${details.name} is already published to the Store from GitHub`);
-    const existingBound = await env.DB.prepare("SELECT 1 FROM hosted_gizlets WHERE deleted_at IS NULL AND github_repository_id = ? LIMIT 1").bind(details.id).first();
+    const existingBound = await queryOne(db, "SELECT 1 FROM hosted_gizlets WHERE deleted_at IS NULL AND github_repository_id = $1 LIMIT 1", [details.id]);
     if (existingBound) throw new HostedProblem(409, "repo_taken", `${details.owner}/${details.name} is already bound to another hosted gizlet`);
     bound = { details };
   }
 
-  const taken = await env.DB.prepare("SELECT repo FROM hosted_gizlets WHERE repo = ?").bind(ref.key).first();
-  if (taken || (await env.DB.prepare("SELECT 1 FROM deleted_gizlets WHERE repo = ?").bind(ref.key).first())) {
+  const taken = await queryOne(db, "SELECT repo FROM hosted_gizlets WHERE repo = $1", [ref.key]);
+  if (taken || (await queryOne(db, "SELECT 1 FROM deleted_gizlets WHERE repo = $1", [ref.key]))) {
     throw new HostedProblem(409, "exists", `${ref.key} is already taken; choose another slug`);
   }
-  const idTaken = await env.DB.prepare(
-    "SELECT 1 FROM gizlets WHERE app_id = ?1 UNION ALL SELECT 1 FROM hosted_gizlets WHERE app_id = ?1 AND deleted_at IS NULL LIMIT 1",
-  )
-    .bind(id)
-    .first();
+  const idTaken = await queryOne(
+    db,
+    "SELECT 1 FROM gizlets WHERE app_id = $1 UNION ALL SELECT 1 FROM hosted_gizlets WHERE app_id = $1 AND deleted_at IS NULL LIMIT 1",
+    [id],
+  );
   if (idTaken) throw new HostedProblem(409, "id_taken", `${id} is already another gizlet's id; change the id in gizlet.toml`);
-  const now = Date.now();
+  const nowDate = new Date();
   const maxHosted = opts.maxHosted ?? MAX_HOSTED;
   const boundBy = bound ? (user.handle ?? user.githubLogin ?? user.name) : null;
-  const res = await env.DB.prepare(
-    `INSERT INTO hosted_gizlets (
-       repo, owner_user_id, owner, slug, app_id, name, repository_id, version, created_at,
-       github_repository_id, github_repo, github_private, github_default_branch, github_branch_checked_at, github_bound_by, github_bound_at
-     )
-     SELECT ?1, ?2, ?3, ?4, ?5, ?6, (SELECT coalesce(max(repository_id), ?7) + 1 FROM hosted_gizlets), ?8, ?9,
-       ?11, ?12, ?13, ?14, ?15, ?16, ?17
-     WHERE (SELECT count(*) FROM hosted_gizlets WHERE owner_user_id = ?2 AND deleted_at IS NULL) < ?10`,
-  )
-    .bind(
-      ref.key,
-      user.id,
-      handle,
-      ref.name,
-      id,
-      name,
-      REPOSITORY_ID_BASE - 1,
-      version,
-      now,
-      maxHosted,
-      bound?.details.id ?? null,
-      bound ? `${bound.details.owner}/${bound.details.name}` : null,
-      bound ? (bound.details.private ? 1 : 0) : null,
-      bound?.details.default_branch ?? null,
-      bound ? now : null,
-      boundBy,
-      bound ? now : null,
-    )
-    .run()
-    .catch((e: unknown) => {
-      if (String(e).includes("github_repository_id")) {
+  const inserted = await withTransaction(env, async (client) => {
+    await client.query("SELECT pg_advisory_xact_lock(hashtext('hosted_gizlets_repo_id'))");
+    return queryExec(
+      client,
+      `INSERT INTO hosted_gizlets (
+         repo, owner_user_id, owner, slug, app_id, name, repository_id, version, created_at,
+         github_repository_id, github_repo, github_private, github_default_branch, github_branch_checked_at, github_bound_by, github_bound_at
+       )
+       SELECT $1, $2, $3, $4, $5, $6, (SELECT COALESCE(max(repository_id), $7::bigint) + 1 FROM hosted_gizlets), $8, $9,
+         $11, $12, $13, $14, $15, $16, $17
+       WHERE (SELECT count(*) FROM hosted_gizlets WHERE owner_user_id = $2 AND deleted_at IS NULL) < $10`,
+      [
+        ref.key,
+        user.id,
+        handle,
+        ref.name,
+        id,
+        name,
+        REPOSITORY_ID_BASE - 1,
+        version,
+        nowDate,
+        maxHosted,
+        bound?.details.id ?? null,
+        bound ? `${bound.details.owner}/${bound.details.name}` : null,
+        bound ? Boolean(bound.details.private) : null,
+        bound?.details.default_branch ?? null,
+        bound ? nowDate : null,
+        boundBy,
+        bound ? nowDate : null,
+      ],
+    );
+  }).catch((e: unknown) => {
+    const constraint = String((e as { constraint?: unknown })?.constraint ?? e);
+    if (isPgCode(e, "23505")) {
+      if (constraint.includes("github_repository_id")) {
         throw new HostedProblem(409, "repo_taken", `${bound?.details.owner}/${bound?.details.name} is already bound to another hosted gizlet`);
       }
-      if (String(e).includes("UNIQUE")) throw new HostedProblem(409, "exists", `${ref.key} is already taken; choose another slug`);
-      throw e;
-    });
-  if (!res.meta.changes) throw new HostedProblem(409, "too_many_gizlets", `an account can have ${maxHosted} hosted gizlets; delete one first`);
+      throw new HostedProblem(409, "exists", `${ref.key} is already taken; choose another slug`);
+    }
+    throw e;
+  });
+  if (!inserted) throw new HostedProblem(409, "too_many_gizlets", `an account can have ${maxHosted} hosted gizlets; delete one first`);
   const created = (await getHosted(env, ref.key))!;
   if (gizletId) {
     let claimed: Awaited<ReturnType<typeof claimLink>>;
     try {
       claimed = await claimLink(env, { repo: created.repo, repository_id: created.repository_id }, gizletId, user.id);
     } catch (e) {
-      await env.DB.prepare("DELETE FROM hosted_gizlets WHERE repo = ?").bind(created.repo).run().catch(() => {});
+      await db.query("DELETE FROM hosted_gizlets WHERE repo = $1", [created.repo]).catch(() => {});
       throw e;
     }
     if (!claimed.ok) {
-      await env.DB.prepare("DELETE FROM hosted_gizlets WHERE repo = ?").bind(created.repo).run().catch(() => {});
+      await db.query("DELETE FROM hosted_gizlets WHERE repo = $1", [created.repo]).catch(() => {});
       throw new HostedProblem(409, "link_taken", `${gizletId} is already taken`);
     }
   }
@@ -394,10 +449,10 @@ interface ReleaseLite {
   version: string;
   status: "pending" | "mirroring" | "checking" | "ready" | "failed";
   error: string | null;
-  warnings?: string;
-  spec_json?: string;
+  warnings?: string[] | string;
+  spec_json?: GizletToml | string;
   source?: ReleaseSource;
-  mirrored?: number;
+  mirrored?: boolean | number;
   published_at: number;
   promoted_at?: number | null;
   promoted_by?: string | null;
@@ -406,10 +461,12 @@ interface ReleaseLite {
 async function releasesOf(env: Env, repos: string[]): Promise<Map<string, ReleaseLite[]>> {
   const out = new Map<string, ReleaseLite[]>(repos.map((r) => [r, []]));
   if (!repos.length) return out;
-  const { results } = await env.DB.prepare("SELECT repo, tag, version, status, error, published_at FROM releases WHERE repo IN (SELECT value FROM json_each(?))")
-    .bind(JSON.stringify(repos))
-    .all<ReleaseLite & { repo: string }>();
-  for (const r of results) out.get(r.repo)?.push(r);
+  const results = await queryAll<{ repo: string; tag: string; version: string; status: ReleaseLite["status"]; error: string | null; published_at: Date }>(
+    pgWrite(env),
+    "SELECT repo, tag, version, status, error, published_at FROM releases WHERE repo = ANY($1::text[])",
+    [repos],
+  );
+  for (const r of results) out.get(r.repo)?.push({ ...r, published_at: toMs(r.published_at) });
   return out;
 }
 
@@ -420,7 +477,13 @@ const shareUrl = (env: Env, repo: string) => `${env.SITE_ORIGIN}${pagePath(repo)
 
 /** GET /api/v1/hosted: the account's hosted gizlets. */
 export async function listHosted(env: Env, userId: string) {
-  const { results } = await env.DB.prepare("SELECT * FROM hosted_gizlets WHERE owner_user_id = ? AND deleted_at IS NULL ORDER BY created_at").bind(userId).all<HostedRow>();
+  const db = pgWrite(env);
+  const rawResults = await queryAll<Record<string, unknown>>(
+    db,
+    "SELECT * FROM hosted_gizlets WHERE owner_user_id = $1 AND deleted_at IS NULL ORDER BY created_at",
+    [userId],
+  );
+  const results = rawResults.map(normalizeHostedRow);
   const repos = results.map((r) => r.repo);
   const [rels, links] = await Promise.all([
     releasesOf(env, repos),
@@ -428,11 +491,11 @@ export async function listHosted(env: Env, userId: string) {
   ]);
   const shown = new Map<string, { name: string; icon: string | null; visibility: string; latest_tag: string | null; stable_tag: string | null; previous_stable_tag: string | null; version: string | null }>();
   if (repos.length) {
-    const { results: g } = await env.DB.prepare(
-      "SELECT repo, name, icon, visibility, latest_tag, stable_tag, previous_stable_tag, version FROM gizlets WHERE repo IN (SELECT value FROM json_each(?))",
-    )
-      .bind(JSON.stringify(repos))
-      .all<{ repo: string; name: string; icon: string | null; visibility: string; latest_tag: string | null; stable_tag: string | null; previous_stable_tag: string | null; version: string | null }>();
+    const g = await queryAll<{ repo: string; name: string; icon: string | null; visibility: string; latest_tag: string | null; stable_tag: string | null; previous_stable_tag: string | null; version: string | null }>(
+      db,
+      "SELECT repo, name, icon, visibility, latest_tag, stable_tag, previous_stable_tag, version FROM gizlets WHERE repo = ANY($1::text[])",
+      [repos],
+    );
     for (const row of g) shown.set(row.repo, row);
   }
   return {
@@ -475,7 +538,7 @@ const RELEASE_STATUS = { pending: "checking", mirroring: "checking", checking: "
 async function latestReusableArt(
   env: Env,
   repo: string,
-  latestReady: { tag: string; spec_json: string } | undefined,
+  latestReady: { tag: string; spec_json: GizletToml | string } | undefined,
 ): Promise<{ path: string; url: string }[]> {
   if (!latestReady) return [];
   let paths: string[];
@@ -498,7 +561,7 @@ async function latestReusableArt(
 async function latestReusableAssets(
   env: Env,
   repo: string,
-  latestReady: { tag: string; revision: number; spec_json: string } | undefined,
+  latestReady: { tag: string; revision: number; spec_json: GizletToml | string } | undefined,
 ): Promise<{ name: string; mount: string; kind: AssetKind; file: string; size: number; sha256: string }[]> {
   if (!latestReady) return [];
   let declaredOrder: string[];
@@ -508,16 +571,16 @@ async function latestReusableAssets(
     return [];
   }
   if (!declaredOrder.length) return [];
-  const { results } = await env.DB.prepare(
+  const results = await queryAll<{ name: string; mount: string; kind: AssetKind; file: string; size: number; sha256: string; object: string }>(
+    pgWrite(env),
     `SELECT a.name, a.mount, a.kind, a.file, a.size, a.sha256, a.object
        FROM release_assets a
-      WHERE a.repo = ?1 AND a.tag = ?2 AND a.revision = ?3
-        AND a.download = 1
+      WHERE a.repo = $1 AND a.tag = $2 AND a.revision = $3
+        AND a.download = true
         AND a.size IS NOT NULL AND a.sha256 IS NOT NULL AND a.object IS NOT NULL
         AND NOT EXISTS (SELECT 1 FROM infected i WHERE i.sha256 = a.sha256)`,
-  )
-    .bind(repo, latestReady.tag, latestReady.revision)
-    .all<{ name: string; mount: string; kind: AssetKind; file: string; size: number; sha256: string; object: string }>();
+    [repo, latestReady.tag, latestReady.revision],
+  );
   if (!results.length) return [];
   const byName = new Map(results.map((r) => [r.name, r]));
   const ordered = declaredOrder.map((n) => byName.get(n)).filter((x): x is NonNullable<typeof x> => Boolean(x));
@@ -555,23 +618,38 @@ interface ManageTarget {
 }
 
 async function buildManageState(env: Env, target: ManageTarget) {
+  const db = pgWrite(env);
   const now = Date.now();
-  const [rels, builds, tags, files] = await Promise.all([
-    env.DB.prepare(
-      "SELECT tag, version, revision, status, error, warnings, spec_json, source, mirrored, published_at, promoted_at, promoted_by FROM releases WHERE repo = ? ORDER BY published_at DESC LIMIT 100",
-    )
-      .bind(target.repo)
-      .all<Required<Pick<ReleaseLite, "tag" | "version" | "status" | "error" | "warnings" | "spec_json" | "source" | "mirrored" | "published_at">> & { revision: number; promoted_at: number | null; promoted_by: string | null }>()
-      .then((r) => r.results),
-    env.DB.prepare("SELECT * FROM hosted_builds WHERE repo = ? ORDER BY build DESC LIMIT 100").bind(target.repo).all<BuildRow>().then((r) => r.results),
-    env.DB.prepare("SELECT tag, build FROM hosted_tags WHERE repo = ?").bind(target.repo).all<{ tag: string; build: number }>().then((r) => r.results),
-    env.DB.prepare("SELECT build, target FROM hosted_build_files WHERE repo = ? AND kind = 'package'").bind(target.repo).all<{ build: number; target: string }>().then((r) => r.results),
+  const [rawRels, rawBuilds, tags, files] = await Promise.all([
+    queryAll<{
+      tag: string;
+      version: string;
+      revision: number;
+      status: ReleaseLite["status"];
+      error: string | null;
+      warnings: string[] | string;
+      spec_json: GizletToml | string;
+      source: ReleaseSource;
+      mirrored: boolean;
+      published_at: Date;
+      promoted_at: Date | null;
+      promoted_by: string | null;
+    }>(
+      db,
+      "SELECT tag, version, revision, status, error, warnings, spec_json, source, mirrored, published_at, promoted_at, promoted_by FROM releases WHERE repo = $1 ORDER BY published_at DESC LIMIT 100",
+      [target.repo],
+    ),
+    queryAll<Record<string, unknown>>(db, "SELECT * FROM hosted_builds WHERE repo = $1 ORDER BY build DESC LIMIT 100", [target.repo]),
+    queryAll<{ tag: string; build: number }>(db, "SELECT tag, build FROM hosted_tags WHERE repo = $1", [target.repo]),
+    queryAll<{ build: number; target: string }>(db, "SELECT build, target FROM hosted_build_files WHERE repo = $1 AND kind = 'package'", [target.repo]),
   ]);
+  const rels = rawRels.map((r) => ({ ...r, published_at: toMs(r.published_at), promoted_at: toMsOrNull(r.promoted_at) }));
+  const builds = rawBuilds.map(normalizeBuildRow);
 
   const byNumber = new Map(builds.map((b) => [b.build, b]));
   const buildOf = new Map(tags.map((t) => [t.tag, t.build]));
   const order: Platform[] = ["gizlet-os", "windows", "macos", "web"];
-  const platformsFromSpec = (specJson: string): Platform[] => {
+  const platformsFromSpec = (specJson: GizletToml | string): Platform[] => {
     try {
       const spec = storedSpec(specJson, target.repo);
       const have = new Set(spec.packages.map((p) => platformOf(p.target)));
@@ -644,7 +722,7 @@ async function buildManageState(env: Env, target: ManageTarget) {
         : r.source === "uploaded"
           ? { kind: "web" as Source }
           : { kind: "github-release" };
-    const inR2 = r.source === "uploaded" || r.mirrored === 1;
+    const inR2 = r.source === "uploaded" || Boolean(r.mirrored);
     const promotable = status === "ready" && !isStable && inR2 && target.canManage && !target.takenDown;
     let hasAssets = false;
     try {
@@ -739,28 +817,33 @@ async function buildManageState(env: Env, target: ManageTarget) {
 }
 
 export async function hostedState(env: Env, row: HostedRow) {
+  const db = pgWrite(env);
   const [g, link] = await Promise.all([
-    env.DB.prepare("SELECT repo, app_id, version, name, kind, category, tags, platform, icon, visibility, visibility_reason, latest_tag, stable_tag, previous_stable_tag FROM gizlets WHERE repo = ?")
-      .bind(row.repo)
-      .first<{
-        repo: string;
-        app_id: string;
-        version: string | null;
-        name: string;
-        kind: Kind;
-        category: string;
-        tags: string;
-        platform: string | null;
-        icon: string | null;
-        visibility: string;
-        visibility_reason: string | null;
-        latest_tag: string | null;
-        stable_tag: string | null;
-        previous_stable_tag: string | null;
-      }>(),
-    env.DB.prepare("SELECT id FROM links WHERE expires_at IS NULL AND gizlet IN (?, ?) ORDER BY created_at DESC LIMIT 1")
-      .bind(gizletKey({ repo: row.repo, repository_id: row.repository_id }), `repo:${row.repo}`)
-      .first<{ id: string }>(),
+    queryOne<{
+      repo: string;
+      app_id: string;
+      version: string | null;
+      name: string;
+      kind: Kind;
+      category: string;
+      tags: string[] | string;
+      platform: string | null;
+      icon: string | null;
+      visibility: string;
+      visibility_reason: string | null;
+      latest_tag: string | null;
+      stable_tag: string | null;
+      previous_stable_tag: string | null;
+    }>(
+      db,
+      "SELECT repo, app_id, version, name, kind, category, tags, platform, icon, visibility, visibility_reason, latest_tag, stable_tag, previous_stable_tag FROM gizlets WHERE repo = $1",
+      [row.repo],
+    ),
+    queryOne<{ id: string }>(
+      db,
+      "SELECT id FROM links WHERE expires_at IS NULL AND gizlet IN ($1, $2) ORDER BY created_at DESC LIMIT 1",
+      [gizletKey({ repo: row.repo, repository_id: row.repository_id }), `repo:${row.repo}`],
+    ),
   ]);
   const takenDown = g ? isBlocked(g.visibility) : false;
   const cls = g ? rowClassification(g) : null;
@@ -784,7 +867,7 @@ export async function hostedState(env: Env, row: HostedRow) {
     stableTag: g?.stable_tag ?? null,
     previousStableTag: g?.previous_stable_tag ?? null,
     github: row.github_repository_id
-      ? { repo: `github.com/${row.github_repo}`, repository_id: row.github_repository_id, private: row.github_private === 1, bound_by: row.github_bound_by, bound_at: iso(row.github_bound_at ?? row.created_at) }
+      ? { repo: `github.com/${row.github_repo}`, repository_id: row.github_repository_id, private: Boolean(row.github_private), bound_by: row.github_bound_by, bound_at: iso(row.github_bound_at ?? row.created_at) }
       : null,
     shortLink: link?.id ?? null,
     visibility: g?.visibility ?? null,
@@ -797,7 +880,7 @@ export async function hostedState(env: Env, row: HostedRow) {
 /** Unified management state for a GitHub-based gizlet (`github.com/<owner>/<repo>`). */
 export async function repoManageState(env: Env, g: GizletRow, canManageRepo: boolean) {
   const [uploadState, linkId] = await Promise.all([
-    env.DB.prepare("SELECT next_build FROM repo_upload_state WHERE repo = ?").bind(g.repo).first<{ next_build: number }>(),
+    queryOne<{ next_build: number }>(pgWrite(env), "SELECT next_build FROM repo_upload_state WHERE repo = $1", [g.repo]),
     currentLink(env, g),
   ]);
   const takenDown = isBlocked(g.visibility);
@@ -820,11 +903,11 @@ export async function repoManageState(env: Env, g: GizletRow, canManageRepo: boo
     nextBuild: uploadState?.next_build ?? 1,
     stableTag: g.stable_tag ?? null,
     previousStableTag: g.previous_stable_tag ?? null,
-    github: { repo: `github.com/${g.owner}/${g.name_repo}`, repository_id: g.repository_id, private: g.private === 1, bound_by: null, bound_at: null },
+    github: { repo: `github.com/${g.owner}/${g.name_repo}`, repository_id: g.repository_id, private: Boolean(g.private), bound_by: null, bound_at: null },
     shortLink: linkId,
     visibility: g.visibility,
     visibilityReason: shownReason(g),
-    publish: g.publish !== 0,
+    publish: Boolean(g.publish),
     takenDown,
     canManage: canManageRepo,
   });
@@ -883,21 +966,24 @@ async function resolveArtInputs(env: Env, repo: string, spec: GizletToml, body: 
     throw new HostedProblem(422, "extra_file", `gizlet.toml does not name ${extraFile.join(", ") || "a file listed twice"}`, { files: extraFile });
   }
 
+  const db = pgWrite(env);
   const reusedItems = parsed.filter((a) => a.reuse);
   let latestReadyTag: string | null = null;
   let latestBuildNum: number | null = null;
   if (reusedItems.length) {
-    const { results: ready } = await env.DB.prepare("SELECT tag, version, published_at FROM releases WHERE repo = ? AND status = 'ready'")
-      .bind(repo)
-      .all<{ tag: string; version: string; published_at: number }>();
-    ready.sort(byNewest);
+    const rawReady = await queryAll<{ tag: string; version: string; published_at: Date }>(
+      db,
+      "SELECT tag, version, published_at FROM releases WHERE repo = $1 AND status = 'ready'",
+      [repo],
+    );
+    const ready = rawReady.map((r) => ({ ...r, published_at: toMs(r.published_at) })).sort(byNewest);
     latestReadyTag = ready[0]?.tag ?? null;
     if (!latestReadyTag) {
       throw new HostedProblem(422, "missing_file", `no previous ready release exists to reuse ${reusedItems.map((x) => x.path).join(", ")}`, {
         files: reusedItems.map((x) => x.path),
       });
     }
-    const mapped = await env.DB.prepare("SELECT build FROM hosted_tags WHERE repo = ? AND tag = ?").bind(repo, latestReadyTag).first<{ build: number }>();
+    const mapped = await queryOne<{ build: number }>(db, "SELECT build FROM hosted_tags WHERE repo = $1 AND tag = $2", [repo, latestReadyTag]);
     latestBuildNum = mapped?.build ?? null;
   }
 
@@ -909,14 +995,14 @@ async function resolveArtInputs(env: Env, repo: string, spec: GizletToml, body: 
     }
     // Fast path: reuse existing complete blob from the latest ready uploaded build if present in R2.
     if (latestBuildNum != null) {
-      const prev = await env.DB.prepare(
+      const prev = await queryOne<{ sha256: string; size: number; object: string; complete: boolean }>(
+        db,
         `SELECT f.sha256, f.size, b.object, b.complete
            FROM hosted_build_files f
            JOIN hosted_blobs b ON b.repo = f.repo AND b.sha256 = f.sha256
-          WHERE f.repo = ?1 AND f.build = ?2 AND f.kind = 'art' AND f.path = ?3 AND b.complete = 1`,
-      )
-        .bind(repo, latestBuildNum, item.path)
-        .first<{ sha256: string; size: number; object: string; complete: number }>();
+          WHERE f.repo = $1 AND f.build = $2 AND f.kind = 'art' AND f.path = $3 AND b.complete = true`,
+        [repo, latestBuildNum, item.path],
+      );
       if (prev && (await env.BUCKET.head(prev.object))?.size === prev.size) {
         out.push({ path: item.path, sha256: prev.sha256, size: prev.size, verifiedReady: true });
         continue;
@@ -1017,13 +1103,16 @@ async function resolveAssetInputs(env: Env, repo: string, spec: GizletToml, body
     );
   }
 
+  const db = pgWrite(env);
   const reusedItems = parsed.filter((a) => a.reuse);
   let latestReady: { tag: string; revision: number } | null = null;
   if (reusedItems.length) {
-    const { results: ready } = await env.DB.prepare("SELECT tag, version, revision, published_at FROM releases WHERE repo = ? AND status = 'ready'")
-      .bind(repo)
-      .all<{ tag: string; version: string; revision: number; published_at: number }>();
-    ready.sort(byNewest);
+    const rawReady = await queryAll<{ tag: string; version: string; revision: number; published_at: Date }>(
+      db,
+      "SELECT tag, version, revision, published_at FROM releases WHERE repo = $1 AND status = 'ready'",
+      [repo],
+    );
+    const ready = rawReady.map((r) => ({ ...r, published_at: toMs(r.published_at) })).sort(byNewest);
     latestReady = ready[0] ? { tag: ready[0].tag, revision: ready[0].revision } : null;
     if (!latestReady) {
       throw new HostedProblem(422, "missing_asset", `no previous ready release exists to reuse ${reusedItems.map((x) => x.name).join(", ")}`, {
@@ -1061,16 +1150,16 @@ async function resolveAssetInputs(env: Env, repo: string, spec: GizletToml, body
       });
       continue;
     }
-    const prev = await env.DB.prepare(
+    const prev = await queryOne<{ mount: string; kind: AssetKind; size: number; sha256: string; object: string }>(
+      db,
       `SELECT a.mount, a.kind, a.size, a.sha256, a.object
          FROM release_assets a
-        WHERE a.repo = ?1 AND a.tag = ?2 AND a.revision = ?3 AND a.name = ?4
-          AND a.download = 1
+        WHERE a.repo = $1 AND a.tag = $2 AND a.revision = $3 AND a.name = $4
+          AND a.download = true
           AND a.size IS NOT NULL AND a.sha256 IS NOT NULL AND a.object IS NOT NULL
           AND NOT EXISTS (SELECT 1 FROM infected i WHERE i.sha256 = a.sha256)`,
-    )
-      .bind(repo, latestReady!.tag, latestReady!.revision, declared.name)
-      .first<{ mount: string; kind: AssetKind; size: number; sha256: string; object: string }>();
+      [repo, latestReady!.tag, latestReady!.revision, declared.name],
+    );
     const prevKind = prev?.kind ?? "dir";
     if (!prev || prev.mount !== declared.mount || prevKind !== base.kind) {
       throw new HostedProblem(
@@ -1121,34 +1210,35 @@ async function resolveAssetInputs(env: Env, repo: string, spec: GizletToml, body
 }
 
 async function allocateBuildNumber(env: Env, repo: string, baseVersion: string, isHosted: boolean): Promise<number> {
+  const db = pgWrite(env);
   const prefix = `v${baseVersion}-dev.`;
   const [existingTags, maxUploaded] = await Promise.all([
-    env.DB.prepare("SELECT tag FROM releases WHERE repo = ? AND tag LIKE ?").bind(repo, `${prefix}%`).all<{ tag: string }>(),
-    env.DB.prepare("SELECT coalesce(max(build), 0) AS m FROM hosted_builds WHERE repo = ?").bind(repo).first<{ m: number }>(),
+    queryAll<{ tag: string }>(db, "SELECT tag FROM releases WHERE repo = $1 AND tag LIKE $2", [repo, `${prefix}%`]),
+    queryOne<{ m: number }>(db, "SELECT COALESCE(max(build), 0) AS m FROM hosted_builds WHERE repo = $1", [repo]),
   ]);
   let minNext = (maxUploaded?.m ?? 0) + 1;
-  for (const r of existingTags.results) {
+  for (const r of existingTags) {
     const tail = r.tag.slice(prefix.length);
     if (/^\d{1,14}$/.test(tail)) minNext = Math.max(minNext, Number(tail) + 1);
   }
   if (isHosted) {
-    const claimed = await env.DB.prepare(
-      `UPDATE hosted_gizlets SET next_build = max(next_build, ?1) + 1
-        WHERE repo = ?2 AND deleted_at IS NULL
+    const claimed = await queryOne<{ build: number }>(
+      db,
+      `UPDATE hosted_gizlets SET next_build = GREATEST(next_build, $1) + 1
+        WHERE repo = $2 AND deleted_at IS NULL
         RETURNING next_build - 1 AS build`,
-    )
-      .bind(minNext, repo)
-      .first<{ build: number }>();
+      [minNext, repo],
+    );
     if (!claimed) throw new HostedProblem(404, "not_found", "no such hosted gizlet");
     return claimed.build;
   }
-  const claimed = await env.DB.prepare(
-    `INSERT INTO repo_upload_state (repo, next_build) VALUES (?1, ?2 + 1)
-     ON CONFLICT (repo) DO UPDATE SET next_build = max(repo_upload_state.next_build, ?2) + 1
+  const claimed = await queryOne<{ build: number }>(
+    db,
+    `INSERT INTO repo_upload_state (repo, next_build) VALUES ($1, $2 + 1)
+     ON CONFLICT (repo) DO UPDATE SET next_build = GREATEST(repo_upload_state.next_build, $2) + 1
      RETURNING next_build - 1 AS build`,
-  )
-    .bind(repo, minNext)
-    .first<{ build: number }>();
+    [repo, minNext],
+  );
   return claimed!.build;
 }
 
@@ -1192,22 +1282,27 @@ async function reserveBuild(
     if (prev && prev.size !== item.size) throw new HostedProblem(422, "bad_file", `two files share sha256 ${item.sha256} but not their size`);
     stage1Blobs.set(item.sha256, { size: item.size, verifiedReady: Boolean(prev?.verifiedReady || item.verifiedReady) });
   }
+  const db = pgWrite(env);
   const shas = [...stage1Blobs.keys()];
   const artShas = [...new Set(art.map((a) => a.sha256))];
   const assetShas = [...new Set(hostedAssets.map((a) => a.sha256))];
   const stored = shas.length
-    ? (
-        await env.DB.prepare("SELECT sha256, size, complete FROM hosted_blobs WHERE repo = ? AND sha256 IN (SELECT value FROM json_each(?))")
-          .bind(target.repo, JSON.stringify(shas))
-          .all<{ sha256: string; size: number; complete: number }>()
-      ).results
+    ? await queryAll<{ sha256: string; size: number; complete: boolean }>(
+        db,
+        "SELECT sha256, size, complete FROM hosted_blobs WHERE repo = $1 AND sha256 = ANY($2::text[])",
+        [target.repo, shas],
+      )
     : [];
   for (const s of stored) {
     if (s.size !== stage1Blobs.get(s.sha256)!.size) throw new HostedProblem(422, "bad_file", `${s.sha256} was uploaded before with another size`);
   }
 
   const now = Date.now();
-  const recent = await env.DB.prepare("SELECT count(*) AS n FROM hosted_builds WHERE repo = ? AND created_at > ?").bind(target.repo, now - 86_400_000).first<{ n: number }>();
+  const recent = await queryOne<{ n: number }>(
+    db,
+    "SELECT count(*) AS n FROM hosted_builds WHERE repo = $1 AND created_at > $2",
+    [target.repo, fromMs(now - 86_400_000)],
+  );
   if ((recent?.n ?? 0) >= MAX_BUILDS_PER_DAY) {
     throw new HostedProblem(429, "too_many_builds", `a gizlet takes ${MAX_BUILDS_PER_DAY} builds a day; try again tomorrow`);
   }
@@ -1219,31 +1314,43 @@ async function reserveBuild(
   const parts = (n: number) => Math.max(1, Math.ceil(n / size));
   const { token: uploadToken, hash: uploadTokenHash } = await mintUploadToken();
 
-  await env.DB.batch([
-    env.DB.prepare(
+  const nowDate = fromMs(now);
+  const expiresDate = fromMs(now + BUILD_TTL_MS);
+  await withTransaction(env, async (client) => {
+    await client.query(
       `INSERT INTO hosted_builds (repo, build, version, tag, status, toml, source, commit_sha, created_by, upload_token_hash, created_at, expires_at)
-       VALUES (?, ?, ?, ?, 'reserved', ?, ?, ?, ?, ?, ?, ?)`,
-    ).bind(target.repo, build, spec.version, tag, body!.gizlet_toml as string, opener.source, opener.commit ?? null, opener.by, uploadTokenHash, now, now + BUILD_TTL_MS),
-    ...art.map((a) =>
-      env.DB.prepare("INSERT INTO hosted_build_files (repo, build, kind, path, sha256, size) VALUES (?, ?, 'art', ?, ?, ?)").bind(target.repo, build, a.path, a.sha256, a.size),
-    ),
-    ...hostedAssets.map((a) =>
-      env.DB.prepare("INSERT INTO hosted_build_files (repo, build, kind, path, sha256, size) VALUES (?, ?, 'asset', ?, ?, ?)").bind(target.repo, build, a.name, a.sha256, a.size),
-    ),
-    ...shas.map((sha) => {
+       VALUES ($1, $2, $3, $4, 'reserved', $5, $6, $7, $8, $9, $10, $11)`,
+      [target.repo, build, spec.version, tag, body!.gizlet_toml as string, opener.source, opener.commit ?? null, opener.by, uploadTokenHash, nowDate, expiresDate],
+    );
+    for (const a of art) {
+      await client.query(
+        "INSERT INTO hosted_build_files (repo, build, kind, path, sha256, size) VALUES ($1, $2, 'art', $3, $4, $5)",
+        [target.repo, build, a.path, a.sha256, a.size],
+      );
+    }
+    for (const a of hostedAssets) {
+      await client.query(
+        "INSERT INTO hosted_build_files (repo, build, kind, path, sha256, size) VALUES ($1, $2, 'asset', $3, $4, $5)",
+        [target.repo, build, a.name, a.sha256, a.size],
+      );
+    }
+    for (const sha of shas) {
       const info = stage1Blobs.get(sha)!;
       if (info.verifiedReady) {
-        return env.DB.prepare(
+        await client.query(
           `INSERT INTO hosted_blobs (repo, sha256, size, parts, object, complete, verified, created_at)
-           VALUES (?, ?, ?, ?, ?, 1, 1, ?)
-           ON CONFLICT (repo, sha256) DO UPDATE SET complete = 1, verified = 1, upload_id = NULL`,
-        ).bind(target.repo, sha, info.size, parts(info.size), `hosted/${target.repo}/blobs/${sha}`, now);
+           VALUES ($1, $2, $3, $4, $5, true, true, $6)
+           ON CONFLICT (repo, sha256) DO UPDATE SET complete = true, verified = true, upload_id = NULL`,
+          [target.repo, sha, info.size, parts(info.size), `hosted/${target.repo}/blobs/${sha}`, nowDate],
+        );
+      } else {
+        await client.query(
+          "INSERT INTO hosted_blobs (repo, sha256, size, parts, object, created_at) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (repo, sha256) DO NOTHING",
+          [target.repo, sha, info.size, parts(info.size), `hosted/${target.repo}/blobs/${sha}`, nowDate],
+        );
       }
-      return env.DB.prepare(
-        "INSERT INTO hosted_blobs (repo, sha256, size, parts, object, created_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (repo, sha256) DO NOTHING",
-      ).bind(target.repo, sha, info.size, parts(info.size), `hosted/${target.repo}/blobs/${sha}`, now);
-    }),
-  ]);
+    }
+  });
 
   const complete = new Set(stored.filter((s) => s.complete).map((s) => s.sha256));
   for (const [sha, info] of stage1Blobs) if (info.verifiedReady) complete.add(sha);
@@ -1334,9 +1441,12 @@ export async function registerBuildPackages(env: Env, build: BuildRow, body: Rec
     });
   }
 
-  const { results: existingFiles } = await env.DB.prepare("SELECT kind, path, target, tier, sha256, size FROM hosted_build_files WHERE repo = ? AND build = ?")
-    .bind(build.repo, build.build)
-    .all<{ kind: string; path: string; target: string | null; tier: string | null; sha256: string; size: number }>();
+  const db = pgWrite(env);
+  const existingFiles = await queryAll<{ kind: string; path: string; target: string | null; tier: string | null; sha256: string; size: number }>(
+    db,
+    "SELECT kind, path, target, tier, sha256, size FROM hosted_build_files WHERE repo = $1 AND build = $2",
+    [build.repo, build.build],
+  );
 
   const existingPkgs = existingFiles.filter((f) => f.kind === "package");
   if (build.status === "uploading" || existingPkgs.length > 0) {
@@ -1356,56 +1466,63 @@ export async function registerBuildPackages(env: Env, build: BuildRow, body: Rec
       blobs.set(p.sha256, p.size);
     }
     const pkgShas = [...new Set(packages.map((p) => p.sha256))];
-    const { results: stored } = await env.DB.prepare("SELECT sha256, size FROM hosted_blobs WHERE repo = ? AND sha256 IN (SELECT value FROM json_each(?))")
-      .bind(build.repo, JSON.stringify(pkgShas))
-      .all<{ sha256: string; size: number }>();
+    const stored = await queryAll<{ sha256: string; size: number }>(
+      db,
+      "SELECT sha256, size FROM hosted_blobs WHERE repo = $1 AND sha256 = ANY($2::text[])",
+      [build.repo, pkgShas],
+    );
     for (const s of stored) {
       if (s.size !== blobs.get(s.sha256)) throw new HostedProblem(422, "bad_file", `${s.sha256} was uploaded before with another size`);
     }
 
-    const now = Date.now();
+    const nowDate = new Date();
     const size = partSize(env);
     const parts = (n: number) => Math.max(1, Math.ceil(n / size));
-    const [updated] = (await env.DB.batch([
-      env.DB.prepare("UPDATE hosted_builds SET status = 'uploading' WHERE repo = ? AND build = ? AND status = 'reserved'").bind(build.repo, build.build),
-      ...packages.map((p) =>
-        env.DB.prepare(
-          `INSERT INTO hosted_build_files (repo, build, kind, path, target, tier, sha256, size)
-           SELECT ?1, ?2, 'package', ?3, ?4, ?5, ?6, ?7
-            WHERE EXISTS (SELECT 1 FROM hosted_builds WHERE repo = ?1 AND build = ?2 AND status = 'uploading')
-              AND NOT EXISTS (SELECT 1 FROM hosted_build_files WHERE repo = ?1 AND build = ?2 AND kind = 'package' AND path = ?3)`,
-        ).bind(build.repo, build.build, key(p), p.target, p.tier, p.sha256, p.size),
-      ),
-      ...pkgShas.map((sha) =>
-        env.DB.prepare("INSERT INTO hosted_blobs (repo, sha256, size, parts, object, created_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (repo, sha256) DO NOTHING").bind(
-          build.repo,
-          sha,
-          blobs.get(sha)!,
-          parts(blobs.get(sha)!),
-          `hosted/${build.repo}/blobs/${sha}`,
-          now,
-        ),
-      ),
-    ])) as D1Result[];
-    if (!updated!.meta.changes) {
+    const updated = await withTransaction(env, async (client) => {
+      const n = await queryExec(
+        client,
+        "UPDATE hosted_builds SET status = 'uploading' WHERE repo = $1 AND build = $2 AND status = 'reserved'",
+        [build.repo, build.build],
+      );
+      if (n > 0) {
+        for (const p of packages) {
+          await client.query(
+            `INSERT INTO hosted_build_files (repo, build, kind, path, target, tier, sha256, size)
+             VALUES ($1, $2, 'package', $3, $4, $5, $6, $7)
+             ON CONFLICT (repo, build, kind, path) DO NOTHING`,
+            [build.repo, build.build, key(p), p.target, p.tier, p.sha256, p.size],
+          );
+        }
+        for (const sha of pkgShas) {
+          await client.query(
+            "INSERT INTO hosted_blobs (repo, sha256, size, parts, object, created_at) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (repo, sha256) DO NOTHING",
+            [build.repo, sha, blobs.get(sha)!, parts(blobs.get(sha)!), `hosted/${build.repo}/blobs/${sha}`, nowDate],
+          );
+        }
+      }
+      return n;
+    });
+    if (!updated) {
       // Another concurrent PUT /packages won; re-check idempotency.
-      const { results: raced } = await env.DB.prepare("SELECT path, sha256, size FROM hosted_build_files WHERE repo = ? AND build = ? AND kind = 'package'")
-        .bind(build.repo, build.build)
-        .all<{ path: string; sha256: string; size: number }>();
+      const raced = await queryAll<{ path: string; sha256: string; size: number }>(
+        db,
+        "SELECT path, sha256, size FROM hosted_build_files WHERE repo = $1 AND build = $2 AND kind = 'package'",
+        [build.repo, build.build],
+      );
       const same = raced.length === packages.length && packages.every((p) => raced.some((e) => e.path === key(p) && e.sha256 === p.sha256 && e.size === p.size));
       if (!same) throw new HostedProblem(409, "packages_already_registered", `build ${build.build} already registered different packages; open a new build`);
     }
   }
 
   const size = partSize(env);
-  const { results: missingRows } = await env.DB.prepare(
+  const missingRows = await queryAll<{ sha256: string; size: number; parts: number }>(
+    db,
     `SELECT DISTINCT b.sha256, b.size, b.parts
        FROM hosted_build_files f
        JOIN hosted_blobs b ON b.repo = f.repo AND b.sha256 = f.sha256
-      WHERE f.repo = ?1 AND f.build = ?2 AND b.complete = 0`,
-  )
-    .bind(build.repo, build.build)
-    .all<{ sha256: string; size: number; parts: number }>();
+      WHERE f.repo = $1 AND f.build = $2 AND b.complete = false`,
+    [build.repo, build.build],
+  );
 
   return {
     build: build.build,
@@ -1423,7 +1540,7 @@ interface BlobRow {
   parts: number;
   object: string;
   upload_id: string | null;
-  complete: number;
+  complete: boolean;
 }
 
 /**
@@ -1432,14 +1549,15 @@ interface BlobRow {
  */
 export async function putBuildPart(env: Env, build: BuildRow, sha256: string, partText: string, req: Request): Promise<{ complete: boolean; size: number }> {
   if (!SHA256.test(sha256)) throw new HostedProblem(404, "unknown_blob", "this build does not need this blob");
-  const blob = await env.DB.prepare(
+  const db = pgWrite(env);
+  const blob = await queryOne<BlobRow>(
+    db,
     `SELECT b.sha256, b.size, b.parts, b.object, b.upload_id, b.complete
        FROM hosted_blobs b
        JOIN hosted_build_files f ON f.repo = b.repo AND f.sha256 = b.sha256
-      WHERE b.repo = ?1 AND f.build = ?2 AND b.sha256 = ?3 LIMIT 1`,
-  )
-    .bind(build.repo, build.build, sha256)
-    .first<BlobRow>();
+      WHERE b.repo = $1 AND f.build = $2 AND b.sha256 = $3 LIMIT 1`,
+    [build.repo, build.build, sha256],
+  );
   if (!blob) throw new HostedProblem(404, "unknown_blob", "this build does not need this blob");
   if (blob.complete) {
     if ((await env.BUCKET.head(blob.object))?.size === blob.size) {
@@ -1447,11 +1565,11 @@ export async function putBuildPart(env: Env, build: BuildRow, sha256: string, pa
       return { complete: true, size: blob.size };
     }
     // Storage object vanished (e.g. after a takedown purge): reset state so this upload restores it.
-    await env.DB.batch([
-      env.DB.prepare("UPDATE hosted_blobs SET complete = 0, verified = 0, upload_id = NULL WHERE repo = ? AND sha256 = ?").bind(build.repo, sha256),
-      env.DB.prepare("DELETE FROM hosted_blob_parts WHERE repo = ? AND sha256 = ?").bind(build.repo, sha256),
-    ]);
-    blob.complete = 0;
+    await withTransaction(env, async (client) => {
+      await client.query("UPDATE hosted_blobs SET complete = false, verified = false, upload_id = NULL WHERE repo = $1 AND sha256 = $2", [build.repo, sha256]);
+      await client.query("DELETE FROM hosted_blob_parts WHERE repo = $1 AND sha256 = $2", [build.repo, sha256]);
+    });
+    blob.complete = false;
     blob.upload_id = null;
   }
   const part = /^[1-9]\d{0,5}$/.test(partText) ? Number(partText) : 0;
@@ -1480,22 +1598,26 @@ export async function putBuildPart(env: Env, build: BuildRow, sha256: string, pa
       }
       throw e;
     }
-    await env.DB.prepare("UPDATE hosted_blobs SET complete = 1, verified = 1 WHERE repo = ? AND sha256 = ?").bind(build.repo, sha256).run();
+    await db.query("UPDATE hosted_blobs SET complete = true, verified = true WHERE repo = $1 AND sha256 = $2", [build.repo, sha256]);
     return { complete: true, size: blob.size };
   }
 
   let uploadId = blob.upload_id;
   if (!uploadId) {
     const started = await env.BUCKET.createMultipartUpload(blob.object);
-    const won = await env.DB.prepare("UPDATE hosted_blobs SET upload_id = ? WHERE repo = ? AND sha256 = ? AND upload_id IS NULL AND complete = 0")
-      .bind(started.uploadId, build.repo, sha256)
-      .run();
-    if (won.meta.changes) uploadId = started.uploadId;
+    const won = await queryExec(
+      db,
+      "UPDATE hosted_blobs SET upload_id = $1 WHERE repo = $2 AND sha256 = $3 AND upload_id IS NULL AND complete = false",
+      [started.uploadId, build.repo, sha256],
+    );
+    if (won) uploadId = started.uploadId;
     else {
       await started.abort().catch(() => {});
-      const fresh = await env.DB.prepare("SELECT upload_id, complete FROM hosted_blobs WHERE repo = ? AND sha256 = ?")
-        .bind(build.repo, sha256)
-        .first<{ upload_id: string | null; complete: number }>();
+      const fresh = await queryOne<{ upload_id: string | null; complete: boolean }>(
+        db,
+        "SELECT upload_id, complete FROM hosted_blobs WHERE repo = $1 AND sha256 = $2",
+        [build.repo, sha256],
+      );
       if (fresh?.complete) {
         await req.body?.cancel();
         return { complete: true, size: blob.size };
@@ -1507,26 +1629,32 @@ export async function putBuildPart(env: Env, build: BuildRow, sha256: string, pa
   const upload = env.BUCKET.resumeMultipartUpload(blob.object, uploadId);
   const fixed = new FixedLengthStream(expected);
   const [uploaded] = await Promise.all([upload.uploadPart(part, fixed.readable), req.body.pipeTo(fixed.writable)]);
-  await env.DB.prepare("INSERT OR REPLACE INTO hosted_blob_parts (repo, sha256, part, etag) VALUES (?, ?, ?, ?)").bind(build.repo, sha256, part, uploaded.etag).run();
-  const { results: have } = await env.DB.prepare("SELECT part, etag FROM hosted_blob_parts WHERE repo = ? AND sha256 = ? ORDER BY part")
-    .bind(build.repo, sha256)
-    .all<{ part: number; etag: string }>();
+  await db.query(
+    `INSERT INTO hosted_blob_parts (repo, sha256, part, etag) VALUES ($1, $2, $3, $4)
+     ON CONFLICT (repo, sha256, part) DO UPDATE SET etag = EXCLUDED.etag`,
+    [build.repo, sha256, part, uploaded.etag],
+  );
+  const have = await queryAll<{ part: number; etag: string }>(
+    db,
+    "SELECT part, etag FROM hosted_blob_parts WHERE repo = $1 AND sha256 = $2 ORDER BY part",
+    [build.repo, sha256],
+  );
   if (have.length < blob.parts) return { complete: false, size: blob.size };
   try {
     await upload.complete(have.map((p) => ({ partNumber: p.part, etag: p.etag })));
   } catch (e) {
-    const now = await env.DB.prepare("SELECT complete FROM hosted_blobs WHERE repo = ? AND sha256 = ?").bind(build.repo, sha256).first<{ complete: number }>();
+    const now = await queryOne<{ complete: boolean }>(db, "SELECT complete FROM hosted_blobs WHERE repo = $1 AND sha256 = $2", [build.repo, sha256]);
     if (now?.complete) return { complete: true, size: blob.size };
     if ((await env.BUCKET.head(blob.object))?.size === blob.size) {
-      await env.DB.prepare("UPDATE hosted_blobs SET complete = 1, upload_id = NULL WHERE repo = ? AND sha256 = ?").bind(build.repo, sha256).run();
+      await db.query("UPDATE hosted_blobs SET complete = true, upload_id = NULL WHERE repo = $1 AND sha256 = $2", [build.repo, sha256]);
       return { complete: true, size: blob.size };
     }
     throw e;
   }
-  await env.DB.batch([
-    env.DB.prepare("UPDATE hosted_blobs SET complete = 1, upload_id = NULL WHERE repo = ? AND sha256 = ?").bind(build.repo, sha256),
-    env.DB.prepare("DELETE FROM hosted_blob_parts WHERE repo = ? AND sha256 = ?").bind(build.repo, sha256),
-  ]);
+  await withTransaction(env, async (client) => {
+    await client.query("UPDATE hosted_blobs SET complete = true, upload_id = NULL WHERE repo = $1 AND sha256 = $2", [build.repo, sha256]);
+    await client.query("DELETE FROM hosted_blob_parts WHERE repo = $1 AND sha256 = $2", [build.repo, sha256]);
+  });
   return { complete: true, size: blob.size };
 }
 
@@ -1542,27 +1670,28 @@ function rethrowIndexError(e: unknown): never {
 }
 
 async function indexUploadedBuild(env: Env, build: BuildRow): Promise<{ status: string }> {
+  const db = pgWrite(env);
   const repo = build.repo;
   const tag = buildTagOf(build);
   const spec = parseToml(build.toml, repo);
 
-  const [{ results: pkgFiles }, { results: assetFiles }] = await Promise.all([
-    env.DB.prepare(
+  const [pkgFiles, assetFiles] = await Promise.all([
+    queryAll<{ target: string; tier: Tier; sha256: string; size: number; object: string }>(
+      db,
       `SELECT f.target, f.tier, f.sha256, f.size, b.object
          FROM hosted_build_files f
          JOIN hosted_blobs b ON b.repo = f.repo AND b.sha256 = f.sha256
-        WHERE f.repo = ?1 AND f.build = ?2 AND f.kind = 'package'`,
-    )
-      .bind(repo, build.build)
-      .all<{ target: string; tier: Tier; sha256: string; size: number; object: string }>(),
-    env.DB.prepare(
+        WHERE f.repo = $1 AND f.build = $2 AND f.kind = 'package'`,
+      [repo, build.build],
+    ),
+    queryAll<{ path: string; sha256: string; size: number; object: string }>(
+      db,
       `SELECT f.path, f.sha256, f.size, b.object
          FROM hosted_build_files f
          JOIN hosted_blobs b ON b.repo = f.repo AND b.sha256 = f.sha256
-        WHERE f.repo = ?1 AND f.build = ?2 AND f.kind = 'asset'`,
-    )
-      .bind(repo, build.build)
-      .all<{ path: string; sha256: string; size: number; object: string }>(),
+        WHERE f.repo = $1 AND f.build = $2 AND f.kind = 'asset'`,
+      [repo, build.build],
+    ),
   ]);
   const uploadedPackages = new Map(pkgFiles.map((p) => [`${p.target} ${p.tier}`, { object: p.object, size: p.size, sha256: p.sha256 }]));
   const uploadedAssets = new Map(assetFiles.map((a) => [a.path, { object: a.object, size: a.size, sha256: a.sha256 }]));
@@ -1609,7 +1738,7 @@ async function indexUploadedBuild(env: Env, build: BuildRow): Promise<{ status: 
       uploadedAssets,
       repositoryId: g.repository_id ?? undefined,
       display: { owner: g.owner, name: g.name_repo },
-      info: g.repository_id != null ? { id: g.repository_id, owner: g.owner, name: g.name_repo, private: g.private === 1 } : null,
+      info: g.repository_id != null ? { id: g.repository_id, owner: g.owner, name: g.name_repo, private: Boolean(g.private) } : null,
       source: "uploaded",
       force: true,
       validateDependencies: true,
@@ -1622,8 +1751,10 @@ async function indexUploadedBuild(env: Env, build: BuildRow): Promise<{ status: 
 
 /** POST H/builds/{n}/submit: index the build directly against its uploaded blobs and queue read-only checks. */
 export async function submitBuildByNumber(env: Env, repo: string, n: number) {
-  const build = await env.DB.prepare("SELECT * FROM hosted_builds WHERE repo = ? AND build = ?").bind(repo, n).first<BuildRow>();
-  if (!build) throw new HostedProblem(404, "not_found", `${repo} has no build ${n}`);
+  const db = pgWrite(env);
+  const rawBuild = await queryOne<Record<string, unknown>>(db, "SELECT * FROM hosted_builds WHERE repo = $1 AND build = $2", [repo, n]);
+  if (!rawBuild) throw new HostedProblem(404, "not_found", `${repo} has no build ${n}`);
+  const build = normalizeBuildRow(rawBuild);
   const tag = buildTagOf(build);
   const version = buildVersionOf(build);
   const answer = (status: string) => ({
@@ -1636,9 +1767,9 @@ export async function submitBuildByNumber(env: Env, repo: string, n: number) {
   });
 
   if (build.status === "submitted") {
-    const rel = await env.DB.prepare("SELECT status FROM releases WHERE repo = ? AND tag = ?").bind(repo, tag).first<{ status: ReleaseLite["status"] }>();
+    const rel = await queryOne<{ status: ReleaseLite["status"] }>(db, "SELECT status FROM releases WHERE repo = $1 AND tag = $2", [repo, tag]);
     if (rel) return answer(RELEASE_STATUS[rel.status]);
-    const mapped = await env.DB.prepare("SELECT build FROM hosted_tags WHERE repo = ? AND tag = ?").bind(repo, tag).first<{ build: number }>();
+    const mapped = await queryOne<{ build: number }>(db, "SELECT build FROM hosted_tags WHERE repo = $1 AND tag = $2", [repo, tag]);
     if (mapped?.build === n) {
       const rels = (await releasesOf(env, [repo])).get(repo)!;
       const limit = isHostedKey(repo) ? KEEP_HOSTED.dev : 1;
@@ -1654,37 +1785,45 @@ export async function submitBuildByNumber(env: Env, repo: string, n: number) {
     throw new HostedProblem(409, "packages_not_registered", `register build ${n}'s packages via PUT .../builds/${n}/packages before submitting`);
   }
 
-  const { results: missing } = await env.DB.prepare(
+  const missing = await queryAll<{ sha256: string; size: number; parts: number }>(
+    db,
     `SELECT DISTINCT b.sha256, b.size, b.parts
        FROM hosted_build_files f
        JOIN hosted_blobs b ON b.repo = f.repo AND b.sha256 = f.sha256
-      WHERE f.repo = ?1 AND f.build = ?2 AND b.complete = 0`,
-  )
-    .bind(repo, n)
-    .all<{ sha256: string; size: number; parts: number }>();
+      WHERE f.repo = $1 AND f.build = $2 AND b.complete = false`,
+    [repo, n],
+  );
   if (missing.length) {
     throw new HostedProblem(409, "incomplete", `${missing.length} file${missing.length > 1 ? "s are" : " is"} not uploaded whole yet`, { missing });
   }
 
-  const now = Date.now();
-  const [claimed] = (await env.DB.batch([
-    env.DB.prepare("UPDATE hosted_builds SET status = 'submitted', submitted_at = ? WHERE repo = ? AND build = ? AND status = 'uploading'").bind(now, repo, n),
-    env.DB.prepare("INSERT OR IGNORE INTO hosted_tags (repo, tag, build, created_at) VALUES (?, ?, ?, ?)").bind(repo, tag, n, now),
-  ])) as D1Result[];
-  if (!claimed!.meta.changes) {
-    const rel = await env.DB.prepare("SELECT status FROM releases WHERE repo = ? AND tag = ?").bind(repo, tag).first<{ status: ReleaseLite["status"] }>();
+  const nowDate = new Date();
+  const claimed = await withTransaction(env, async (client) => {
+    const changes = await queryExec(
+      client,
+      "UPDATE hosted_builds SET status = 'submitted', submitted_at = $1 WHERE repo = $2 AND build = $3 AND status = 'uploading'",
+      [nowDate, repo, n],
+    );
+    await client.query(
+      "INSERT INTO hosted_tags (repo, tag, build, created_at) VALUES ($1, $2, $3, $4) ON CONFLICT (repo, tag) DO NOTHING",
+      [repo, tag, n, nowDate],
+    );
+    return changes;
+  });
+  if (!claimed) {
+    const rel = await queryOne<{ status: ReleaseLite["status"] }>(db, "SELECT status FROM releases WHERE repo = $1 AND tag = $2", [repo, tag]);
     return answer(rel ? RELEASE_STATUS[rel.status] : "checking");
   }
   try {
     return answer((await indexUploadedBuild(env, build)).status);
   } catch (e) {
-    await env.DB.prepare(
-      `UPDATE hosted_builds SET status = 'uploading', submitted_at = NULL
-        WHERE repo = ?1 AND build = ?2 AND status = 'submitted'
-          AND NOT EXISTS (SELECT 1 FROM releases WHERE repo = ?1 AND tag = ?3)`,
-    )
-      .bind(repo, n, tag)
-      .run()
+    await db
+      .query(
+        `UPDATE hosted_builds SET status = 'uploading', submitted_at = NULL
+          WHERE repo = $1 AND build = $2 AND status = 'submitted'
+            AND NOT EXISTS (SELECT 1 FROM releases WHERE repo = $1 AND tag = $3)`,
+        [repo, n, tag],
+      )
       .catch(() => {});
     throw e;
   }
@@ -1694,7 +1833,7 @@ export async function submitBuildByNumber(env: Env, repo: string, n: number) {
 
 /**
  * POST H/stable: point `gizlets.stable_tag` at any ready release of `repo` (or roll back to a previous
- * one) synchronously in D1 — zero R2 copy, zero zip rewrite, zero queue delay.
+ * one) synchronously in Postgres — zero R2 copy, zero zip rewrite, zero queue delay.
  */
 export async function setStableTag(
   env: Env,
@@ -1702,6 +1841,7 @@ export async function setStableTag(
   actor: string,
   body: Record<string, unknown> | null,
 ) {
+  const db = pgWrite(env);
   try {
     await assertIndexingAllowed(
       env,
@@ -1716,36 +1856,46 @@ export async function setStableTag(
 
   let tag = typeof body?.tag === "string" ? body.tag.trim() : "";
   if (!tag && typeof body?.build === "number" && Number.isSafeInteger(body.build)) {
-    const b = await env.DB.prepare("SELECT build, version, tag FROM hosted_builds WHERE repo = ? AND build = ?")
-      .bind(target.repo, body.build)
-      .first<Pick<BuildRow, "build" | "version" | "tag">>();
+    const b = await queryOne<Pick<BuildRow, "build" | "version" | "tag">>(
+      db,
+      "SELECT build, version, tag FROM hosted_builds WHERE repo = $1 AND build = $2",
+      [target.repo, body.build],
+    );
     if (!b) throw new HostedProblem(409, "not_promotable", `build ${body.build} was not found for ${target.repo}`);
     tag = buildTagOf(b);
   }
   if (!tag) throw new HostedProblem(400, "bad_request", 'body must be {"tag": "v<version>"}');
 
   const [g, rel] = await Promise.all([
-    env.DB.prepare("SELECT stable_tag, previous_stable_tag, visibility FROM gizlets WHERE repo = ?")
-      .bind(target.repo)
-      .first<{ stable_tag: string | null; previous_stable_tag: string | null; visibility: string }>(),
-    env.DB.prepare("SELECT tag, version, status, revision, spec_json FROM releases WHERE repo = ? AND tag = ?")
-      .bind(target.repo, tag)
-      .first<{ tag: string; version: string; status: ReleaseLite["status"]; revision: number; spec_json: string }>(),
+    queryOne<{ stable_tag: string | null; previous_stable_tag: string | null; visibility: string }>(
+      db,
+      "SELECT stable_tag, previous_stable_tag, visibility FROM gizlets WHERE repo = $1",
+      [target.repo],
+    ),
+    queryOne<{ tag: string; version: string; status: ReleaseLite["status"]; revision: number; spec_json: GizletToml | string }>(
+      db,
+      "SELECT tag, version, status, revision, spec_json FROM releases WHERE repo = $1 AND tag = $2",
+      [target.repo, tag],
+    ),
   ]);
   if (!g || isBlocked(g.visibility)) throw new HostedProblem(404, "not_found", `${target.repo} has no ready releases`);
   if (!rel || rel.status !== "ready") {
     throw new HostedProblem(409, "not_promotable", `${tag} is not a ready release of ${target.repo}`);
   }
 
-  const [{ results: pkgs }, { results: assets }] = await Promise.all([
-    env.DB.prepare("SELECT target, tier, object, size, sha256 FROM packages WHERE repo = ? AND tag = ? AND revision = ?")
-      .bind(target.repo, tag, rel.revision)
-      .all<Pick<PackageRow, "target" | "tier" | "object" | "size" | "sha256">>(),
-    env.DB.prepare("SELECT name, download, object, size, sha256 FROM release_assets WHERE repo = ? AND tag = ? AND revision = ?")
-      .bind(target.repo, tag, rel.revision)
-      .all<Pick<ReleaseAssetRow, "name" | "download" | "object" | "size" | "sha256">>(),
+  const [pkgs, assets] = await Promise.all([
+    queryAll<Pick<PackageRow, "target" | "tier" | "object" | "size" | "sha256">>(
+      db,
+      "SELECT target, tier, object, size, sha256 FROM packages WHERE repo = $1 AND tag = $2 AND revision = $3",
+      [target.repo, tag, rel.revision],
+    ),
+    queryAll<Pick<ReleaseAssetRow, "name" | "download" | "object" | "size" | "sha256">>(
+      db,
+      "SELECT name, download, object, size, sha256 FROM release_assets WHERE repo = $1 AND tag = $2 AND revision = $3",
+      [target.repo, tag, rel.revision],
+    ),
   ]);
-  const hostedAssets = assets.filter((a) => a.download !== 0);
+  const hostedAssets = assets.filter((a) => Boolean(a.download));
   if (!pkgs.length || pkgs.some((p) => !p.object || !p.size || !p.sha256)) {
     throw new HostedProblem(409, "source_not_mirrored", `${tag} does not have all packages in storage`);
   }
@@ -1753,16 +1903,16 @@ export async function setStableTag(
     throw new HostedProblem(409, "source_not_mirrored", `${tag} does not have all asset packs in storage`);
   }
   const shas = [...new Set([...pkgs.map((p) => p.sha256!), ...hostedAssets.map((a) => a.sha256!)])];
-  const infected = await env.DB.prepare(
+  const infected = await queryOne<{ error: string }>(
+    db,
     `SELECT error FROM (
-       SELECT error FROM infected WHERE sha256 IN (SELECT value FROM json_each(?1))
+       SELECT error FROM infected WHERE sha256 = ANY($1::text[])
        UNION ALL
        SELECT i.error FROM package_lineage l JOIN infected i ON i.sha256 = l.source_sha256
-        WHERE l.repo = ?2 AND l.tag = ?3
-     ) LIMIT 1`,
-  )
-    .bind(JSON.stringify(shas), target.repo, tag)
-    .first<{ error: string }>();
+        WHERE l.repo = $2 AND l.tag = $3
+     ) AS sub LIMIT 1`,
+    [shas, target.repo, tag],
+  );
   if (infected) throw new HostedProblem(409, "not_promotable", `${tag} cannot be marked stable: ${infected.error}`);
 
   for (const p of pkgs) {
@@ -1790,44 +1940,53 @@ export async function setStableTag(
     return { stable: g.stable_tag, previous_stable: g.previous_stable_tag, version: rel.version, status: "ready" as const };
   }
 
-  const now = Date.now();
-  const [updated] = (await env.DB.batch([
-    env.DB.prepare(
+  const nowDate = new Date();
+  const updated = await withTransaction(env, async (client) => {
+    // Global lock order: infected:global (shared) -> release:ptr:<repo> -> row locks.
+    await client.query("SELECT pg_advisory_xact_lock_shared(hashtextextended('infected:global', 0))");
+    await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`release:ptr:${target.repo}`]);
+    const n = await queryExec(
+      client,
       `UPDATE gizlets
-          SET previous_stable_tag = CASE WHEN stable_tag IS NOT NULL AND stable_tag != ?1 THEN stable_tag ELSE previous_stable_tag END,
-              stable_tag = ?1
-        WHERE repo = ?2
-          AND visibility != 'blocked'
-          AND EXISTS (SELECT 1 FROM releases r WHERE r.repo = ?2 AND r.tag = ?1 AND r.revision = ?3 AND r.status = 'ready' AND r.mirrored = 1)
+          SET previous_stable_tag = CASE WHEN stable_tag IS NOT NULL AND stable_tag <> $1 THEN stable_tag ELSE previous_stable_tag END,
+              stable_tag = $1
+        WHERE repo = $2
+          AND visibility <> 'blocked'
+          AND EXISTS (SELECT 1 FROM releases r WHERE r.repo = $2 AND r.tag = $1 AND r.revision = $3 AND r.status = 'ready' AND r.mirrored = true)
           AND NOT EXISTS (
             SELECT 1 FROM packages p JOIN infected i ON i.sha256 = p.sha256
-             WHERE p.repo = ?2 AND p.tag = ?1 AND p.revision = ?3
+             WHERE p.repo = $2 AND p.tag = $1 AND p.revision = $3
           )
           AND NOT EXISTS (
             SELECT 1 FROM release_assets a JOIN infected i ON i.sha256 = a.sha256
-             WHERE a.repo = ?2 AND a.tag = ?1 AND a.revision = ?3 AND a.sha256 IS NOT NULL
+             WHERE a.repo = $2 AND a.tag = $1 AND a.revision = $3 AND a.sha256 IS NOT NULL
           )
           AND NOT EXISTS (
             SELECT 1 FROM package_lineage l JOIN infected i ON i.sha256 = l.source_sha256
-             WHERE l.repo = ?2 AND l.tag = ?1
+             WHERE l.repo = $2 AND l.tag = $1
           )`,
-    ).bind(tag, target.repo, rel.revision),
-    env.DB.prepare(
-      `UPDATE releases SET promoted_at = ?1, promoted_by = ?2
-        WHERE repo = ?3 AND tag = ?4 AND revision = ?5
-          AND EXISTS (SELECT 1 FROM gizlets WHERE repo = ?3 AND stable_tag = ?4)`,
-    ).bind(now, actor, target.repo, tag, rel.revision),
-  ])) as D1Result[];
-  if (!updated!.meta.changes) {
+      [tag, target.repo, rel.revision],
+    );
+    await client.query(
+      `UPDATE releases SET promoted_at = $1, promoted_by = $2
+        WHERE repo = $3 AND tag = $4 AND revision = $5
+          AND EXISTS (SELECT 1 FROM gizlets WHERE repo = $3 AND stable_tag = $4)`,
+      [nowDate, actor, target.repo, tag, rel.revision],
+    );
+    return n;
+  });
+  if (!updated) {
     throw new HostedProblem(409, "not_promotable", `${tag} changed or is no longer ready; reload and try again`);
   }
 
   // Immediately reclaim old .gzla asset packs when stable advances to different assets (single-version steady state).
   await enforceSingleVersionAssets(env, target.repo);
   await refreshLatest(env, target.repo);
-  const fresh = await env.DB.prepare("SELECT stable_tag, previous_stable_tag FROM gizlets WHERE repo = ?")
-    .bind(target.repo)
-    .first<{ stable_tag: string | null; previous_stable_tag: string | null }>();
+  const fresh = await queryOne<{ stable_tag: string | null; previous_stable_tag: string | null }>(
+    db,
+    "SELECT stable_tag, previous_stable_tag FROM gizlets WHERE repo = $1",
+    [target.repo],
+  );
   return {
     stable: fresh?.stable_tag ?? tag,
     previous_stable: fresh?.previous_stable_tag ?? null,
@@ -1863,9 +2022,10 @@ export async function actionsMayUpload(
   if (!details || details.id !== row.github_repository_id) {
     throw new HostedProblem(403, "not_bound", `this repository is not bound to ${row.repo}; bind it in the publish console`);
   }
-  await env.DB.prepare("UPDATE hosted_gizlets SET github_default_branch = ?, github_repo = ?, github_branch_checked_at = ? WHERE repo = ?")
-    .bind(details.default_branch, `${details.owner}/${details.name}`, nowMs, row.repo)
-    .run();
+  await pgWrite(env).query(
+    "UPDATE hosted_gizlets SET github_default_branch = $1, github_repo = $2, github_branch_checked_at = $3 WHERE repo = $4",
+    [details.default_branch, `${details.owner}/${details.name}`, fromMs(nowMs), row.repo],
+  );
   if (claims.ref === `refs/heads/${details.default_branch}`) return;
   throw new HostedProblem(403, "not_bound", "only a push to the default branch uploads builds");
 }
@@ -1902,31 +2062,34 @@ async function managedRepo(env: Env, pool: Pool, userId: string, input: unknown)
 }
 
 export async function bindGithub(env: Env, pool: Pool, user: AccountUser, row: HostedRow, input: unknown) {
+  const db = pgWrite(env);
   const { ref, details } = await managedRepo(env, pool, user.id, input);
-  const store = await env.DB.prepare("SELECT 1 FROM gizlets WHERE repo = ? OR (repository_id = ? AND repo LIKE 'github.com/%') LIMIT 1").bind(ref.key, details.id).first();
+  const store = await queryOne(db, "SELECT 1 FROM gizlets WHERE repo = $1 OR (repository_id = $2 AND repo LIKE 'github.com/%') LIMIT 1", [
+    ref.key,
+    details.id,
+  ]);
   if (store) throw new HostedProblem(409, "repo_taken", `${details.owner}/${details.name} is already published to the Store from GitHub`);
   const now = Date.now();
-  const res = await env.DB.prepare(
-    `UPDATE hosted_gizlets SET github_repository_id = ?, github_repo = ?, github_private = ?, github_default_branch = ?, github_branch_checked_at = ?, github_bound_by = ?, github_bound_at = ?
-      WHERE repo = ? AND deleted_at IS NULL`,
-  )
-    .bind(details.id, `${details.owner}/${details.name}`, details.private ? 1 : 0, details.default_branch, now, user.handle ?? user.githubLogin ?? user.name, now, row.repo)
-    .run()
-    .catch((e: unknown) => {
-      if (String(e).includes("UNIQUE")) throw new HostedProblem(409, "repo_taken", `${details.owner}/${details.name} is already bound to another hosted gizlet`);
-      throw e;
-    });
-  if (!res.meta.changes) throw new HostedProblem(404, "not_found", "no such hosted gizlet");
+  const nowDate = fromMs(now);
+  const changes = await queryExec(
+    db,
+    `UPDATE hosted_gizlets SET github_repository_id = $1, github_repo = $2, github_private = $3, github_default_branch = $4, github_branch_checked_at = $5, github_bound_by = $6, github_bound_at = $7
+      WHERE repo = $8 AND deleted_at IS NULL`,
+    [details.id, `${details.owner}/${details.name}`, Boolean(details.private), details.default_branch, nowDate, user.handle ?? user.githubLogin ?? user.name, nowDate, row.repo],
+  ).catch((e: unknown) => {
+    if (isPgCode(e, "23505")) throw new HostedProblem(409, "repo_taken", `${details.owner}/${details.name} is already bound to another hosted gizlet`);
+    throw e;
+  });
+  if (!changes) throw new HostedProblem(404, "not_found", "no such hosted gizlet");
   return { repo: `github.com/${details.owner}/${details.name}`, repository_id: details.id, private: details.private, bound_by: user.handle ?? user.githubLogin ?? user.name, bound_at: iso(now) };
 }
 
 export async function unbindGithub(env: Env, row: HostedRow): Promise<void> {
-  await env.DB.prepare(
+  await pgWrite(env).query(
     `UPDATE hosted_gizlets SET github_repository_id = NULL, github_repo = NULL, github_private = NULL, github_default_branch = NULL, github_branch_checked_at = NULL, github_bound_by = NULL, github_bound_at = NULL
-      WHERE repo = ?`,
-  )
-    .bind(row.repo)
-    .run();
+      WHERE repo = $1`,
+    [row.repo],
+  );
 }
 
 export async function githubRepos(env: Env, pool: Pool, userId: string, q: string) {
@@ -1947,13 +2110,20 @@ export async function githubRepos(env: Env, pool: Pool, userId: string, q: strin
   const bound = new Map<number, string>();
   const store = new Map<number, { repo: string; repository_id: number }>();
   if (ids.length) {
-    const { results: b } = await env.DB.prepare("SELECT github_repository_id AS id, repo FROM hosted_gizlets WHERE deleted_at IS NULL AND github_repository_id IN (SELECT value FROM json_each(?))")
-      .bind(JSON.stringify(ids))
-      .all<{ id: number; repo: string }>();
+    const db = pgWrite(env);
+    const [b, s] = await Promise.all([
+      queryAll<{ id: number; repo: string }>(
+        db,
+        "SELECT github_repository_id AS id, repo FROM hosted_gizlets WHERE deleted_at IS NULL AND github_repository_id = ANY($1::bigint[])",
+        [ids],
+      ),
+      queryAll<{ id: number; repo: string }>(
+        db,
+        "SELECT repository_id AS id, repo FROM gizlets WHERE repo LIKE 'github.com/%' AND repository_id = ANY($1::bigint[])",
+        [ids],
+      ),
+    ]);
     for (const r of b) bound.set(r.id, r.repo);
-    const { results: s } = await env.DB.prepare("SELECT repository_id AS id, repo FROM gizlets WHERE repo LIKE 'github.com/%' AND repository_id IN (SELECT value FROM json_each(?))")
-      .bind(JSON.stringify(ids))
-      .all<{ id: number; repo: string }>();
     for (const r of s) store.set(r.id, { repo: r.repo, repository_id: r.id });
   }
   const storeLinks = store.size ? await currentLinks(env, [...store.values()]) : new Map<string, string>();
@@ -1981,17 +2151,21 @@ export async function githubRepos(env: Env, pool: Pool, userId: string, q: strin
 // --- Deleting and sweeping ---------------------------------------------------------------------
 
 export async function deleteHosted(env: Env, row: HostedRow): Promise<void> {
-  await env.DB.prepare("UPDATE hosted_gizlets SET deleted_at = ?, github_repository_id = NULL WHERE repo = ? AND deleted_at IS NULL").bind(Date.now(), row.repo).run();
+  const db = pgWrite(env);
+  const nowDate = new Date();
+  await db.query("UPDATE hosted_gizlets SET deleted_at = $1, github_repository_id = NULL WHERE repo = $2 AND deleted_at IS NULL", [nowDate, row.repo]);
   const indexed = await deleteGizlet(env, row.repo);
-  if (!indexed) await env.DB.prepare("INSERT OR IGNORE INTO deleted_gizlets (repo, purged_at) VALUES (?, ?)").bind(row.repo, Date.now()).run();
+  if (!indexed) {
+    await db.query("INSERT INTO deleted_gizlets (repo, purged_at) VALUES ($1, $2) ON CONFLICT (repo) DO NOTHING", [row.repo, nowDate]);
+  }
   await deletePrefix(env, `hosted/${row.repo}/`);
-  await env.DB.batch([
-    env.DB.prepare("DELETE FROM hosted_blob_parts WHERE repo = ?").bind(row.repo),
-    env.DB.prepare("DELETE FROM hosted_blobs WHERE repo = ?").bind(row.repo),
-    env.DB.prepare("DELETE FROM hosted_build_files WHERE repo = ?").bind(row.repo),
-    env.DB.prepare("DELETE FROM hosted_builds WHERE repo = ?").bind(row.repo),
-    env.DB.prepare("DELETE FROM hosted_tags WHERE repo = ?").bind(row.repo),
-  ]);
+  await withTransaction(env, async (client) => {
+    await client.query("DELETE FROM hosted_blob_parts WHERE repo = $1", [row.repo]);
+    await client.query("DELETE FROM hosted_blobs WHERE repo = $1", [row.repo]);
+    await client.query("DELETE FROM hosted_build_files WHERE repo = $1", [row.repo]);
+    await client.query("DELETE FROM hosted_builds WHERE repo = $1", [row.repo]);
+    await client.query("DELETE FROM hosted_tags WHERE repo = $1", [row.repo]);
+  });
 }
 
 /**
@@ -1999,20 +2173,22 @@ export async function deleteHosted(env: Env, row: HostedRow): Promise<void> {
  * and garbage-collect R2 blobs referenced by neither active builds nor any `packages.object`.
  */
 export async function sweepHosted(env: Env): Promise<void> {
+  const db = pgWrite(env);
   const now = Date.now();
-  const { results: unindexed } = await env.DB.prepare(
+  const rawUnindexed = await queryAll<Record<string, unknown>>(
+    db,
     `SELECT b.* FROM hosted_builds b
-      JOIN hosted_tags t ON t.repo = b.repo AND t.build = b.build AND t.tag = coalesce(b.tag, 'v' || b.version || '-dev.' || b.build)
-      WHERE b.status = 'submitted' AND coalesce(b.submitted_at, b.created_at) < ?1
+      JOIN hosted_tags t ON t.repo = b.repo AND t.build = b.build AND t.tag = COALESCE(b.tag, 'v' || b.version || '-dev.' || b.build)
+      WHERE b.status = 'submitted' AND COALESCE(b.submitted_at, b.created_at) < $1
         AND (
           EXISTS (SELECT 1 FROM hosted_gizlets g WHERE g.repo = b.repo AND g.deleted_at IS NULL)
-          OR EXISTS (SELECT 1 FROM gizlets g WHERE g.repo = b.repo AND g.visibility != 'blocked')
+          OR EXISTS (SELECT 1 FROM gizlets g WHERE g.repo = b.repo AND g.visibility <> 'blocked')
         )
         AND NOT EXISTS (SELECT 1 FROM releases r WHERE r.repo = b.repo AND r.tag = t.tag)
       LIMIT 20`,
-  )
-    .bind(now - 60_000)
-    .all<BuildRow>();
+    [fromMs(now - 60_000)],
+  );
+  const unindexed = rawUnindexed.map(normalizeBuildRow);
   for (const b of unindexed) {
     const version = buildVersionOf(b);
     const rels = (await releasesOf(env, [b.repo])).get(b.repo)!;
@@ -2022,26 +2198,31 @@ export async function sweepHosted(env: Env): Promise<void> {
     await indexUploadedBuild(env, b).catch((e) => console.error("uploaded submit recovery failed", b.repo, b.build, e));
   }
 
-  await env.DB.batch([
-    env.DB.prepare("UPDATE hosted_builds SET status = 'expired' WHERE status IN ('reserved', 'uploading') AND expires_at <= ?").bind(now),
-    env.DB.prepare("DELETE FROM hosted_tags WHERE created_at < ?1 AND NOT EXISTS (SELECT 1 FROM releases r WHERE r.repo = hosted_tags.repo AND r.tag = hosted_tags.tag)").bind(now - 3_600_000),
-    env.DB.prepare("DELETE FROM package_lineage WHERE NOT EXISTS (SELECT 1 FROM releases r WHERE r.repo = package_lineage.repo AND r.tag = package_lineage.tag)"),
-    env.DB.prepare(
+  await withTransaction(env, async (client) => {
+    await client.query("UPDATE hosted_builds SET status = 'expired' WHERE status IN ('reserved', 'uploading') AND expires_at <= $1", [fromMs(now)]);
+    await client.query(
+      "DELETE FROM hosted_tags WHERE created_at < $1 AND NOT EXISTS (SELECT 1 FROM releases r WHERE r.repo = hosted_tags.repo AND r.tag = hosted_tags.tag)",
+      [fromMs(now - 3_600_000)],
+    );
+    await client.query("DELETE FROM package_lineage WHERE NOT EXISTS (SELECT 1 FROM releases r WHERE r.repo = package_lineage.repo AND r.tag = package_lineage.tag)");
+    await client.query(
       `DELETE FROM hosted_build_files WHERE EXISTS (SELECT 1 FROM hosted_builds b WHERE b.repo = hosted_build_files.repo AND b.build = hosted_build_files.build
-         AND b.status NOT IN ('reserved', 'uploading') AND b.created_at < ?1
+         AND b.status NOT IN ('reserved', 'uploading') AND b.created_at < $1
          AND NOT EXISTS (SELECT 1 FROM hosted_tags t WHERE t.repo = b.repo AND t.build = b.build))`,
-    ).bind(now - 86_400_000),
-  ]);
+      [fromMs(now - 86_400_000)],
+    );
+  });
 
-  const { results } = await env.DB.prepare(
+  const results = await queryAll<{ repo: string; sha256: string; object: string; upload_id: string | null }>(
+    db,
     `SELECT b.repo, b.sha256, b.object, b.upload_id FROM hosted_blobs b
-      WHERE b.created_at < ?1
+      WHERE b.created_at < $1
         AND NOT EXISTS (
           SELECT 1 FROM hosted_build_files f
             JOIN hosted_builds h ON h.repo = f.repo AND h.build = f.build
            WHERE f.repo = b.repo AND f.sha256 = b.sha256
              AND (
-               (h.status IN ('reserved', 'uploading') AND h.expires_at > ?2)
+               (h.status IN ('reserved', 'uploading') AND h.expires_at > $2)
                OR EXISTS (SELECT 1 FROM hosted_tags t WHERE t.repo = h.repo AND t.build = h.build)
              )
         )
@@ -2054,17 +2235,16 @@ export async function sweepHosted(env: Env): Promise<void> {
            WHERE a.repo = b.repo AND a.object IS NOT NULL AND a.object = b.object
         )
       LIMIT 100`,
-  )
-    .bind(now - 3_600_000, now)
-    .all<{ repo: string; sha256: string; object: string; upload_id: string | null }>();
+    [fromMs(now - 3_600_000), fromMs(now)],
+  );
   for (const b of results) {
     try {
       if (b.upload_id) await env.BUCKET.resumeMultipartUpload(b.object, b.upload_id).abort().catch(() => {});
       await env.BUCKET.delete(b.object);
-      await env.DB.batch([
-        env.DB.prepare("DELETE FROM hosted_blob_parts WHERE repo = ? AND sha256 = ?").bind(b.repo, b.sha256),
-        env.DB.prepare("DELETE FROM hosted_blobs WHERE repo = ? AND sha256 = ?").bind(b.repo, b.sha256),
-      ]);
+      await withTransaction(env, async (client) => {
+        await client.query("DELETE FROM hosted_blob_parts WHERE repo = $1 AND sha256 = $2", [b.repo, b.sha256]);
+        await client.query("DELETE FROM hosted_blobs WHERE repo = $1 AND sha256 = $2", [b.repo, b.sha256]);
+      });
     } catch (e) {
       console.error("hosted blob sweep failed", b.repo, b.sha256, e);
     }

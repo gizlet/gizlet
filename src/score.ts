@@ -10,6 +10,7 @@
  *   10  scanned
  */
 import type { Env } from "./env";
+import { pgWrite, type PgExecutor } from "./pg.ts";
 
 export type Mark = "scanned";
 export const MARKS: readonly Mark[] = ["scanned"];
@@ -17,53 +18,69 @@ export const MARKS: readonly Mark[] = ["scanned"];
 const PRIOR_STARS = 3;
 const PRIOR_VOTES = 5;
 
-/** 25 points for downloads. D1 has no log10, so this part is computed here and passed in. */
+/** 25 points for downloads. */
 export function downloadPoints(downloads: number): number {
   return 25 * Math.min(1, Math.log10(1 + Math.max(0, downloads)) / 4);
 }
 
 /**
- * The score, in SQL, from a row `x` with n and s (rating count and star sum), ready_tag and
- * warnings (the newest ready release, and its warning count), scanned (0/1) and dl
+ * The score, in Postgres SQL, from a row `x` with n and s (rating count and star sum), ready_tag
+ * and warnings (the newest ready release, and its warning count), scanned (boolean) and dl
  * (downloadPoints).
  */
-export const SCORE_SQL = `CAST(round(min(100, max(0,
-    50 * ((${PRIOR_STARS * PRIOR_VOTES} + x.s) / (${PRIOR_VOTES}.0 + x.n) - 1) / 4
+export const SCORE_SQL = `CAST(round(CAST(LEAST(100.0, GREATEST(0.0,
+    50.0 * ((${PRIOR_STARS * PRIOR_VOTES}.0 + x.s) / (${PRIOR_VOTES}.0 + x.n) - 1.0) / 4.0
     + x.dl
-    + 15 * (CASE WHEN x.ready_tag IS NULL THEN 0 WHEN x.warnings = 0 THEN 1 ELSE 0.5 END)
-    + 10 * x.scanned))) AS INTEGER)`;
+    + 15.0 * (CASE WHEN x.ready_tag IS NULL THEN 0.0 WHEN x.warnings = 0 THEN 1.0 ELSE 0.5 END)
+    + CASE WHEN x.scanned THEN 10.0 ELSE 0.0 END)) AS numeric)) AS integer)`;
 
 /** The mean rating, to two decimals, or null without ratings. */
 export function ratingAverage(count: number, sum: number): number | null {
   return count ? Math.round((sum / count) * 100) / 100 : null;
 }
 
-/**
- * Recompute a gizlet's marks, rating aggregate and score from what they depend on, in one
- * statement: every input is read when it runs, so concurrent rescores cannot write stale
- * aggregates over newer ones. Only the download points are read before it; downloads only grow,
- * and the next rescore catches up.
- */
-export async function rescore(env: Env, repo: string): Promise<void> {
-  const g = await env.DB.prepare("SELECT downloads FROM gizlets WHERE repo = ?").bind(repo).first<{ downloads: number }>();
-  if (!g) return;
-  await rescoreStatement(env, repo, g.downloads).run();
+export const RESCORE_SQL = `
+  UPDATE gizlets SET rating_count = x.n, rating_sum = x.s, score = ${SCORE_SQL},
+     marks = CASE WHEN x.scanned THEN ARRAY['scanned']::text[] ELSE ARRAY[]::text[] END
+   FROM (
+     SELECT g.repo,
+            (SELECT count(*)::integer FROM ratings WHERE repo = g.repo) AS n,
+            (SELECT COALESCE(sum(stars), 0)::integer FROM ratings WHERE repo = g.repo) AS s,
+            r.tag AS ready_tag,
+            jsonb_array_length(COALESCE(r.warnings, '[]'::jsonb)) AS warnings,
+            COALESCE(r.scan = 'clean', false) AS scanned,
+            25.0 * LEAST(1.0, log(10.0, 1.0 + GREATEST(0, g.downloads + COALESCE((SELECT sum(delta)::bigint FROM download_counters WHERE repo = g.repo), 0))::numeric)::double precision / 4.0) AS dl
+       FROM gizlets g
+       LEFT JOIN releases r ON r.repo = g.repo AND r.tag = g.latest_tag AND r.status = 'ready'
+      WHERE g.repo = $1
+   ) AS x
+  WHERE gizlets.repo = x.repo`;
+
+/** Recompute a gizlet's marks, rating aggregate and score in one atomic Postgres statement. */
+export async function rescore(env: Env, repo: string, exec?: PgExecutor): Promise<void> {
+  const db = exec ?? pgWrite(env);
+  await db.query(RESCORE_SQL, [repo]);
 }
 
-export function rescoreStatement(env: Env, repo: string, downloads: number) {
-  return env.DB.prepare(
+/** Recompute score for multiple repos in one statement (used by atomic account deletion). */
+export async function rescoreMany(exec: PgExecutor, repos: readonly string[]): Promise<void> {
+  if (!repos.length) return;
+  await exec.query(
     `UPDATE gizlets SET rating_count = x.n, rating_sum = x.s, score = ${SCORE_SQL},
-       -- In the order of MARKS.
-       marks = CASE WHEN x.scanned THEN '["scanned"]' ELSE '[]' END
-     FROM (SELECT g.repo,
-             (SELECT count(*) FROM ratings WHERE repo = g.repo) AS n,
-             (SELECT coalesce(sum(stars), 0) FROM ratings WHERE repo = g.repo) AS s,
-             r.tag AS ready_tag,
-             json_array_length(coalesce(r.warnings, '[]')) AS warnings,
-             coalesce(r.scan = 'clean', 0) AS scanned,
-             ?2 AS dl
-           FROM gizlets g LEFT JOIN releases r ON r.repo = g.repo AND r.tag = g.latest_tag AND r.status = 'ready'
-          WHERE g.repo = ?1) AS x
-     WHERE gizlets.repo = x.repo`,
-  ).bind(repo, downloadPoints(downloads));
+       marks = CASE WHEN x.scanned THEN ARRAY['scanned']::text[] ELSE ARRAY[]::text[] END
+     FROM (
+       SELECT g.repo,
+              (SELECT count(*)::integer FROM ratings WHERE repo = g.repo) AS n,
+              (SELECT COALESCE(sum(stars), 0)::integer FROM ratings WHERE repo = g.repo) AS s,
+              r.tag AS ready_tag,
+              jsonb_array_length(COALESCE(r.warnings, '[]'::jsonb)) AS warnings,
+              COALESCE(r.scan = 'clean', false) AS scanned,
+              25.0 * LEAST(1.0, log(10.0, 1.0 + GREATEST(0, g.downloads + COALESCE((SELECT sum(delta)::bigint FROM download_counters WHERE repo = g.repo), 0))::numeric)::double precision / 4.0) AS dl
+         FROM gizlets g
+         LEFT JOIN releases r ON r.repo = g.repo AND r.tag = g.latest_tag AND r.status = 'ready'
+        WHERE g.repo = ANY($1::text[])
+     ) AS x
+    WHERE gizlets.repo = x.repo`,
+    [[...new Set(repos)]],
+  );
 }

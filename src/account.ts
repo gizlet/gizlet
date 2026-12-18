@@ -10,9 +10,10 @@ import { cloudSummary } from "./cloud";
 import { connectionDate } from "./openrouter";
 import { rolesOf, type Role } from "./roles";
 import { myContributions } from "./contributors";
-import { getGizlet, isBlocked, shownReason, summary, type GizletRow } from "./db";
+import { getGizlet, isBlocked, normalizeGizletRow, shownReason, SUMMARY_COLS, summary, type GizletRow } from "./db";
 import { findCatalogHandheld, handheldJson, portProgress } from "./devices";
 import type { Env } from "./env";
+import { pgWrite, queryAll, toMs } from "./pg";
 import { accountHistory } from "./fame";
 import { appCanManage, canManage, githubUser, UpstreamError, UserTokenRejected, userOrgs, userRepos } from "./github";
 import { ensureHandle, HANDLE_CHANGE_MS, userById } from "./handles";
@@ -67,14 +68,18 @@ export async function signInMethods(pool: Pool, userId: string) {
 
 /** The handhelds the user wants, newest first, with how many people want each. */
 export async function myWants(env: Env, userId: string) {
-  const [{ results }, ports] = await Promise.all([env.DB.prepare(
-    "SELECT w.handheld, w.created_at, (SELECT COUNT(*) FROM wants x WHERE x.handheld = w.handheld) AS n FROM wants w WHERE w.user_id = ? ORDER BY w.created_at DESC",
-  )
-    .bind(userId)
-    .all<{ handheld: string; created_at: number; n: number }>(), portProgress(env)]);
+  const [results, ports] = await Promise.all([
+    queryAll<{ handheld: string; created_at: Date | string | number; n: number }>(
+      pgWrite(env),
+      `SELECT w.handheld, w.created_at, (SELECT COUNT(*) FROM wants x WHERE x.handheld = w.handheld) AS n
+         FROM wants w WHERE w.user_id = $1 ORDER BY w.created_at DESC`,
+      [userId],
+    ),
+    portProgress(env),
+  ]);
   return results.flatMap((w) => {
     const h = findCatalogHandheld(w.handheld);
-    return h ? [{ ...handheldJson(h, w.n, ports), wanted_at: new Date(w.created_at).toISOString() }] : [];
+    return h ? [{ ...handheldJson(h, w.n, ports), wanted_at: new Date(toMs(w.created_at)).toISOString() }] : [];
   });
 }
 
@@ -201,8 +206,8 @@ function unreleasedHostedSummary(env: Env, h: HostedRow): ReturnType<typeof summ
     device_cover_url: null,
     version: null,
     tag: null,
-    created_at: new Date(h.created_at).toISOString(),
-    updated_at: new Date(h.created_at).toISOString(),
+    created_at: new Date(toMs(h.created_at)).toISOString(),
+    updated_at: new Date(toMs(h.created_at)).toISOString(),
     targets: [],
     tiers: [],
     background: [],
@@ -231,18 +236,21 @@ function unreleasedHostedSummary(env: Env, h: HostedRow): ReturnType<typeof summ
 export async function myGizlets(env: Env, pool: Pool, user: AccountUser) {
   const login = user.githubLogin ?? null;
   const min = minLengthOf(user.linkMinLength);
-  const { results: hostedRows } = await env.DB.prepare(
-    "SELECT * FROM hosted_gizlets WHERE owner_user_id = ? AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 200",
-  )
-    .bind(user.id)
-    .all<HostedRow>();
+  const db = pgWrite(env);
+  const hostedRows = await queryAll<HostedRow>(
+    db,
+    "SELECT * FROM hosted_gizlets WHERE owner_user_id = $1 AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 200",
+    [user.id],
+  );
 
   let hostedIndexed: GizletRow[] = [];
   if (hostedRows.length) {
-    const { results } = await env.DB.prepare("SELECT * FROM gizlets WHERE repo IN (SELECT value FROM json_each(?))")
-      .bind(JSON.stringify(hostedRows.map((h) => h.repo)))
-      .all<GizletRow>();
-    hostedIndexed = results;
+    const raw = await queryAll<Record<string, unknown>>(
+      db,
+      `SELECT ${SUMMARY_COLS} FROM gizlets WHERE repo = ANY($1::text[])`,
+      [hostedRows.map((h) => h.repo)],
+    );
+    hostedIndexed = raw.map(normalizeGizletRow);
   }
   const indexedHosted = new Map(hostedIndexed.map((g) => [g.repo, g]));
 
@@ -264,26 +272,27 @@ export async function myGizlets(env: Env, pool: Pool, user: AccountUser) {
         else throw e;
       }
     }
-    const { results } = await env.DB.prepare(
-      `SELECT * FROM gizlets WHERE repo LIKE 'github.com/%'
-        AND (lower(owner) IN (SELECT lower(value) FROM json_each(?1)) OR repo IN (SELECT value FROM json_each(?2)))
+    const rawGithub = await queryAll<Record<string, unknown>>(
+      db,
+      `SELECT ${SUMMARY_COLS} FROM gizlets WHERE repo LIKE 'github.com/%'
+        AND (lower(owner) = ANY($1::text[]) OR repo = ANY($2::text[]))
         ORDER BY updated_at DESC LIMIT 200`,
-    )
-      .bind(JSON.stringify(owners), JSON.stringify([...repos.keys()]))
-      .all<GizletRow>();
-    githubGizlets = results;
+      [owners.map((o) => o.toLowerCase()), [...repos.keys()]],
+    );
+    githubGizlets = rawGithub.map(normalizeGizletRow);
   }
 
   const allKeys = [...hostedRows.map((h) => h.repo), ...githubGizlets.map((g) => g.repo)];
   const [releases, links] = allKeys.length
     ? await Promise.all([
-        env.DB.prepare(
-          `SELECT r.repo, r.tag, r.status, r.error FROM releases r WHERE r.repo IN (SELECT value FROM json_each(?1))
-             AND r.published_at = (SELECT max(x.published_at) FROM releases x WHERE x.repo = r.repo)`,
-        )
-          .bind(JSON.stringify(allKeys))
-          .all<{ repo: string; tag: string; status: string; error: string | null }>()
-          .then((r) => r.results),
+        queryAll<{ repo: string; tag: string; status: string; error: string | null }>(
+          db,
+          `SELECT DISTINCT ON (repo) repo, tag, status, error
+             FROM releases
+            WHERE repo = ANY($1::text[])
+            ORDER BY repo, published_at DESC`,
+          [allKeys],
+        ),
         currentLinks(env, [
           ...hostedRows.map((h) => ({ repo: h.repo, repository_id: h.repository_id })),
           ...githubGizlets,
@@ -299,7 +308,7 @@ export async function myGizlets(env: Env, pool: Pool, user: AccountUser) {
       const id = links.get(h.repo);
       const takenDown = g ? isBlocked(g.visibility) : false;
       return {
-        sortAt: g ? g.updated_at : h.created_at,
+        sortAt: g ? g.updated_at : toMs(h.created_at),
         item: {
           ...(g ? summary(env, g) : unreleasedHostedSummary(env, h)),
           owner: g?.owner ?? h.owner,
@@ -323,7 +332,7 @@ export async function myGizlets(env: Env, pool: Pool, user: AccountUser) {
       const seen = repos.get(g.repo);
       // The user's repository at this path must be the gizlet's, not another one created there since.
       // Their token does not list private repositories; managing it asks GitHub through the app.
-      const manage = seen ? seen.manage && (g.repository_id == null || seen.id === g.repository_id) : own || g.private === 1;
+      const manage = seen ? seen.manage && (g.repository_id == null || seen.id === g.repository_id) : own || Boolean(g.private);
       const takenDown = isBlocked(g.visibility);
       return {
         sortAt: g.updated_at,
@@ -382,7 +391,7 @@ export async function gizletManageAccess(
     const repo = { owner: g.owner, name: g.name_repo, key: g.repo };
     try {
       let id = await canManage(env, account.token, repo, g.repository_id ?? null);
-      if (id === null && g.private === 1) {
+      if (id === null && Boolean(g.private)) {
         const me = await githubUser(env, account.token);
         if (String(me.id) === account.githubId) id = await appCanManage(env, repo, me.login, g.repository_id ?? null);
       }

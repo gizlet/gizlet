@@ -57,6 +57,7 @@ start_local_services() {
   pg_url=$(wait_for_address "$pg_job" "$STATE/pg.log" '^postgresql://[^[:space:]]+')
   DATABASE_URL="$pg_url" node scripts/pg.ts migrate
   export CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE="$pg_url"
+  export CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE_READ="$pg_url"
   APP_KEY=$(curl -fsS "$FIXTURE/_fixture/app-key" | awk '{printf "%s\\n", $0}')
   # The Wi-Fi Access ticket key (src/lan.ts), new each run, with literal \n for its newlines.
   LAN_KEY=$(node -e 'const { generateKeyPairSync } = require("node:crypto"); process.stdout.write(generateKeyPairSync("ed25519").privateKey.export({ type: "pkcs8", format: "pem" }).replace(/\n/g, "\\n"))')

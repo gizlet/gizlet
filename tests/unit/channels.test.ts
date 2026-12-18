@@ -1,7 +1,7 @@
 // Release channels (src/schema.ts): a version with a prerelease part is a development release, and a
 // development release's tag adds that part to the version its committed gizlet.toml says.
 import assert from "node:assert/strict";
-import { DatabaseSync } from "node:sqlite";
+import { PGlite } from "@electric-sql/pglite";
 import { test } from "node:test";
 import { latestOsRelease, latestOsTag } from "../../src/os-release.ts";
 import { channelOf, compareVersions, parseGizletToml, stableVersionSql, tagVersion, withVersion } from "../../src/schema.ts";
@@ -20,11 +20,15 @@ test("a version with a prerelease part is on the dev channel, others on stable",
   for (const [version, channel] of VERSIONS) assert.equal(channelOf(version), channel, version);
 });
 
-test("SQL agrees with channelOf", () => {
-  const db = new DatabaseSync(":memory:");
-  for (const [version, channel] of VERSIONS) {
-    const row = db.prepare(`SELECT ${stableVersionSql("?1")} AS stable`).get(version) as { stable: number };
-    assert.equal(row.stable === 1, channel === "stable", version);
+test("SQL agrees with channelOf", async () => {
+  const db = await PGlite.create();
+  try {
+    for (const [version, channel] of VERSIONS) {
+      const res = await db.query<{ stable: boolean }>(`SELECT (${stableVersionSql("$1::text")}) AS stable`, [version]);
+      assert.equal(res.rows[0]!.stable, channel === "stable", version);
+    }
+  } finally {
+    await db.close();
   }
 });
 

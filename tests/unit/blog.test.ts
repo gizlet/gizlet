@@ -15,7 +15,7 @@ import {
   type PostRow,
 } from "../../src/blog.ts";
 import type { Env } from "../../src/env.ts";
-import { d1, migrated } from "./d1-sqlite.ts";
+import { createTestPg, seedUser, testEnv } from "./pg-test.ts";
 
 test("posts: fields are trimmed and checked", () => {
   assert.deepEqual(parsePostInput({ slug: " Hello-World ", title: " Hello ", summary: " s ", body: "a\r\nb" }), { slug: "hello-world", title: "Hello", summary: "s", body: "a\nb" });
@@ -67,9 +67,12 @@ test("a post is in one of the blog's four sections, whose names no post may take
 });
 
 test("helpful marks: one per account and post, idempotent, survives slug renames, hidden while withdrawn", async () => {
-  const sqlite = migrated();
+  const pg = await createTestPg();
   try {
-    const env = { DB: d1(sqlite), SITE_ORIGIN: "https://gizlet.io" } as unknown as Env;
+    await seedUser(pg.pool, "u1");
+    await seedUser(pg.pool, "u2");
+    await seedUser(pg.pool, "editor");
+    const env = testEnv(pg.pool, { SITE_ORIGIN: "https://gizlet.io" }) as unknown as Env;
     const created = await createPost(env, { slug: "helpful-guide", title: "Helpful Guide", summary: "", body: "Body", category: "users" }, "editor");
     assert.ok("post" in created);
     const id = created.post.id;
@@ -119,6 +122,6 @@ test("helpful marks: one per account and post, idempotent, survives slug renames
     assert.deepEqual(await myHelpfulPosts(env, "u1"), []);
     assert.deepEqual(await postHelpfulState(env, "renamed-guide", "u2"), { slug: "renamed-guide", helpful: true, helpful_count: 1 });
   } finally {
-    sqlite.close();
+    await pg.close();
   }
 });

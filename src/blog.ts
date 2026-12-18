@@ -20,6 +20,7 @@
  */
 import type { Env } from "./env";
 import type { Locale } from "./i18n";
+import { pgRead, pgWrite, queryAll, queryExec, queryOne, sqlBinder, toMs, toMsOrNull, withTransaction, type PgExecutor } from "./pg.ts";
 import { LOCALES } from "../public/static/app/locales.js";
 import { CATEGORIES } from "../public/static/app/blog-categories.js";
 
@@ -52,12 +53,12 @@ export interface PostRow {
   translations?: Translations;
   translation_key: string;
   category: string;
-  tags: string;
+  tags: string[] | string;
   format: Format;
   published_source_locale: Locale | null;
   published_translation_key: string | null;
   published_category: string | null;
-  published_tags: string | null;
+  published_tags: string[] | string | null;
   published_format: Format;
   /** Counts the draft's saves. */
   revision: number;
@@ -85,9 +86,55 @@ export interface PublishedPost {
   revised_at: number;
   locale: Locale;
   category: Category;
-  tags: string;
+  tags: string[] | string;
   format: Format;
   helpful_count: number;
+}
+
+export function blogTagList(v: string[] | string | null | undefined): string[] {
+  if (Array.isArray(v)) return v;
+  if (typeof v === "string") {
+    try {
+      const parsed = JSON.parse(v);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+  return [];
+}
+
+function sameTagLists(a: string[] | string | null | undefined, b: string[] | string | null | undefined): boolean {
+  if (a === b) return true;
+  if (a == null || b == null) return false;
+  const la = blogTagList(a);
+  const lb = blogTagList(b);
+  return la.length === lb.length && la.every((v, i) => v === lb[i]);
+}
+
+function normalizePostRow(raw: Record<string, unknown>): PostRow {
+  return {
+    ...(raw as unknown as PostRow),
+    id: Number(raw.id),
+    revision: Number(raw.revision),
+    helpful_count: Number(raw.helpful_count ?? 0),
+    tags: blogTagList(raw.tags as string[] | string | null),
+    published_tags: raw.published_tags == null ? null : blogTagList(raw.published_tags as string[] | string),
+    published_at: toMsOrNull(raw.published_at as Date | string | number | null),
+    revised_at: toMsOrNull(raw.revised_at as Date | string | number | null),
+    created_at: toMs(raw.created_at as Date | string | number),
+    updated_at: toMs(raw.updated_at as Date | string | number),
+  };
+}
+
+function normalizePublishedPost(raw: Record<string, unknown>): PublishedPost {
+  return {
+    ...(raw as unknown as PublishedPost),
+    tags: blogTagList(raw.tags as string[] | string | null),
+    helpful_count: Number(raw.helpful_count ?? 0),
+    published_at: toMs(raw.published_at as Date | string | number),
+    revised_at: toMs(raw.revised_at as Date | string | number),
+  };
 }
 
 /** Never published or withdrawn; published as drafted; or published with changes not yet published. */
@@ -97,7 +144,7 @@ export function postState(p: PostRow): PostState {
   if (p.published_slug === null) return "draft";
   const same = p.slug === p.published_slug && p.title === p.published_title && p.summary === p.published_summary && p.body === p.published_body;
   return same && p.source_locale === p.published_source_locale && p.translation_key === p.published_translation_key &&
-    p.category === p.published_category && p.tags === p.published_tags && p.format === p.published_format ? "published" : "changed";
+    p.category === p.published_category && sameTagLists(p.tags, p.published_tags) && p.format === p.published_format ? "published" : "changed";
 }
 
 export interface PostInput extends Copy {
@@ -173,12 +220,12 @@ export const isPostProblem = (v: PostInput | PostProblem): v is PostProblem => "
 /** A write that changed a post, or why it changed nothing. */
 export type PostWrite = { post: PostRow } | { problem: "not_found" | "stale" | "slug_taken" };
 
-/** No other post has slug ?1, drafted or published: checked in the statement that takes it. */
-const SLUG_FREE = "NOT EXISTS (SELECT 1 FROM blog_posts o WHERE o.id != ?7 AND (o.slug = ?1 OR o.published_slug = ?1))";
+/** No other post has slug $1, drafted or published: checked in the statement that takes it. */
+const SLUG_FREE = "NOT EXISTS (SELECT 1 FROM blog_posts o WHERE o.id <> $7 AND (o.slug = $1 OR o.published_slug = $1))";
 
 /** Why a conditional write to a post changed nothing. */
 async function whyNot(env: Env, id: number, revision: number): Promise<PostWrite> {
-  const p = await env.DB.prepare("SELECT revision FROM blog_posts WHERE id = ?").bind(id).first<{ revision: number }>();
+  const p = await queryOne<{ revision: number }>(pgWrite(env), "SELECT revision FROM blog_posts WHERE id = $1", [id]);
   return { problem: !p ? "not_found" : p.revision !== revision ? "stale" : "slug_taken" };
 }
 
@@ -189,89 +236,124 @@ async function translationKey(versions?: Translations) {
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-function draftTranslations(env: Env, field: "id" | "slug", value: number | string) {
-  return env.DB.prepare(`SELECT t.locale, t.title, t.summary, t.body FROM blog_posts p
-    JOIN blog_translations t ON t.post_id = p.id AND t.translation_key = p.translation_key WHERE p.${field} = ?`).bind(value);
+async function loadDraftTranslations(exec: PgExecutor, postId: number): Promise<Translations> {
+  const copies = await queryAll<Copy & { locale: Locale }>(
+    exec,
+    `SELECT t.locale, t.title, t.summary, t.body FROM blog_posts p
+       JOIN blog_translations t ON t.post_id = p.id AND t.translation_key = p.translation_key
+      WHERE p.id = $1`,
+    [postId],
+  );
+  return Object.fromEntries(copies.map(({ locale, ...copy }) => [locale, copy]));
 }
 
-async function withTranslations(env: Env, statement: D1PreparedStatement, select: D1PreparedStatement, inserts: D1PreparedStatement[] = []) {
-  const results = await env.DB.batch([statement, ...inserts, select]);
-  const row = results[0]!.results[0] as unknown as PostRow | undefined;
-  if (!row) return null;
-  const copies = results.at(-1)!.results as (Copy & { locale: Locale })[];
-  row.translations = Object.fromEntries(copies.map(({ locale, ...copy }) => [locale, copy]));
-  return row;
-}
-
-function translationInserts(env: Env, input: PostInput, key: string | null) {
-  return Object.entries(input.translations ?? {}).map(([locale, copy]) =>
-    env.DB.prepare(`INSERT OR IGNORE INTO blog_translations (post_id, translation_key, locale, title, summary, body)
-      SELECT id, translation_key, ?, ?, ?, ? FROM blog_posts WHERE slug = ? AND translation_key = ?`)
-      .bind(locale, copy.title, copy.summary, copy.body, input.slug, key));
+async function insertTranslations(exec: PgExecutor, postId: number, input: PostInput, key: string | null): Promise<void> {
+  if (!key) return;
+  for (const [locale, copy] of Object.entries(input.translations ?? {})) {
+    await exec.query(
+      `INSERT INTO blog_translations (post_id, translation_key, locale, title, summary, body)
+       VALUES ($1, $2, $3, $4, $5, $6)
+       ON CONFLICT (post_id, translation_key, locale) DO NOTHING`,
+      [postId, key, locale, copy.title, copy.summary, copy.body],
+    );
+  }
 }
 
 /** A new draft, in its section, unless another post has its slug. */
 export async function createPost(env: Env, input: PostInput & { category: Category }, userId: string): Promise<PostWrite> {
-  const now = Date.now();
+  const nowDate = new Date();
   const key = await translationKey(input.translations);
-  const statement = env.DB.prepare(
-    `INSERT INTO blog_posts (slug, title, summary, body, created_by, updated_by, created_at, updated_at, source_locale, category, tags, translation_key, format)
-       SELECT ?1, ?2, ?3, ?4, ?5, ?5, ?6, ?6, ?8, ?9, ?10, ?11, ?12 WHERE ${SLUG_FREE} RETURNING *`,
-  )
-    .bind(input.slug, input.title, input.summary, input.body, userId, now, 0, input.source_locale ?? "en", input.category, JSON.stringify(input.tags ?? []), key ?? "", input.format ?? "markdown");
-  const post = await withTranslations(env, statement, draftTranslations(env, "slug", input.slug), translationInserts(env, input, key));
+  const post = await withTransaction(env, async (client) => {
+    const raw = await queryOne<Record<string, unknown>>(
+      client,
+      `INSERT INTO blog_posts (slug, title, summary, body, created_by, updated_by, created_at, updated_at, source_locale, category, tags, translation_key, format)
+         SELECT $1::text, $2, $3, $4, $5, $5, $6, $6, $8, $9, $10::text[], $11, $12 WHERE ${SLUG_FREE} RETURNING *`,
+      [input.slug, input.title, input.summary, input.body, userId, nowDate, 0, input.source_locale ?? "en", input.category, input.tags ?? [], key ?? "", input.format ?? "markdown"],
+    );
+    if (!raw) return null;
+    const row = normalizePostRow(raw);
+    await insertTranslations(client, row.id, input, key);
+    row.translations = await loadDraftTranslations(client, row.id);
+    return row;
+  });
   return post ? { post } : { problem: "slug_taken" };
 }
 
 /** Save a post's draft, made from `revision`; readers keep seeing what was published. */
 export async function updatePost(env: Env, id: number, revision: number, input: PostInput, userId: string): Promise<PostWrite> {
   const key = await translationKey(input.translations);
-  const statement = env.DB.prepare(
-    `UPDATE blog_posts SET slug = ?1, title = ?2, summary = ?3, body = ?4, updated_by = ?5, updated_at = ?6, revision = revision + 1,
-       source_locale = coalesce(?9, source_locale), category = coalesce(?10, category), tags = coalesce(?11, tags), translation_key = coalesce(?12, translation_key),
-       format = coalesce(?13, format)
-       WHERE id = ?7 AND revision = ?8 AND ${SLUG_FREE} RETURNING *`,
-  )
-    .bind(input.slug, input.title, input.summary, input.body, userId, Date.now(), id, revision, input.source_locale ?? null, input.category ?? null, input.tags ? JSON.stringify(input.tags) : null, key, input.format ?? null);
-  const post = await withTranslations(env, statement, draftTranslations(env, "id", id), translationInserts(env, input, key));
+  const post = await withTransaction(env, async (client) => {
+    const raw = await queryOne<Record<string, unknown>>(
+      client,
+      `UPDATE blog_posts SET slug = $1, title = $2, summary = $3, body = $4, updated_by = $5, updated_at = $6, revision = revision + 1,
+         source_locale = COALESCE($9, source_locale), category = COALESCE($10, category), tags = COALESCE($11::text[], tags),
+         translation_key = COALESCE($12, translation_key), format = COALESCE($13, format)
+         WHERE id = $7 AND revision = $8 AND ${SLUG_FREE} RETURNING *`,
+      [input.slug, input.title, input.summary, input.body, userId, new Date(), id, revision, input.source_locale ?? null, input.category ?? null, input.tags ?? null, key, input.format ?? null],
+    );
+    if (!raw) return null;
+    const row = normalizePostRow(raw);
+    await insertTranslations(client, row.id, input, key);
+    row.translations = await loadDraftTranslations(client, row.id);
+    return row;
+  });
   return post ? { post } : whyNot(env, id, revision);
 }
 
 /** Publish a post's draft at `revision`, the one its editor saw: readers see it at once, at its slug. */
 export async function publishPost(env: Env, id: number, revision: number, userId: string): Promise<PostWrite> {
-  const now = Date.now();
-  const statement = env.DB.prepare(
-    `UPDATE blog_posts SET published_slug = slug, published_title = title, published_summary = summary, published_body = body,
-       published_source_locale = source_locale, published_category = category, published_tags = tags, published_translation_key = translation_key,
-       published_format = format, published_at = coalesce(published_at, ?1), revised_at = ?1, published_by = ?2 WHERE id = ?3 AND revision = ?4 RETURNING *`,
-  )
-    .bind(now, userId, id, revision);
-  const post = await withTranslations(env, statement, draftTranslations(env, "id", id));
+  const nowDate = new Date();
+  const post = await withTransaction(env, async (client) => {
+    const raw = await queryOne<Record<string, unknown>>(
+      client,
+      `UPDATE blog_posts SET published_slug = slug, published_title = title, published_summary = summary, published_body = body,
+         published_source_locale = source_locale, published_category = category, published_tags = tags, published_translation_key = translation_key,
+         published_format = format, published_at = COALESCE(published_at, $1), revised_at = $1, published_by = $2
+         WHERE id = $3 AND revision = $4 RETURNING *`,
+      [nowDate, userId, id, revision],
+    );
+    if (!raw) return null;
+    const row = normalizePostRow(raw);
+    row.translations = await loadDraftTranslations(client, row.id);
+    return row;
+  });
   return post ? { post } : whyNot(env, id, revision);
 }
 
 /** Take a post off the blog; its draft stays. */
 export async function withdrawPost(env: Env, id: number): Promise<PostRow | null> {
-  const statement = env.DB.prepare(
-    `UPDATE blog_posts SET published_slug = NULL, published_title = NULL, published_summary = NULL, published_body = NULL, revised_at = NULL,
-      published_source_locale = NULL, published_category = NULL, published_tags = NULL, published_translation_key = NULL WHERE id = ? RETURNING *`,
-  ).bind(id);
-  return withTranslations(env, statement, draftTranslations(env, "id", id));
+  return withTransaction(env, async (client) => {
+    const raw = await queryOne<Record<string, unknown>>(
+      client,
+      `UPDATE blog_posts SET published_slug = NULL, published_title = NULL, published_summary = NULL, published_body = NULL, revised_at = NULL,
+         published_source_locale = NULL, published_category = NULL, published_tags = NULL, published_translation_key = NULL
+         WHERE id = $1 RETURNING *`,
+      [id],
+    );
+    if (!raw) return null;
+    const row = normalizePostRow(raw);
+    row.translations = await loadDraftTranslations(client, row.id);
+    return row;
+  });
 }
 
 export async function deletePost(env: Env, id: number): Promise<boolean> {
-  const res = await env.DB.prepare("DELETE FROM blog_posts WHERE id = ?").bind(id).run();
-  return res.meta.changes > 0;
+  return (await queryExec(pgWrite(env), "DELETE FROM blog_posts WHERE id = $1", [id])) > 0;
 }
 
 export async function getPost(env: Env, id: number): Promise<PostRow | null> {
-  return withTranslations(env, env.DB.prepare("SELECT * FROM blog_posts WHERE id = ?").bind(id), draftTranslations(env, "id", id));
+  const db = pgWrite(env);
+  const raw = await queryOne<Record<string, unknown>>(db, "SELECT * FROM blog_posts WHERE id = $1", [id]);
+  if (!raw) return null;
+  const row = normalizePostRow(raw);
+  row.translations = await loadDraftTranslations(db, row.id);
+  return row;
 }
 
 /** Every post, for its editors: the latest edited first. */
 export async function listPosts(env: Env): Promise<PostRow[]> {
-  const { results } = await env.DB.prepare("SELECT * FROM blog_posts ORDER BY updated_at DESC").all<PostRow>();
-  return results;
+  const rows = await queryAll<Record<string, unknown>>(pgWrite(env), "SELECT * FROM blog_posts ORDER BY updated_at DESC");
+  return rows.map(normalizePostRow);
 }
 
 const iso = (ms: number | null) => (ms === null ? null : new Date(ms).toISOString());
@@ -287,7 +369,7 @@ export function postJson(env: Env, p: PostRow, withBody = true) {
     summary: p.summary,
     source_locale: p.source_locale,
     category: p.category,
-    tags: JSON.parse(p.tags) as string[],
+    tags: blogTagList(p.tags),
     format: p.format,
     ...(withBody ? { body: p.body, translations: p.translations } : {}),
     revision: p.revision,
@@ -302,48 +384,55 @@ export function postJson(env: Env, p: PostRow, withBody = true) {
   };
 }
 
-const published = (withBody: boolean) => `SELECT published_slug AS slug, coalesce(t.title, published_title) AS title,
-  coalesce(t.summary, published_summary) AS summary, ${withBody ? "coalesce(t.body, published_body)" : "''"} AS body,
-  coalesce(t.locale, published_source_locale) AS locale, published_category AS category, published_tags AS tags, published_format AS format,
+const published = (withBody: boolean) => `SELECT published_slug AS slug, COALESCE(t.title, published_title) AS title,
+  COALESCE(t.summary, published_summary) AS summary, ${withBody ? "COALESCE(t.body, published_body)" : "''"} AS body,
+  COALESCE(t.locale, published_source_locale) AS locale, published_category AS category, published_tags AS tags, published_format AS format,
   p.helpful_count, published_at, revised_at
-  FROM blog_posts p LEFT JOIN blog_translations t ON t.post_id = p.id AND t.translation_key = p.published_translation_key AND t.locale = ?
+  FROM blog_posts p LEFT JOIN blog_translations t ON t.post_id = p.id AND t.translation_key = p.published_translation_key AND t.locale = $1
   WHERE published_slug IS NOT NULL`;
 
 /** Published posts, newest first: all of them, or a section's, or those with a tag. */
 export async function publishedPosts(env: Env, options: { limit: number; offset?: number; locale?: Locale; category?: Category | ""; tag?: string; withBody?: boolean }): Promise<PublishedPost[]> {
   const { limit, offset = 0, locale = null, category, tag, withBody = false } = options;
-  const filters = [];
-  const values = [];
-  if (category) {
-    filters.push("AND published_category = ?");
-    values.push(category);
-  }
-  if (tag) {
-    filters.push("AND EXISTS (SELECT 1 FROM json_each(published_tags) WHERE value = ?)");
-    values.push(tag);
-  }
-  const { results } = await env.DB.prepare(`${published(withBody)} ${filters.join(" ")} ORDER BY published_at DESC, id DESC LIMIT ? OFFSET ?`)
-    .bind(locale, ...values, limit, offset).all<PublishedPost>();
-  return results;
+  const { params, bind } = sqlBinder([locale]);
+  const filters: string[] = [];
+  if (category) filters.push(`AND published_category = ${bind(category)}`);
+  if (tag) filters.push(`AND published_tags @> ARRAY[${bind(tag)}]::text[]`);
+  const limitP = bind(limit);
+  const offsetP = bind(offset);
+  const rows = await queryAll<Record<string, unknown>>(
+    pgRead(env),
+    `${published(withBody)} ${filters.join(" ")} ORDER BY published_at DESC, p.id DESC LIMIT ${limitP} OFFSET ${offsetP}`,
+    params,
+  );
+  return rows.map(normalizePublishedPost);
 }
 
 /** Those of these addresses that are published, in the locale's editions where they have one, in any order. */
 export async function publishedBySlugs(env: Env, locale: Locale, slugs: readonly string[]): Promise<PublishedPost[]> {
   if (!slugs.length) return [];
-  const { results } = await env.DB.prepare(`${published(false)} AND published_slug IN (SELECT value FROM json_each(?))`).bind(locale, JSON.stringify(slugs)).all<PublishedPost>();
-  return results;
+  const rows = await queryAll<Record<string, unknown>>(
+    pgRead(env),
+    `${published(false)} AND published_slug = ANY($2::text[])`,
+    [locale, [...slugs]],
+  );
+  return rows.map(normalizePublishedPost);
 }
 
 export async function publishedPost(env: Env, slug: string, locale: Locale): Promise<PublishedPost | null> {
-  return env.DB.prepare(`${published(true)} AND published_slug = ?`).bind(locale, slug).first<PublishedPost>();
+  const row = await queryOne<Record<string, unknown>>(pgRead(env), `${published(true)} AND published_slug = $2`, [locale, slug]);
+  return row ? normalizePublishedPost(row) : null;
 }
 
 /** The tags of the published posts, or of a section's. */
 export async function publishedTags(env: Env, category: Category | "" = ""): Promise<string[]> {
-  const { results } = await env.DB.prepare(`SELECT DISTINCT value AS name FROM blog_posts, json_each(published_tags)
-    WHERE published_slug IS NOT NULL ${category ? "AND published_category = ?" : ""} ORDER BY name`)
-    .bind(...(category ? [category] : [])).all<{ name: string }>();
-  return results.map((row) => row.name);
+  const rows = await queryAll<{ name: string }>(
+    pgRead(env),
+    `SELECT DISTINCT tag AS name FROM blog_posts, unnest(published_tags) AS tag
+      WHERE published_slug IS NOT NULL ${category ? "AND published_category = $1" : ""} ORDER BY name`,
+    category ? [category] : [],
+  );
+  return rows.map((row) => row.name);
 }
 
 /**
@@ -351,15 +440,31 @@ export async function publishedTags(env: Env, category: Category | "" = ""): Pro
  * those of the addresses in `picks` that are published, in any order.
  */
 export async function publishedOverview(env: Env, locale: Locale, sizes: Record<Category, number>, picks: readonly string[] = []) {
-  const newest = CATEGORIES.map((category) =>
-    env.DB.prepare(`${published(false)} AND published_category = ? ORDER BY published_at DESC, id DESC LIMIT ?`).bind(locale, category, sizes[category]));
-  const counts = env.DB.prepare("SELECT published_category AS category, count(*) AS n FROM blog_posts WHERE published_slug IS NOT NULL GROUP BY published_category");
-  const picked = env.DB.prepare(`${published(false)} AND published_slug IN (SELECT value FROM json_each(?))`).bind(locale, JSON.stringify(picks));
-  const results = await env.DB.batch<unknown>([...newest, counts, picked]);
-  const totals = new Map((results[CATEGORIES.length]!.results as { category: string; n: number }[]).map((row) => [row.category, row.n]));
+  const db = pgRead(env);
+  const [sectionPosts, countRows, pickedRows] = await Promise.all([
+    Promise.all(
+      CATEGORIES.map((category) =>
+        queryAll<Record<string, unknown>>(
+          db,
+          `${published(false)} AND published_category = $2 ORDER BY published_at DESC, p.id DESC LIMIT $3`,
+          [locale, category, sizes[category]],
+        ).then((rows) => rows.map(normalizePublishedPost)),
+      ),
+    ),
+    queryAll<{ category: string; n: number }>(
+      db,
+      "SELECT published_category AS category, count(*) AS n FROM blog_posts WHERE published_slug IS NOT NULL GROUP BY published_category",
+    ),
+    picks.length
+      ? queryAll<Record<string, unknown>>(db, `${published(false)} AND published_slug = ANY($2::text[])`, [locale, [...picks]]).then((rows) =>
+          rows.map(normalizePublishedPost),
+        )
+      : Promise.resolve<PublishedPost[]>([]),
+  ]);
+  const totals = new Map(countRows.map((row) => [row.category, row.n]));
   return {
-    sections: CATEGORIES.map((category, i) => ({ category, count: totals.get(category) ?? 0, posts: results[i]!.results as PublishedPost[] })),
-    picks: results[CATEGORIES.length + 1]!.results as PublishedPost[],
+    sections: CATEGORIES.map((category, i) => ({ category, count: totals.get(category) ?? 0, posts: sectionPosts[i]! })),
+    picks: pickedRows,
   };
 }
 
@@ -370,17 +475,28 @@ export const FEATURED_MAX = 12;
 
 /** The pinned posts' ids, in their order, published or not. */
 export async function featuredIds(env: Env): Promise<number[]> {
-  const { results } = await env.DB.prepare("SELECT post_id FROM blog_featured ORDER BY position, post_id").all<{ post_id: number }>();
+  const results = await queryAll<{ post_id: number }>(pgWrite(env), "SELECT post_id FROM blog_featured ORDER BY position, post_id");
   return results.map((row) => row.post_id);
 }
 
 /** Pin these posts, in this order, in place of those before; ids of posts that are gone are left out. */
 export async function setFeatured(env: Env, ids: readonly number[]): Promise<number[]> {
-  await env.DB.batch([
-    env.DB.prepare("DELETE FROM blog_featured"),
-    env.DB.prepare("INSERT INTO blog_featured (post_id, position) SELECT value, key FROM json_each(?) WHERE value IN (SELECT id FROM blog_posts)").bind(JSON.stringify(ids)),
-  ]);
-  return featuredIds(env);
+  return withTransaction(env, async (client) => {
+    await client.query("SELECT pg_advisory_xact_lock(hashtextextended('blog_featured', 0))");
+    await client.query("DELETE FROM blog_featured");
+    if (ids.length) {
+      await client.query(
+        `INSERT INTO blog_featured (post_id, position)
+         SELECT x.id, (x.ord - 1)::integer
+           FROM unnest($1::bigint[]) WITH ORDINALITY AS x(id, ord)
+          WHERE EXISTS (SELECT 1 FROM blog_posts p WHERE p.id = x.id)
+         ON CONFLICT (post_id) DO NOTHING`,
+        [[...ids]],
+      );
+    }
+    const results = await queryAll<{ post_id: number }>(client, "SELECT post_id FROM blog_featured ORDER BY position, post_id");
+    return results.map((row) => row.post_id);
+  });
 }
 
 /**
@@ -388,32 +504,37 @@ export async function setFeatured(env: Env, ids: readonly number[]): Promise<num
  * `latest` of the others.
  */
 export async function publishedFront(env: Env, locale: Locale, latest: number) {
+  const db = pgRead(env);
   const pinned = "SELECT position FROM blog_featured f WHERE f.post_id = p.id";
-  const [featured, newest] = await env.DB.batch<PublishedPost>([
-    env.DB.prepare(`${published(false)} AND EXISTS (${pinned}) ORDER BY (${pinned}), p.id`).bind(locale),
-    env.DB.prepare(`${published(false)} AND NOT EXISTS (${pinned}) ORDER BY published_at DESC, p.id DESC LIMIT ?`).bind(locale, latest),
+  const [featured, newest] = await Promise.all([
+    queryAll<Record<string, unknown>>(db, `${published(false)} AND EXISTS (${pinned}) ORDER BY (${pinned}), p.id`, [locale]),
+    queryAll<Record<string, unknown>>(db, `${published(false)} AND NOT EXISTS (${pinned}) ORDER BY published_at DESC, p.id DESC LIMIT $2`, [locale, latest]),
   ]);
-  return { featured: featured!.results, latest: newest!.results };
+  return { featured: featured.map(normalizePublishedPost), latest: newest.map(normalizePublishedPost) };
 }
 
 // --- Helpful marks --------------------------------------------------------------------------------
 
 /** Published posts this user marked helpful, newest first: their published slugs. */
 export async function myHelpfulPosts(env: Env, userId: string): Promise<string[]> {
-  const { results } = await env.DB.prepare(
+  const results = await queryAll<{ slug: string }>(
+    pgWrite(env),
     `SELECT p.published_slug AS slug FROM blog_helpful h JOIN blog_posts p ON p.id = h.post_id
-      WHERE h.user_id = ? AND p.published_slug IS NOT NULL ORDER BY h.created_at DESC LIMIT 1000`,
-  ).bind(userId).all<{ slug: string }>();
+      WHERE h.user_id = $1 AND p.published_slug IS NOT NULL ORDER BY h.created_at DESC LIMIT 1000`,
+    [userId],
+  );
   return results.map((r) => r.slug);
 }
 
 /** Whether a user marked a published post helpful, and its count; null when no published post has `slug`. */
 export async function postHelpfulState(env: Env, slug: string, userId: string): Promise<{ slug: string; helpful: boolean; helpful_count: number } | null> {
-  const row = await env.DB.prepare(
-    `SELECT p.published_slug AS slug, p.helpful_count, EXISTS (SELECT 1 FROM blog_helpful h WHERE h.post_id = p.id AND h.user_id = ?) AS helpful
-      FROM blog_posts p WHERE p.published_slug = ?`,
-  ).bind(userId, slug).first<{ slug: string; helpful_count: number; helpful: number }>();
-  return row ? { slug: row.slug, helpful: row.helpful === 1, helpful_count: row.helpful_count } : null;
+  const row = await queryOne<{ slug: string; helpful_count: number; helpful: boolean }>(
+    pgWrite(env),
+    `SELECT p.published_slug AS slug, p.helpful_count, EXISTS (SELECT 1 FROM blog_helpful h WHERE h.post_id = p.id AND h.user_id = $1) AS helpful
+      FROM blog_posts p WHERE p.published_slug = $2`,
+    [userId, slug],
+  );
+  return row ? { slug: row.slug, helpful: Boolean(row.helpful), helpful_count: row.helpful_count } : null;
 }
 
 /**
@@ -423,21 +544,37 @@ export async function postHelpfulState(env: Env, slug: string, userId: string): 
 export async function setPostHelpful(
   env: Env, slug: string, userId: string, helpful: boolean,
 ): Promise<{ slug: string; helpful: boolean; helpful_count: number; changed: boolean } | null> {
-  const post = await env.DB.prepare("SELECT id FROM blog_posts WHERE published_slug = ?").bind(slug).first<{ id: number }>();
-  if (!post) return null;
-  const write = helpful
-    ? env.DB.prepare(
-      "INSERT INTO blog_helpful (post_id, user_id, created_at) SELECT id, ?2, ?3 FROM blog_posts WHERE id = ?1 AND published_slug = ?4 ON CONFLICT (post_id, user_id) DO NOTHING",
-    ).bind(post.id, userId, Date.now(), slug)
-    : env.DB.prepare(
-      "DELETE FROM blog_helpful WHERE post_id = ?1 AND user_id = ?2 AND EXISTS (SELECT 1 FROM blog_posts WHERE id = ?1 AND published_slug = ?3)",
-    ).bind(post.id, userId, slug);
-  const [written, , current] = await env.DB.batch<{ published_slug: string | null; helpful_count: number }>([
-    write,
-    env.DB.prepare("UPDATE blog_posts SET helpful_count = (SELECT COUNT(*) FROM blog_helpful WHERE post_id = ?1) WHERE id = ?1").bind(post.id),
-    env.DB.prepare("SELECT published_slug, helpful_count FROM blog_posts WHERE id = ?1 AND published_slug = ?2").bind(post.id, slug),
-  ]);
-  const row = current?.results[0];
-  if (!row?.published_slug) return null;
-  return { slug: row.published_slug, helpful, helpful_count: row.helpful_count, changed: (written?.meta.changes ?? 0) > 0 };
+  return withTransaction(env, async (client) => {
+    const post = await queryOne<{ id: number }>(client, "SELECT id FROM blog_posts WHERE published_slug = $1", [slug]);
+    if (!post) return null;
+    const changes = helpful
+      ? await queryExec(
+          client,
+          `INSERT INTO blog_helpful (post_id, user_id, created_at)
+           SELECT id, $2, $3 FROM blog_posts WHERE id = $1 AND published_slug = $4
+           ON CONFLICT (post_id, user_id) DO NOTHING`,
+          [post.id, userId, new Date(), slug],
+        )
+      : await queryExec(
+          client,
+          `DELETE FROM blog_helpful WHERE post_id = $1 AND user_id = $2
+             AND EXISTS (SELECT 1 FROM blog_posts WHERE id = $1 AND published_slug = $3)`,
+          [post.id, userId, slug],
+        );
+    const row = changes > 0
+      ? await queryOne<{ published_slug: string | null; helpful_count: number }>(
+          client,
+          `UPDATE blog_posts SET helpful_count = GREATEST(0, helpful_count + $2)
+            WHERE id = $1 AND published_slug = $3
+            RETURNING published_slug, helpful_count`,
+          [post.id, helpful ? 1 : -1, slug],
+        )
+      : await queryOne<{ published_slug: string | null; helpful_count: number }>(
+          client,
+          "SELECT published_slug, helpful_count FROM blog_posts WHERE id = $1 AND published_slug = $2",
+          [post.id, slug],
+        );
+    if (!row?.published_slug) return null;
+    return { slug: row.published_slug, helpful, helpful_count: row.helpful_count, changed: changes > 0 };
+  });
 }

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { Pool } from "pg";
 import { checkPackage, manifestMismatches } from "../../src/check.ts";
 import { exploreFacets, exploreTotal, featured, getGizlet, listGizlets, summary } from "../../src/db.ts";
 import {
@@ -19,7 +20,7 @@ import { render as renderAccount } from "../../public/static/app/views/account.j
 import { render as renderExplore } from "../../public/static/app/views/explore.js";
 import { render as renderGizlet } from "../../public/static/app/views/gizlet.js";
 import { render as renderManage } from "../../public/static/app/views/gizlet-manage.js";
-import { d1, migrated } from "./d1-sqlite.ts";
+import { createTestPg, testEnv } from "./pg-test.ts";
 import { bucketEnv, zip } from "./zip-fixture.ts";
 
 const TARGET = "aarch64-unknown-linux-gnu";
@@ -376,8 +377,8 @@ test("checkPackage & manifestMismatches: runtime rootfs/optional entry and runne
   ]);
 });
 
-function seedGizlet(
-  db: ReturnType<typeof migrated>,
+async function seedGizlet(
+  pool: Pool,
   {
     repo,
     kind = "app",
@@ -397,7 +398,7 @@ function seedGizlet(
     category?: "app" | "game";
     platform?: string | null;
     visibility?: "published" | "listed" | "unpublished" | "blocked";
-    publish?: number;
+    publish?: number | boolean;
     tag?: string;
     version?: string;
     entry?: string | null;
@@ -442,58 +443,64 @@ function seedGizlet(
       },
     ],
   };
-  const now = 1700000000000;
+  const now = new Date(1700000000000);
   const stableTag = version.includes("-") ? null : tag;
-  db.prepare(
+  await pool.query(
     `INSERT INTO gizlets (repo, owner, name_repo, repository_id, app_id, name, kind, category, platform, targets, tiers, latest_tag, version, stable_tag, visibility, publish, created_at, updated_at, checked_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '["aarch64-unknown-linux-gnu"]', '["lite"]', ?, ?, ?, ?, ?, ?, ?, ?)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, ARRAY['aarch64-unknown-linux-gnu']::text[], ARRAY['lite']::text[], $10, $11, $12, $13, $14, $15, $15, $15)
      ON CONFLICT (repo) DO UPDATE SET kind = excluded.kind, latest_tag = excluded.latest_tag, version = excluded.version, stable_tag = COALESCE(excluded.stable_tag, gizlets.stable_tag), visibility = excluded.visibility, publish = excluded.publish, platform = excluded.platform`,
-  ).run(repo, owner, name, 1001, id, name, kind, kind === "app" ? category : "app", platform, tag, version, stableTag, visibility, publish, now, now, now);
-  db.prepare(
+    [repo, owner, name, 1001, id, name, kind, kind === "app" ? category : "app", platform, tag, version, stableTag, visibility, Boolean(publish), now],
+  );
+  await pool.query(
     `INSERT INTO releases (repo, tag, version, status, warnings, spec_json, mirrored, published_at, updated_at, repository_id)
-     VALUES (?, ?, ?, 'ready', '[]', ?, 1, ?, ?, 1001)`,
-  ).run(repo, tag, version, JSON.stringify(spec), now, now);
-  db.prepare(
+     VALUES ($1, $2, $3, 'ready', '[]'::jsonb, $4::jsonb, true, $5, $5, 1001)`,
+    [repo, tag, version, JSON.stringify(spec), now],
+  );
+  await pool.query(
     `INSERT INTO packages (repo, tag, file, target, tier, entry, size, sha256, object, revision)
-     VALUES (?, ?, ?, ?, 'lite', ?, 1234, 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'obj', 1)`,
-  ).run(repo, tag, `${id}-${version}-${TARGET}-lite.gzl`, TARGET, entry ?? "");
+     VALUES ($1, $2, $3, $4, 'lite', $5, 1234, 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'obj', 1)`,
+    [repo, tag, `${id}-${version}-${TARGET}-lite.gzl`, TARGET, entry ?? ""],
+  );
 }
 
 test("the home total counts the full Explore catalogue once per visible gizlet", async () => {
-  const db = migrated();
+  const db = await createTestPg();
   try {
-    const env = { DB: d1(db) } as never;
+    const env = testEnv(db.pool) as never;
     assert.equal(await exploreTotal(env), 0);
-    for (let i = 0; i < 25; i++) seedGizlet(db, { repo: `github.com/org/game${i}`, visibility: "listed", category: "game" });
-    seedGizlet(db, { repo: "gizlet.io/org/app" });
-    seedGizlet(db, { repo: "github.com/org/service", kind: "service" });
-    seedGizlet(db, { repo: "github.com/org/runtime", visibility: "listed", kind: "runtime" });
-    seedGizlet(db, { repo: "github.com/org/hidden", visibility: "listed", publish: 0 });
-    seedGizlet(db, { repo: "github.com/org/unpublished", visibility: "unpublished" });
-    seedGizlet(db, { repo: "github.com/org/blocked", visibility: "blocked" });
+    for (let i = 0; i < 25; i++) await seedGizlet(db.pool, { repo: `github.com/org/game${i}`, visibility: "listed", category: "game" });
+    await seedGizlet(db.pool, { repo: "gizlet.io/org/app" });
+    await seedGizlet(db.pool, { repo: "github.com/org/service", kind: "service" });
+    await seedGizlet(db.pool, { repo: "github.com/org/runtime", visibility: "listed", kind: "runtime" });
+    await seedGizlet(db.pool, { repo: "github.com/org/hidden", visibility: "listed", publish: 0 });
+    await seedGizlet(db.pool, { repo: "github.com/org/unpublished", visibility: "unpublished" });
+    await seedGizlet(db.pool, { repo: "github.com/org/blocked", visibility: "blocked" });
     const total = await exploreTotal(env);
     assert.equal(total, 27);
-    assert.equal(total, (await exploreFacets(env, {})).length);
+    const facetTotal = (await exploreFacets(env, {})).filter((f) => f.tag === "").reduce((sum, f) => sum + f.total_count, 0);
+    assert.equal(total, facetTotal);
   } finally {
-    db.close();
+    await db.close();
   }
 });
 
 test("catalog filters before ranking by cumulative Fame, update time and repo across pages", async () => {
-  const db = migrated();
+  const db = await createTestPg();
   try {
-    const env = { DB: d1(db) } as never;
-    const add = (name: string, flame: number, updated: number, platform = "native") => {
+    const env = testEnv(db.pool) as never;
+    const add = async (name: string, flame: number, updated: number, platform = "native") => {
       const repo = `github.com/org/${name}`;
-      seedGizlet(db, { repo, category: "game", platform, visibility: "listed" });
-      db.prepare("UPDATE gizlets SET flame = ?, updated_at = ? WHERE repo = ?").run(flame, updated, repo);
+      await seedGizlet(db.pool, { repo, category: "game", platform, visibility: "listed" });
+      await db.pool.query("UPDATE gizlets SET flame = $1, updated_at = $2 WHERE repo = $3", [flame, new Date(updated), repo]);
     };
-    add("other", 200, 7, "nes");
-    add("zero", 0, 6);
-    add("best", 100, 1);
-    add("beta", 20, 3);
-    add("alpha", 20, 3);
-    add("older", 20, 2);
+    await add("other", 200, 7, "nes");
+    await add("zero", 0, 6);
+    await add("best", 100, 1);
+    await add("beta", 20, 3);
+    await add("alpha", 20, 3);
+    await add("older", 20, 2);
+    // Align precomputed rank_score to a common reference time so identical (flame, created_at, updated_at) tie cleanly.
+    await db.pool.query("UPDATE gizlets SET rank_score = gizlet_rank_score(flame, created_at, updated_at, now())");
     const page = async (offset: number, sort?: "fame" | "updated") =>
       (await listGizlets(env, { platform: "native", channel: "stable", sort, offset, limit: 2 })).map((row) => row.name_repo);
     for (const sort of [undefined, "fame"] as const) {
@@ -503,18 +510,18 @@ test("catalog filters before ranking by cumulative Fame, update time and repo ac
     }
     assert.deepEqual(await page(0, "updated"), ["zero", "alpha"]);
   } finally {
-    db.close();
+    await db.close();
   }
 });
 
 test("dependency validation, topological closure, channel fallback, and discovery hiding", async () => {
-  const db = migrated();
+  const db = await createTestPg();
   try {
-    const env = { DB: d1(db), SITE_ORIGIN: "https://gizlet.io", DL_ORIGIN: "https://gizlet.io/assets" } as never;
+    const env = testEnv(db.pool) as never;
 
     // Leaf shared runtime + intermediate runner + top-level app (diamond DAG)
-    seedGizlet(db, { repo: "github.com/org/mesa", kind: "runtime", visibility: "listed", mount_names: ["mesa.sqfs"], entry: null });
-    seedGizlet(db, {
+    await seedGizlet(db.pool, { repo: "github.com/org/mesa", kind: "runtime", visibility: "listed", mount_names: ["mesa.sqfs"], entry: null });
+    await seedGizlet(db.pool, {
       repo: "github.com/org/godot",
       kind: "runtime",
       visibility: "listed",
@@ -522,13 +529,13 @@ test("dependency validation, topological closure, channel fallback, and discover
       runtimes: ["github.com/org/mesa"],
       mount_names: ["frt_3.5.sqfs"],
     });
-    seedGizlet(db, {
+    await seedGizlet(db.pool, {
       repo: "github.com/org/no-entry-rt",
       kind: "runtime",
       visibility: "published",
       entry: null,
     });
-    seedGizlet(db, {
+    await seedGizlet(db.pool, {
       repo: "github.com/org/dev-rt",
       kind: "runtime",
       visibility: "published",
@@ -537,7 +544,7 @@ test("dependency validation, topological closure, channel fallback, and discover
       entry: "bin/devrt",
     });
 
-    // Discovery hiding: even with visibility = 'listed' and publish = 1, runtimes never appear!
+    // Discovery hiding: even with visibility = 'listed' and publish = true, runtimes never appear!
     const listed = await listGizlets(env, { scope: "device", limit: 50, offset: 0 });
     assert.equal(listed.length, 0);
     const web = await listGizlets(env, { scope: "web", limit: 50, offset: 0 });
@@ -602,23 +609,23 @@ test("dependency validation, topological closure, channel fallback, and discover
     const devWithDevRt = { ...stableWithDevRt, version: "1.0.0-dev.1" };
     await validateSpecDependencies(env, "github.com/org/devdep", devWithDevRt);
     await assert.rejects(() => validateSpecDependencies(env, "github.com/org/devdep", devWithDevRt, "stable"), /no ready stable runtime/);
-    db.prepare("UPDATE gizlets SET stable_tag = 'v1.0.0-dev.1' WHERE repo = 'github.com/org/dev-rt'").run();
+    await db.pool.query("UPDATE gizlets SET stable_tag = 'v1.0.0-dev.1' WHERE repo = 'github.com/org/dev-rt'");
     await validateSpecDependencies(env, "github.com/org/devdep", devWithDevRt, "stable");
-    db.prepare("UPDATE gizlets SET stable_tag = NULL WHERE repo = 'github.com/org/dev-rt'").run();
+    await db.pool.query("UPDATE gizlets SET stable_tag = NULL WHERE repo = 'github.com/org/dev-rt'");
     // dev channel also falls back to stable godot/mesa when no newer dev release exists
     const devFallback = await resolvePackageRuntimes(env, "github.com/org/mygame", specValid.packages[0]!, TARGET, "lite", "dev");
     assert.ok("runtimes" in devFallback);
     assert.equal(devFallback.runtimes.length, 2);
 
     // Unpublished runtime remains resolvable for direct ID installs; only blocked fails.
-    db.prepare("UPDATE gizlets SET visibility = 'unpublished' WHERE repo = 'github.com/org/mesa'").run();
+    await db.pool.query("UPDATE gizlets SET visibility = 'unpublished' WHERE repo = 'github.com/org/mesa'");
     const unpubRt = await resolvePackageRuntimes(env, "github.com/org/mygame", specValid.packages[0]!, TARGET, "lite", "stable");
     assert.ok("runtimes" in unpubRt);
     assert.deepEqual(unpubRt.runtimes.map((r) => r.repo), ["github.com/org/mesa", "github.com/org/godot"]);
-    db.prepare("UPDATE gizlets SET visibility = 'blocked' WHERE repo = 'github.com/org/mesa'").run();
+    await db.pool.query("UPDATE gizlets SET visibility = 'blocked' WHERE repo = 'github.com/org/mesa'");
     const blockedRt = await resolvePackageRuntimes(env, "github.com/org/mygame", specValid.packages[0]!, TARGET, "lite", "stable");
     assert.ok("problem" in blockedRt && blockedRt.problem.code === "dependency_unavailable");
-    db.prepare("UPDATE gizlets SET visibility = 'listed' WHERE repo = 'github.com/org/mesa'").run();
+    await db.pool.query("UPDATE gizlets SET visibility = 'listed' WHERE repo = 'github.com/org/mesa'");
 
     // Cycle detection (self and multi-hop)
     const selfCycle = parseGizletToml(`
@@ -649,8 +656,8 @@ test("dependency validation, topological closure, channel fallback, and discover
 
     // Selected release kind check (not stale gizlets.kind):
     // 1) gizlets row says 'app', but the selected release's spec_json has kind 'runtime' -> allowed
-    seedGizlet(db, { repo: "github.com/org/mixed-ok", kind: "runtime", visibility: "published", entry: "bin/rt" });
-    db.prepare("UPDATE gizlets SET kind = 'app' WHERE repo = 'github.com/org/mixed-ok'").run();
+    await seedGizlet(db.pool, { repo: "github.com/org/mixed-ok", kind: "runtime", visibility: "published", entry: "bin/rt" });
+    await db.pool.query("UPDATE gizlets SET kind = 'app' WHERE repo = 'github.com/org/mixed-ok'");
     const mixedOkSpec = parseGizletToml(`
       id = "dev.org.mixedok"
       name = "MixedOk"
@@ -667,8 +674,8 @@ test("dependency validation, topological closure, channel fallback, and discover
     assert.equal(mixedOkRes.runtimes[0]!.repo, "github.com/org/mixed-ok");
 
     // 2) gizlets row says 'runtime', but the selected release's spec_json has kind 'app' -> rejected
-    seedGizlet(db, { repo: "github.com/org/mixed-bad", kind: "app", visibility: "published", entry: "bin/app" });
-    db.prepare("UPDATE gizlets SET kind = 'runtime' WHERE repo = 'github.com/org/mixed-bad'").run();
+    await seedGizlet(db.pool, { repo: "github.com/org/mixed-bad", kind: "app", visibility: "published", entry: "bin/app" });
+    await db.pool.query("UPDATE gizlets SET kind = 'runtime' WHERE repo = 'github.com/org/mixed-bad'");
     const mixedBadSpec = parseGizletToml(`
       id = "dev.org.mixedbad"
       name = "MixedBad"
@@ -683,17 +690,17 @@ test("dependency validation, topological closure, channel fallback, and discover
     const mixedBadRes = await resolvePackageRuntimes(env, "github.com/org/mixedbad", mixedBadSpec.packages[0]!, TARGET, "lite", "stable");
     assert.ok("problem" in mixedBadRes && mixedBadRes.problem.status === 422);
   } finally {
-    db.close();
+    await db.close();
   }
 });
 
 test("DMCA takedown metadata and repeat-infringer strike counting", async () => {
-  const db = migrated();
+  const db = await createTestPg();
   try {
-    const env = { DB: d1(db) } as never;
-    seedGizlet(db, { repo: "github.com/badactor/rom1", category: "game", platform: "nes" });
-    seedGizlet(db, { repo: "github.com/badactor/rom2", category: "game", platform: "snes" });
-    seedGizlet(db, { repo: "github.com/badactor/rom3", category: "game", platform: "gba" });
+    const env = testEnv(db.pool) as never;
+    await seedGizlet(db.pool, { repo: "github.com/badactor/rom1", category: "game", platform: "nes" });
+    await seedGizlet(db.pool, { repo: "github.com/badactor/rom2", category: "game", platform: "snes" });
+    await seedGizlet(db.pool, { repo: "github.com/badactor/rom3", category: "game", platform: "gba" });
 
     const s1 = await recordTakedown(env, { repo: "github.com/badactor/rom1", owner: "badactor" }, {
       kind: "dmca",
@@ -735,16 +742,16 @@ test("DMCA takedown metadata and repeat-infringer strike counting", async () => 
     assert.equal(afterRestore.blocked, false);
     assert.equal(afterRestore.strikeCount, 2);
   } finally {
-    db.close();
+    await db.close();
   }
 });
 
 test("atomic concurrent DMCA takedowns and shared assertIndexingAllowed enforcement", async () => {
-  const db = migrated();
+  const db = await createTestPg();
   try {
-    const env = { DB: d1(db) } as never;
+    const env = testEnv(db.pool) as never;
     for (const n of [1, 2, 3, 4]) {
-      seedGizlet(db, { repo: `github.com/concurrent/rom${n}`, category: "game", platform: "nes" });
+      await seedGizlet(db.pool, { repo: `github.com/concurrent/rom${n}`, category: "game", platform: "nes" });
     }
 
     // Concurrent DMCA takedowns must atomically compute strikes without losing increments.
@@ -760,8 +767,8 @@ test("atomic concurrent DMCA takedowns and shared assertIndexingAllowed enforcem
         }),
       ),
     );
-    db.prepare("UPDATE gizlets SET visibility = 'unpublished' WHERE repo IN ('github.com/concurrent/rom1', 'github.com/concurrent/rom2')").run();
-    db.prepare("UPDATE gizlets SET visibility = 'blocked' WHERE repo = 'github.com/concurrent/rom3'").run();
+    await db.pool.query("UPDATE gizlets SET visibility = 'unpublished' WHERE repo IN ('github.com/concurrent/rom1', 'github.com/concurrent/rom2')");
+    await db.pool.query("UPDATE gizlets SET visibility = 'blocked' WHERE repo = 'github.com/concurrent/rom3'");
 
     const blockedStatus = await strikeStatus(env, ownerKeyForGithub("concurrent"));
     assert.equal(blockedStatus.strikeCount, 3);
@@ -795,21 +802,17 @@ test("atomic concurrent DMCA takedowns and shared assertIndexingAllowed enforcem
       RemovedReleaseError,
     );
   } finally {
-    db.close();
+    await db.close();
   }
 });
 
 test("platform NULL defaults to native on all kind = app, exploreFacets/exploreData track platforms, and Web views render Schema 3 UI across all 4 locales", async () => {
-  const db = migrated();
+  const db = await createTestPg();
   try {
-    const env = {
-      DB: d1(db),
-      SITE_ORIGIN: "https://gizlet.io",
-      DL_ORIGIN: "https://gizlet.io/assets",
-    } as never;
+    const env = testEnv(db.pool) as never;
 
-    seedGizlet(db, { repo: "github.com/org/mesa", kind: "runtime", visibility: "listed", mount_names: ["mesa_1.0.sqfs"], entry: null });
-    seedGizlet(db, {
+    await seedGizlet(db.pool, { repo: "github.com/org/mesa", kind: "runtime", visibility: "listed", mount_names: ["mesa_1.0.sqfs"], entry: null });
+    await seedGizlet(db.pool, {
       repo: "github.com/org/godot",
       kind: "runtime",
       visibility: "listed",
@@ -818,10 +821,10 @@ test("platform NULL defaults to native on all kind = app, exploreFacets/exploreD
       mount_names: ["frt_3.5.sqfs"],
     });
     // Legacy game and app with platform = NULL should both default to "native".
-    seedGizlet(db, { repo: "github.com/org/legacy-game", category: "game", platform: null, visibility: "listed" });
-    seedGizlet(db, { repo: "github.com/org/native-game", category: "game", platform: "native", visibility: "listed" });
-    seedGizlet(db, { repo: "github.com/org/plain-app", category: "app", platform: null, visibility: "listed" });
-    seedGizlet(db, {
+    await seedGizlet(db.pool, { repo: "github.com/org/legacy-game", category: "game", platform: null, visibility: "listed" });
+    await seedGizlet(db.pool, { repo: "github.com/org/native-game", category: "game", platform: "native", visibility: "listed" });
+    await seedGizlet(db.pool, { repo: "github.com/org/plain-app", category: "app", platform: null, visibility: "listed" });
+    await seedGizlet(db.pool, {
       repo: "github.com/org/nes-app",
       category: "app",
       platform: "nes",
@@ -829,8 +832,8 @@ test("platform NULL defaults to native on all kind = app, exploreFacets/exploreD
       entry: "tracker.nes",
       runner: "github.com/org/godot",
     });
-    seedGizlet(db, { repo: "github.com/org/bg-service", kind: "service", platform: null, visibility: "listed" });
-    seedGizlet(db, {
+    await seedGizlet(db.pool, { repo: "github.com/org/bg-service", kind: "service", platform: null, visibility: "listed" });
+    await seedGizlet(db.pool, {
       repo: "github.com/org/pm-game",
       category: "game",
       platform: "portmaster",
@@ -839,7 +842,7 @@ test("platform NULL defaults to native on all kind = app, exploreFacets/exploreD
       runner: "github.com/org/godot",
       runtimes: ["github.com/org/mesa"],
     });
-    seedGizlet(db, {
+    await seedGizlet(db.pool, {
       repo: "github.com/org/nes-game",
       category: "game",
       platform: "nes",
@@ -892,15 +895,16 @@ test("platform NULL defaults to native on all kind = app, exploreFacets/exploreD
       ["github.com/org/nes-game"],
     );
 
-    // 3. exploreFacets() normalizes NULL platform to "native" on all kind = "app", keeps null on service, omits runtimes.
-    const facets = await exploreFacets(env, {});
-    assert.equal(facets.filter((f) => f.kind === "runtime").length, 0);
-    assert.equal(facets.filter((f) => f.category === "game" && f.platform === "native").length, 2);
-    assert.equal(facets.filter((f) => f.category === "game" && f.platform === "portmaster").length, 1);
-    assert.equal(facets.filter((f) => f.category === "game" && f.platform === "nes").length, 1);
-    assert.equal(facets.filter((f) => f.category === "app" && f.platform === "native").length, 1);
-    assert.equal(facets.filter((f) => f.category === "app" && f.platform === "nes").length, 1);
-    assert.equal(facets.filter((f) => f.kind === "service" && f.platform === null).length, 1);
+    // 3. exploreFacets() normalizes NULL platform to "native" on all kind = "app", keeps "" on service, omits runtimes.
+    const facets = (await exploreFacets(env, {})).filter((f) => f.tag === "");
+    const countOf = (pred: (f: (typeof facets)[number]) => boolean) => facets.filter(pred).reduce((s, f) => s + f.total_count, 0);
+    assert.equal(countOf((f) => f.kind === "runtime"), 0);
+    assert.equal(countOf((f) => f.category === "game" && f.platform === "native"), 2);
+    assert.equal(countOf((f) => f.category === "game" && f.platform === "portmaster"), 1);
+    assert.equal(countOf((f) => f.category === "game" && f.platform === "nes"), 1);
+    assert.equal(countOf((f) => f.category === "app" && f.platform === "native"), 1);
+    assert.equal(countOf((f) => f.category === "app" && f.platform === "nes"), 1);
+    assert.equal(countOf((f) => f.kind === "service" && f.platform === ""), 1);
 
     // 4. Views render platform filter bar, runtime dependency badges, mount_names, and manage type pills across all 4 locales.
     const pmCard = summary(env, (await getGizlet(env, "github.com/org/pm-game"))!);
@@ -1121,6 +1125,6 @@ test("platform NULL defaults to native on all kind = app, exploreFacets/exploreD
       assert.ok(acctHtml.includes(`<span>${t.home.category.app}</span>`), lang);
     }
   } finally {
-    db.close();
+    await db.close();
   }
 });

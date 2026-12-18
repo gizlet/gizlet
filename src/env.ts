@@ -1,17 +1,19 @@
 export interface Env {
-  /** The registry: gizlets, releases and packages. */
-  DB: D1Database;
   /** Mirrored packages and store art, keyed github.com/<owner>/<repo>/<tag>/<file>. */
   BUCKET: R2Bucket;
   /** Cloudflare Images: scales store art into the PNGs handhelds draw (src/device-art.ts). */
   IMAGES: ImagesBinding;
   MIRROR: Queue<MirrorJob>;
-  /** Accounts (Better Auth) in Neon Postgres. */
+  /** Strong-consistency Neon Postgres via Hyperdrive (caching disabled): auth, writes, transactions, crons. */
   HYPERDRIVE: Hyperdrive;
+  /** Short-TTL cached Neon Postgres via Hyperdrive: anonymous public read-only SELECT queries. */
+  HYPERDRIVE_READ?: Hyperdrive;
   /** Cloud storage of accounts' profiles (src/cloud.ts), keyed users/<userId>/profiles/<profileId>/. Private: only the API reads it. */
   CLOUD: R2Bucket;
   /** Bytes each account may store in the cloud; 1 GiB when unset. */
   CLOUD_QUOTA_BYTES?: string;
+  /** "1" rejects write methods with 503 during planned maintenance windows. */
+  READ_ONLY_MAINTENANCE?: string;
 
   SITE_ORIGIN: string;
   /** Origin of the standalone staff dashboard (dashboard.gizlet.io) allowed for SSO redirects. */

@@ -8,7 +8,7 @@ import { LOCALES, MESSAGES } from "../../src/i18n.ts";
 import { TAINTED_LINEAGE_CTE } from "../../src/r2.ts";
 import { assetFile, assetUsesSchema5, isLocalMountableAsset, mountsOverlap, packageAssetsSchema, packageSplitLevel, parseGizletToml, parseSplitBody, parseSplitQuery } from "../../src/schema.ts";
 import { render as renderGizlet } from "../../public/static/app/views/gizlet.js";
-import { d1, migrated } from "./d1-sqlite.ts";
+import { createTestPg, testEnv } from "./pg-test.ts";
 import { bucketEnv, zip } from "./zip-fixture.ts";
 
 const enc = new TextEncoder();
@@ -832,7 +832,7 @@ test("schema 5: db maxSplit=0/1/2 gating, packageJson assets[], listAssetRules()
   assert.equal(parseSplitBody(1), 1);
   assert.equal(parseSplitBody(2), 2);
 
-  const db = migrated();
+  const db = await createTestPg();
   try {
     const s3Repo = "github.com/o/single";
     const s4Repo = "github.com/o/split4";
@@ -844,66 +844,66 @@ test("schema 5: db maxSplit=0/1/2 gating, packageJson assets[], listAssetRules()
     const shaB = "b".repeat(64);
     const shaC = "c".repeat(64);
 
-    db.exec(`
+    await db.pglite.exec(`
       -- Schema 3 single package (split = 0)
       INSERT INTO gizlets (repo, repository_id, owner, name_repo, app_id, name, kind, category, version, visibility, latest_tag, stable_tag, created_at, updated_at, checked_at)
-      VALUES ('${s3Repo}', 1001, 'o', 'single', 'io.gizlet.single', 'Single', 'app', 'game', '1.0.0', 'listed', 'v1.0.0', 'v1.0.0', 100, 100, 100);
+      VALUES ('${s3Repo}', 1001, 'o', 'single', 'io.gizlet.single', 'Single', 'app', 'game', '1.0.0', 'listed', 'v1.0.0', 'v1.0.0', to_timestamp(0.1), to_timestamp(0.1), to_timestamp(0.1));
       INSERT INTO releases (repo, tag, revision, version, status, source, mirrored, spec_json, repository_id, published_at, updated_at)
-      VALUES ('${s3Repo}', 'v1.0.0', 1, '1.0.0', 'ready', 'github', 1, '{}', 1001, 100, 100);
+      VALUES ('${s3Repo}', 'v1.0.0', 1, '1.0.0', 'ready', 'github', true, '{}'::jsonb, 1001, to_timestamp(0.1), to_timestamp(0.1));
       INSERT INTO packages (repo, tag, revision, target, tier, file, entry, size, sha256, object, assets_json, split)
-      VALUES ('${s3Repo}', 'v1.0.0', 1, '${OS_TARGET}', 'lite', 'single.gzl', 'bin/game', 1024, '${shaA}', 'k1', '[]', 0);
+      VALUES ('${s3Repo}', 'v1.0.0', 1, '${OS_TARGET}', 'lite', 'single.gzl', 'bin/game', 1024, '${shaA}', 'k1', '[]'::jsonb, 0);
 
       -- Schema 4 split package (split = 1)
       INSERT INTO gizlets (repo, repository_id, owner, name_repo, app_id, name, kind, category, version, visibility, latest_tag, stable_tag, created_at, updated_at, checked_at)
-      VALUES ('${s4Repo}', 1002, 'o', 'split4', 'io.gizlet.split4', 'Split4', 'app', 'game', '1.0.0', 'listed', 'v1.0.0', 'v1.0.0', 100, 100, 100);
+      VALUES ('${s4Repo}', 1002, 'o', 'split4', 'io.gizlet.split4', 'Split4', 'app', 'game', '1.0.0', 'listed', 'v1.0.0', 'v1.0.0', to_timestamp(0.1), to_timestamp(0.1), to_timestamp(0.1));
       INSERT INTO releases (repo, tag, revision, version, status, source, mirrored, spec_json, repository_id, published_at, updated_at)
-      VALUES ('${s4Repo}', 'v1.0.0', 1, '1.0.0', 'ready', 'github', 1, '{}', 1002, 100, 100);
+      VALUES ('${s4Repo}', 'v1.0.0', 1, '1.0.0', 'ready', 'github', true, '{}'::jsonb, 1002, to_timestamp(0.1), to_timestamp(0.1));
       INSERT INTO packages (repo, tag, revision, target, tier, file, entry, size, sha256, object, assets_json, split)
-      VALUES ('${s4Repo}', 'v1.0.0', 1, '${OS_TARGET}', 'lite', 'split4.gzl', 'bin/game', 1024, '${shaB}', 'k2', '["audio"]', 1);
+      VALUES ('${s4Repo}', 'v1.0.0', 1, '${OS_TARGET}', 'lite', 'split4.gzl', 'bin/game', 1024, '${shaB}', 'k2', '["audio"]'::jsonb, 1);
       INSERT INTO release_assets (repo, tag, revision, name, mount, file, size, sha256, object)
       VALUES ('${s4Repo}', 'v1.0.0', 1, 'audio', 'assets/audio', 'io.gizlet.split4-assets-audio.gzla', 2048, '${shaA}', 'a2');
 
       -- Schema 5 listed app (split = 2) with stable_tag v1.0.0 AND newer ready dev v1.1.0-dev.1 (stable must win!)
       INSERT INTO gizlets (repo, repository_id, owner, name_repo, app_id, name, names, kind, category, version, visibility, latest_tag, stable_tag, created_at, updated_at, checked_at)
-      VALUES ('${s5Repo}', 1003, 'o', 'slots5', 'io.gizlet.slots5', 'GTA SA', '{"zh-CN":"圣安地列斯"}', 'app', 'game', '1.0.0', 'listed', 'v1.0.0', 'v1.0.0', 100, 5000, 100);
+      VALUES ('${s5Repo}', 1003, 'o', 'slots5', 'io.gizlet.slots5', 'GTA SA', '{"zh-CN":"圣安地列斯"}'::jsonb, 'app', 'game', '1.0.0', 'listed', 'v1.0.0', 'v1.0.0', to_timestamp(0.1), to_timestamp(5.0), to_timestamp(0.1));
       INSERT INTO releases (repo, tag, revision, version, status, source, mirrored, spec_json, repository_id, published_at, updated_at)
       VALUES
-        ('${s5Repo}', 'v1.0.0', 1, '1.0.0', 'ready', 'github', 1, '{}', 1003, 100, 5000),
-        ('${s5Repo}', 'v1.1.0-dev.1', 1, '1.1.0-dev.1', 'ready', 'github', 1, '{}', 1003, 200, 9000);
+        ('${s5Repo}', 'v1.0.0', 1, '1.0.0', 'ready', 'github', true, '{}'::jsonb, 1003, to_timestamp(0.1), to_timestamp(5.0)),
+        ('${s5Repo}', 'v1.1.0-dev.1', 1, '1.1.0-dev.1', 'ready', 'github', true, '{}'::jsonb, 1003, to_timestamp(0.2), to_timestamp(9.0));
       INSERT INTO packages (repo, tag, revision, target, tier, file, entry, size, sha256, object, assets_json, split)
-      VALUES ('${s5Repo}', 'v1.0.0', 1, '${OS_TARGET}', 'lite', 'slots5.gzl', 'port.sh', 1024, '${shaC}', 'k3', '["gamedata","zh-patch"]', 2);
+      VALUES ('${s5Repo}', 'v1.0.0', 1, '${OS_TARGET}', 'lite', 'slots5.gzl', 'port.sh', 1024, '${shaC}', 'k3', '["gamedata","zh-patch"]'::jsonb, 2);
       INSERT INTO release_assets (repo, tag, revision, name, mount, file, size, sha256, object, kind, download, required, title, titles_json, detect_json)
       VALUES
-        ('${s5Repo}', 'v1.0.0', 1, 'gamedata', '', '', NULL, NULL, NULL, 'dir', 0, 1, 'Game Data', '{"zh-CN":"游戏数据"}', '[{"dirs":["gtasa"],"files":["libGTASA.so"]}]'),
-        ('${s5Repo}', 'v1.0.0', 1, 'zh-patch', 'patches/zh', 'io.gizlet.slots5-assets-zh-patch.gzla', 4096, '${shaB}', 'a3', 'dir', 1, 0, 'ZH UI Pack', '{"zh-CN":"中文包"}', NULL),
-        ('${s5Repo}', 'v1.1.0-dev.1', 1, 'gamedata', '', '', NULL, NULL, NULL, 'dir', 0, 1, 'Game Data', NULL, '[{"dirs":["dev-only"],"files":["dev.so"]}]');
+        ('${s5Repo}', 'v1.0.0', 1, 'gamedata', '', '', NULL, NULL, NULL, 'dir', false, true, 'Game Data', '{"zh-CN":"游戏数据"}'::jsonb, '[{"dirs":["gtasa"],"files":["libGTASA.so"]}]'::jsonb),
+        ('${s5Repo}', 'v1.0.0', 1, 'zh-patch', 'patches/zh', 'io.gizlet.slots5-assets-zh-patch.gzla', 4096, '${shaB}', 'a3', 'dir', true, false, 'ZH UI Pack', '{"zh-CN":"中文包"}'::jsonb, NULL),
+        ('${s5Repo}', 'v1.1.0-dev.1', 1, 'gamedata', '', '', NULL, NULL, NULL, 'dir', false, true, 'Game Data', NULL, '[{"dirs":["dev-only"],"files":["dev.so"]}]'::jsonb);
 
       -- Listed dev-only Schema 5 app (no stable_tag) -> falls back to latest_tag ready release
       INSERT INTO gizlets (repo, repository_id, owner, name_repo, app_id, name, names, kind, category, version, visibility, latest_tag, stable_tag, created_at, updated_at, checked_at)
-      VALUES ('${devOnlyRepo}', 1006, 'o', 'devonly5', 'io.gizlet.devonly5', 'AoS', '{"zh-CN":"晓月圆舞曲"}', 'app', 'game', '0.1.0-dev.1', 'listed', 'v0.1.0-dev.1', NULL, 100, 7000, 100);
+      VALUES ('${devOnlyRepo}', 1006, 'o', 'devonly5', 'io.gizlet.devonly5', 'AoS', '{"zh-CN":"晓月圆舞曲"}'::jsonb, 'app', 'game', '0.1.0-dev.1', 'listed', 'v0.1.0-dev.1', NULL, to_timestamp(0.1), to_timestamp(7.0), to_timestamp(0.1));
       INSERT INTO releases (repo, tag, revision, version, status, source, mirrored, spec_json, repository_id, published_at, updated_at)
-      VALUES ('${devOnlyRepo}', 'v0.1.0-dev.1', 1, '0.1.0-dev.1', 'ready', 'uploaded', 1, '{}', 1006, 100, 7000);
+      VALUES ('${devOnlyRepo}', 'v0.1.0-dev.1', 1, '0.1.0-dev.1', 'ready', 'uploaded', true, '{}'::jsonb, 1006, to_timestamp(0.1), to_timestamp(7.0));
       INSERT INTO release_assets (repo, tag, revision, name, mount, file, kind, download, required, detect_json)
-      VALUES ('${devOnlyRepo}', 'v0.1.0-dev.1', 1, 'rom', 'rom/aos.gba', '', 'file', 0, 1, '[{"extensions":[".gba"]}]');
+      VALUES ('${devOnlyRepo}', 'v0.1.0-dev.1', 1, 'rom', 'rom/aos.gba', '', 'file', false, true, '[{"extensions":[".gba"]}]'::jsonb);
 
       -- Published (not listed) Schema 5 app -> excluded from listAssetRules
       INSERT INTO gizlets (repo, repository_id, owner, name_repo, app_id, name, kind, category, version, visibility, latest_tag, stable_tag, created_at, updated_at, checked_at)
-      VALUES ('${unlistedRepo}', 1004, 'o', 'unlisted5', 'io.gizlet.unlisted5', 'Unlisted', 'app', 'game', '1.0.0', 'published', 'v1.0.0', 'v1.0.0', 100, 100, 100);
+      VALUES ('${unlistedRepo}', 1004, 'o', 'unlisted5', 'io.gizlet.unlisted5', 'Unlisted', 'app', 'game', '1.0.0', 'published', 'v1.0.0', 'v1.0.0', to_timestamp(0.1), to_timestamp(0.1), to_timestamp(0.1));
       INSERT INTO releases (repo, tag, revision, version, status, source, mirrored, spec_json, repository_id, published_at, updated_at)
-      VALUES ('${unlistedRepo}', 'v1.0.0', 1, '1.0.0', 'ready', 'github', 1, '{}', 1004, 100, 100);
+      VALUES ('${unlistedRepo}', 'v1.0.0', 1, '1.0.0', 'ready', 'github', true, '{}'::jsonb, 1004, to_timestamp(0.1), to_timestamp(0.1));
       INSERT INTO release_assets (repo, tag, revision, name, mount, file, kind, download, required, detect_json)
-      VALUES ('${unlistedRepo}', 'v1.0.0', 1, 'rom', 'rom/a.gba', '', 'file', 0, 1, '[{"extensions":[".gba"]}]');
+      VALUES ('${unlistedRepo}', 'v1.0.0', 1, 'rom', 'rom/a.gba', '', 'file', false, true, '[{"extensions":[".gba"]}]'::jsonb);
 
-      -- Listed but publish = 0 -> excluded from listAssetRules
+      -- Listed but publish = false -> excluded from listAssetRules
       INSERT INTO gizlets (repo, repository_id, owner, name_repo, app_id, name, kind, category, version, visibility, publish, latest_tag, stable_tag, created_at, updated_at, checked_at)
-      VALUES ('${optedOutRepo}', 1005, 'o', 'optout5', 'io.gizlet.optout5', 'OptOut', 'app', 'game', '1.0.0', 'listed', 0, 'v1.0.0', 'v1.0.0', 100, 100, 100);
+      VALUES ('${optedOutRepo}', 1005, 'o', 'optout5', 'io.gizlet.optout5', 'OptOut', 'app', 'game', '1.0.0', 'listed', false, 'v1.0.0', 'v1.0.0', to_timestamp(0.1), to_timestamp(0.1), to_timestamp(0.1));
       INSERT INTO releases (repo, tag, revision, version, status, source, mirrored, spec_json, repository_id, published_at, updated_at)
-      VALUES ('${optedOutRepo}', 'v1.0.0', 1, '1.0.0', 'ready', 'github', 1, '{}', 1005, 100, 100);
+      VALUES ('${optedOutRepo}', 'v1.0.0', 1, '1.0.0', 'ready', 'github', true, '{}'::jsonb, 1005, to_timestamp(0.1), to_timestamp(0.1));
       INSERT INTO release_assets (repo, tag, revision, name, mount, file, kind, download, required, detect_json)
-      VALUES ('${optedOutRepo}', 'v1.0.0', 1, 'rom', 'rom/b.gba', '', 'file', 0, 1, '[{"extensions":[".gba"]}]');
+      VALUES ('${optedOutRepo}', 'v1.0.0', 1, 'rom', 'rom/b.gba', '', 'file', false, true, '[{"extensions":[".gba"]}]'::jsonb);
     `);
 
-    const env = { DB: d1(db), SITE_ORIGIN: "https://gizlet.io", DL_ORIGIN: "https://gizlet.io/assets" } as unknown as Env;
+    const env = testEnv(db.pool) as unknown as Env;
 
     // Device filtering across maxSplit = 0, 1, 2 and undefined (web)
     const l0 = await listGizlets(env, { target: OS_TARGET, tier: "lite", maxSplit: 0, limit: 20, offset: 0 });
@@ -919,7 +919,7 @@ test("schema 5: db maxSplit=0/1/2 gating, packageJson assets[], listAssetRules()
 
     // packageJson & gizletDetail: download=false omits file/size/sha256/url, download=true includes them
     const relAssets = await getReleaseAssets(env, s5Repo, "v1.0.0", 1);
-    const pkgRow = db.prepare("SELECT * FROM packages WHERE repo = ?").get(s5Repo) as never;
+    const pkgRow = (await db.pool.query("SELECT * FROM packages WHERE repo = $1", [s5Repo])).rows[0] as never;
     const pj = packageJson(env, pkgRow, undefined, relAssets);
     assert.deepEqual(pj.assets, [
       {
@@ -956,7 +956,7 @@ test("schema 5: db maxSplit=0/1/2 gating, packageJson assets[], listAssetRules()
     const detail = await gizletDetail(env, gRow);
     assert.equal(detail.packages[0]?.assets?.length, 2);
 
-    // listAssetRules returns listed+publish=1 apps only, prefers stable_tag, falls back to latest_tag when dev-only
+    // listAssetRules returns listed+publish=true apps only, prefers stable_tag, falls back to latest_tag when dev-only
     const rules = await listAssetRules(env);
     assert.equal(rules.maxUpdatedAt, 7000);
     assert.deepEqual(rules.entries, [
@@ -987,13 +987,15 @@ test("schema 5: db maxSplit=0/1/2 gating, packageJson assets[], listAssetRules()
     ]);
 
     // TAINTED_LINEAGE_CTE skips NULL sha256 rows cleanly (only includes pkg shaC and hosted DLC shaB)
-    const tainted = db.prepare(`${TAINTED_LINEAGE_CTE} SELECT sha256 FROM tainted ORDER BY sha256`).all(s5Repo, "v1.0.0", 1);
+    const tainted = (
+      await db.pool.query<{ sha256: string }>(`${TAINTED_LINEAGE_CTE} SELECT sha256 FROM tainted ORDER BY sha256`, [s5Repo, "v1.0.0", 1])
+    ).rows;
     assert.deepEqual(
       tainted.map((r) => r.sha256),
       [shaB, shaC],
     );
   } finally {
-    db.close();
+    await db.close();
   }
 });
 

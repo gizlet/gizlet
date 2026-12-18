@@ -17,18 +17,14 @@
     "binding": "ASSETS",
     "run_worker_first": true
   },
-  "d1_databases": [
-    {
-      "binding": "DB",
-      "database_name": "gizlet",
-      "database_id": "aea72ef2-aafb-4a5a-b6dc-047c9953788f",
-      "migrations_dir": "migrations/d1"
-    }
-  ],
   "hyperdrive": [
     {
       "binding": "HYPERDRIVE",
       "id": "6676943a0aeb4aefb65f375f98f3c0e3"
+    },
+    {
+      "binding": "HYPERDRIVE_READ",
+      "id": "33960ee4f7f845d0865219e0b0c1194a"
     }
   ],
   "r2_buckets": [
@@ -54,7 +50,7 @@
       }
     ]
   },
-  "triggers": { "crons": ["*/10 * * * *", "17 */6 * * *"] },
+  "triggers": { "crons": ["*/30 * * * *", "17 */6 * * *"] },
   "vars": {
     "SITE_ORIGIN": "https://gizlet.io",
     "DASHBOARD_ORIGIN": "https://dashboard.gizlet.io",

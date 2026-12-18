@@ -12,7 +12,8 @@ import {
 } from "./contributor-ranking.ts";
 import type { Env } from "./env";
 import { currentSeason, fameCandidatePage, fameParts, seasonStats, type FameCandidateSource, type RankingScope, type SeasonRow } from "./fame.ts";
-import { parseThresholds } from "./fame-rules.ts";
+import { parseThresholds, TIERS, tierIndex } from "./fame-rules.ts";
+import { pgRead, pgWrite, queryAll, queryOne } from "./pg.ts";
 
 export type { RankingScope };
 
@@ -21,21 +22,24 @@ export type { RankingScope };
  * them, and the accounts that own hosted ones (gizlet.io/<handle>/<slug>), with how many each.
  */
 async function listedOwners(env: Env): Promise<{ owners: GitHubOwner[]; hosted: Map<string, number> }> {
-  const [owners, hosted] = await env.DB.batch<GitHubOwner & { user_id: string }>([
-    env.DB.prepare(
-      `SELECT lower(g.owner) AS login, d.name, d.github_id, count(*) AS gizlets
-       FROM gizlets g LEFT JOIN developers d ON d.login = g.owner COLLATE NOCASE
-       WHERE g.private = 0 AND g.repo LIKE 'github.com/%' AND ${webListed("g")}
+  const db = pgRead(env);
+  const [owners, hosted] = await Promise.all([
+    queryAll<GitHubOwner>(
+      db,
+      `SELECT lower(g.owner) AS login, MAX(d.name) AS name, MAX(d.github_id) AS github_id, count(*) AS gizlets
+       FROM gizlets g LEFT JOIN developers d ON lower(d.login) = lower(g.owner)
+       WHERE g.private = false AND g.repo LIKE 'github.com/%' AND ${webListed("g")}
        GROUP BY lower(g.owner)`,
     ),
-    env.DB.prepare(
+    queryAll<{ user_id: string; gizlets: number }>(
+      db,
       `SELECT h.owner_user_id AS user_id, count(*) AS gizlets
        FROM gizlets g JOIN hosted_gizlets h ON h.repo = g.repo AND h.deleted_at IS NULL
-       WHERE g.private = 0 AND ${webListed("g")}
+       WHERE g.private = false AND ${webListed("g")} AND h.owner_user_id IS NOT NULL
        GROUP BY h.owner_user_id`,
     ),
   ]);
-  return { owners: owners!.results, hosted: new Map(hosted!.results.map((r) => [r.user_id, r.gizlets])) };
+  return { owners, hosted: new Map(hosted.map((r) => [r.user_id, r.gizlets])) };
 }
 
 /**
@@ -66,10 +70,13 @@ async function accountsBehind(pool: Pool, logins: string[], hosted: Map<string, 
 export async function myContributions(env: Env, user: { id: string; githubLogin?: string | null }) {
   const login = user.githubLogin ?? null;
   const [gizlets, stats] = await Promise.all([
-    env.DB.prepare(
-      `SELECT count(*) AS n FROM gizlets g WHERE g.private = 0 AND ${webListed("g")}
-         AND ((?1 IS NOT NULL AND lower(g.owner) = ?1 AND g.repo LIKE 'github.com/%') OR g.repo IN (SELECT repo FROM hosted_gizlets WHERE owner_user_id = ?2 AND deleted_at IS NULL))`,
-    ).bind(login?.toLowerCase() ?? null, user.id).first<{ n: number }>(),
+    queryOne<{ n: number }>(
+      pgWrite(env),
+      `SELECT count(*) AS n FROM gizlets g WHERE g.private = false AND ${webListed("g")}
+         AND (($1::text IS NOT NULL AND lower(g.owner) = $1 AND g.repo LIKE 'github.com/%')
+           OR g.repo IN (SELECT repo FROM hosted_gizlets WHERE owner_user_id = $2 AND deleted_at IS NULL))`,
+      [login?.toLowerCase() ?? null, user.id],
+    ),
     currentSeason(env).then((season) => seasonStats(env, season, user.id, login)),
   ]);
   return { gizlets: gizlets?.n ?? 0, fame: stats.fame };
@@ -95,32 +102,46 @@ export async function socialContributors(env: Env, platform: SocialPlatform, poo
  * resolved set of accounts: logins for GitHub repositories, and user ids for hosted gizlets.
  */
 async function ownerDetails(env: Env, logins: string[], userIds: string[]): Promise<{ owners: GitHubOwner[]; hosted: Map<string, number> }> {
-  const loginsJson = JSON.stringify(logins);
-  const usersJson = JSON.stringify(userIds);
-  const [devs, ghCounts, hostedCounts] = await env.DB.batch<{ login: string; name: string | null; github_id: number | null; gizlets: number; user_id: string }>([
-    env.DB.prepare("SELECT lower(login) AS login, name, github_id FROM developers WHERE login IN (SELECT value FROM json_each(?1))").bind(loginsJson),
-    env.DB.prepare(
-      `SELECT lower(g.owner) AS login, count(*) AS gizlets
-       FROM gizlets g
-       WHERE g.private = 0 AND g.repo LIKE 'github.com/%' AND ${webListed("g")} AND lower(g.owner) IN (SELECT value FROM json_each(?1))
-       GROUP BY lower(g.owner)`,
-    ).bind(loginsJson),
-    env.DB.prepare(
-      `SELECT h.owner_user_id AS user_id, count(*) AS gizlets
-       FROM gizlets g JOIN hosted_gizlets h ON h.repo = g.repo AND h.deleted_at IS NULL
-       WHERE g.private = 0 AND ${webListed("g")} AND h.owner_user_id IN (SELECT value FROM json_each(?1))
-       GROUP BY h.owner_user_id`,
-    ).bind(usersJson),
+  const db = pgRead(env);
+  const lowerLogins = logins.map((l) => l.toLowerCase());
+  const [devs, ghCounts, hostedCounts] = await Promise.all([
+    lowerLogins.length
+      ? queryAll<{ login: string; name: string | null; github_id: number | null }>(
+          db,
+          "SELECT lower(login) AS login, name, github_id FROM developers WHERE lower(login) = ANY($1::text[])",
+          [lowerLogins],
+        )
+      : Promise.resolve([]),
+    lowerLogins.length
+      ? queryAll<{ login: string; gizlets: number }>(
+          db,
+          `SELECT lower(g.owner) AS login, count(*) AS gizlets
+           FROM gizlets g
+           WHERE g.private = false AND g.repo LIKE 'github.com/%' AND ${webListed("g")} AND lower(g.owner) = ANY($1::text[])
+           GROUP BY lower(g.owner)`,
+          [lowerLogins],
+        )
+      : Promise.resolve([]),
+    userIds.length
+      ? queryAll<{ user_id: string; gizlets: number }>(
+          db,
+          `SELECT h.owner_user_id AS user_id, count(*) AS gizlets
+           FROM gizlets g JOIN hosted_gizlets h ON h.repo = g.repo AND h.deleted_at IS NULL
+           WHERE g.private = false AND ${webListed("g")} AND h.owner_user_id = ANY($1::text[])
+           GROUP BY h.owner_user_id`,
+          [userIds],
+        )
+      : Promise.resolve([]),
   ]);
-  const countsByLogin = new Map(ghCounts!.results.map((r) => [r.login, r.gizlets]));
+  const countsByLogin = new Map(ghCounts.map((r) => [r.login, r.gizlets]));
   const ownersMap = new Map<string, GitHubOwner>();
-  for (const d of devs!.results) {
+  for (const d of devs) {
     ownersMap.set(d.login, { login: d.login, name: d.name, github_id: d.github_id, gizlets: countsByLogin.get(d.login) ?? 0 });
   }
   for (const [login, gizlets] of countsByLogin) {
     if (!ownersMap.has(login)) ownersMap.set(login, { login, name: null, github_id: null, gizlets });
   }
-  return { owners: [...ownersMap.values()], hosted: new Map(hostedCounts!.results.map((r) => [r.user_id, r.gizlets])) };
+  return { owners: [...ownersMap.values()], hosted: new Map(hostedCounts.map((r) => [r.user_id, r.gizlets])) };
 }
 
 const FAME_LEADERBOARD_LIMIT = 20;
@@ -142,6 +163,42 @@ export async function fameLeaderboard(
   scope: RankingScope = "season",
   { pageSize = FAME_CANDIDATE_PAGE, maxPages = FAME_CANDIDATE_MAX_PAGES }: { pageSize?: number; maxPages?: number } = {},
 ) {
+  // Fast O(1) materialized view path in production (refreshed periodically by cron & cutover).
+  if (env.DEV_HOST_OVERRIDE !== "1" && pageSize === FAME_CANDIDATE_PAGE && maxPages === FAME_CANDIDATE_MAX_PAGES) {
+    const db = pgRead(env);
+    const refreshed = await queryOne<{ ok: number }>(
+      db,
+      "SELECT 1 AS ok FROM system_state WHERE key = 'fame_leaderboard_refreshed' AND updated_at > to_timestamp(0)",
+    );
+    if (refreshed) {
+      const mvScope = scope === "season" ? "season" : "all";
+      const [cur, rows] = await Promise.all([
+        scope === "season" ? currentSeason(env) : Promise.resolve(null),
+        queryAll<{ user_id: string; handle: string; name: string | null; github_login: string | null; fame: number; gizlets: number }>(
+          db,
+          `SELECT user_id, handle, name, github_login, fame, gizlets
+             FROM mv_fame_leaderboard
+            WHERE scope = $1
+            ORDER BY fame DESC, gizlets DESC, created_at ASC, user_id ASC
+            LIMIT $2`,
+          [mvScope, FAME_LEADERBOARD_LIMIT],
+        ),
+      ]);
+      const thresholds = cur ? parseThresholds(cur.tiers) : null;
+      const users: RankedFameUser[] = rows.map((r, i) => ({
+        rank: i + 1,
+        handle: r.handle,
+        name: r.name?.trim() || r.handle,
+        page: `/@${r.handle}`,
+        fame: r.fame,
+        tier: thresholds ? TIERS[tierIndex(r.fame, thresholds)]!.key : null,
+        gizlets: r.gizlets,
+        verified: Boolean(r.github_login && r.handle.toLowerCase() === r.github_login.toLowerCase()),
+      }));
+      return { season: cur?.number ?? null, users };
+    }
+  }
+
   const offsets: Record<FameCandidateSource, number> = { own: 0, hosted: 0, github: 0 };
   const exhausted: Record<FameCandidateSource, boolean> = { own: false, hosted: false, github: false };
   const floor: Record<FameCandidateSource, number> = { own: 0, hosted: 0, github: 0 };
