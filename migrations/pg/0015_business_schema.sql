@@ -742,10 +742,13 @@ DECLARE
   web_elig boolean := false;
   store_elig boolean := false;
 BEGIN
+  -- Lock the parent gizlet row FOR NO KEY UPDATE so concurrent moderation / visibility updates
+  -- serialize cleanly and re-fetch committed parent visibility before writing projection flags.
   SELECT repo, visibility, publish, private, kind, latest_tag, stable_tag
     INTO g
     FROM gizlets
-   WHERE repo = p_repo;
+   WHERE repo = p_repo
+     FOR NO KEY UPDATE;
   IF NOT FOUND THEN
     RETURN;
   END IF;

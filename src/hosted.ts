@@ -1942,6 +1942,9 @@ export async function setStableTag(
 
   const nowDate = new Date();
   const updated = await withTransaction(env, async (client) => {
+    // Global lock order: infected:global (shared) -> release:ptr:<repo> -> row locks.
+    await client.query("SELECT pg_advisory_xact_lock_shared(hashtextextended('infected:global', 0))");
+    await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`release:ptr:${target.repo}`]);
     const n = await queryExec(
       client,
       `UPDATE gizlets

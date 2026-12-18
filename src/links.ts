@@ -125,11 +125,8 @@ export async function claimLink(env: Env, g: Gizlet, id: string, userId: string 
     ? "SELECT 1 FROM hosted_gizlets WHERE repo = $1 AND deleted_at IS NULL"
     : "SELECT 1 FROM gizlets WHERE repo = $1";
   return withTransaction(env, async (client) => {
-    // Serialize claims in global order: short id first, then sorted gizlet identity keys (deadlock-free).
-    await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`link:id:${id}`]);
-    for (const k of [...new Set(keys)].sort()) {
-      await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`link:gizlet:${k}`]);
-    }
+    // Serialize all short-link mutations on a single global advisory lock (deadlock-free for swaps).
+    await client.query("SELECT pg_advisory_xact_lock(hashtextextended('links:claim', 0))");
     const exists = await queryOne(client, existsSql, [g.repo]);
     if (!exists) return { ok: false, code: "not_found" as const };
 
@@ -170,9 +167,7 @@ export async function claimLink(env: Env, g: Gizlet, id: string, userId: string 
 export async function releaseLink(env: Env, g: Gizlet): Promise<string | null> {
   const keys = keysArray(g);
   return withTransaction(env, async (client) => {
-    for (const k of [...new Set(keys)].sort()) {
-      await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`link:gizlet:${k}`]);
-    }
+    await client.query("SELECT pg_advisory_xact_lock(hashtextextended('links:claim', 0))");
     const row = await queryOne<{ id: string }>(
       client,
       "UPDATE links SET expires_at = $1 WHERE expires_at IS NULL AND gizlet = ANY($2::text[]) RETURNING id",

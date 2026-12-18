@@ -160,6 +160,7 @@ export async function playFile(request: Request, env: Env): Promise<Response> {
     split: number;
     assets_json: string[] | string;
     has_local_required: boolean;
+    is_infected: boolean;
   }>(
     pgWrite(env),
     `SELECT g.visibility, g.private, r.status, r.revision, p.object, p.size, p.sha256, p.split, p.assets_json,
@@ -167,7 +168,12 @@ export async function playFile(request: Request, env: Env): Promise<Response> {
               SELECT 1 FROM release_assets a
                WHERE a.repo = r.repo AND a.tag = r.tag AND a.revision = r.revision
                  AND NOT a.download AND a.required
-            ) AS has_local_required
+            ) AS has_local_required,
+            (
+              EXISTS (SELECT 1 FROM packages ip JOIN infected i ON i.sha256 = ip.sha256 WHERE ip.repo = r.repo AND ip.tag = r.tag AND ip.revision = r.revision)
+              OR EXISTS (SELECT 1 FROM release_assets ia JOIN infected i ON i.sha256 = ia.sha256 WHERE ia.repo = r.repo AND ia.tag = r.tag AND ia.revision = r.revision AND ia.sha256 IS NOT NULL)
+              OR EXISTS (SELECT 1 FROM package_lineage l JOIN infected i ON i.sha256 = l.source_sha256 WHERE l.repo = r.repo AND l.tag = r.tag)
+            ) AS is_infected
        FROM gizlets g
        JOIN releases r ON r.repo = g.repo AND r.tag = $1
        JOIN packages p ON p.repo = r.repo AND p.tag = r.tag AND p.revision = r.revision AND p.target = $2
@@ -178,6 +184,7 @@ export async function playFile(request: Request, env: Env): Promise<Response> {
   if (!row || row.private) return text(404, "Not found");
   if (isWebHidden(row.visibility)) return text(403, `${ref.key} is ${row.visibility}`);
   if (row.has_local_required) return text(404, "Not found");
+  if (row.is_infected || row.status === "failed") return text(410, `${ref.key} ${tag} failed its checks`);
   if (row.status !== "ready") return text(409, `${ref.key} ${tag} is not ready`);
   if (!row.object || !row.size) return text(404, "Not found");
   // Package metadata records are never served to the game frame.

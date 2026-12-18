@@ -19,7 +19,7 @@ import type { Env, MirrorJob } from "./env";
 import { adoptRepositoryId } from "./links";
 import type { RepoRef } from "./repo";
 import { readCapped, reader, repositoryIdAt, UpstreamError, type Reader } from "./github";
-import { fromMs, pgWrite, queryAll, queryExec, queryOne, toMs, withTransaction } from "./pg";
+import { fromMs, pgWrite, queryAll, queryExec, queryOne, toMs, withTransaction, type PgExecutor } from "./pg";
 import { artKey, deletePrefix, githubAssetKey, githubAssetTempPrefix, newGithubAssetTempKey, newPackageKey, packagesPrefix, pruneRevisions, TAINTED_LINEAGE_CTE } from "./r2";
 import { refreshLatest } from "./registry";
 import { channelOf, compareVersions, MAX_PACKAGE_BYTES, storedSpec, type GizletToml } from "./schema";
@@ -124,15 +124,32 @@ const INFECTED_PACKAGES = `SELECT 1 FROM packages p JOIN infected i ON i.sha256 
  * final for a revision (a malware report can fail it while its job still runs), and a revision
  * with infected packages never becomes ready.
  */
+async function lockReleasePtr(exec: PgExecutor, repo: string): Promise<void> {
+  await exec.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`release:ptr:${repo}`]);
+}
+
+async function lockInfectedShared(exec: PgExecutor): Promise<void> {
+  await exec.query("SELECT pg_advisory_xact_lock_shared(hashtextextended('infected:global', 0))");
+}
+
+async function lockInfectedExclusive(exec: PgExecutor): Promise<void> {
+  await exec.query("SELECT pg_advisory_xact_lock(hashtextextended('infected:global', 0))");
+}
+
 async function setStatus(env: Env, job: MirrorJob, status: ReleaseRow["status"], error: string | null, warnings: string[] = [], mirrored = false): Promise<boolean> {
-  const changes = await queryExec(
-    pgWrite(env),
-    `UPDATE releases SET status = $1, error = $2, warnings = $3::jsonb, mirrored = $4, updated_at = $5
-      WHERE repo = $6 AND tag = $7 AND revision = $8 AND status <> 'failed'
-        AND ($1 <> 'ready' OR NOT EXISTS (${INFECTED_PACKAGES}))`,
-    [status, error, JSON.stringify(warnings), mirrored, new Date(), job.repo, job.tag, job.revision],
-  );
-  return changes > 0;
+  return withTransaction(env, async (client) => {
+    // Global lock order: infected:global -> release:ptr:<repo> -> row locks (deadlock-free).
+    if (status === "ready") await lockInfectedShared(client);
+    await lockReleasePtr(client, job.repo);
+    const changes = await queryExec(
+      client,
+      `UPDATE releases SET status = $1, error = $2, warnings = $3::jsonb, mirrored = $4, updated_at = $5
+        WHERE repo = $6 AND tag = $7 AND revision = $8 AND status <> 'failed'
+          AND ($1 <> 'ready' OR NOT EXISTS (${INFECTED_PACKAGES}))`,
+      [status, error, JSON.stringify(warnings), mirrored, new Date(), job.repo, job.tag, job.revision],
+    );
+    return changes > 0;
+  });
 }
 
 /** Why a revision may not be served: the report on one of its packages/assets (or legacy lineage), or null. */
@@ -561,6 +578,9 @@ export async function mirrorRelease(env: Env, job: MirrorJob, attempt: number): 
 export async function reportInfected(env: Env, job: MirrorJob, report: string, error: string): Promise<boolean> {
   const nowDate = new Date();
   const changed = await withTransaction(env, async (client) => {
+    // Acquire exclusive infection lock before reading/inserting infected hashes so no concurrent
+    // mirror transition to `ready` or `setStableTag` can commit while propagation is in flight.
+    await lockInfectedExclusive(client);
     const res = await queryExec(
       client,
       "UPDATE releases SET scan = 'infected', scan_report = $1::jsonb, status = 'failed', error = $2, updated_at = $3 WHERE repo = $4 AND tag = $5 AND revision = $6",
@@ -854,6 +874,7 @@ export async function enforceSingleVersionAssets(env: Env, repo: string): Promis
     const r2Only = isHostedKey(repo) || (rel.source ?? "github") === "uploaded";
     if (r2Only) {
       const deleted = await withTransaction(env, async (client) => {
+        await lockReleasePtr(client, repo);
         await client.query("UPDATE gizlets SET previous_stable_tag = NULL WHERE repo = $1 AND previous_stable_tag = $2", [repo, rel.tag]);
         const n = await queryExec(
           client,
@@ -874,6 +895,7 @@ export async function enforceSingleVersionAssets(env: Env, repo: string): Promis
       }
     } else {
       const unmarked = await withTransaction(env, async (client) => {
+        await lockReleasePtr(client, repo);
         await client.query("UPDATE gizlets SET previous_stable_tag = NULL WHERE repo = $1 AND previous_stable_tag = $2", [repo, rel.tag]);
         return queryExec(
           client,
@@ -1004,6 +1026,7 @@ export async function removeSupersededDev(env: Env, repo: string): Promise<void>
     if (kept.includes(r) || protectedTags.has(r.tag) || (r.status !== "ready" && r.status !== "failed") || compareVersions(r.version, newestKept.version) > 0) continue;
     const rAssets = assetsOf(r.tag, r.revision);
     const deleted = await withTransaction(env, async (client) => {
+      await lockReleasePtr(client, repo);
       const n = await queryExec(
         client,
         `DELETE FROM releases
@@ -1086,6 +1109,7 @@ export async function pruneMirrors(env: Env, repo: string): Promise<void> {
     const r2Only = hosted || (r.source as ReleaseSource | undefined) === "uploaded";
     if (r2Only) {
       const deleted = await withTransaction(env, async (client) => {
+        await lockReleasePtr(client, repo);
         const n = await queryExec(
           client,
           `DELETE FROM releases
@@ -1101,13 +1125,16 @@ export async function pruneMirrors(env: Env, repo: string): Promise<void> {
       });
       if (!deleted) continue;
     } else {
-      const unmarked = await queryExec(
-        db,
-        `UPDATE releases SET mirrored = false
-          WHERE repo = $1 AND tag = $2 AND revision = $3 AND mirrored = true
-            AND NOT EXISTS (SELECT 1 FROM gizlets WHERE repo = $1 AND (stable_tag = $2 OR previous_stable_tag = $2))`,
-        [repo, r.tag, r.revision],
-      );
+      const unmarked = await withTransaction(env, async (client) => {
+        await lockReleasePtr(client, repo);
+        return queryExec(
+          client,
+          `UPDATE releases SET mirrored = false
+            WHERE repo = $1 AND tag = $2 AND revision = $3 AND mirrored = true
+              AND NOT EXISTS (SELECT 1 FROM gizlets WHERE repo = $1 AND (stable_tag = $2 OR previous_stable_tag = $2))`,
+          [repo, r.tag, r.revision],
+        );
+      });
       if (!unmarked) continue;
     }
     await deletePrefix(env, `${repo}/${r.tag}/`);

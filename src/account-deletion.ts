@@ -95,48 +95,76 @@ export async function deleteVerifiedAccount(pool: Pool, identity: Identity, proo
     );
     if (!check.rowCount) return false;
 
-    // 1. Delete ratings and atomically rescore affected gizlets.
+    // 1. Delete ratings and rescore affected gizlets under sorted parent row locks.
     const rated = await client.query<{ repo: string }>("DELETE FROM ratings WHERE user_id=$1 RETURNING repo", [userId]);
     if (rated.rows.length) {
-      await rescoreMany(client, rated.rows.map((r) => r.repo));
+      const ratedRepos = [...new Set(rated.rows.map((r) => r.repo))].sort();
+      await client.query("SELECT 1 FROM gizlets WHERE repo = ANY($1::text[]) ORDER BY repo FOR NO KEY UPDATE", [ratedRepos]);
+      await rescoreMany(client, ratedRepos);
     }
 
-    // 2. Delete likes / blog_helpful and recount affected rows atomically.
+    // 2. Delete likes / blog_helpful and apply atomic deltas (composable with concurrent setLike / setPostHelpful).
     const liked = await client.query<{ repo: string }>("DELETE FROM likes WHERE user_id=$1 RETURNING repo", [userId]);
     if (liked.rows.length) {
+      const likeCounts = new Map<string, number>();
+      for (const r of liked.rows) likeCounts.set(r.repo, (likeCounts.get(r.repo) ?? 0) + 1);
+      const repos = [...likeCounts.keys()].sort();
+      const deltas = repos.map((k) => likeCounts.get(k)!);
       await client.query(
         `UPDATE gizlets g
-            SET like_count = (SELECT COUNT(*)::integer FROM likes l WHERE l.repo = g.repo)
-          WHERE g.repo = ANY($1::text[])`,
-        [[...new Set(liked.rows.map((r) => r.repo))]],
+            SET like_count = GREATEST(0, g.like_count - d.cnt)
+           FROM unnest($1::text[], $2::integer[]) AS d(repo, cnt)
+          WHERE g.repo = d.repo`,
+        [repos, deltas],
       );
     }
 
     const helpful = await client.query<{ post_id: number }>("DELETE FROM blog_helpful WHERE user_id=$1 RETURNING post_id", [userId]);
     if (helpful.rows.length) {
+      const helpfulCounts = new Map<number, number>();
+      for (const r of helpful.rows) {
+        const id = Number(r.post_id);
+        helpfulCounts.set(id, (helpfulCounts.get(id) ?? 0) + 1);
+      }
+      const postIds = [...helpfulCounts.keys()].sort((a, b) => a - b);
+      const deltas = postIds.map((k) => helpfulCounts.get(k)!);
       await client.query(
         `UPDATE blog_posts p
-            SET helpful_count = (SELECT COUNT(*)::integer FROM blog_helpful h WHERE h.post_id = p.id)
-          WHERE p.id = ANY($1::bigint[])`,
-        [[...new Set(helpful.rows.map((r) => Number(r.post_id)))]],
+            SET helpful_count = GREATEST(0, p.helpful_count - d.cnt)
+           FROM unnest($1::bigint[], $2::integer[]) AS d(post_id, cnt)
+          WHERE p.id = d.post_id`,
+        [postIds, deltas],
       );
     }
 
-    // 3. Anonymize comments and recount affected gizlets.
-    const commented = await client.query<{ repo: string }>(
-      `UPDATE comments
-          SET user_id = NULL, author_name = '', author_image = NULL, author_github = NULL,
-              developer = false, body = '', deleted_at = COALESCE(deleted_at, now())
-        WHERE user_id = $1
-        RETURNING repo`,
+    // 3. Anonymize comments and subtract only previously non-deleted comments atomically.
+    const newlyDeleted = await client.query<{ repo: string; cnt: number }>(
+      `WITH deleted_live AS (
+         UPDATE comments
+            SET user_id = NULL, author_name = '', author_image = NULL, author_github = NULL,
+                developer = false, body = '', deleted_at = now()
+          WHERE user_id = $1 AND deleted_at IS NULL
+          RETURNING repo
+       )
+       SELECT repo, COUNT(*)::integer AS cnt FROM deleted_live GROUP BY repo ORDER BY repo`,
       [userId],
     );
-    if (commented.rows.length) {
+    await client.query(
+      `UPDATE comments
+          SET user_id = NULL, author_name = '', author_image = NULL, author_github = NULL,
+              developer = false, body = ''
+        WHERE user_id = $1`,
+      [userId],
+    );
+    if (newlyDeleted.rows.length) {
+      const repos = newlyDeleted.rows.map((r) => r.repo);
+      const deltas = newlyDeleted.rows.map((r) => Number(r.cnt));
       await client.query(
         `UPDATE gizlets g
-            SET comment_count = (SELECT COUNT(*)::integer FROM comments c WHERE c.repo = g.repo AND c.deleted_at IS NULL)
-          WHERE g.repo = ANY($1::text[])`,
-        [[...new Set(commented.rows.map((r) => r.repo))]],
+            SET comment_count = GREATEST(0, g.comment_count - d.cnt)
+           FROM unnest($1::text[], $2::integer[]) AS d(repo, cnt)
+          WHERE g.repo = d.repo`,
+        [repos, deltas],
       );
     }
 

@@ -283,9 +283,15 @@ async function resizedArt(c: Context<App>, web: boolean) {
     revision: number;
     spec_json: GizletToml | string;
     source: ReleaseRow["source"];
+    is_infected: boolean;
   }>(
     pgWrite(c.env),
-    `SELECT g.owner, g.name_repo, g.visibility, r.status, r.revision, r.spec_json, r.source
+    `SELECT g.owner, g.name_repo, g.visibility, r.status, r.revision, r.spec_json, r.source,
+            (
+              EXISTS (SELECT 1 FROM packages p JOIN infected i ON i.sha256 = p.sha256 WHERE p.repo = r.repo AND p.tag = r.tag AND p.revision = r.revision)
+              OR EXISTS (SELECT 1 FROM release_assets a JOIN infected i ON i.sha256 = a.sha256 WHERE a.repo = r.repo AND a.tag = r.tag AND a.revision = r.revision AND a.sha256 IS NOT NULL)
+              OR EXISTS (SELECT 1 FROM package_lineage l JOIN infected i ON i.sha256 = l.source_sha256 WHERE l.repo = r.repo AND l.tag = r.tag)
+            ) AS is_infected
        FROM gizlets g
        JOIN releases r ON r.repo = g.repo AND r.tag = $2
       WHERE g.repo = $1`,
@@ -295,7 +301,7 @@ async function resizedArt(c: Context<App>, web: boolean) {
   const g = row;
   const rel = row;
   if (web ? isWebHidden(g.visibility) : isBlocked(g.visibility)) return c.text(`${r.key} is ${g.visibility}`, 403);
-  if (rel.status === "failed") return c.text(`${r.key} ${tag} failed its checks`, 410);
+  if (rel.status === "failed" || rel.is_infected) return c.text(`${r.key} ${tag} failed its checks`, 410);
   const spec = parse<GizletToml>(rel.spec_json, {} as GizletToml);
   const art = (web ? webArt(spec) : deviceArt(spec)).get(name);
   if (!art) return c.text("Not found", 404);
@@ -355,7 +361,7 @@ dl.on(["GET", "HEAD"], `/${KEY}/:tag/:file{.+}`, async (c) => {
     return c.text("Not found", 404);
   }
   if (!r || !TAG.test(tag) || !isRepoPath(file)) return c.text("Not found", 404);
-  // Single JOIN query via uncached HYPERDRIVE so blocked gizlets and failed releases are refused immediately.
+  // Single JOIN query via uncached HYPERDRIVE so blocked gizlets, failed releases, and infected hashes are refused immediately.
   const row = await queryOne<{
     owner: string;
     name_repo: string;
@@ -368,12 +374,18 @@ dl.on(["GET", "HEAD"], `/${KEY}/:tag/:file{.+}`, async (c) => {
     object: string | null;
     asset_sha256: string | null;
     asset_object: string | null;
+    is_infected: boolean;
   }>(
     pgWrite(c.env),
     `SELECT g.owner, g.name_repo, g.visibility, g.private,
             r.status, r.spec_json, r.source,
             p.sha256, p.object,
-            a.sha256 AS asset_sha256, a.object AS asset_object
+            a.sha256 AS asset_sha256, a.object AS asset_object,
+            (
+              EXISTS (SELECT 1 FROM packages ip JOIN infected i ON i.sha256 = ip.sha256 WHERE ip.repo = r.repo AND ip.tag = r.tag AND ip.revision = r.revision)
+              OR EXISTS (SELECT 1 FROM release_assets ia JOIN infected i ON i.sha256 = ia.sha256 WHERE ia.repo = r.repo AND ia.tag = r.tag AND ia.revision = r.revision AND ia.sha256 IS NOT NULL)
+              OR EXISTS (SELECT 1 FROM package_lineage l JOIN infected i ON i.sha256 = l.source_sha256 WHERE l.repo = r.repo AND l.tag = r.tag)
+            ) AS is_infected
        FROM gizlets g
        JOIN releases r ON r.repo = g.repo AND r.tag = $3
        LEFT JOIN packages p ON p.repo = r.repo AND p.tag = r.tag AND p.revision = r.revision AND p.file = $1
@@ -385,9 +397,9 @@ dl.on(["GET", "HEAD"], `/${KEY}/:tag/:file{.+}`, async (c) => {
   const g = row;
   const rel = row;
   if (isBlocked(g.visibility)) return c.text(`${r.key} is ${g.visibility}`, 403);
-  // Nothing of a failed release is served. Of the others, only files gizlet.toml names: its
+  // Nothing of a failed or infected release is served. Of the others, only files gizlet.toml names: its
   // packages and shared asset packs once checked, and its art (images and about pages: see parseSpec).
-  if (rel.status === "failed") return c.text(`${r.key} ${tag} failed its checks`, 410);
+  if (rel.status === "failed" || rel.is_infected) return c.text(`${r.key} ${tag} failed its checks`, 410);
   const files = indexedFiles(parse<GizletToml>(rel.spec_json, {} as GizletToml));
   const isPackage = files.packages.has(file) && isAssetName(file);
   const isAssetPack = !isPackage && files.assets.has(file) && isAssetName(file);
