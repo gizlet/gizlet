@@ -110,7 +110,7 @@ function renderDeck(deck, deckIdx, t) {
     <button type="button" class="cart deck-cart ${shell}" data-deck="${deck.id}" data-toggle-deck="${deck.id}" aria-expanded="false" aria-controls="fan-panel-${deck.id}">${face}</button>
 
     <div class="mobile-drawer-host" data-mobile-host="${deck.id}">
-      <div class="fan-drawer" id="fan-panel-${deck.id}" data-fan-panel="${deck.id}" data-deck-index="${deckIdx}">
+      <div class="fan-drawer" id="fan-panel-${deck.id}" data-fan-panel="${deck.id}" data-deck-index="${deckIdx}" hidden>
         <div class="fan-drawer-head">
           <div class="fan-drawer-title">
             <strong>${copy.title}</strong>

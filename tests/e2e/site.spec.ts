@@ -1098,6 +1098,137 @@ test("the Flash cartridge decks fan out responsively, open guides on click, and 
   expect(problems).toEqual([]);
 });
 
+test("Flash renders its final cartridge layout before install-fan.js loads and keeps a compact no-JS fallback", async ({ page, browser, baseURL, problems }) => {
+  const snapshot = async (target: Page) => {
+    await target.evaluate(() => document.fonts.ready);
+    return target.evaluate(() => ({
+      chooseHeight: document.querySelector("#choose")!.getBoundingClientRect().height,
+      overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      visibleDrawers: [...document.querySelectorAll<HTMLElement>(".fan-drawer")].filter((el) => getComputedStyle(el).display !== "none").length,
+      carts: [...document.querySelectorAll<HTMLElement>("#choose .deck-cart")].map((el) => {
+        const r = el.getBoundingClientRect();
+        return { x: r.x, y: r.y, width: r.width, height: r.height };
+      }),
+    }));
+  };
+  const expectNoShift = (
+    before: Awaited<ReturnType<typeof snapshot>>,
+    after: Awaited<ReturnType<typeof snapshot>>,
+    label: string,
+  ) => {
+    expect(Math.abs(after.chooseHeight - before.chooseHeight), `${label} #choose height shift`).toBeLessThanOrEqual(1);
+    expect(after.carts).toHaveLength(before.carts.length);
+    for (let i = 0; i < before.carts.length; i++) {
+      for (const k of ["x", "y", "width", "height"] as const) {
+        expect(Math.abs(after.carts[i]![k] - before.carts[i]![k]), `${label} cart[${i}].${k}`).toBeLessThanOrEqual(1);
+      }
+    }
+  };
+
+  // Direct load at desktop, rail, and mobile widths while install-fan.js is still in flight.
+  for (const { width, expectedCols, maxCartWidth } of [
+    { width: 1280, expectedCols: 4, maxCartWidth: 261 },
+    { width: 740, expectedCols: 2, maxCartWidth: 360 },
+    { width: 375, expectedCols: 1, maxCartWidth: 350 },
+  ]) {
+    let releaseFan!: () => void;
+    const fanGate = new Promise<void>((resolve) => { releaseFan = resolve; });
+    let fanRequested!: () => void;
+    const sawFan = new Promise<void>((resolve) => { fanRequested = resolve; });
+    await page.setViewportSize({ width, height: 900 });
+    await page.route("**/app/behaviors/install-fan.js", async (route) => {
+      fanRequested();
+      await fanGate;
+      await route.continue();
+    });
+    try {
+      await page.goto("/install?lang=zh-CN", { waitUntil: "domcontentloaded" });
+      await sawFan;
+      await expect(page.locator("#choose")).not.toHaveClass(/fan-enhanced/);
+      const before = await snapshot(page);
+      expect(before.visibleDrawers, `${width}px drawers before mount`).toBe(0);
+      expect(before.overflow, `${width}px overflow before mount`).toBeLessThanOrEqual(1);
+      const firstRow = before.carts.filter((c) => Math.abs(c.y - before.carts[0]!.y) <= 1).length;
+      expect(firstRow, `${width}px columns before mount`).toBe(expectedCols);
+      for (const cart of before.carts) {
+        expect(cart.width, `${width}px cart width before mount`).toBeLessThanOrEqual(maxCartWidth);
+        expect(cart.height, `${width}px cart height before mount`).toBeLessThan(width < 580 ? 180 : 400);
+      }
+      releaseFan();
+      await ready(page, "install");
+      await expect(page.locator("#choose")).toHaveClass(/fan-enhanced/);
+      const after = await snapshot(page);
+      expectNoShift(before, after, `direct ${width}px`);
+    } finally {
+      releaseFan();
+      await page.unroute("**/app/behaviors/install-fan.js");
+    }
+  }
+
+  // Parallel behavior fetch + SPA navigation from / to /install while install-fan.js is still in flight.
+  const spaContext = await browser.newContext({ baseURL, viewport: { width: 1280, height: 900 }, serviceWorkers: "block" });
+  let releaseDevices!: () => void;
+  let releaseSpaFan!: () => void;
+  try {
+    const spaPage = await spaContext.newPage();
+    const devicesGate = new Promise<void>((resolve) => { releaseDevices = resolve; });
+    const fanGate = new Promise<void>((resolve) => { releaseSpaFan = resolve; });
+    let sawDevices!: () => void;
+    let sawSpaFan!: () => void;
+    const devicesRequested = new Promise<void>((resolve) => { sawDevices = resolve; });
+    const spaFanRequested = new Promise<void>((resolve) => { sawSpaFan = resolve; });
+    await spaPage.route("**/app/behaviors/devices.js", async (route) => {
+      sawDevices();
+      await devicesGate;
+      await route.continue();
+    });
+    await spaPage.route("**/app/behaviors/install-fan.js", async (route) => {
+      sawSpaFan();
+      await fanGate;
+      await route.continue();
+    });
+    await spaPage.goto("/?lang=zh-CN");
+    await ready(spaPage, "home");
+    await spaPage.click('header nav a[href="/install"]');
+    await expect(spaPage.locator("main")).toHaveAttribute("data-view", "install");
+    // Both behaviors must start fetching before devices.js resolves.
+    await Promise.all([devicesRequested, spaFanRequested]);
+    await expect(spaPage.locator("#choose")).not.toHaveClass(/fan-enhanced/);
+    const before = await snapshot(spaPage);
+    expect(before.visibleDrawers).toBe(0);
+    expect(before.carts.every((c) => c.width <= 261 && Math.abs(c.y - before.carts[0]!.y) <= 1)).toBe(true);
+    releaseDevices();
+    releaseSpaFan();
+    await ready(spaPage, "install");
+    expectNoShift(before, await snapshot(spaPage), "spa 1280px");
+  } finally {
+    releaseDevices?.();
+    releaseSpaFan?.();
+    await spaContext.close();
+  }
+
+  // With scripting disabled, all drawers stay readable while desktop cartridges remain cartridge-sized.
+  const noJs = await browser.newContext({ baseURL, javaScriptEnabled: false });
+  try {
+    const noJsPage = await noJs.newPage();
+    for (const { width, maxCartWidth } of [{ width: 1280, maxCartWidth: 261 }, { width: 375, maxCartWidth: 350 }]) {
+      await noJsPage.setViewportSize({ width, height: 900 });
+      await noJsPage.goto("/install?lang=zh-CN");
+      const state = await snapshot(noJsPage);
+      expect(state.visibleDrawers, `no-js ${width}px visible drawers`).toBe(3);
+      expect(state.overflow, `no-js ${width}px overflow`).toBeLessThanOrEqual(1);
+      for (const cart of state.carts) {
+        expect(cart.width, `no-js ${width}px cart width`).toBeLessThanOrEqual(maxCartWidth);
+        expect(cart.height, `no-js ${width}px cart height`).toBeLessThan(width < 580 ? 180 : 400);
+      }
+      await expect(noJsPage.locator('#fan-panel-rk3326 a.m-card[href="/install/r36s"]').first()).toBeVisible();
+    }
+  } finally {
+    await noJs.close();
+  }
+  expect(problems).toEqual([]);
+});
+
 test("the Create tab puts the sentence first, then four steps, and opens the help a link names", async ({ page, problems }) => {
   await page.goto("/install?lang=zh-CN");
   await ready(page, "install");

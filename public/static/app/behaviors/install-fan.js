@@ -28,9 +28,10 @@ export function mount(root, signal) {
 
   const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
   const computeMode = (w) => (w < 580 ? "mobile" : w < 860 ? "rail" : "fan");
+  const chooseWidth = () => choose.getBoundingClientRect().width || choose.clientWidth || innerWidth;
 
   let openDeckId = null;
-  let currentMode = computeMode(choose.clientWidth || innerWidth);
+  let currentMode = computeMode(chooseWidth());
   let desktopPositions = [];
   let hoveredIdx = -1;
   const timers = new Set();
@@ -422,7 +423,7 @@ export function mount(root, signal) {
   if (typeof ResizeObserver === "function") {
     const ro = new ResizeObserver(() => {
       if (signal.aborted) return;
-      const nextMode = computeMode(choose.clientWidth || innerWidth);
+      const nextMode = computeMode(chooseWidth());
       const changed = nextMode !== currentMode;
       currentMode = nextMode;
       choose.dataset.mode = currentMode;

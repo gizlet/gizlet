@@ -221,10 +221,19 @@ async function mount(view) {
   unmount();
   const controller = new AbortController();
   mounted = controller;
-  for (const name of BEHAVIORS[view] ?? []) {
+  const pending = (BEHAVIORS[view] ?? []).map((name) => [
+    name,
+    load(`behaviors/${name}.js`).then(
+      (behavior) => ({ behavior }),
+      (error) => ({ error }),
+    ),
+  ]);
+  for (const [name, promise] of pending) {
+    const result = await promise;
+    if (controller.signal.aborted) return;
     try {
-      const behavior = await load(`behaviors/${name}.js`);
-      if (!controller.signal.aborted) await behavior.mount(main, controller.signal);
+      if ("error" in result) throw result.error;
+      await result.behavior.mount(main, controller.signal);
     } catch (e) {
       console.error("page script failed", name, e);
     }
