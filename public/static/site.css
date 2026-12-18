@@ -805,7 +805,7 @@ a.flow-link:hover { background: #ffffff26; }
 .fan-arena.mode-rail, .fan-arena.mode-mobile { padding: 14px 0 16px; }
 .fan-arena.mode-rail .rail-controls, .fan-arena.mode-mobile .rail-controls { display: flex; }
 .rail-arrows { display: flex; gap: 6px; }
-.rail-arrow { width: 28px; height: 28px; border-radius: 50%; border: 1.5px solid var(--field-line); background: #fff; color: var(--ink); font-weight: 800; cursor: pointer; display: grid; place-items: center; }
+.rail-arrow { width: 28px; height: 28px; padding: 0; border-radius: 50%; border: 1.5px solid var(--field-line); background: #fff; color: var(--ink); font-size: 16px; font-weight: 800; line-height: 1; cursor: pointer; display: grid; place-items: center; }
 .rail-arrow:hover { border-color: var(--ink); }
 .fan-arena.mode-rail .fan-cards-layer, .fan-arena.mode-mobile .fan-cards-layer { display: flex; gap: 12px; overflow-x: auto; scroll-snap-type: x mandatory; padding: 12px 16px 14px; scrollbar-width: thin; }
 .fan-arena.mode-rail .m-card, .fan-arena.mode-mobile .m-card { flex: 0 0 146px; scroll-snap-align: center; transform: translateX(var(--rx, 0px)) rotate(var(--rrot, 0deg)) scale(var(--rsc, 1)); opacity: var(--rop, 1); transition: transform .44s cubic-bezier(.22,1.24,.36,1) var(--delay, 0ms), opacity .22s ease var(--delay, 0ms), border-color .16s, box-shadow .2s; }
