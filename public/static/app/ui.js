@@ -170,38 +170,38 @@ export function handheldMini(form = "vert", body = "body-smoke", { rgb = false, 
   if (form === "horiz" || form === "horiz-no" || form === "mini") {
     const mini = form === "mini" ? " is-mini" : "";
     const hasSticks = form === "horiz";
-    return html`<div class="hh f-horiz ${body}${mini}" aria-hidden="true">
-      <div class="side"><span class="dpad"></span>${hasSticks ? html`<span class="stk${rgbCls}"></span>` : ""}</div>
-      <div class="scr">${label}</div>
-      <div class="side"><span class="abxy"><i></i><i></i><i></i><i></i></span>${hasSticks ? html`<span class="stk${rgbCls}"></span>` : ""}</div>
-    </div>`;
+    return html`<span class="hh f-horiz ${body}${mini}" aria-hidden="true">
+      <span class="side"><span class="dpad"></span>${hasSticks ? html`<span class="stk${rgbCls}"></span>` : ""}</span>
+      <span class="scr">${label}</span>
+      <span class="side"><span class="abxy"><i></i><i></i><i></i><i></i></span>${hasSticks ? html`<span class="stk${rgbCls}"></span>` : ""}</span>
+    </span>`;
   }
   if (form === "cube") {
-    return html`<div class="hh f-cube ${body}" aria-hidden="true">
-      <div class="side"><span class="dpad"></span><span class="stk${rgbCls}"></span></div>
-      <div class="scr">${label}</div>
-      <div class="side"><span class="abxy"><i></i><i></i><i></i><i></i></span><span class="stk${rgbCls}"></span></div>
-    </div>`;
+    return html`<span class="hh f-cube ${body}" aria-hidden="true">
+      <span class="side"><span class="dpad"></span><span class="stk${rgbCls}"></span></span>
+      <span class="scr">${label}</span>
+      <span class="side"><span class="abxy"><i></i><i></i><i></i><i></i></span><span class="stk${rgbCls}"></span></span>
+    </span>`;
   }
   if (form === "clam") {
-    return html`<div class="hh f-clam ${body}" aria-hidden="true">
-      <div class="lid"><div class="scr">${label}</div></div>
-      <div class="hinge"></div>
-      <div class="base"><span class="dpad"></span><span class="abxy"><i></i><i></i><i></i><i></i></span></div>
-    </div>`;
+    return html`<span class="hh f-clam ${body}" aria-hidden="true">
+      <span class="lid"><span class="scr">${label}</span></span>
+      <span class="hinge"></span>
+      <span class="base"><span class="dpad"></span><span class="abxy"><i></i><i></i><i></i><i></i></span></span>
+    </span>`;
   }
   if (form === "vert-no" || form === "vert-one") {
-    return html`<div class="hh f-vert-no ${body}" aria-hidden="true">
-      <div class="scr">${label}</div>
-      <div class="mid-row"><span class="dpad"></span><span class="abxy"><i></i><i></i><i></i><i></i></span></div>
-      ${form === "vert-one" ? html`<div class="bot-row"><span class="stk${rgbCls}"></span></div>` : html`<div class="bot-row empty-bot"></div>`}
-    </div>`;
+    return html`<span class="hh f-vert-no ${body}" aria-hidden="true">
+      <span class="scr">${label}</span>
+      <span class="mid-row"><span class="dpad"></span><span class="abxy"><i></i><i></i><i></i><i></i></span></span>
+      ${form === "vert-one" ? html`<span class="bot-row"><span class="stk${rgbCls}"></span></span>` : html`<span class="bot-row empty-bot"></span>`}
+    </span>`;
   }
-  return html`<div class="hh f-vert ${body}" aria-hidden="true">
-    <div class="scr">${label}</div>
-    <div class="mid-row"><span class="dpad"></span><span class="abxy"><i></i><i></i><i></i><i></i></span></div>
-    <div class="bot-row"><span class="stk${rgbCls}"></span><span class="stk${rgbCls}"></span></div>
-  </div>`;
+  return html`<span class="hh f-vert ${body}" aria-hidden="true">
+    <span class="scr">${label}</span>
+    <span class="mid-row"><span class="dpad"></span><span class="abxy"><i></i><i></i><i></i><i></i></span></span>
+    <span class="bot-row"><span class="stk${rgbCls}"></span><span class="stk${rgbCls}"></span></span>
+  </span>`;
 }
 
 export const bootScreen = html`<span class="boot">${prompt}GIZLET OS</span>`;

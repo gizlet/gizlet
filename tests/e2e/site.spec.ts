@@ -853,10 +853,9 @@ test("layout: the Flash search and filters fit the list and the guide title fits
       if (row.gap !== null) expect(row.gap).toBe(14);
       expect(row.bottom).toBe(18);
     }
-    // Open the RK3326 deck, select R36MAX2, and enter its guide from the detail dock.
+    // Open the RK3326 cartridge and click R36MAX2 directly into its guide (at desktop width 1440px).
     await page.locator('[data-toggle-deck="rk3326"]').click();
     await page.locator('.fan-drawer:not([hidden]) a.m-card[data-card-key="r36max2"]').click();
-    await page.locator('.fan-drawer:not([hidden]) [data-dock-guide]').click();
     await ready(page, "handheld");
     for (const width of [320, 375, 768, 1000, 1001, 1440, 1600]) {
       await resizeLayout(page, width);
@@ -952,13 +951,14 @@ test("the Flash tab opens a handheld's guide, one step at a time", async ({ page
   await ready(page, "install");
   await expect(page.locator("header nav a")).toHaveText(["首页", "Gizlets", "刷机", "创作", "Blog"]);
   await expect(page.locator(".flow-steps [aria-current=step] b")).toHaveText("选择掌机");
-  // Three OS image decks with direct downloads, collapsed until clicked.
-  await expect(page.locator("article.deck-card")).toHaveCount(3);
+  // Three game-cartridge-styled OS series decks, collapsed until clicked, with no raw image download links.
+  await expect(page.locator("#choose .deck-cart")).toHaveCount(3);
+  await expect(page.locator('#choose a[href$=".img.gz"]')).toHaveCount(0);
   await expect(page.locator('.fan-drawer:not([hidden])')).toHaveCount(0);
   await page.locator('[data-toggle-deck="rk3326"]').click();
   await expect(page.locator('#fan-panel-rk3326')).toBeVisible();
   await expect(page.locator('#fan-panel-rk3326 .m-card')).toHaveCount(6);
-  // First card (R36S V30 / Panel 0) is selected by default; clicking its guide CTA opens /install/r36s.
+  // First card (R36S V30 / Panel 0) is previewed by default; clicking its guide CTA opens /install/r36s.
   await page.locator('#fan-panel-rk3326 [data-dock-guide]').click();
   await ready(page, "handheld");
 
@@ -1004,7 +1004,7 @@ test("the Flash tab opens a handheld's guide, one step at a time", async ({ page
   expect(problems).toEqual([]);
 });
 
-test("the Flash image decks fan out responsively, switch H700 RAM variants, and jump from search", async ({ page, problems }) => {
+test("the Flash cartridge decks fan out responsively, open guides on click, and jump from search", async ({ page, problems }) => {
   await page.goto("/install?lang=zh-CN");
   await ready(page, "install");
 
@@ -1020,23 +1020,29 @@ test("the Flash image decks fan out responsively, switch H700 RAM variants, and 
   expect(thumbColors.sun).not.toBe("#3a3d45");
   expect(thumbColors.ivory).toBe("#e4e1d8");
 
-  // Switch H700 between LPDDR4 and LPDDR3 inline on the card.
-  const h700Card = page.locator('article.deck-card[data-deck="h700"]');
-  await expect(h700Card.locator('.dl-variant-pane:not([hidden]) a.btn-dl-main')).toHaveAttribute("href", /gizlet-os-h700\.img\.gz$/);
-  await h700Card.locator('button[data-variant="h700-lpddr3"]').click();
-  await expect(h700Card.locator('.dl-variant-pane:not([hidden]) a.btn-dl-main')).toHaveAttribute("href", /gizlet-os-h700-lpddr3\.img\.gz$/);
+  // Raw .img.gz links stay off the /install cartridges and dock; users enter the 4-step guide first.
+  await expect(page.locator('#choose a[href$=".img.gz"]')).toHaveCount(0);
 
-  // Open the H700 deck: two-tier fan shows all 11 models and syncs the active LPDDR3 download to the dock.
-  await h700Card.locator('[data-toggle-deck="h700"]').click();
+  // Open the H700 cartridge: two-tier fan shows all 11 models, and desktop hover updates the preview dock
+  // and keeps it when moving from the card layer to the dock's guide CTA.
+  await page.locator('button.deck-cart[data-deck="h700"]').click();
   const drawer = page.locator('#fan-panel-h700');
   await expect(drawer).toBeVisible();
   await expect(drawer.locator(".m-card")).toHaveCount(11);
-  await expect(drawer.locator("[data-dock-dl]")).toHaveAttribute("href", /gizlet-os-h700-lpddr3\.img\.gz$/);
-
-  // Clicking an unselected model selects it in place; clicking the guide link opens its guide.
-  await drawer.locator('.m-card[data-card-key="rg-35xx-pro"]').click();
+  await expect(drawer.locator("[data-dock-dl]")).toHaveCount(0);
+  await drawer.locator('.m-card[data-card-key="rg-35xx-pro"]').hover();
   await expect(drawer.locator('[data-dock-name]')).toHaveText("RG35XX Pro");
   await expect(drawer.locator('[data-dock-guide]')).toHaveAttribute("href", "/install/rg-35xx-pro");
+  // Moving pointer out of the card layer to the dock CTA preserves RG35XX Pro and navigates there.
+  await drawer.locator('[data-dock-guide]').hover();
+  await expect(drawer.locator('[data-dock-name]')).toHaveText("RG35XX Pro");
+  await drawer.locator('[data-dock-guide]').click();
+  await ready(page, "handheld");
+  await expect(page).toHaveURL(/\/install\/rg-35xx-pro/);
+  await page.goto("/install?lang=zh-CN");
+  await ready(page, "install");
+  await page.locator('button.deck-cart[data-deck="h700"]').click();
+  await expect(drawer).toBeVisible();
 
   // Responsive widths: desktop fan, tablet rail, and mobile in-place drawer without horizontal overflow.
   for (const width of [1280, 740, 375]) {
@@ -1046,15 +1052,38 @@ test("the Flash image decks fan out responsively, switch H700 RAM variants, and 
   }
   await expect(page.locator('#choose')).toHaveAttribute("data-mode", "mobile");
   await expect(page.locator('[data-mobile-host="h700"] #fan-panel-h700')).toBeVisible();
+  // On touch/mobile widths, first tap on an unselected model previews it in the dock without leaving /install.
+  await drawer.locator('.m-card[data-card-key="rg-35xx-pro"]').click();
+  await expect(page).toHaveURL(/\/install/);
+  await expect(drawer.locator('[data-dock-name]')).toHaveText("RG35XX Pro");
 
-  // Searching a supported model below surfaces a jump pill that fans open the matching deck.
+  // On desktop, clicking a fanned model card navigates straight into its 4-step guide (where manual .img.gz downloads live in step 3).
   await resizeLayout(page, 1280);
+  await drawer.locator('.m-card[data-card-key="rg-35xx-pro"]').click();
+  await ready(page, "handheld");
+  await expect(page).toHaveURL(/\/install\/rg-35xx-pro/);
+  await page.goto("/install/rg-35xx-pro?lang=zh-CN#step-3");
+  await ready(page, "handheld");
+  await page.locator("details.manual summary").click();
+  await expect(page.locator('details.manual a[href$="gizlet-os-h700.img.gz"]')).toBeVisible();
+  await expect(page.locator('details.manual a[href$="gizlet-os-h700-lpddr3.img.gz"]')).toBeVisible();
+
+  // Searching supported models below surfaces jump chips (fan jump for multi-model, direct link for single-model).
+  await page.goto("/install?lang=zh-CN");
+  await ready(page, "install");
+  await page.fill("#device-q", "35xx pro");
+  const fanHit = page.locator('#supported-hit button.hit-chip', { hasText: "RG35XX Pro" });
+  await expect(fanHit).toBeVisible();
+  await fanHit.click();
+  await expect(page.locator('#fan-panel-h700')).toBeVisible();
+  await expect(page.locator('#fan-panel-h700 [data-dock-name]')).toHaveText("RG35XX Pro");
+
   await page.fill("#device-q", "Brick Pro");
-  const hit = page.locator('#supported-hit button.hit-chip', { hasText: "TRIMUI Brick Pro" });
-  await expect(hit).toBeVisible();
-  await hit.click();
-  await expect(page.locator('#fan-panel-a133')).toBeVisible();
-  await expect(page.locator('#fan-panel-a133 [data-dock-name]')).toHaveText("TRIMUI Brick Pro");
+  const directHit = page.locator('#supported-hit a.hit-chip', { hasText: "TRIMUI Brick Pro" });
+  await expect(directHit).toHaveAttribute("href", "/install/trimui-brick-pro");
+  await page.locator('a.deck-cart[data-deck="a133"]').click();
+  await ready(page, "handheld");
+  await expect(page).toHaveURL(/\/install\/trimui-brick-pro/);
   expect(problems).toEqual([]);
 });
 
