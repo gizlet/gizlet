@@ -364,18 +364,20 @@ xpath "count(//ol[@class='flow-steps']/li)" == 4
 xpath "string(//ol[@class='flow-steps']//*[@aria-current='step']//b)" == "Choose a handheld"
 xpath "count(//ol[@class='flow-steps']//span[@class='flow-link wait'])" == 3
 xpath "count(//ol[@class='flow-steps']//a)" == 0
-xpath "count(//section[@id='choose']//*[@data-deck])" == 3
+xpath "count(//section[@id='choose']//*[@data-deck])" == 4
 xpath "count(//button[contains(@class,'deck-cart')][@data-deck='rk3326'])" == 1
+xpath "count(//button[contains(@class,'deck-cart')][@data-deck='rk3566'])" == 1
 xpath "count(//button[contains(@class,'deck-cart')][@data-deck='h700'])" == 1
 xpath "count(//a[contains(@class,'deck-cart')][@data-deck='a133'][@href='/install/trimui-brick-pro'])" == 1
 xpath "count(//a[contains(@class,'m-card')][@href='/install/r36s'])" == 4
 xpath "count(//a[contains(@class,'m-card')][@href='/install/r36max2'])" == 1
 xpath "count(//a[contains(@class,'m-card')][@href='/install/k36'])" == 1
+xpath "count(//a[contains(@class,'m-card')][@href='/install/rg353v'])" == 1
 xpath "count(//a[contains(@class,'m-card')][@href='/install/rg-35xx-pro'])" == 1
 xpath "count(//section[@id='choose']//a[contains(@href, '.img.gz')])" == 0
 xpath "count(//li[@class='is-released'])" == 0
-xpath "count(//ul[@class='hh-list']/li[@class='is-voting'])" == 12
-xpath "count(//button[@class='want' and @data-device])" == 12
+xpath "count(//ul[@class='hh-list']/li[@class='is-voting'])" == 11
+xpath "count(//button[@class='want' and @data-device])" == 11
 xpath "count(//div[@id='handheld-results']//table)" == 0
 xpath "count(//section[@class='catalog-credits']//li)" == 4
 xpath "count(//section[@id='handhelds']//nav[contains(@class,'chips')]/a)" == 3
@@ -391,14 +393,14 @@ GET {{base}}/install?status=all&q=rg351&lang=en
 HTTP 200
 [Asserts]
 xpath "count(//li[@data-search and not(@hidden)])" == 3
-xpath "count(//button[@class='want' and @data-device])" == 12
+xpath "count(//button[@class='want' and @data-device])" == 11
 
 # The old Released list is the series cartridges now: asking for it shows them and the default list.
 GET {{base}}/install?status=supported&lang=en
 HTTP 200
 [Asserts]
-xpath "count(//section[@id='choose']//*[@data-deck])" == 3
-xpath "count(//li[@data-search])" == 12
+xpath "count(//section[@id='choose']//*[@data-deck])" == 4
+xpath "count(//li[@data-search])" == 11
 xpath "string(//nav[contains(@class,'chips')]/a[@aria-current='page'])" == "Voting"
 
 GET {{base}}/install?status=catalog&lang=en

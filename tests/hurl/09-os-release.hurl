@@ -58,6 +58,15 @@ xpath "string(//details[@class='manual']//a[contains(@href, 'SHA256SUMS')]/@href
 body contains "Gizlet OS release <b>v0.2.10</b>"
 xpath "string(//li[@id='step-4']//dl[@class='boot-notes'])" contains "1024×768"
 
+# RK3566 handhelds use the shared RK3566 image with manual Start board selection.
+GET {{base}}/install/rg353v?lang=en
+HTTP 200
+[Asserts]
+xpath "string(//h1)" == "RG353V"
+xpath "string(//li[@id='step-3']//div[@class='image-pick']/b)" == "RK3566 image"
+xpath "count(//details[@class='manual']//a[contains(@href, '.img.gz')])" == 1
+xpath "string(//details[@class='manual']//a[contains(@href, '.img.gz')]/@href)" == "https://gizlet.io/assets/releases/v0.2.10/soc/rockchip/rk3566/gizlet-os-rk3566.img.gz"
+
 # H700 handhelds ship both LPDDR4 and LPDDR3 downloads and require manual Start board selection.
 GET {{base}}/install/rg-35xx-pro?lang=en
 HTTP 200

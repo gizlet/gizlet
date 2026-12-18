@@ -62,7 +62,7 @@ export interface OsReleaseSet {
 
 /**
  * Every valid board card image in the latest stable Gizlet OS release manifest, keyed by
- * `<vendor>.<board>` (e.g. `rockchip.rk3326`, `allwinner.h700`, `allwinner.h700-lpddr3`, `allwinner.a133`).
+ * `<vendor>.<board>` (e.g. `rockchip.rk3326`, `rockchip.rk3566`, `allwinner.h700`, `allwinner.h700-lpddr3`, `allwinner.a133`).
  */
 export async function latestOsReleases(bucket: R2Bucket, origin: string): Promise<OsReleaseSet | null> {
   const tag = await latestOsTag(bucket);

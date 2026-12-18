@@ -9,6 +9,13 @@
           "checksum": "soc/rockchip/rk3326/SHA256SUMS",
           "bytes": 204352768
         }
+      },
+      "rk3566": {
+        "image": {
+          "path": "soc/rockchip/rk3566/gizlet-os-rk3566.img.gz",
+          "checksum": "soc/rockchip/rk3566/SHA256SUMS",
+          "bytes": 203410112
+        }
       }
     },
     "allwinner": {

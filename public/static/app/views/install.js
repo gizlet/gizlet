@@ -1,5 +1,5 @@
 // Install: the first of the four steps of flashing. Supported handhelds are grouped into game-
-// cartridge-styled OS series decks (RK3326, Allwinner H700, Allwinner A133P); multi-model decks
+// cartridge-styled OS series decks (RK3326, RK3566, Allwinner H700, Allwinner A133P); multi-model decks
 // fan out into every supported model/board (behaviors/install-fan.js) and single-model decks jump
 // straight to their four-step guide (views/handheld.js). Raw image downloads stay folded inside
 // step 3 of each handheld's guide. Data: src/site.ts (installData).
@@ -10,7 +10,7 @@ export const wide = true;
 
 export const title = (d, t) => `${t.devices.title} · Gizlet`;
 
-const DECK_SHELLS = { rk3326: "s1", h700: "s3", a133: "s4" };
+const DECK_SHELLS = { rk3326: "s1", rk3566: "s2", h700: "s3", a133: "s4" };
 
 const href = (d, selected, pageNumber = 1, soc = selected === d.view ? d.soc : "") => {
   const p = new URLSearchParams();

@@ -25,8 +25,8 @@ test("handheldCatalog returns supported and catalog handhelds with normalized me
   assert.equal(new Set(list.map((h) => h.id)).size, list.length);
   const supported = list.filter((h) => h.supported);
   assert.equal(supported.length, SUPPORTED.length);
-  assert.equal(SUPPORTED.length, 15);
-  for (const id of ["r36s", "r36max2", "k36", "rg40xxh", "rg-35xx-pro", "trimui-brick-pro"]) {
+  assert.equal(SUPPORTED.length, 20);
+  for (const id of ["r36s", "r36max2", "k36", "rg353v", "rg-353vs", "rg-353m", "rg-353p", "rg-353ps", "rg40xxh", "rg-35xx-pro", "trimui-brick-pro"]) {
     const entry = list.find((h) => h.id === id);
     assert.ok(entry, `missing ${id}`);
     assert.equal(entry.supported, true);

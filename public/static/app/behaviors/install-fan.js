@@ -206,14 +206,16 @@ export function mount(root, signal) {
     hoveredIdx = -1;
     const noMotion = reducedMotion();
     const deckIdx = Number(panel.dataset.deckIndex ?? 1);
+    const center = (deckCards.size - 1) / 2;
+    const offset = deckIdx - center;
 
     if (animate && !noMotion) {
-      const originX = Math.round((deckIdx - 1) * Math.min(arenaW * 0.3, 280));
+      const originX = Math.round(offset * Math.min(arenaW * 0.25, 240));
       cardEls.forEach((el, i) => {
         el.classList.remove("settled");
         el.style.setProperty("--tx", `${originX}px`);
         el.style.setProperty("--ty", "-12px");
-        el.style.setProperty("--rot", `${(deckIdx - 1) * 10 + (i % 2 === 0 ? -4 : 4)}deg`);
+        el.style.setProperty("--rot", `${offset * 8 + (i % 2 === 0 ? -4 : 4)}deg`);
         el.style.setProperty("--sc", "0.62");
         el.style.setProperty("--op", "0");
         el.style.setProperty("--zi", `${desktopPositions[i].z}`);
