@@ -2303,6 +2303,7 @@ api.put(RATING, (c) =>
          ON CONFLICT (repo, user_id) DO UPDATE SET stars = EXCLUDED.stars, updated_at = EXCLUDED.updated_at`,
         [r.gizlet.repo, u.id, stars, nowDate],
       );
+      await rescore(c.env, r.gizlet.repo, client);
       return prev?.stars ?? null;
     });
     if (previous !== stars) {
@@ -2311,7 +2312,6 @@ api.put(RATING, (c) =>
       const author = await authorOf(c.env, pool, u, repo);
       logEvent(c.env, c.executionCtx, { action: previous === null ? "rate" : "rerate", repo, actor: actorOf(u), detail: { stars, previous }, author });
     }
-    await rescore(c.env, r.gizlet.repo);
     const g = (await getGizlet(c.env, r.gizlet.repo))!;
     return c.json({ repo: g.repo, stars, rating: ratingOf(g), score: g.score }, 200, { "cache-control": "no-store" });
   }),
@@ -2321,8 +2321,10 @@ api.delete(RATING, (c) =>
   signedIn(c, async (u) => {
     const r = ref(c);
     if (!r) return apiError(c, 400, "bad_request", "not a GitHub repository");
-    await pgWrite(c.env).query("DELETE FROM ratings WHERE repo = $1 AND user_id = $2", [r.key, u.id]);
-    await rescore(c.env, r.key);
+    await withTransaction(c.env, async (client) => {
+      await client.query("DELETE FROM ratings WHERE repo = $1 AND user_id = $2", [r.key, u.id]);
+      await rescore(c.env, r.key, client);
+    });
     return c.body(null, 204);
   }),
 );

@@ -95,11 +95,16 @@ export async function deleteVerifiedAccount(pool: Pool, identity: Identity, proo
     );
     if (!check.rowCount) return false;
 
+    // Lock the user row before relational cleanup so concurrent FK-checked writes (e.g. comments,
+    // likes, ratings, blog_helpful) serialize with deletion instead of slipping past scrubbing
+    // before `DELETE FROM "user"` runs `ON DELETE SET NULL`.
+    const userRow = await client.query(`SELECT 1 FROM "user" WHERE id=$1 FOR UPDATE`, [userId]);
+    if (!userRow.rows.length) return false;
+
     // 1. Delete ratings and rescore affected gizlets under sorted parent row locks.
     const rated = await client.query<{ repo: string }>("DELETE FROM ratings WHERE user_id=$1 RETURNING repo", [userId]);
     if (rated.rows.length) {
       const ratedRepos = [...new Set(rated.rows.map((r) => r.repo))].sort();
-      await client.query("SELECT 1 FROM gizlets WHERE repo = ANY($1::text[]) ORDER BY repo FOR NO KEY UPDATE", [ratedRepos]);
       await rescoreMany(client, ratedRepos);
     }
 

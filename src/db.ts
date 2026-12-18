@@ -944,8 +944,7 @@ function fromBase64Url(b64: string): string | null {
   }
 }
 
-export function encodeListCursor(sort: ListSort, last: GizletRow, nextOffset: number): string {
-  if (sort === "rating") return String(nextOffset);
+export function encodeListCursor(sort: ListSort, last: GizletRow, _nextOffset: number): string {
   let k: (number | string)[];
   switch (sort) {
     case "default":
@@ -959,6 +958,9 @@ export function encodeListCursor(sort: ListSort, last: GizletRow, nextOffset: nu
       break;
     case "score":
       k = [last.score, last.updated_at, last.repo];
+      break;
+    case "rating":
+      k = [last.rating_sum, last.rating_count, last.updated_at, last.repo];
       break;
     case "downloads":
       k = [last.downloads, last.updated_at, last.repo];
@@ -1009,6 +1011,27 @@ function keysetWhere(sort: ListSort, payload: KeysetPayload, bind: (v: unknown) 
       if (k.length !== 3) return null;
       const [s, u, repo] = [bind(Number(k[0])), bind(ts(k[1])), bind(String(k[2]))];
       return `((gizlets.score, gizlets.updated_at) <= (${s}, ${u}) AND ((gizlets.score, gizlets.updated_at) < (${s}, ${u}) OR gizlets.repo > ${repo}))`;
+    }
+    case "rating": {
+      if (k.length !== 4 || typeof k[3] !== "string") return null;
+      const sum = Number(k[0]);
+      const count = Number(k[1]);
+      const updated = ts(k[2]);
+      if (
+        !Number.isInteger(sum) ||
+        sum < 0 ||
+        sum > 0x7fffffff ||
+        !Number.isInteger(count) ||
+        count < 0 ||
+        count > 0x7fffffff ||
+        Number.isNaN(updated.getTime())
+      ) {
+        return null;
+      }
+      const [s, c, u, repo] = [bind(sum), bind(count), bind(updated), bind(k[3])];
+      const avgExpr = `gizlets.rating_sum::double precision / GREATEST(gizlets.rating_count, 1)`;
+      const avgCur = `${s}::double precision / GREATEST(${c}::integer, 1)`;
+      return `((gizlets.rating_count > 0, (${avgExpr}), gizlets.rating_count, gizlets.updated_at) <= (${c}::integer > 0, (${avgCur}), ${c}::integer, ${u}) AND ((gizlets.rating_count > 0, (${avgExpr}), gizlets.rating_count, gizlets.updated_at) < (${c}::integer > 0, (${avgCur}), ${c}::integer, ${u}) OR gizlets.repo > ${repo}))`;
     }
     case "downloads": {
       if (k.length !== 3) return null;
