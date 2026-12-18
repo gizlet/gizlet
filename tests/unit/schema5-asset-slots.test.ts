@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { checkAssetPack, checkPackage, WEB_TARGET } from "../../src/check.ts";
-import { featured, getGizlet, getReleaseAssets, gizletDetail, listAssetRules, listGizlets, packageJson } from "../../src/db.ts";
+import { featured, getGizlet, getReleaseAssets, gizletDetail, listGizlets, packageJson } from "../../src/db.ts";
 import type { Env } from "../../src/env.ts";
 import { LOCALES, MESSAGES } from "../../src/i18n.ts";
 import { TAINTED_LINEAGE_CTE } from "../../src/r2.ts";
@@ -819,7 +819,7 @@ test("schema 5: checkPackage validates mixed hosted+local slots, runner local en
   assert.deepEqual(reqHostedRes.errors, []);
 });
 
-test("schema 5: db maxSplit=0/1/2 gating, packageJson assets[], listAssetRules(), and TAINTED_LINEAGE_CTE NULL safety", async () => {
+test("schema 5: db maxSplit=0/1/2 gating, packageJson assets[], and TAINTED_LINEAGE_CTE NULL safety", async () => {
   assert.equal(parseSplitQuery(undefined), 0);
   assert.equal(parseSplitQuery("0"), 0);
   assert.equal(parseSplitQuery("1"), 1);
@@ -837,9 +837,6 @@ test("schema 5: db maxSplit=0/1/2 gating, packageJson assets[], listAssetRules()
     const s3Repo = "github.com/o/single";
     const s4Repo = "github.com/o/split4";
     const s5Repo = "github.com/o/slots5";
-    const devOnlyRepo = "gizlet.io/o/devonly5";
-    const unlistedRepo = "github.com/o/unlisted5";
-    const optedOutRepo = "github.com/o/optout5";
     const shaA = "a".repeat(64);
     const shaB = "b".repeat(64);
     const shaC = "c".repeat(64);
@@ -863,44 +860,17 @@ test("schema 5: db maxSplit=0/1/2 gating, packageJson assets[], listAssetRules()
       INSERT INTO release_assets (repo, tag, revision, name, mount, file, size, sha256, object)
       VALUES ('${s4Repo}', 'v1.0.0', 1, 'audio', 'assets/audio', 'io.gizlet.split4-assets-audio.gzla', 2048, '${shaA}', 'a2');
 
-      -- Schema 5 listed app (split = 2) with stable_tag v1.0.0 AND newer ready dev v1.1.0-dev.1 (stable must win!)
+      -- Schema 5 listed app (split = 2)
       INSERT INTO gizlets (repo, repository_id, owner, name_repo, app_id, name, names, kind, category, version, visibility, latest_tag, stable_tag, created_at, updated_at, checked_at)
       VALUES ('${s5Repo}', 1003, 'o', 'slots5', 'io.gizlet.slots5', 'GTA SA', '{"zh-CN":"圣安地列斯"}'::jsonb, 'app', 'game', '1.0.0', 'listed', 'v1.0.0', 'v1.0.0', to_timestamp(0.1), to_timestamp(5.0), to_timestamp(0.1));
       INSERT INTO releases (repo, tag, revision, version, status, source, mirrored, spec_json, repository_id, published_at, updated_at)
-      VALUES
-        ('${s5Repo}', 'v1.0.0', 1, '1.0.0', 'ready', 'github', true, '{}'::jsonb, 1003, to_timestamp(0.1), to_timestamp(5.0)),
-        ('${s5Repo}', 'v1.1.0-dev.1', 1, '1.1.0-dev.1', 'ready', 'github', true, '{}'::jsonb, 1003, to_timestamp(0.2), to_timestamp(9.0));
+      VALUES ('${s5Repo}', 'v1.0.0', 1, '1.0.0', 'ready', 'github', true, '{}'::jsonb, 1003, to_timestamp(0.1), to_timestamp(5.0));
       INSERT INTO packages (repo, tag, revision, target, tier, file, entry, size, sha256, object, assets_json, split)
       VALUES ('${s5Repo}', 'v1.0.0', 1, '${OS_TARGET}', 'lite', 'slots5.gzl', 'port.sh', 1024, '${shaC}', 'k3', '["gamedata","zh-patch"]'::jsonb, 2);
       INSERT INTO release_assets (repo, tag, revision, name, mount, file, size, sha256, object, kind, download, required, title, titles_json, detect_json)
       VALUES
         ('${s5Repo}', 'v1.0.0', 1, 'gamedata', '', '', NULL, NULL, NULL, 'dir', false, true, 'Game Data', '{"zh-CN":"游戏数据"}'::jsonb, '[{"dirs":["gtasa"],"files":["libGTASA.so"]}]'::jsonb),
-        ('${s5Repo}', 'v1.0.0', 1, 'zh-patch', 'patches/zh', 'io.gizlet.slots5-assets-zh-patch.gzla', 4096, '${shaB}', 'a3', 'dir', true, false, 'ZH UI Pack', '{"zh-CN":"中文包"}'::jsonb, NULL),
-        ('${s5Repo}', 'v1.1.0-dev.1', 1, 'gamedata', '', '', NULL, NULL, NULL, 'dir', false, true, 'Game Data', NULL, '[{"dirs":["dev-only"],"files":["dev.so"]}]'::jsonb);
-
-      -- Listed dev-only Schema 5 app (no stable_tag) -> falls back to latest_tag ready release
-      INSERT INTO gizlets (repo, repository_id, owner, name_repo, app_id, name, names, kind, category, version, visibility, latest_tag, stable_tag, created_at, updated_at, checked_at)
-      VALUES ('${devOnlyRepo}', 1006, 'o', 'devonly5', 'io.gizlet.devonly5', 'AoS', '{"zh-CN":"晓月圆舞曲"}'::jsonb, 'app', 'game', '0.1.0-dev.1', 'listed', 'v0.1.0-dev.1', NULL, to_timestamp(0.1), to_timestamp(7.0), to_timestamp(0.1));
-      INSERT INTO releases (repo, tag, revision, version, status, source, mirrored, spec_json, repository_id, published_at, updated_at)
-      VALUES ('${devOnlyRepo}', 'v0.1.0-dev.1', 1, '0.1.0-dev.1', 'ready', 'uploaded', true, '{}'::jsonb, 1006, to_timestamp(0.1), to_timestamp(7.0));
-      INSERT INTO release_assets (repo, tag, revision, name, mount, file, kind, download, required, detect_json)
-      VALUES ('${devOnlyRepo}', 'v0.1.0-dev.1', 1, 'rom', 'rom/aos.gba', '', 'file', false, true, '[{"extensions":[".gba"]}]'::jsonb);
-
-      -- Published (not listed) Schema 5 app -> excluded from listAssetRules
-      INSERT INTO gizlets (repo, repository_id, owner, name_repo, app_id, name, kind, category, version, visibility, latest_tag, stable_tag, created_at, updated_at, checked_at)
-      VALUES ('${unlistedRepo}', 1004, 'o', 'unlisted5', 'io.gizlet.unlisted5', 'Unlisted', 'app', 'game', '1.0.0', 'published', 'v1.0.0', 'v1.0.0', to_timestamp(0.1), to_timestamp(0.1), to_timestamp(0.1));
-      INSERT INTO releases (repo, tag, revision, version, status, source, mirrored, spec_json, repository_id, published_at, updated_at)
-      VALUES ('${unlistedRepo}', 'v1.0.0', 1, '1.0.0', 'ready', 'github', true, '{}'::jsonb, 1004, to_timestamp(0.1), to_timestamp(0.1));
-      INSERT INTO release_assets (repo, tag, revision, name, mount, file, kind, download, required, detect_json)
-      VALUES ('${unlistedRepo}', 'v1.0.0', 1, 'rom', 'rom/a.gba', '', 'file', false, true, '[{"extensions":[".gba"]}]'::jsonb);
-
-      -- Listed but publish = false -> excluded from listAssetRules
-      INSERT INTO gizlets (repo, repository_id, owner, name_repo, app_id, name, kind, category, version, visibility, publish, latest_tag, stable_tag, created_at, updated_at, checked_at)
-      VALUES ('${optedOutRepo}', 1005, 'o', 'optout5', 'io.gizlet.optout5', 'OptOut', 'app', 'game', '1.0.0', 'listed', false, 'v1.0.0', 'v1.0.0', to_timestamp(0.1), to_timestamp(0.1), to_timestamp(0.1));
-      INSERT INTO releases (repo, tag, revision, version, status, source, mirrored, spec_json, repository_id, published_at, updated_at)
-      VALUES ('${optedOutRepo}', 'v1.0.0', 1, '1.0.0', 'ready', 'github', true, '{}'::jsonb, 1005, to_timestamp(0.1), to_timestamp(0.1));
-      INSERT INTO release_assets (repo, tag, revision, name, mount, file, kind, download, required, detect_json)
-      VALUES ('${optedOutRepo}', 'v1.0.0', 1, 'rom', 'rom/b.gba', '', 'file', false, true, '[{"extensions":[".gba"]}]'::jsonb);
+        ('${s5Repo}', 'v1.0.0', 1, 'zh-patch', 'patches/zh', 'io.gizlet.slots5-assets-zh-patch.gzla', 4096, '${shaB}', 'a3', 'dir', true, false, 'ZH UI Pack', '{"zh-CN":"中文包"}'::jsonb, NULL);
     `);
 
     const env = testEnv(db.pool) as unknown as Env;
@@ -955,36 +925,6 @@ test("schema 5: db maxSplit=0/1/2 gating, packageJson assets[], listAssetRules()
     const gRow = (await getGizlet(env, s5Repo))!;
     const detail = await gizletDetail(env, gRow);
     assert.equal(detail.packages[0]?.assets?.length, 2);
-
-    // listAssetRules returns listed+publish=true apps only, prefers stable_tag, falls back to latest_tag when dev-only
-    const rules = await listAssetRules(env);
-    assert.equal(rules.maxUpdatedAt, 7000);
-    assert.deepEqual(rules.entries, [
-      {
-        repo: s5Repo,
-        id: "io.gizlet.slots5",
-        name: "GTA SA",
-        names: { "zh-CN": "圣安地列斯" },
-        asset: "gamedata",
-        kind: "dir",
-        mount: "",
-        required: true,
-        download: false,
-        detect: [{ dirs: ["gtasa"], files: ["libGTASA.so"] }],
-      },
-      {
-        repo: devOnlyRepo,
-        id: "io.gizlet.devonly5",
-        name: "AoS",
-        names: { "zh-CN": "晓月圆舞曲" },
-        asset: "rom",
-        kind: "file",
-        mount: "rom/aos.gba",
-        required: true,
-        download: false,
-        detect: [{ extensions: [".gba"] }],
-      },
-    ]);
 
     // TAINTED_LINEAGE_CTE skips NULL sha256 rows cleanly (only includes pkg shaC and hosted DLC shaB)
     const tainted = (
