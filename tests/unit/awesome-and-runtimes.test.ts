@@ -1,0 +1,306 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { findGenre } from "../../src/categories.ts";
+import { encodeListCursor, featured, getGizlet, listGizlets, listRuntimes, summary } from "../../src/db.ts";
+import { GAME_PLATFORMS } from "../../src/schema.ts";
+import { createTestPg, testEnv } from "./pg-test.ts";
+
+const TARGET = "aarch64-unknown-linux-gnu";
+
+async function seedApp(
+  pool: import("pg").Pool,
+  opts: {
+    repo: string;
+    appId: string;
+    name: string;
+    kind?: "app" | "service" | "runtime";
+    category?: string;
+    platform?: string | null;
+    tags?: string[];
+    visibility?: string;
+    publish?: boolean;
+    awesome?: boolean;
+    flame?: number;
+    createdSec?: number;
+    updatedSec?: number;
+    tag?: string;
+    version?: string;
+    stable?: boolean;
+    tier?: "lite" | "full";
+    target?: string;
+    specJson?: Record<string, unknown>;
+    entry?: string;
+    sha256?: string | null;
+  },
+) {
+  const kind = opts.kind ?? "app";
+  const tag = opts.tag ?? "v1.0.0";
+  const version = opts.version ?? "1.0.0";
+  const stable = opts.stable ?? true;
+  const created = opts.createdSec ?? 1_700_000_000;
+  const updated = opts.updatedSec ?? created;
+  const [, owner = "o", nameRepo = "r"] = opts.repo.split("/");
+  await pool.query(
+    `INSERT INTO gizlets (
+       repo, owner, name_repo, app_id, name, kind, category, platform, tags,
+       visibility, publish, awesome, flame, latest_tag, stable_tag, version,
+       created_at, updated_at, checked_at
+     ) VALUES (
+       $1, $2, $3, $4, $5, $6, $7, $8, $9::text[],
+       $10, $11, $12, $13, $14, $15, $16,
+       to_timestamp($17), to_timestamp($18), to_timestamp($18)
+     )`,
+    [
+      opts.repo,
+      owner,
+      nameRepo,
+      opts.appId,
+      opts.name,
+      kind,
+      opts.category ?? "game",
+      opts.platform === undefined ? null : opts.platform,
+      opts.tags ?? [],
+      opts.visibility ?? "listed",
+      opts.publish ?? true,
+      opts.awesome ?? false,
+      opts.flame ?? 0,
+      tag,
+      stable ? tag : null,
+      version,
+      created,
+      updated,
+    ],
+  );
+  const spec = opts.specJson ?? {
+    id: opts.appId,
+    name: opts.name,
+    version,
+    kind,
+    packages: [
+      {
+        target: opts.target ?? TARGET,
+        tier: opts.tier ?? "lite",
+        ...(kind === "runtime" ? { rootfs: "runtime.sqfs", mount_names: ["rt.sqfs"] } : { entry: opts.entry ?? "bin/app" }),
+      },
+    ],
+  };
+  await pool.query(
+    `INSERT INTO releases (repo, tag, version, status, warnings, spec_json, published_at, updated_at)
+     VALUES ($1, $2, $3, 'ready', '[]'::jsonb, $4::jsonb, to_timestamp($5), to_timestamp($5))`,
+    [opts.repo, tag, version, JSON.stringify(spec), updated],
+  );
+  await pool.query(
+    `INSERT INTO packages (repo, tag, file, target, tier, entry, size, sha256, revision)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 1)`,
+    [
+      opts.repo,
+      tag,
+      `${opts.appId}-${version}-${opts.target ?? TARGET}-${opts.tier ?? "lite"}.gzl`,
+      opts.target ?? TARGET,
+      opts.tier ?? "lite",
+      opts.entry ?? (kind === "runtime" ? "" : "bin/app"),
+      1024,
+      opts.sha256 === undefined ? "a".repeat(64) : opts.sha256,
+    ],
+  );
+}
+
+test("awesome flag filters without touching marks/score, mark=awesome stays no-op, and sort=newest keyset paginates", async () => {
+  const db = await createTestPg();
+  const env = testEnv(db.pool);
+  try {
+    await seedApp(db.pool, {
+      repo: "github.com/o/alpha",
+      appId: "dev.o.alpha",
+      name: "Alpha",
+      platform: null, // counts under native
+      tags: ["action"],
+      awesome: true,
+      flame: 50,
+      createdSec: 1_700_000_100,
+    });
+    await seedApp(db.pool, {
+      repo: "github.com/o/beta",
+      appId: "dev.o.beta",
+      name: "Beta",
+      platform: "gba",
+      tags: ["rpg"],
+      awesome: false,
+      flame: 999,
+      createdSec: 1_700_000_200,
+    });
+    await seedApp(db.pool, {
+      repo: "github.com/o/gamma",
+      appId: "dev.o.gamma",
+      name: "Gamma",
+      platform: "port",
+      tags: ["puzzle"],
+      awesome: true,
+      flame: 10,
+      createdSec: 1_700_000_200, // tie with beta on created_at -> repo ASC puts beta before gamma
+    });
+    await seedApp(db.pool, {
+      repo: "github.com/o/svc",
+      appId: "dev.o.svc",
+      name: "Svc",
+      kind: "service",
+      category: "app",
+      tags: ["network"],
+      awesome: true,
+      flame: 5,
+      createdSec: 1_700_000_050,
+    });
+    // Runtime should never leak into featured/listGizlets/platform_awesome_counts even if awesome=true.
+    await seedApp(db.pool, {
+      repo: "github.com/gizlet/runtime-godot4",
+      appId: "io.gizlet.runtime-godot4",
+      name: "Godot 4 Runtime",
+      kind: "runtime",
+      awesome: true,
+      createdSec: 1_700_000_999,
+    });
+
+    const alphaRow = (await getGizlet(env, "github.com/o/alpha"))!;
+    const betaRow = (await getGizlet(env, "github.com/o/beta"))!;
+    assert.equal(summary(env, alphaRow).awesome, true);
+    assert.equal(summary(env, betaRow).awesome, false);
+    assert.deepEqual(summary(env, alphaRow).marks, []);
+
+    // awesome=true returns only awesome non-runtime entries
+    const onlyAwesome = await listGizlets(env, { awesome: true, channel: "stable", sort: "fame", limit: 20 });
+    assert.deepEqual(
+      onlyAwesome.map((g) => g.repo),
+      ["github.com/o/alpha", "github.com/o/gamma", "github.com/o/svc"],
+    );
+
+    // Omitting awesome returns all listed (including awesome), excluding runtime
+    const allListed = await listGizlets(env, { channel: "stable", sort: "fame", limit: 20 });
+    assert.deepEqual(
+      allListed.map((g) => g.repo),
+      ["github.com/o/beta", "github.com/o/alpha", "github.com/o/gamma", "github.com/o/svc"],
+    );
+
+    // Legacy mark=awesome remains a no-op returning all listed
+    const legacy = await listGizlets(env, { mark: "awesome", channel: "stable", sort: "fame", limit: 20 });
+    assert.equal(legacy.length, 4);
+
+    // Multiple genres OR semantics
+    const orGenres = await listGizlets(env, {
+      genres: [findGenre("action")!, findGenre("rpg")!],
+      channel: "stable",
+      sort: "fame",
+      limit: 20,
+    });
+    assert.deepEqual(
+      orGenres.map((g) => g.repo),
+      ["github.com/o/beta", "github.com/o/alpha"],
+    );
+
+    // sort=newest ordering + keyset cursor pagination (including timestamp tiebreaker)
+    const p1 = await listGizlets(env, { channel: "stable", sort: "newest", limit: 2 });
+    assert.deepEqual(
+      p1.map((g) => g.repo),
+      ["github.com/o/beta", "github.com/o/gamma"],
+    );
+    const cur1 = encodeListCursor("newest", p1[1]!, 2);
+    const p2 = await listGizlets(env, { channel: "stable", sort: "newest", limit: 2, cursor: cur1 });
+    assert.deepEqual(
+      p2.map((g) => g.repo),
+      ["github.com/o/alpha", "github.com/o/svc"],
+    );
+    const cur2 = encodeListCursor("newest", p2[1]!, 4);
+    const p3 = await listGizlets(env, { channel: "stable", sort: "newest", limit: 2, cursor: cur2 });
+    assert.deepEqual(p3, []);
+
+    // featured.platform_awesome_counts includes all 13 GAME_PLATFORMS + service
+    const feat = await featured(env, { target: TARGET, tier: "lite" }, "stable");
+    assert.equal(Object.keys(feat.platform_awesome_counts).length, GAME_PLATFORMS.length + 1);
+    assert.equal(feat.platform_awesome_counts.native, 1);
+    assert.equal(feat.platform_awesome_counts.port, 1);
+    assert.equal(feat.platform_awesome_counts.service, 1);
+    assert.equal(feat.platform_awesome_counts.gba, 0);
+    assert.equal(feat.hero.some((g) => g.kind === "runtime"), false);
+  } finally {
+    await db.close();
+  }
+});
+
+test("listRuntimes returns listed ready runtimes for target/tier/channel sorted by lower(name)", async () => {
+  const db = await createTestPg();
+  const env = testEnv(db.pool);
+  try {
+    await seedApp(db.pool, {
+      repo: "github.com/gizlet/runtime-z",
+      appId: "io.gizlet.runtime-z",
+      name: "zeta Runtime",
+      kind: "runtime",
+      tier: "lite",
+    });
+    await seedApp(db.pool, {
+      repo: "github.com/gizlet/runtime-a",
+      appId: "io.gizlet.runtime-a",
+      name: "Alpha Runtime",
+      kind: "runtime",
+      tier: "full",
+    });
+    await seedApp(db.pool, {
+      repo: "github.com/gizlet/runtime-dev",
+      appId: "io.gizlet.runtime-dev",
+      name: "Beta Dev Runtime",
+      kind: "runtime",
+      tag: "v0.1.0-dev.1",
+      version: "0.1.0-dev.1",
+      stable: false,
+    });
+    await seedApp(db.pool, {
+      repo: "github.com/gizlet/runtime-unlisted",
+      appId: "io.gizlet.runtime-unlisted",
+      name: "Hidden Runtime",
+      kind: "runtime",
+      visibility: "published",
+    });
+    await seedApp(db.pool, {
+      repo: "github.com/gizlet/runtime-x64",
+      appId: "io.gizlet.runtime-x64",
+      name: "X64 Runtime",
+      kind: "runtime",
+      target: "x86_64-pc-windows-msvc",
+    });
+    await seedApp(db.pool, {
+      repo: "github.com/gizlet/runtime-nomirror",
+      appId: "io.gizlet.runtime-nomirror",
+      name: "Unmirrored Runtime",
+      kind: "runtime",
+      sha256: null,
+    });
+    await seedApp(db.pool, {
+      repo: "github.com/gizlet/normal-app",
+      appId: "io.gizlet.normal-app",
+      name: "AAA Normal App",
+      kind: "app",
+    });
+
+    const stableLite = await listRuntimes(env, { target: TARGET, tier: "lite", channel: "stable" });
+    assert.deepEqual(
+      stableLite.map((r) => r.repo),
+      ["github.com/gizlet/runtime-z"],
+    );
+    assert.equal(stableLite[0]!.package.rootfs, "runtime.sqfs");
+    assert.deepEqual(stableLite[0]!.package.mount_names, ["rt.sqfs"]);
+    assert.equal(stableLite[0]!.package.entry, null);
+
+    const stableFull = await listRuntimes(env, { target: TARGET, tier: "full", channel: "stable" });
+    assert.deepEqual(
+      stableFull.map((r) => r.repo),
+      ["github.com/gizlet/runtime-a", "github.com/gizlet/runtime-z"],
+    );
+
+    const devFull = await listRuntimes(env, { target: TARGET, tier: "full", channel: "dev" });
+    assert.deepEqual(
+      devFull.map((r) => r.repo),
+      ["github.com/gizlet/runtime-a", "github.com/gizlet/runtime-dev", "github.com/gizlet/runtime-z"],
+    );
+  } finally {
+    await db.close();
+  }
+});
