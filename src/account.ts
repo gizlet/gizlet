@@ -195,6 +195,7 @@ function unreleasedHostedSummary(env: Env, h: HostedRow): ReturnType<typeof summ
     category: "app",
     platform: "native",
     curated: false,
+    awesome: false,
     tags: [],
     color: null,
     license: null,

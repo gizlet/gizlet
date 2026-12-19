@@ -16,6 +16,7 @@ import {
 import {
   channelOf,
   compareVersions,
+  GAME_PLATFORMS,
   stableVersionSql,
   storedClassification,
   storedSpec,
@@ -113,6 +114,7 @@ export interface GizletRow {
   background: string[] | string;
   permissions: string[] | string;
   private: boolean | number;
+  awesome?: boolean | number;
   marks: string[] | string;
   rating_count: number;
   rating_sum: number;
@@ -142,7 +144,7 @@ export const SUMMARY_COLS = `
   gizlets.targets, gizlets.tiers, gizlets.downloads,
   gizlets.visibility, gizlets.visibility_reason, gizlets.visibility_locked,
   gizlets.publish, gizlets.web_play, gizlets.background, gizlets.permissions,
-  gizlets.private, gizlets.marks, gizlets.rating_count, gizlets.rating_sum, gizlets.score,
+  gizlets.private, gizlets.awesome, gizlets.marks, gizlets.rating_count, gizlets.rating_sum, gizlets.score,
   gizlets.like_count, gizlets.comment_count, gizlets.fame_base, gizlets.flame, gizlets.platform,
   gizlets.takedown_kind, gizlets.takedown_reference, gizlets.takedown_claimant, gizlets.takedown_at,
   gizlets.created_at, gizlets.updated_at, gizlets.checked_at, gizlets.rank_score
@@ -165,6 +167,7 @@ export function normalizeGizletRow(raw: Record<string, unknown>): GizletRow {
     publish: asBool(raw.publish as boolean | number),
     web_play: asBool(raw.web_play as boolean | number),
     private: asBool(raw.private as boolean | number),
+    awesome: asBool(raw.awesome as boolean | number),
     created_at: toMs(raw.created_at as Date | string | number),
     updated_at: toMs(raw.updated_at as Date | string | number),
     checked_at: toMs(raw.checked_at as Date | string | number),
@@ -329,6 +332,7 @@ export function summary(env: Env, g: GizletRow) {
     category: g.kind === "app" ? category : null,
     platform: g.kind === "app" ? ((g.platform as GamePlatform | null) ?? "native") : null,
     curated: g.visibility === "listed",
+    awesome: asBool(g.awesome),
     tags,
     color: g.color,
     license: g.license,
@@ -814,6 +818,7 @@ export interface ListQuery {
   tier?: string;
   owner?: string;
   mark?: string;
+  awesome?: boolean;
   genres?: readonly Genre[];
   sort?: ListSort;
   scope?: "device" | "web" | "developer";
@@ -830,8 +835,8 @@ export interface ListQuery {
 
 export const listChannel = (channel: Channel | null): Channel => channel ?? "stable";
 
-export type ListSort = "default" | "fame" | "updated" | "score" | "rating" | "downloads" | "likes" | "comments";
-export const LIST_SORTS: readonly ListSort[] = ["default", "fame", "updated", "score", "rating", "downloads", "likes", "comments"];
+export type ListSort = "default" | "fame" | "newest" | "updated" | "score" | "rating" | "downloads" | "likes" | "comments";
+export const LIST_SORTS: readonly ListSort[] = ["default", "fame", "newest", "updated", "score", "rating", "downloads", "likes", "comments"];
 
 export const DEFAULT_RANK_WEIGHTS = {
   fameMax: 100,
@@ -863,6 +868,7 @@ export function defaultOrderSql(table: string, _nowParam?: string): string {
 
 const ORDER: Record<Exclude<ListSort, "default">, string> = {
   fame: "gizlets.flame DESC, gizlets.updated_at DESC, gizlets.repo ASC",
+  newest: "gizlets.created_at DESC, gizlets.repo ASC",
   updated: "gizlets.updated_at DESC, gizlets.repo ASC",
   score: "gizlets.score DESC, gizlets.updated_at DESC, gizlets.repo ASC",
   rating:
@@ -953,6 +959,9 @@ export function encodeListCursor(sort: ListSort, last: GizletRow, _nextOffset: n
     case "fame":
       k = [last.flame, last.updated_at, last.repo];
       break;
+    case "newest":
+      k = [last.created_at, last.repo];
+      break;
     case "updated":
       k = [last.updated_at, last.repo];
       break;
@@ -1001,6 +1010,13 @@ function keysetWhere(sort: ListSort, payload: KeysetPayload, bind: (v: unknown) 
       if (k.length !== 3) return null;
       const [f, u, repo] = [bind(Number(k[0])), bind(ts(k[1])), bind(String(k[2]))];
       return `((gizlets.flame, gizlets.updated_at) <= (${f}, ${u}) AND ((gizlets.flame, gizlets.updated_at) < (${f}, ${u}) OR gizlets.repo > ${repo}))`;
+    }
+    case "newest": {
+      if (k.length !== 2 || typeof k[1] !== "string") return null;
+      const created = ts(k[0]);
+      if (Number.isNaN(created.getTime())) return null;
+      const [c, repo] = [bind(created), bind(k[1])];
+      return `(gizlets.created_at <= ${c} AND (gizlets.created_at < ${c} OR gizlets.repo > ${repo}))`;
     }
     case "updated": {
       if (k.length !== 2) return null;
@@ -1078,6 +1094,9 @@ export async function listGizlets(env: Env, query: ListQuery): Promise<GizletRow
   }
   if (query.mark && query.mark !== "awesome") {
     where.push(`gizlets.marks @> ARRAY[${bind(query.mark)}]::text[]`);
+  }
+  if (query.awesome) {
+    where.push(`gizlets.awesome = true`);
   }
   if (query.genres) {
     where.push(query.genres.length ? `(${query.genres.map((genre) => genreCondition(genre, bind)).join(" OR ")})` : "false");
@@ -1224,14 +1243,37 @@ export async function featured(env: Env, filter: DeviceFilter = {}, channel?: Ch
     return rows.map(normalizeGizletRow);
   };
   const rankOrder = defaultOrderSql("gizlets");
-  const [topRows, games, apps, rankedServices, recent, popular] = await Promise.all([
+  const countBinder = sqlBinder();
+  const countConds = [
+    publicListed("gizlets", channel),
+    "gizlets.awesome = true",
+    ...deviceConditions("gizlets", { ...filter, kind: undefined }, countBinder.bind, channel),
+  ];
+  const [topRows, games, apps, rankedServices, recent, popular, countRows] = await Promise.all([
     run(() => "", rankOrder, 24),
     run((bind) => appCategoryCondition("game", bind), rankOrder, 24),
     run((bind) => appCategoryCondition("app", bind), rankOrder, 24),
     run(() => `gizlets.kind = 'service'`, rankOrder, 24),
     run(() => "", `gizlets.updated_at DESC, gizlets.repo ASC`, 12),
     run(() => `gizlets.downloads > 0`, `gizlets.downloads DESC, gizlets.updated_at DESC, gizlets.repo ASC`, 12),
+    queryAll<{ key: string; n: string | number }>(
+      db,
+      `SELECT CASE WHEN gizlets.kind = 'service' THEN 'service' ELSE COALESCE(gizlets.platform, 'native') END AS key,
+              COUNT(*)::bigint AS n
+         FROM gizlets
+        WHERE ${countConds.join(" AND ")}
+        GROUP BY 1`,
+      countBinder.params,
+    ),
   ]);
+  const platform_awesome_counts: Record<string, number> = {};
+  for (const p of GAME_PLATFORMS) platform_awesome_counts[p] = 0;
+  platform_awesome_counts.service = 0;
+  for (const row of countRows) {
+    if (Object.prototype.hasOwnProperty.call(platform_awesome_counts, row.key)) {
+      platform_awesome_counts[row.key] = Number(row.n);
+    }
+  }
   const section = (id: string, title: string, titles: Record<string, string>, layout: string, rows: GizletRow[]) => ({
     id,
     title,
@@ -1248,5 +1290,72 @@ export async function featured(env: Env, filter: DeviceFilter = {}, channel?: Ch
     section("new", "New & updated", { "zh-CN": "最新上架与更新", "zh-TW": "最新上架與更新", ja: "新着・アップデート" }, "row", recent),
     section("popular", "Most downloaded", { "zh-CN": "下载最多", "zh-TW": "下載最多", ja: "ダウンロード数上位" }, "row", popular),
   ].filter((s) => s.gizlets.length > 0);
-  return { hero, sections };
+  return { hero, sections, platform_awesome_counts };
+}
+
+/** Catalog of listed shared runtimes compatible with `(target, tier, channel)` (max 100, unpaginated). */
+export async function listRuntimes(
+  env: Env,
+  { target, tier = "lite", channel = "stable" }: { target: string; tier?: Tier; channel?: Channel },
+) {
+  const rows = (
+    await queryAll(
+      pgRead(env),
+      `SELECT ${SUMMARY_COLS}
+         FROM gizlets
+        WHERE gizlets.visibility = 'listed'
+          AND gizlets.publish
+          AND gizlets.kind = 'runtime'
+          AND ($3 = 'dev' OR gizlets.stable_tag IS NOT NULL)
+          AND EXISTS (
+            SELECT 1
+              FROM releases r
+              JOIN packages p ON p.repo = r.repo AND p.tag = r.tag AND p.revision = r.revision
+             WHERE r.repo = gizlets.repo
+               AND r.status = 'ready'
+               AND r.repository_id IS NOT DISTINCT FROM gizlets.repository_id
+               AND p.target = $1
+               AND ($2 = 'full' OR p.tier = 'lite')
+               AND p.sha256 IS NOT NULL
+          )
+        ORDER BY lower(gizlets.name) ASC, gizlets.repo ASC
+        LIMIT 100`,
+      [target, tier, channel],
+    )
+  ).map(normalizeGizletRow);
+  if (!rows.length) return [];
+  const candidates = await fetchInstallCandidatesBatch(
+    env,
+    rows.map((g) => g.repo),
+    target,
+    tier,
+  );
+  const byRepo = new Map<string, InstallCandidate[]>();
+  for (const c of candidates) {
+    const list = byRepo.get(c.repo);
+    if (list) list.push(c);
+    else byRepo.set(c.repo, [c]);
+  }
+  const out = [];
+  for (const g of rows) {
+    const picked = selectInstallCandidate(byRepo.get(g.repo) ?? [], tier, { channel });
+    if (!picked || picked.kind !== "runtime") continue;
+    const pkgSpec = packageSpecOf(picked.spec_json, g.repo, picked.file, picked.target, picked.tier);
+    out.push({
+      repo: g.repo,
+      repository_id: g.repository_id,
+      id: g.app_id,
+      name: g.name,
+      names: parse<Record<string, string>>(g.names, {}),
+      description: g.description,
+      descriptions: parse<Record<string, string>>(g.descriptions, {}),
+      color: g.color,
+      license: g.license,
+      version: picked.version,
+      tag: picked.tag,
+      updated_at: new Date(g.updated_at).toISOString(),
+      package: packageJson(env, picked, pkgSpec),
+    });
+  }
+  return out;
 }
