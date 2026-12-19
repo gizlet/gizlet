@@ -62,14 +62,14 @@ entry = "bin/rocket-snail"
 | `kind` | no | `app`, `service`, or `runtime`; `app` if left out. See [Kinds](#kinds) |
 | `category` | no | How the store groups a foreground app. Choose `game` or `app` (default). Services and runtimes omit this field. |
 | `platform` | no | Foreground apps (`kind = "app"`, both `category = "game"` and `category = "app"`): `native` (default when omitted), `port`, `portmaster`, `nes`, `snes`, `gb`, `gba`, `pce`, `wswan`, `psp`, `dc`, `naomi`, or `atomiswave`. Use `port` for ported games whose game data is separate and supplied via `[[assets]]` (copyrighted data must use `download = false` local slots; `supertux` and self-contained apps remain `native`); `portmaster` is kept for backwards compatibility. Disallowed for `service` and `runtime`. Stored for platform filtering and copied into `manifest.json` |
-| `description` | no | One or two sentences, at most 500 characters. Without one the gizlet stays unlisted |
+| `description` | no | One or two sentences, at most 500 characters. Without one the gizlet is not listed |
 | `subcategories` | no | List of supported IDs for the gizlet's kind and category. See [Subcategories](#subcategories) |
 | `tags` | no | Deprecated. When `subcategories` is absent, the registry maps recognised legacy tags to subcategory IDs and ignores the rest |
 | `color` | no | `#RRGGBB`: the gizlet's own colour, for its cartridge on the store's shelves, its page and the launcher. Without one, the store picks one of five shell colours per repository |
 | `license` | no | An SPDX expression (`MIT`, `Apache-2.0 OR MIT`), at most 64 characters |
 | `runtime` | no | The Gizlet runtime a dynamically linked entry needs; `1`, the only one today, if left out |
 | `publish` | no | `true` (the default) or `false`. `false` keeps the gizlet out of every list: the Store's search and featured lists on handhelds, Explore and its Store picks, and the developer's page, even if an admin listed it. Its page, installing by link and updates keep working. See [Listing](#listing) |
-| `icon` | no | Repository path of a square PNG, JPEG or WebP, at least 256×256. Without one the gizlet stays unlisted |
+| `icon` | no | Repository path of a square PNG, JPEG or WebP, at least 256×256. Without one the gizlet is not listed |
 | `cover` | no | Repository path of a 16:9 image, at least 1280×720: the top of the store page |
 | `pattern` | no | Repository path of a square PNG or WebP tile with transparency, 512×512, repeated over `color` across the top of the gizlet's page (every 256 CSS pixels) and on its cartridge's shell (every 128). Keep it faint and light (a few tens of KB): the page's text sits on the left, over a scrim |
 | `screenshots` | no | Up to 8 repository paths of 4:3 images: real captures of the game at 1024×768 (or a larger 4:3 size such as 1280×960), which the Store scales down to 640×480 for the R36S. Not renders or key art; that belongs in `cover` |
@@ -79,7 +79,7 @@ entry = "bin/rocket-snail"
 | `[[controls]]` | no | Up to 12: `button` (`dpad`, `a`, `b`, `x`, `y`, `l`, `r`, `start`, `select`), `action` (at most 60 characters) and `actions` per language |
 | `[[assets]]` | no | Up to 8 asset slots mounted across one or more `[[packages]]` entries: `{ name, mount?, kind?, download?, required?, title?, titles?, detect? }`. Disallowed for `kind = "runtime"`. Every declared slot must be referenced by at least one package. See [Asset slots and optional DLC](#shared-asset-packs) |
 | `[[packages]]` | yes | 1 to 32 packages, below |
-| `hosted` | no | `gizlet.io/<owner>/<slug>`, in lower case: this project is a [hosted gizlet](hosted-publish.md), published by uploading it to that address rather than from GitHub. A build uploaded there must have it or leave it out; a GitHub release that has it fails to index. Its `version` is the one Gizlet keeps (the publishing tools write it back), and the uploaded value is ignored. It is not written into `manifest.json` |
+| `hosted` | no | `gizlet.io/<owner>/<slug>`, in lower case: this project is a [hosted gizlet](hosted-publish.md), published by uploading it to that address rather than from GitHub. A build uploaded there must have it or leave it out; a GitHub release that has it fails to index. Its `version` must be a plain `X.Y.Z`; each upload becomes the development release `<version>-dev.<build>` (see [Versions and builds](hosted-publish.md#versions-builds-and-the-explicit-stable-pointer)). It is not written into `manifest.json` |
 | `web_play` | no | A public app without a web package can set `true` to add **Play online** to its cartridge, opening the repository's GitHub Pages game (`https://OWNER.github.io/REPO/`) in a separate window. An app whose release has a [web package](#web-packages) gets **Play online** for the gizlet.io player instead, and needs no `web_play`. Disallowed for `service` and `runtime` |
 | `background` | no | Apps only: `["audio"]` lets the app keep playing on Gizlet OS after the player leaves it for the home screen. `audio` is the only value; a service or runtime with this field, or any other value, is an error. Copied into `manifest.json`. See [Background](#background) |
 | `permissions` | no | Apps only: what the app may ask of Gizlet OS beyond what every app may, from `apps.read`, `apps.launch`, `status.read`, `system.open`, `device.control`, `fs.external`, `saves.manage` and `packages.manage`, each listed once. A service or runtime with this field, or any other value, is an error. Copied into `manifest.json`. See [Permissions](#permissions) |
@@ -124,7 +124,7 @@ An app lists what it will ask of Gizlet OS beyond what every app may. Installing
 | `status.read` | Read the battery, network, Bluetooth, volume, brightness, what plays and the Store's downloads |
 | `system.open` | Open a page of the built-in Launcher: its home, Settings, the Store, profiles, power |
 | `device.control` | Set the volume and brightness, control what plays, cancel a download, sleep |
-| `fs.external` | Manage files on the TF2 card and USB drives |
+| `fs.external` | Manage files on the TF2 card, USB drives and, on handhelds with a `GIZLETDATA` partition, the system card's data partition (`/media/tf1`), except its top-level `apps/` folder |
 | `saves.manage` | Back up, restore and clear any app's saves in the profile, each after the player confirms |
 | `packages.manage` | Install a `.gzl` from a file and uninstall apps, each after the player confirms |
 
@@ -145,8 +145,6 @@ Choose zero or more IDs from the row for your gizlet. Explore shows them as tag 
 The registry defines the IDs, their translated names and the legacy tag aliases in [src/categories.ts](../src/categories.ts). For example, the old game tag `logic` maps to `puzzle`. Write `subcategories = ["puzzle"]` for new releases.
 
 Learning apps use `category = "app"` and `subcategories = ["learning"]`. The registry also reads earlier releases that used the category `learning` or the subcategory `education` and returns the canonical app category and learning tag.
-
-The [learning tag rollout](learning-tag-rollout.md) covers deployment order and verification of existing registry data.
 
 ### Packages
 
@@ -182,14 +180,16 @@ for example `io.gizlet.rocket-snail-0.1.0-aarch64-unknown-linux-gnu-lite.gzl`, a
 
 ### Shared asset packs
 
-Large cross-platform assets (textures, audio, levels, models), optional DLC packs, and local user-supplied game data / ROMs are declared under `[[assets]]` (up to 8 slots per gizlet):
+Large cross-platform assets (textures, audio, levels, models), optional DLC packs, and local user-supplied game data / ROMs are declared under `[[assets]]` (up to 8 slots per gizlet). A port whose copyrighted game data the player supplies sets `platform = "port"`, ships its own launcher as `entry`, and mounts the data from a `download = false` slot:
 
 ```toml
+platform = "port"
+
 [[assets]]
 name = "gamedata"
 title = "Game Data"
 titles = { zh-CN = "游戏数据" }
-mount = ""
+mount = "gamedata"
 kind = "dir"
 download = false
 required = true
@@ -209,8 +209,7 @@ required = false
 [[packages]]
 target = "aarch64-unknown-linux-gnu"
 tier = "lite"
-runner = "github.com/gizlet/runtime-pm"
-entry = "port.sh"
+entry = "bin/launch"
 assets = ["gamedata", "zh-patch"]
 ```
 
@@ -346,20 +345,20 @@ Anything else is refused with a message naming the command.
 
 **An app with `rootfs`.** Before the app starts, Gizlet OS loop-mounts its image read-only (`nodev`, `nosuid`) and sets `GIZLET_ROOTFS` to the mount point; it unmounts it after the app exits. The app is already its own user with its groups, so it builds its tree in an unprivileged user namespace rather than switching users: `unshare --user --map-root-user --mount` (with `--pid --fork` if it wants), `mount --rbind "$GIZLET_ROOTFS"` onto a root, tmpfs on its `tmp`, `run` and `dev`, binds of the `/dev` nodes it uses, `/sys`, `/run/udev`, `/home`, `/media`, `/mnt` and its save folder, then `pivot_root` or `chroot`. If mounting a fresh `proc` is refused, bind `/proc` instead (`mount --rbind /proc`). A remount must keep the source's locked flags (`nosuid`, `nodev`, `noexec`): add `ro` with util-linux's new mount API or pass every original flag.
 
-**Earlier Gizlet OS releases** ignore `rootfs` and `capabilities` and run every app and service as root, without `GIZLET_ROOTFS`. A package must keep working there: an app with `rootfs` mounts its image itself when `GIZLET_ROOTFS` is not set. A release that still needs root stops working once a handheld runs apps without root; when a gizlet publishes one that does not, gizlet.io tells handhelds the lowest such version (`min_unprivileged` in `POST /api/v1/updates`, see the [README](../README.md#api)) and the Launcher marks older installs "Needs update".
+**Earlier Gizlet OS releases** ignore `rootfs` and `capabilities` and run every app and service as root, without `GIZLET_ROOTFS`. A package must keep working there: an app with `rootfs` mounts its image itself when `GIZLET_ROOTFS` is not set. A release that still needs root stops working once a handheld runs apps without root; when a gizlet publishes one that does not, gizlet.io tells handhelds the lowest such version (`min_unprivileged` in `POST /api/v1/updates`, from [src/no-root.ts](../src/no-root.ts)) and the Launcher marks older installs "Needs update".
 
 ## Channels
 
-A [hosted gizlet](hosted-publish.md#versions-and-builds) has the same two channels. Each upload is a development release `v<next>-dev.<build>`, and publishing one as stable makes `v<next>` from the same packages; Gizlet keeps the next version and build number, and keeps 2 stable and 2 development releases.
+The Store offers each gizlet on two channels. Devices, the API and download links that name no channel get `stable`.
 
-The Store offers each gizlet on two channels, by the release's version. A version with a prerelease part (after `-`) is on `dev`; one without is on `stable`. Devices, the API and download links that name no channel get `stable`.
+| Channel | Installs |
+| --- | --- |
+| `stable` | The release the gizlet's stable pointer names. A ready stable release (tag `v<version>` with no prerelease part, such as `v0.4.1`) moves the pointer forward when its version is higher. A gizlet whose pointer is unset has nothing to install on this channel |
+| `dev` | The highest ready release by SemVer, development releases included (tagged `v<version>-<prerelease>`, such as `v0.4.2-dev.17` or `v1.0.0-rc.1`): after `0.4.1` is released, `0.4.1-dev.20` is lower, so `dev` installs `0.4.1` |
 
-| Channel | Releases | Installs |
-| --- | --- | --- |
-| `stable` | Tags `v<version>`, such as `v0.4.1` or `v1.20.4.5` | The newest ready stable release. A gizlet with none has nothing to install on this channel |
-| `dev` | Every release; development ones are tagged `v<version>-<prerelease>`, such as `v0.4.2-dev.17` or `v1.0.0-rc.1` | The highest ready release by SemVer: after `0.4.1` is released, `0.4.1-dev.20` is lower, so `dev` installs `0.4.1` |
+The owner can also point `stable` at any ready release, a development build included, or roll it back to the previous one, with `POST …/stable`: nothing is repackaged or checked again. Uploaded builds ([hosted gizlets](hosted-publish.md), and direct uploads to a GitHub gizlet) are always development releases `v<version>-dev.<build>` and reach `stable` this way; see [Versions, builds and the explicit stable pointer](hosted-publish.md#versions-builds-and-the-explicit-stable-pointer).
 
-A gizlet keeps one development release: once a newer one is ready, the older ones are removed from the Store and are no longer downloadable. Its page, Explore, its score and its checks follow its newest stable release, or its newest development release while it has no stable one. GitHub's latest release is never a pre-release, so development releases reach the Store only through `POST /api/v1/publish`.
+A GitHub gizlet keeps one development release: once a newer one is ready, the older ones are removed from the Store and are no longer downloadable. Its page, Explore, its score and its checks follow its stable release, or its newest development release while it has none. GitHub's latest release is never a pre-release, so development releases from GitHub reach the Store only through `POST /api/v1/publish`.
 
 ## Listing
 

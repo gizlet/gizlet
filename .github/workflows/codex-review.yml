@@ -3,7 +3,8 @@ name: Codex review
 # Reviews the pull-request diff with Codex and reports the `Codex Code Review`
 # check. It runs for a comment with a `/codex-review` line, posted by gizlet-bot
 # when the pull request is opened or updated, or by a writer to review again.
-# Runs on GitHub-hosted runners and never executes pull-request code.
+# The review job runs on the self-hosted gizlet-orbstack-arm64 runner and never
+# executes pull-request code.
 # See https://github.com/gizlet/.github.
 
 on:
@@ -45,14 +46,15 @@ jobs:
       pull_request_number: ${{ inputs.pull_request_number }}
       head_sha: ${{ inputs.head_sha }}
       review-instructions: >-
-        Gizlet is one public Cloudflare Worker (Hono, TypeScript) serving gizlet.io,
-        api.gizlet.io and dl.gizlet.io: a registry of native programs indexed from
-        GitHub releases, published with GitHub Actions OIDC, mirrored into R2 and
-        statically checked, plus accounts with Better Auth on Postgres through
-        Hyperdrive (email, GitHub and the OAuth device flow for consoles). Pay
+        Gizlet is one public Cloudflare Worker (Hono, TypeScript) serving gizlet.io
+        (the site, /api/v1 and /assets): a registry of native programs indexed from
+        GitHub releases or uploaded as hosted builds, mirrored into R2 and
+        statically checked, plus accounts with Better Auth on Neon Postgres through
+        Hyperdrive (email, GitHub, X, Discord and the OAuth device flow for
+        consoles). Staff tools live in gizlet/gizlet-dashboard, not here. Pay
         particular attention to authentication and session handling, CORS and CSRF,
         OIDC claim checks, anything that could serve a package from a failed or
-        blocked release, zip parsing in src/check.ts, SQL in D1 and Postgres
+        blocked release, zip parsing in src/check.ts, Postgres SQL
         queries, migrations that cannot run on existing data, and secrets leaking
         into logs or responses.
     secrets:
