@@ -107,7 +107,7 @@ The caller's hosted gizlets.
 
 ### `POST /api/v1/hosted`
 
-Create a hosted gizlet. The account needs a verified email or a linked GitHub, X or Discord sign-in, and has at most 20.
+Create a hosted gizlet. The account needs a verified email or a linked GitHub, X or Discord sign-in, and has at most 20 (admins 10,000).
 
 ```json
 {"slug": "rocket-snail", "id": "io.gizlet.rocket-snail", "name": "Rocket Snail", "version": "0.1.0", "gizlet_id": "rocket-snail", "github_repo": "owner/repo"}
@@ -257,11 +257,12 @@ Synchronously point the gizlet's `stable` channel at any `ready` release (both `
 {
   "stable": "v0.2.0-dev.9",
   "previous_stable": "v0.1.0-dev.7",
+  "version": "0.2.0-dev.9",
   "status": "ready"
 }
 ```
 
-No files are rewritten, copied, or re-checked. The server confirms all package and `.gzla` asset blobs exist in R2, none match `infected`, and (for Schema 3/4 runtime dependencies) any required `runner`/`runtimes` dependency already has a `stable` release. For split-asset gizlets, promoting a build with changed `.gzla` packs immediately reclaims the previous stable's superseded `.gzla` objects from R2 (code-only updates sharing identical `.gzla` packs preserve instant rollback). Errors: 400 `bad_request`; 404 `not_found`; 409 `not_ready`, `source_not_mirrored`; 422 `bad_toml`, `infected`; 403 `scope` (forbidden for GitHub Actions OIDC).
+No files are rewritten, copied, or re-checked. The server confirms all package and `.gzla` asset blobs exist in R2, none match `infected`, and (for Schema 3/4 runtime dependencies) any required `runner`/`runtimes` dependency already has a `stable` release. For split-asset gizlets, promoting a build with changed `.gzla` packs immediately reclaims the previous stable's superseded `.gzla` objects from R2 (code-only updates sharing identical `.gzla` packs preserve instant rollback). Errors: 400 `bad_request`; 404 `not_found`; 409 `not_promotable` (not a ready release, its bytes were reported infected, or it changed meanwhile), `source_not_mirrored`; 422 `bad_toml` (an unresolvable runtime dependency); 403 `scope` (forbidden for GitHub Actions OIDC).
 
 ### `PUT H/github`, `DELETE H/github`
 
