@@ -1,0 +1,84 @@
+# Independent hero carousel flag on GET /api/v1/gizlets, GET /api/v1/featured, and dev hook.
+
+# API index advertises hero= on /api/v1/gizlets.
+GET {{base}}/api/v1
+HTTP 200
+[Asserts]
+jsonpath "$.endpoints[*]" contains "GET /api/v1/gizlets?q=&kind=&category=&platform=&tag=&target=&tier=&mark=&awesome=&hero=&sort=&scope=&channel=&limit=&cursor="
+
+# Invalid hero query parameter is rejected.
+GET {{base}}/api/v1/gizlets?hero=maybe
+HTTP 400
+[Asserts]
+jsonpath "$.error.code" == "bad_request"
+
+# Runtimes cannot be marked hero via dev hook.
+POST {{base}}/api/v1/dev/gizlets/github.com/fixture-org/mesa-rt/hero
+{"hero": true}
+HTTP 400
+
+# Capture baseline score/marks/awesome of hello-gizlet before toggling hero.
+GET {{base}}/api/v1/gizlets/github.com/fixture-org/hello-gizlet
+HTTP 200
+[Captures]
+before_score: jsonpath "$.score"
+before_marks_count: jsonpath "$.marks" count
+before_awesome: jsonpath "$.awesome"
+[Asserts]
+jsonpath "$.hero" == false
+
+# Before marking, hero=1 excludes hello-gizlet.
+GET {{base}}/api/v1/gizlets?hero=1
+HTTP 200
+[Asserts]
+jsonpath "$.gizlets[?(@.repo == 'github.com/fixture-org/hello-gizlet')]" not exists
+
+# Mark hello-gizlet hero and verify score/marks/awesome stay unchanged while hero=1 and featured().hero include it.
+POST {{base}}/api/v1/dev/gizlets/github.com/fixture-org/hello-gizlet/hero
+{"hero": true}
+HTTP 200
+[Asserts]
+jsonpath "$.hero" == true
+
+GET {{base}}/api/v1/gizlets/github.com/fixture-org/hello-gizlet
+HTTP 200
+[Asserts]
+jsonpath "$.hero" == true
+jsonpath "$.awesome" == {{before_awesome}}
+jsonpath "$.score" == {{before_score}}
+jsonpath "$.marks" count == {{before_marks_count}}
+
+GET {{base}}/api/v1/gizlets?hero=1&sort=fame
+HTTP 200
+[Asserts]
+jsonpath "$.gizlets[?(@.repo == 'github.com/fixture-org/hello-gizlet')]" exists
+jsonpath "$.gizlets[?(@.kind == 'runtime')]" not exists
+
+GET {{base}}/api/v1/gizlets?hero=1&sort=downloads
+HTTP 200
+[Asserts]
+jsonpath "$.gizlets[?(@.repo == 'github.com/fixture-org/hello-gizlet')]" exists
+
+GET {{base}}/api/v1/featured?target=aarch64-unknown-linux-gnu&tier=lite
+HTTP 200
+[Asserts]
+jsonpath "$.hero" count == 1
+jsonpath "$.hero[0].repo" == "github.com/fixture-org/hello-gizlet"
+jsonpath "$.hero[0].hero" == true
+
+# Clearing hero removes it from hero=1 while featured().hero falls back to default listed rows.
+POST {{base}}/api/v1/dev/gizlets/github.com/fixture-org/hello-gizlet/hero
+{"hero": false}
+HTTP 200
+[Asserts]
+jsonpath "$.hero" == false
+
+GET {{base}}/api/v1/gizlets?hero=1
+HTTP 200
+[Asserts]
+jsonpath "$.gizlets[?(@.repo == 'github.com/fixture-org/hello-gizlet')]" not exists
+
+GET {{base}}/api/v1/featured?target=aarch64-unknown-linux-gnu&tier=lite
+HTTP 200
+[Asserts]
+jsonpath "$.hero" count >= 1

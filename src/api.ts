@@ -308,7 +308,7 @@ api.get("/api/v1", (c) =>
     endpoints: [
       "GET /api/v1/featured?kind=&target=&tier=&channel=",
       "GET /api/v1/runtimes?target=&tier=&channel=",
-      "GET /api/v1/gizlets?q=&kind=&category=&platform=&tag=&target=&tier=&mark=&awesome=&sort=&scope=&channel=&limit=&cursor=",
+      "GET /api/v1/gizlets?q=&kind=&category=&platform=&tag=&target=&tier=&mark=&awesome=&hero=&sort=&scope=&channel=&limit=&cursor=",
       "GET /api/v1/gizlets/github.com/{owner}/{repo}",
       "GET /api/v1/gizlets/github.com/{owner}/{repo}/releases",
       "GET /api/v1/gizlets/github.com/{owner}/{repo}/releases/{tag}",
@@ -501,6 +501,7 @@ api.get("/api/v1/gizlets", async (c) => {
   const platform = c.req.query("platform")?.trim().toLowerCase() || undefined;
   const mark = c.req.query("mark") || undefined;
   const awesomeParam = c.req.query("awesome");
+  const heroParam = c.req.query("hero");
   const sort = (c.req.query("sort") || undefined) as ListSort | undefined;
   const scope = c.req.query("scope") || "device";
   const rawTags = c.req.queries("tag") ?? [];
@@ -517,6 +518,10 @@ api.get("/api/v1/gizlets", async (c) => {
     return apiError(c, 400, "bad_request", "awesome must be 0 or 1");
   }
   const awesome = awesomeParam === "1" || awesomeParam === "true" ? true : undefined;
+  if (heroParam !== undefined && heroParam !== "" && heroParam !== "0" && heroParam !== "1" && heroParam !== "true" && heroParam !== "false") {
+    return apiError(c, 400, "bad_request", "hero must be 0 or 1");
+  }
+  const hero = heroParam === "1" || heroParam === "true" ? true : undefined;
   if (sort && !LIST_SORTS.includes(sort)) return apiError(c, 400, "bad_request", `sort must be ${LIST_SORTS.join(", ")}`);
   if (scope !== "device" && scope !== "web") return apiError(c, 400, "bad_request", "scope must be device or web");
   if (category && !CATEGORIES.includes(canonicalCategory(category) as Category)) return apiError(c, 400, "bad_request", `category must be one of ${CATEGORIES.join(", ")}`);
@@ -536,6 +541,7 @@ api.get("/api/v1/gizlets", async (c) => {
     tier,
     mark,
     awesome,
+    hero,
     sort: effectiveSort,
     scope,
     genres,
@@ -2710,6 +2716,17 @@ api.post(`${DEV_GIZLET}/awesome`, async (c) => {
   if (existing.kind === "runtime") return apiError(c, 400, "bad_request", "runtimes cannot be marked awesome");
   await queryExec(pgWrite(c.env), "UPDATE gizlets SET awesome = $2 WHERE repo = $1", [r.key, b.awesome]);
   return c.json({ repo: r.key, awesome: b.awesome });
+});
+
+api.post(`${DEV_GIZLET}/hero`, async (c) => {
+  const r = ref(c);
+  const existing = r ? await getGizlet(c.env, r.key) : null;
+  if (!r || !existing) return apiError(c, 404, "not_found", "gizlet is not indexed");
+  const b = await c.req.json<{ hero?: unknown }>().catch(() => null);
+  if (typeof b?.hero !== "boolean") return apiError(c, 400, "bad_request", "hero must be a boolean");
+  if (existing.kind === "runtime") return apiError(c, 400, "bad_request", "runtimes cannot be marked hero");
+  await queryExec(pgWrite(c.env), "UPDATE gizlets SET hero = $2 WHERE repo = $1", [r.key, b.hero]);
+  return c.json({ repo: r.key, hero: b.hero });
 });
 
 api.post(`${DEV_GIZLET}/visibility`, async (c) => {

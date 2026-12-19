@@ -115,6 +115,7 @@ export interface GizletRow {
   permissions: string[] | string;
   private: boolean | number;
   awesome?: boolean | number;
+  hero?: boolean | number;
   marks: string[] | string;
   rating_count: number;
   rating_sum: number;
@@ -144,7 +145,7 @@ export const SUMMARY_COLS = `
   gizlets.targets, gizlets.tiers, gizlets.downloads,
   gizlets.visibility, gizlets.visibility_reason, gizlets.visibility_locked,
   gizlets.publish, gizlets.web_play, gizlets.background, gizlets.permissions,
-  gizlets.private, gizlets.awesome, gizlets.marks, gizlets.rating_count, gizlets.rating_sum, gizlets.score,
+  gizlets.private, gizlets.awesome, gizlets.hero, gizlets.marks, gizlets.rating_count, gizlets.rating_sum, gizlets.score,
   gizlets.like_count, gizlets.comment_count, gizlets.fame_base, gizlets.flame, gizlets.platform,
   gizlets.takedown_kind, gizlets.takedown_reference, gizlets.takedown_claimant, gizlets.takedown_at,
   gizlets.created_at, gizlets.updated_at, gizlets.checked_at, gizlets.rank_score
@@ -168,6 +169,7 @@ export function normalizeGizletRow(raw: Record<string, unknown>): GizletRow {
     web_play: asBool(raw.web_play as boolean | number),
     private: asBool(raw.private as boolean | number),
     awesome: asBool(raw.awesome as boolean | number),
+    hero: asBool(raw.hero as boolean | number),
     created_at: toMs(raw.created_at as Date | string | number),
     updated_at: toMs(raw.updated_at as Date | string | number),
     checked_at: toMs(raw.checked_at as Date | string | number),
@@ -333,6 +335,7 @@ export function summary(env: Env, g: GizletRow) {
     platform: g.kind === "app" ? ((g.platform as GamePlatform | null) ?? "native") : null,
     curated: g.visibility === "listed",
     awesome: asBool(g.awesome),
+    hero: asBool(g.hero),
     tags,
     color: g.color,
     license: g.license,
@@ -819,6 +822,7 @@ export interface ListQuery {
   owner?: string;
   mark?: string;
   awesome?: boolean;
+  hero?: boolean;
   genres?: readonly Genre[];
   sort?: ListSort;
   scope?: "device" | "web" | "developer";
@@ -1098,6 +1102,9 @@ export async function listGizlets(env: Env, query: ListQuery): Promise<GizletRow
   if (query.awesome) {
     where.push(`gizlets.awesome = true`);
   }
+  if (query.hero) {
+    where.push(`gizlets.hero = true`);
+  }
   if (query.genres) {
     where.push(query.genres.length ? `(${query.genres.map((genre) => genreCondition(genre, bind)).join(" OR ")})` : "false");
   }
@@ -1249,7 +1256,8 @@ export async function featured(env: Env, filter: DeviceFilter = {}, channel?: Ch
     "gizlets.awesome = true",
     ...deviceConditions("gizlets", { ...filter, kind: undefined }, countBinder.bind, channel),
   ];
-  const [topRows, games, apps, rankedServices, recent, popular, countRows] = await Promise.all([
+  const [heroRows, topRows, games, apps, rankedServices, recent, popular, countRows] = await Promise.all([
+    run(() => "gizlets.hero = true", rankOrder, 50),
     run(() => "", rankOrder, 24),
     run((bind) => appCategoryCondition("game", bind), rankOrder, 24),
     run((bind) => appCategoryCondition("app", bind), rankOrder, 24),
@@ -1281,7 +1289,7 @@ export async function featured(env: Env, filter: DeviceFilter = {}, channel?: Ch
     layout,
     gizlets: rows.map((g) => summary(env, g)),
   });
-  const hero = topRows.map((g) => summary(env, g));
+  const hero = (heroRows.length > 0 ? heroRows : topRows).map((g) => summary(env, g));
   const sections = [
     section("featured", "Featured", { "zh-CN": "精选", "zh-TW": "精選", ja: "注目" }, "row", topRows),
     section("games", "Games", { "zh-CN": "游戏", "zh-TW": "遊戲", ja: "ゲーム" }, "grid", games),
