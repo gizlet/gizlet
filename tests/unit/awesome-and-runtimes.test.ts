@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { findGenre } from "../../src/categories.ts";
-import { encodeListCursor, featured, getGizlet, listGizlets, listRuntimes, summary } from "../../src/db.ts";
+import { encodeListCursor, exploreFacets, featured, getGizlet, listGizlets, listRuntimes, summary } from "../../src/db.ts";
 import { GAME_PLATFORMS } from "../../src/schema.ts";
 import { createTestPg, testEnv } from "./pg-test.ts";
 
@@ -252,6 +252,27 @@ test("launchers have a shelf of their own: no platform lists them, and the count
     assert.equal(feat.platform_awesome_counts.service, 1);
     const sum = Object.values(feat.platform_awesome_counts).reduce((a, b) => a + b, 0);
     assert.equal(sum, 5, "every awesome gizlet is in exactly one bucket");
+
+    // Explore's facets: launchers once, under their own category, with no platform or genre rows,
+    // even one that also has another app tag; live (search) and materialized alike.
+    await seedApp(db.pool, { repo: "github.com/o/both", appId: "dev.o.both", name: "Both", category: "app", platform: null, tags: ["launcher", "utility"], flame: 2 });
+    const facetsOf = (rows: { kind: string; category: string; platform: string; tag: string; total_count: number }[]) =>
+      rows.filter((r) => r.total_count > 0).map((r) => `${r.kind}/${r.category}/${r.platform}/${r.tag}=${r.total_count}`).sort();
+    const want = [
+      "app/app/native/=1",
+      "app/app/native/utility=1",
+      "app/game/native/=1",
+      "app/game/native/action=1",
+      "app/launcher//=3",
+      "service///=1",
+      "service///network=1",
+    ];
+    assert.deepEqual(facetsOf(await exploreFacets(env, {})), want, "the live query");
+    await db.pool.query("REFRESH MATERIALIZED VIEW mv_explore_facets");
+    const mv = await db.pool.query("SELECT kind, category, platform, tag, total_count::int AS total_count FROM mv_explore_facets");
+    assert.deepEqual(facetsOf(mv.rows), want, "mv_explore_facets");
+    const utility = await listGizlets(env, { ...base, kind: "app", genres: [findGenre("utility")!], excludeGenres: [findGenre("launcher")!] });
+    assert.deepEqual(repos(utility), ["github.com/o/tool"], "an app genre lists no launchers, as its count says");
   } finally {
     await db.close();
   }

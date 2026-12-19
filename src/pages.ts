@@ -122,14 +122,16 @@ export async function exploreData(env: Env, lang: Locale, query: Record<string, 
   const f = exploreFilters(query);
   const offset = parseCursorOffset(query.cursor);
   const launchers = f.category === LAUNCHER.id;
-  const [rows, facets] = await Promise.all([
+  const [rows, buckets] = await Promise.all([
     listGizlets(env, {
       q: f.q,
       kind: f.kind,
       category: launchers ? "app" : f.category,
       platform: f.platform,
       genres: launchers ? [LAUNCHER] : f.genre ? [f.genre] : undefined,
-      excludeGenres: f.category === "app" ? [LAUNCHER] : undefined,
+      // Launchers are counted only under their own category (exploreFacets), so lists of apps,
+      // or of an app genre, leave them out too.
+      excludeGenres: f.category === "app" || (f.genre && !launchers) ? [LAUNCHER] : undefined,
       sort: f.sort,
       scope: f.picks ? "device" : "web",
       limit: pageSize + 1,
@@ -137,7 +139,6 @@ export async function exploreData(env: Env, lang: Locale, query: Record<string, 
     }),
     exploreFacets(env, { q: f.q }),
   ]);
-  const buckets = shelveLaunchers(facets);
   // The phone panel previews combinations across all pages without fetching each one. Keys are
   // platform then genre (empty = all), values are [published, store picks]. Send no individual rows.
   const totals: Record<string, Record<string, [number, number]>> = {};
@@ -203,37 +204,6 @@ export async function exploreData(env: Env, lang: Locale, query: Record<string, 
     genres: { game: genres("game"), app: genres("app"), service: genres("service") },
     gizlets: page.map((g) => card(env, summary(env, g))),
   };
-}
-
-/**
- * Explore's facets with launchers on a shelf of their own, as Explore lists them: each app
- * bucket's launchers move to one `launcher` bucket with no platform, and the launcher tag
- * leaves the apps' tags. A launcher's other tags still count under Apps.
- */
-export function shelveLaunchers(buckets: readonly ExploreFacetBucket[]): ExploreFacetBucket[] {
-  const moved = new Map<string, ExploreFacetBucket>();
-  for (const b of buckets) {
-    if (b.kind === "app" && b.category === "app" && b.tag === LAUNCHER.id) moved.set(b.platform, b);
-  }
-  if (!moved.size) return [...buckets];
-  const shelf: ExploreFacetBucket = { kind: "app", category: LAUNCHER.id, platform: "", tag: "", total_count: 0, listed_count: 0 };
-  const out: ExploreFacetBucket[] = [];
-  for (const b of buckets) {
-    if (b.kind !== "app" || b.category !== "app") {
-      out.push(b);
-      continue;
-    }
-    if (b.tag === LAUNCHER.id) {
-      shelf.total_count += b.total_count;
-      shelf.listed_count += b.listed_count;
-      continue;
-    }
-    const l = b.tag === "" ? moved.get(b.platform) : undefined;
-    const rest = l ? { ...b, total_count: b.total_count - l.total_count, listed_count: b.listed_count - l.listed_count } : b;
-    if (rest.total_count > 0 || rest.tag !== "") out.push(rest);
-  }
-  out.push(shelf);
-  return out;
 }
 
 const MAX_ABOUT_BYTES = 64 * 1024;

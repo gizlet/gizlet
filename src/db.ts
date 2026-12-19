@@ -1125,6 +1125,7 @@ export async function listGizlets(env: Env, query: ListQuery): Promise<GizletRow
 
 export interface ExploreFacetBucket {
   kind: Kind;
+  /** An app's canonical category, or `launcher` for launchers (counted there only, with no platform). */
   category: string;
   platform: string;
   /** Empty string `""` holds exact non-duplicated totals; non-empty holds a canonical genre ID. */
@@ -1193,16 +1194,32 @@ export async function exploreFacets(env: Env, query: { q?: string; picks?: boole
   if (query.q) where.push(searchCondition(query.q, bind));
   const rows = await queryAll<{ kind: Kind; category: string; platform: string; tag: string; total_count: number; listed_count: number }>(
     db,
-    `WITH base AS (
+    // Launchers are a category of their own, on no platform and with no genre rows, as in
+    // mv_explore_facets (migrations/pg/0021_explore_launcher_shelf.sql).
+    `WITH canon AS (
        SELECT
          repo,
          kind,
-         CASE WHEN kind = 'app' THEN gizlet_canonical_category(kind, category, tags) ELSE '' END AS category,
-         CASE WHEN kind = 'app' THEN COALESCE(platform, 'native') ELSE '' END AS platform,
-         (visibility = 'listed') AS listed,
+         platform,
+         visibility,
+         CASE WHEN kind = 'app' THEN gizlet_canonical_category(kind, category, tags) ELSE '' END AS ccat,
          gizlet_canonical_tags(repo, app_id, version, kind, category, tags) AS ctags
        FROM gizlets
        WHERE ${where.join(" AND ")}
+     ),
+     flagged AS (
+       SELECT *, (kind = 'app' AND ccat = 'app' AND ctags && ${bind([...LAUNCHER.tags])}::text[]) AS launcher
+       FROM canon
+     ),
+     base AS (
+       SELECT
+         repo,
+         kind,
+         CASE WHEN launcher THEN '${LAUNCHER.id}' ELSE ccat END AS category,
+         CASE WHEN kind = 'app' AND NOT launcher THEN COALESCE(platform, 'native') ELSE '' END AS platform,
+         (visibility = 'listed') AS listed,
+         ctags
+       FROM flagged
      ),
      gmap(gkind, gcat, raw_tag, genre_id) AS (${GENRE_TAG_MAP_SQL})
      SELECT kind, category, platform, ''::text AS tag,
