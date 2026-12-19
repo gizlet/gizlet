@@ -1394,6 +1394,7 @@ export default {
       allTags: "全部標籤",
       games: "遊戲",
       apps: "應用與工具",
+      launchers: "啟動器",
       services: "服務",
       sort: "排序",
       sorts: { default: "預設", likes: "最多讚", updated: "最新", downloads: "下載最多", comments: "討論最多" },

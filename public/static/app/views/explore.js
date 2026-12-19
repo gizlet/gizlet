@@ -49,7 +49,7 @@ function phoneFilters({ f, platforms, filters }, t) {
     <summary>${title}</summary>
     <div class="filter-choices" data-totals="${JSON.stringify(totals)}" data-current="${JSON.stringify(f)}">
       <fieldset><legend>${x.show}</legend>${choice("picks", false, x.allPublished)}${choice("picks", true, x.picksOnly)}</fieldset>
-      ${f.kind === "app" ? html`<fieldset><legend>${x.platforms}</legend>${choice("platform", undefined, x.allPlatforms)}${platforms.map(({ id }) => choice("platform", id, x.platformNames[id] ?? id))}</fieldset>` : ""}
+      ${f.kind === "app" && platforms.length ? html`<fieldset><legend>${x.platforms}</legend>${choice("platform", undefined, x.allPlatforms)}${platforms.map(({ id }) => choice("platform", id, x.platformNames[id] ?? id))}</fieldset>` : ""}
       ${tags.length ? html`<fieldset><legend>${x.tags}</legend>${choice("genre", undefined, x.allTags)}${tags.map(({ id, name }) => choice("genre", id, name))}</fieldset>` : ""}
     </div>
   </details>
@@ -74,10 +74,12 @@ export function render(d, { t, lang }) {
       <li>${categoryLink(undefined, undefined, x.allCategories, counts.all, x.all)}</li>
       <li>${categoryLink("app", "game", x.games, counts.games)}</li>
       <li>${categoryLink("app", "app", x.apps, counts.apps, e.apps)}</li>
+      ${counts.launchers || f.category === "launcher" ? html`<li>${categoryLink("app", "launcher", x.launchers, counts.launchers ?? 0)}</li>` : ""}
       <li>${categoryLink("service", undefined, x.services, counts.services)}</li>
     </ul>
   </nav>`;
-  const allPlatformCount = f.category === "game" ? counts.games : f.category === "app" ? counts.apps : counts.games + counts.apps;
+  // Launchers are on no platform (src/categories.ts LAUNCHER): only All platforms of all apps has them.
+  const allPlatformCount = f.category === "game" ? counts.games : f.category === "app" ? counts.apps : counts.games + counts.apps + (counts.launchers ?? 0);
   const platformBar = f.kind === "app" && Array.isArray(d.platforms) && d.platforms.length
     ? html`<nav class="explore-platforms navlist" aria-label="${x.platforms}">
       <ul>

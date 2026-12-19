@@ -1394,6 +1394,7 @@ export default {
       allTags: "全部标签",
       games: "游戏",
       apps: "应用",
+      launchers: "启动器",
       services: "服务",
       sort: "排序",
       sorts: { default: "默认", likes: "最多点赞", updated: "最新", downloads: "下载最多", comments: "讨论最多" },

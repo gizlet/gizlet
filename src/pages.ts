@@ -3,7 +3,7 @@
  * a page (src/site.ts), or sends it as JSON to the browser, which renders the same views. Art comes
  * sized for the web (src/device-art.ts, `~web`).
  */
-import { canonicalCategory, findGenre, genrePlace, GENRES, LEARNING, type Genre } from "./categories";
+import { canonicalCategory, findGenre, genrePlace, GENRES, LAUNCHER, LEARNING, type Genre } from "./categories";
 import type { CardData } from "./card";
 import { listComments } from "./community";
 import {
@@ -90,31 +90,46 @@ function exploreFilters(query: Record<string, string | undefined>) {
   const asKind = DISCOVERY_KINDS.includes(query.kind as Kind) ? (query.kind as Kind) : undefined;
   const requestedCategory = query.category && canonicalCategory(query.category);
   // A category is an app's; asking for one (as links from before kinds did) asks for apps.
-  const category = asKind !== "service" && CATEGORIES.includes(requestedCategory as Category) ? (requestedCategory as Category) : undefined;
+  // `launcher` is Explore's own: launchers, which Apps and the platforms leave out.
+  const category: ExploreCategory | undefined =
+    asKind !== "service" && (CATEGORIES.includes(requestedCategory as Category) || requestedCategory === LAUNCHER.id)
+      ? (requestedCategory as ExploreCategory)
+      : undefined;
   const requestedPlatform = query.platform?.trim().toLowerCase();
   const platform =
-    asKind !== "service" && GAME_PLATFORMS.includes(requestedPlatform as GamePlatform)
+    asKind !== "service" && category !== LAUNCHER.id && GAME_PLATFORMS.includes(requestedPlatform as GamePlatform)
       ? (requestedPlatform as GamePlatform)
       : undefined;
   const kind = asKind ?? (category || platform ? "app" : undefined);
-  const genre = findGenre(query.genre) ?? (query.category === "learning" && kind === "app" ? LEARNING : undefined);
-  const sorts = SORTS as readonly Sort[];
-  const sort: Sort = sorts.includes(query.sort as Sort) ? (query.sort as Sort) : sorts[0]!;
-  return { q, kind, category, platform, genre, sort, picks: query.picks === "1" };
+  // Launchers have no subcategories of their own; a link to the old launcher tag opens their category.
+  const askedGenre = findGenre(query.genre) ?? (query.category === "learning" && kind === "app" ? LEARNING : undefined);
+  if (askedGenre === LAUNCHER && kind !== "service") return { q, kind: "app" as Kind, category: LAUNCHER.id as ExploreCategory, platform: undefined, genre: undefined, sort: sortOf(query), picks: query.picks === "1" };
+  const genre = category === LAUNCHER.id ? undefined : askedGenre;
+  return { q, kind, category, platform, genre, sort: sortOf(query), picks: query.picks === "1" };
 }
+
+function sortOf(query: Record<string, string | undefined>): Sort {
+  const sorts = SORTS as readonly Sort[];
+  return sorts.includes(query.sort as Sort) ? (query.sort as Sort) : sorts[0]!;
+}
+
+/** Explore's categories: the apps' own, and launchers (categories.ts LAUNCHER), shown beside them. */
+type ExploreCategory = Category | "launcher";
 
 /** Explore (public/static/app/views/explore.js): a page of gizlets and the counts for its filters. */
 export async function exploreData(env: Env, lang: Locale, query: Record<string, string | undefined>) {
   const pageSize = Math.min(Math.max(Number.parseInt(env.EXPLORE_PAGE_SIZE ?? "", 10) || 24, 1), 100);
   const f = exploreFilters(query);
   const offset = parseCursorOffset(query.cursor);
-  const [rows, buckets] = await Promise.all([
+  const launchers = f.category === LAUNCHER.id;
+  const [rows, facets] = await Promise.all([
     listGizlets(env, {
       q: f.q,
       kind: f.kind,
-      category: f.category,
+      category: launchers ? "app" : f.category,
       platform: f.platform,
-      genres: f.genre ? [f.genre] : undefined,
+      genres: launchers ? [LAUNCHER] : f.genre ? [f.genre] : undefined,
+      excludeGenres: f.category === "app" ? [LAUNCHER] : undefined,
       sort: f.sort,
       scope: f.picks ? "device" : "web",
       limit: pageSize + 1,
@@ -122,6 +137,7 @@ export async function exploreData(env: Env, lang: Locale, query: Record<string, 
     }),
     exploreFacets(env, { q: f.q }),
   ]);
+  const buckets = shelveLaunchers(facets);
   // The phone panel previews combinations across all pages without fetching each one. Keys are
   // platform then genre (empty = all), values are [published, store picks]. Send no individual rows.
   const totals: Record<string, Record<string, [number, number]>> = {};
@@ -135,7 +151,7 @@ export async function exploreData(env: Env, lang: Locale, query: Record<string, 
     }
   }
   const val = (b: ExploreFacetBucket) => (f.picks ? b.listed_count : b.total_count);
-  const count = (where: { kind?: Kind; category?: Category; platform?: GamePlatform; genre?: Genre }) => {
+  const count = (where: { kind?: Kind; category?: ExploreCategory; platform?: GamePlatform; genre?: Genre }) => {
     const wantedTag = where.genre ? where.genre.id : "";
     let n = 0;
     for (const b of buckets) {
@@ -148,7 +164,7 @@ export async function exploreData(env: Env, lang: Locale, query: Record<string, 
     return n;
   };
   const genres = (under: Genre["under"]) =>
-    GENRES.filter((g) => g.under === under)
+    GENRES.filter((g) => g.under === under && g !== LAUNCHER)
       .map((g) => ({
         g,
         n: count({
@@ -173,19 +189,51 @@ export async function exploreData(env: Env, lang: Locale, query: Record<string, 
       all: count({}),
       games: count({ kind: "app", category: "game" }),
       apps: count({ kind: "app", category: "app" }),
+      launchers: count({ kind: "app", category: "launcher" }),
       services: count({ kind: "service" }),
     },
     filters: {
       totals,
       tags: GENRES.filter((g) => totals[""]?.[g.id] || g === f.genre).map((g) => ({ id: g.id, name: g.names[lang] })),
     },
-    platforms: GAME_PLATFORMS.map((id) => ({
+    platforms: launchers ? [] : GAME_PLATFORMS.map((id) => ({
       id,
       n: count({ kind: "app", ...(f.category ? { category: f.category } : {}), platform: id }),
     })),
     genres: { game: genres("game"), app: genres("app"), service: genres("service") },
     gizlets: page.map((g) => card(env, summary(env, g))),
   };
+}
+
+/**
+ * Explore's facets with launchers on a shelf of their own, as Explore lists them: each app
+ * bucket's launchers move to one `launcher` bucket with no platform, and the launcher tag
+ * leaves the apps' tags. A launcher's other tags still count under Apps.
+ */
+export function shelveLaunchers(buckets: readonly ExploreFacetBucket[]): ExploreFacetBucket[] {
+  const moved = new Map<string, ExploreFacetBucket>();
+  for (const b of buckets) {
+    if (b.kind === "app" && b.category === "app" && b.tag === LAUNCHER.id) moved.set(b.platform, b);
+  }
+  if (!moved.size) return [...buckets];
+  const shelf: ExploreFacetBucket = { kind: "app", category: LAUNCHER.id, platform: "", tag: "", total_count: 0, listed_count: 0 };
+  const out: ExploreFacetBucket[] = [];
+  for (const b of buckets) {
+    if (b.kind !== "app" || b.category !== "app") {
+      out.push(b);
+      continue;
+    }
+    if (b.tag === LAUNCHER.id) {
+      shelf.total_count += b.total_count;
+      shelf.listed_count += b.listed_count;
+      continue;
+    }
+    const l = b.tag === "" ? moved.get(b.platform) : undefined;
+    const rest = l ? { ...b, total_count: b.total_count - l.total_count, listed_count: b.listed_count - l.listed_count } : b;
+    if (rest.total_count > 0 || rest.tag !== "") out.push(rest);
+  }
+  out.push(shelf);
+  return out;
 }
 
 const MAX_ABOUT_BYTES = 64 * 1024;

@@ -1394,6 +1394,7 @@ export default {
       allTags: "すべてのタグ",
       games: "ゲーム",
       apps: "アプリとツール",
+      launchers: "ランチャー",
       services: "サービス",
       sort: "並べ替え",
       sorts: { default: "デフォルト", likes: "いいねが多い順", updated: "新着順", downloads: "ダウンロード数順", comments: "コメントが多い順" },

@@ -195,11 +195,20 @@ test("gizlet.toml: permissions, for apps only, each once", () => {
 });
 
 test("gizlet.toml: launcher is a subcategory of apps", () => {
-  const launcher = parseGizletToml(`category = "app"\nsubcategories = ["launcher"]\n${minimal}`);
+  const launcher = parseGizletToml(`category = "app"\nsubcategories = ["launcher"]\npermissions = ["apps.read"]\n${minimal}`);
   assert.deepEqual(launcher.tags, ["launcher"]);
   assert.equal(launcher.category, "app");
-  assert.deepEqual(parseGizletToml(`category = "app"\ntags = ["home-screen"]\n${minimal}`).tags, ["launcher"]);
-  assert.throws(() => parseGizletToml(`category = "game"\nsubcategories = ["launcher"]\n${minimal}`), /launcher/);
+  assert.deepEqual(parseGizletToml(`category = "app"\ntags = ["home-screen"]\npermissions = ["apps.launch"]\n${minimal}`).tags, ["launcher"]);
+  assert.throws(() => parseGizletToml(`category = "game"\nsubcategories = ["launcher"]\npermissions = ["apps.read"]\n${minimal}`), /launcher/);
+});
+
+test("gizlet.toml: a launcher must be able to be a home screen", () => {
+  const needs = /subcategories "launcher" needs permissions with apps\.read or apps\.launch/;
+  assert.throws(() => parseGizletToml(`subcategories = ["launcher"]\n${minimal}`), needs);
+  assert.throws(() => parseGizletToml(`subcategories = ["launcher"]\npermissions = ["status.read", "system.open"]\n${minimal}`), needs);
+  assert.throws(() => parseGizletToml(`tags = ["home-screen"]\n${minimal}`), needs, "legacy tags count too");
+  assert.deepEqual(parseGizletToml(`subcategories = ["launcher", "utility"]\npermissions = ["status.read", "apps.launch"]\n${minimal}`).tags, ["utility", "launcher"]);
+  assert.deepEqual(parseGizletToml(`subcategories = ["utility"]\npermissions = ["apps.read"]\n${minimal}`).permissions, ["apps.read"], "apps.read alone does not make an app a launcher");
 });
 
 test("gizlet.toml: a service's settings program", () => {

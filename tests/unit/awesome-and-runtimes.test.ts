@@ -212,14 +212,46 @@ test("awesome flag filters without touching marks/score, mark=awesome stays no-o
     const p3 = await listGizlets(env, { channel: "stable", sort: "newest", limit: 2, cursor: cur2 });
     assert.deepEqual(p3, []);
 
-    // featured.platform_awesome_counts includes all 13 GAME_PLATFORMS + service
+    // featured.platform_awesome_counts includes all 13 GAME_PLATFORMS + service + launcher
     const feat = await featured(env, { target: TARGET, tier: "lite" }, "stable");
-    assert.equal(Object.keys(feat.platform_awesome_counts).length, GAME_PLATFORMS.length + 1);
+    assert.equal(Object.keys(feat.platform_awesome_counts).length, GAME_PLATFORMS.length + 2);
+    assert.equal(feat.platform_awesome_counts.launcher, 0);
     assert.equal(feat.platform_awesome_counts.native, 1);
     assert.equal(feat.platform_awesome_counts.port, 1);
     assert.equal(feat.platform_awesome_counts.service, 1);
     assert.equal(feat.platform_awesome_counts.gba, 0);
     assert.equal(feat.hero.some((g) => g.kind === "runtime"), false);
+  } finally {
+    await db.close();
+  }
+});
+
+test("launchers have a shelf of their own: no platform lists them, and the counts stay disjoint", async () => {
+  const db = await createTestPg();
+  const env = testEnv(db.pool);
+  try {
+    await seedApp(db.pool, { repo: "github.com/o/game", appId: "dev.o.game", name: "Game", platform: null, tags: ["action"], awesome: true, flame: 30 });
+    await seedApp(db.pool, { repo: "github.com/o/tool", appId: "dev.o.tool", name: "Tool", category: "app", platform: "native", tags: ["utility"], awesome: true, flame: 20 });
+    await seedApp(db.pool, { repo: "github.com/o/shelf", appId: "dev.o.shelf", name: "Shelf", category: "app", platform: null, tags: ["launcher"], awesome: true, flame: 10 });
+    // A legacy alias counts as the launcher tag too.
+    await seedApp(db.pool, { repo: "github.com/o/home", appId: "dev.o.home", name: "Home", category: "app", platform: "native", tags: ["home-screen"], awesome: true, flame: 5 });
+    await seedApp(db.pool, { repo: "github.com/o/svc", appId: "dev.o.svc", name: "Svc", kind: "service", category: "app", tags: ["network"], awesome: true, flame: 1 });
+
+    const repos = (rows: { repo: string }[]) => rows.map((g) => g.repo);
+    const base = { channel: "stable" as const, sort: "fame" as const, limit: 20 };
+    assert.deepEqual(repos(await listGizlets(env, { ...base, platform: "native" })), ["github.com/o/game", "github.com/o/tool"], "native leaves launchers out");
+    assert.deepEqual(repos(await listGizlets(env, { ...base, kind: "app", category: "app", platform: "native" })), ["github.com/o/tool"]);
+    assert.deepEqual(repos(await listGizlets(env, { ...base, kind: "app", category: "app", genres: [findGenre("launcher")!] })), ["github.com/o/shelf", "github.com/o/home"], "the shelf the handheld's Launchers card asks for");
+    assert.deepEqual(repos(await listGizlets(env, { ...base, kind: "app", category: "app" })), ["github.com/o/tool", "github.com/o/shelf", "github.com/o/home"], "category=app keeps launchers for older clients");
+    assert.deepEqual(repos(await listGizlets(env, { ...base, kind: "app", category: "app", excludeGenres: [findGenre("launcher")!] })), ["github.com/o/tool"]);
+    assert.equal((await listGizlets(env, base)).length, 5, "everything still lists them");
+
+    const feat = await featured(env, { target: TARGET, tier: "lite" }, "stable");
+    assert.equal(feat.platform_awesome_counts.native, 2);
+    assert.equal(feat.platform_awesome_counts.launcher, 2);
+    assert.equal(feat.platform_awesome_counts.service, 1);
+    const sum = Object.values(feat.platform_awesome_counts).reduce((a, b) => a + b, 0);
+    assert.equal(sum, 5, "every awesome gizlet is in exactly one bucket");
   } finally {
     await db.close();
   }

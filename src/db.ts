@@ -1,6 +1,6 @@
 import type { Env } from "./env";
-import { GENRES, LEARNING, type Genre } from "./categories.ts";
-import { appCategoryCondition, genreCondition } from "./catalog-filters.ts";
+import { GENRES, LAUNCHER, LEARNING, type Genre } from "./categories.ts";
+import { appCategoryCondition, genreCondition, notGenreCondition, platformCondition } from "./catalog-filters.ts";
 import { deviceArtUrl } from "./device-art.ts";
 import {
   asJson,
@@ -824,6 +824,8 @@ export interface ListQuery {
   awesome?: boolean;
   hero?: boolean;
   genres?: readonly Genre[];
+  /** Leaves out gizlets in any of these genres (Explore's Apps leave out launchers, which have their own category). */
+  excludeGenres?: readonly Genre[];
   sort?: ListSort;
   scope?: "device" | "web" | "developer";
   channel?: Channel;
@@ -1086,11 +1088,8 @@ export async function listGizlets(env: Env, query: ListQuery): Promise<GizletRow
   where.push(...deviceConditions("gizlets", query, bind, query.channel));
   if (query.category === "learning") where.push(genreCondition(LEARNING, bind));
   else if (query.category) where.push(appCategoryCondition(query.category, bind));
-  if (query.platform) {
-    if (query.kind !== "app") where.push(`gizlets.kind = 'app'`);
-    if (query.platform === "native") where.push(`(gizlets.platform = 'native' OR gizlets.platform IS NULL)`);
-    else where.push(`gizlets.platform = ${bind(query.platform)}`);
-  }
+  if (query.platform) where.push(platformCondition(query.platform, bind));
+  if (query.excludeGenres?.length) where.push(...query.excludeGenres.map((genre) => notGenreCondition(genre, bind)));
   if (query.owner) where.push(`lower(gizlets.owner) = lower(${bind(query.owner)})`);
   if (query.host) where.push(`gizlets.repo LIKE ${bind(`${query.host}/%`)}`);
   if (query.ownerUserId) {
@@ -1264,9 +1263,12 @@ export async function featured(env: Env, filter: DeviceFilter = {}, channel?: Ch
     run(() => `gizlets.kind = 'service'`, rankOrder, 24),
     run(() => "", `gizlets.updated_at DESC, gizlets.repo ASC`, 12),
     run(() => `gizlets.downloads > 0`, `gizlets.downloads DESC, gizlets.updated_at DESC, gizlets.repo ASC`, 12),
+    // One bucket each, so the cards' counts add up: services, launchers (whatever their platform), then platforms.
     queryAll<{ key: string; n: string | number }>(
       db,
-      `SELECT CASE WHEN gizlets.kind = 'service' THEN 'service' ELSE COALESCE(gizlets.platform, 'native') END AS key,
+      `SELECT CASE WHEN gizlets.kind = 'service' THEN 'service'
+                   WHEN COALESCE(${genreCondition(LAUNCHER, countBinder.bind)}, false) THEN 'launcher'
+                   ELSE COALESCE(gizlets.platform, 'native') END AS key,
               COUNT(*)::bigint AS n
          FROM gizlets
         WHERE ${countConds.join(" AND ")}
@@ -1277,6 +1279,7 @@ export async function featured(env: Env, filter: DeviceFilter = {}, channel?: Ch
   const platform_awesome_counts: Record<string, number> = {};
   for (const p of GAME_PLATFORMS) platform_awesome_counts[p] = 0;
   platform_awesome_counts.service = 0;
+  platform_awesome_counts.launcher = 0;
   for (const row of countRows) {
     if (Object.prototype.hasOwnProperty.call(platform_awesome_counts, row.key)) {
       platform_awesome_counts[row.key] = Number(row.n);

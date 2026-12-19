@@ -3,7 +3,7 @@
  * (docs/gizlet-toml.md). The registry reads it at a release's tag.
  */
 import { parse as parseToml } from "smol-toml";
-import { canonicalCategory, EMULATOR, findGenre, GENRES, inGenre, subcategoryIds } from "./categories.ts";
+import { canonicalCategory, EMULATOR, findGenre, GENRES, inGenre, LAUNCHER, LAUNCHER_PERMISSIONS, subcategoryIds } from "./categories.ts";
 import { hostedRef, HOSTED_HOST, refOfKey } from "./repo.ts";
 
 export type Tier = "lite" | "full";
@@ -884,6 +884,10 @@ export function parseSpec(o: Table): GizletToml {
   if (typeof publish !== "boolean") throw new IndexError("publish must be true or false");
   const background = parseBackground(o.background, kind);
   const permissions = parsePermissions(o.permissions, kind);
+  // The Launchers shelf lists only apps a profile can actually choose as its home screen.
+  if (tags.includes(LAUNCHER.id) && !permissions.some((p) => (LAUNCHER_PERMISSIONS as readonly string[]).includes(p))) {
+    throw new IndexError(`subcategories "launcher" needs permissions with ${LAUNCHER_PERMISSIONS.join(" or ")}: without them Gizlet OS cannot use the app as a home screen`);
+  }
   const about = langMap(o.about, "about", 200);
   for (const [k, p] of Object.entries(about)) {
     if (!isRepoPath(p) || !/\.md$/i.test(p)) throw new IndexError(`about.${k} must be the repository path of a .md file`);
