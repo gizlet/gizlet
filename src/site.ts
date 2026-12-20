@@ -19,7 +19,7 @@ import { blogFeed, blogMapData, blogMarkdown, blogOverviewData, blogPostData, bl
 import { CARD_FRAMES, cardData, cardImage, cardJson, cardUrl, parseCardQuery, RenderUnavailable } from "./card";
 import { CardBusy } from "./card-image";
 import { getProfile, KEEP_REVISIONS, listRevisions, readRevision } from "./cloud";
-import { isWebHidden, parse, storeArtUrl, type GizletRow } from "./db";
+import { ART_REVISION_COL, isWebHidden, parse, storeArtUrl, type GizletRow } from "./db";
 import type { Env } from "./env";
 import { pgRead, queryAll, queryOne } from "./pg";
 import { findHandheld, handheldData, installData, portProgress, wantCounts } from "./devices";
@@ -543,9 +543,9 @@ site.get("/:at{@[A-Za-z0-9][A-Za-z0-9-]{0,38}}", async (c) => {
 site.get("/_patterns.css", async (c) => {
   const repos = [...new Set(c.req.queries("r") ?? [])].filter((r) => /^(?:github\.com|gizlet\.io)\/[a-z0-9_.-]+\/[a-z0-9_.-]+$/.test(r)).slice(0, MAX_THEMES);
   if (!repos.length) return c.notFound();
-  const results = await queryAll<Pick<GizletRow, "repo" | "visibility" | "publish" | "private"> & { latest_tag: string; pattern: string }>(
+  const results = await queryAll<Pick<GizletRow, "repo" | "visibility" | "publish" | "private" | "art_revision"> & { latest_tag: string; pattern: string }>(
     pgRead(c.env),
-    `SELECT repo, latest_tag, pattern, visibility, publish, private FROM gizlets
+    `SELECT repo, latest_tag, pattern, visibility, publish, private, ${ART_REVISION_COL} FROM gizlets
       WHERE repo = ANY($1::text[]) AND visibility NOT IN ('unpublished', 'blocked') AND pattern IS NOT NULL AND latest_tag IS NOT NULL`,
     [repos],
   );

@@ -48,7 +48,10 @@ async function routeRequest(
   if (env.STORE_ART_CDNS && request.headers.has("x-forwarded-host")) {
     const client = resolveClient(request, env);
     const cdn = client.viaMirror && env.STORE_ART_CDNS[client.site];
-    if (cdn) env = { ...env, STORE_ART_ORIGIN: `https://${cdn}/assets` };
+    // Both ends must agree. The incoming header cannot supply an arbitrary asset host.
+    if (cdn && request.headers.get("x-gizlet-store-art-cdn") === cdn) {
+      env = { ...env, STORE_ART_ORIGIN: `https://${cdn}/assets` };
+    }
   }
   if (url.pathname === "/api/v1" || url.pathname.startsWith("/api/v1/")) return api.fetch(request, env, ctx);
   // Browsers and crawlers ask for /favicon.ico whatever the page links.

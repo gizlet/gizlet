@@ -100,6 +100,7 @@ export interface GizletRow {
   about: Record<string, string> | string;
   controls: Control[] | string;
   latest_tag: string | null;
+  art_revision?: string | null;
   stable_tag: string | null;
   previous_stable_tag: string | null;
   version: string | null;
@@ -135,12 +136,19 @@ export interface GizletRow {
   rank_score?: number;
 }
 
+/** Re-indexing increments revision. Recreating a pruned tag starts at 1 with a new publication time. */
+export const ART_REVISION_SQL = `r.revision::text || '.' || (EXTRACT(EPOCH FROM r.published_at) * 1000)::bigint::text`;
+
+/** Read the displayed tag's pin in the same query as its artwork, without a round trip per card. */
+export const ART_REVISION_COL = `(SELECT ${ART_REVISION_SQL} FROM releases r
+  WHERE r.repo = gizlets.repo AND r.tag = gizlets.latest_tag AND r.status = 'ready') AS art_revision`;
+
 /** Explicit column projection for catalog cards (skips TOASTed `about`, `screenshots`, `controls`, `links`, `search_text`). */
 export const SUMMARY_COLS = `
   gizlets.repo, gizlets.owner, gizlets.name_repo, gizlets.repository_id, gizlets.app_id,
   gizlets.name, gizlets.names, gizlets.description, gizlets.descriptions,
   gizlets.kind, gizlets.category, gizlets.tags, gizlets.color, gizlets.license,
-  gizlets.icon, gizlets.cover, gizlets.pattern,
+  gizlets.icon, gizlets.cover, gizlets.pattern, ${ART_REVISION_COL},
   gizlets.latest_tag, gizlets.stable_tag, gizlets.previous_stable_tag, gizlets.version,
   gizlets.targets, gizlets.tiers, gizlets.downloads,
   gizlets.visibility, gizlets.visibility_reason, gizlets.visibility_locked,
@@ -310,9 +318,9 @@ export function publicStoreArt(g: ArtSource): boolean {
 }
 
 /** Originals and resized artwork share a path on the site and the mirror's CDN. */
-export function storeArtUrl(env: Env, g: ArtSource & { repo: string }, tag: string, file: string): string {
-  const base = env.STORE_ART_ORIGIN && publicStoreArt(g) ? env.STORE_ART_ORIGIN : env.DL_ORIGIN;
-  return releaseFileUrl(base, g.repo, tag, file);
+export function storeArtUrl(env: Env, g: ArtSource & Pick<GizletRow, "repo" | "art_revision">, tag: string, file: string): string {
+  if (!env.STORE_ART_ORIGIN || !publicStoreArt(g) || !g.art_revision) return dlUrl(env, g.repo, tag, file);
+  return `${releaseFileUrl(env.STORE_ART_ORIGIN, g.repo, tag, file)}?rev=${g.art_revision}`;
 }
 
 /** A gizlet's flame: its Fame over every season, with the downloads counted before seasons (src/fame.ts). */
@@ -370,6 +378,7 @@ export function summary(env: Env, g: GizletRow) {
     device_cover_url: g.cover && g.latest_tag ? storeArtUrl(env, g, g.latest_tag, `${DEVICE_DIR}/cover.png`) : null,
     version: g.version,
     tag: g.latest_tag,
+    ...(env.STORE_ART_ORIGIN && publicStoreArt(g) && g.art_revision ? { art_revision: g.art_revision } : {}),
     created_at: new Date(g.created_at).toISOString(),
     updated_at: new Date(g.updated_at).toISOString(),
     targets,
@@ -472,13 +481,12 @@ export function packageJson(env: Env, p: PackageRow, pkgSpec?: PackageSpec, rele
 }
 
 export async function getGizlet(env: Env, repo: string, exec?: PgExecutor): Promise<GizletRow | null> {
-  const row = await queryOne(exec ?? pgWrite(env), "SELECT * FROM gizlets WHERE repo = $1", [repo]);
+  const row = await queryOne(exec ?? pgWrite(env), `SELECT *${env.STORE_ART_ORIGIN ? `, ${ART_REVISION_COL}` : ""} FROM gizlets WHERE repo = $1`, [repo]);
   return row ? normalizeGizletRow(row) : null;
 }
 
 export async function getGizletRead(env: Env, repo: string): Promise<GizletRow | null> {
-  const row = await queryOne(pgRead(env), "SELECT * FROM gizlets WHERE repo = $1", [repo]);
-  return row ? normalizeGizletRow(row) : null;
+  return getGizlet(env, repo, pgRead(env));
 }
 
 export async function getPackages(env: Env, repo: string, tag: string, exec?: PgExecutor): Promise<PackageRow[]> {
@@ -739,7 +747,7 @@ export const releaseAssetKey = (repo: string, tag: string, revision: number) => 
 export async function fetchGizletsBatch(env: Env, repos: readonly string[]): Promise<GizletRow[]> {
   const unique = [...new Set(repos)];
   if (!unique.length) return [];
-  const rows = await queryAll(pgRead(env), "SELECT * FROM gizlets WHERE repo = ANY($1::text[])", [unique]);
+  const rows = await queryAll(pgRead(env), `SELECT *, ${ART_REVISION_COL} FROM gizlets WHERE repo = ANY($1::text[])`, [unique]);
   return rows.map(normalizeGizletRow);
 }
 

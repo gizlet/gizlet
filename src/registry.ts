@@ -2,8 +2,8 @@
 import { WEB_TARGET } from "./check";
 import {
   channelState,
+  getGizlet,
   isBlocked,
-  normalizeGizletRow,
   normalizeReleaseRow,
   notBlocked,
   parse,
@@ -471,8 +471,7 @@ export function scheduleRefreshIfStale(env: Env, g: GizletRow, ref: RepoRef, ctx
  */
 export async function ensureGizlet(env: Env, ref: RepoRef, ctx?: Waiter): Promise<GizletRow | null> {
   const db = pgWrite(env);
-  const raw = await queryOne<Record<string, unknown>>(db, "SELECT * FROM gizlets WHERE repo = $1", [ref.key]);
-  const g = raw ? normalizeGizletRow(raw) : null;
+  const g = await getGizlet(env, ref.key, db);
   // A hosted gizlet changes only when its developer submits a build: there is nothing to look up.
   if (isHostedKey(ref.key)) return g && (g.latest_tag || isBlocked(g.visibility)) ? g : null;
   if (g?.latest_tag) {
@@ -502,8 +501,7 @@ export async function ensureGizlet(env: Env, ref: RepoRef, ctx?: Waiter): Promis
     }
     throw e;
   }
-  const freshRaw = await queryOne<Record<string, unknown>>(db, "SELECT * FROM gizlets WHERE repo = $1", [ref.key]);
-  const fresh = freshRaw ? normalizeGizletRow(freshRaw) : null;
+  const fresh = await getGizlet(env, ref.key, db);
   return fresh?.latest_tag ? fresh : null;
 }
 

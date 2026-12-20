@@ -41,6 +41,7 @@ GET {{base}}/api/v1/gizlets/github.com/fixture-org/secret-gizlet
 CF-Connecting-IP: 198.51.100.250
 X-Gizlet-Client-IP: 203.0.113.11
 X-Forwarded-Host: gizlet.cc
+X-Gizlet-Store-Art-CDN: dl.gizway.com
 HTTP 200
 [Asserts]
 body not contains "dl.gizway.com"

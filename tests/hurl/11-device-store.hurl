@@ -82,22 +82,29 @@ GET {{base}}/api/v1/gizlets?q=hello
 CF-Connecting-IP: 198.51.100.250
 X-Gizlet-Client-IP: 203.0.113.11
 X-Forwarded-Host: gizlet.cc
+X-Gizlet-Store-Art-CDN: dl.gizway.com
 HTTP 200
+[Captures]
+hello_rev: jsonpath "$.gizlets[0].art_revision"
 [Asserts]
-jsonpath "$.gizlets[0].device_icon_url" == "https://dl.gizway.com/assets/github.com/fixture-org/hello-gizlet/v0.2.0/~device/icon.png"
-jsonpath "$.gizlets[0].cover_url" == "https://dl.gizway.com/assets/github.com/fixture-org/hello-gizlet/v0.2.0/store/cover.png"
+variable "hello_rev" matches /^[0-9]+\.[0-9]+$/
+jsonpath "$.gizlets[0].device_icon_url" == "https://dl.gizway.com/assets/github.com/fixture-org/hello-gizlet/v0.2.0/~device/icon.png?rev={{hello_rev}}"
+jsonpath "$.gizlets[0].cover_url" == "https://dl.gizway.com/assets/github.com/fixture-org/hello-gizlet/v0.2.0/store/cover.png?rev={{hello_rev}}"
 
 GET {{base}}/api/v1/gizlets/github.com/fixture-org/rocket-snail
 CF-Connecting-IP: 198.51.100.250
 X-Gizlet-Client-IP: 203.0.113.11
 X-Forwarded-Host: gizlet.cc
+X-Gizlet-Store-Art-CDN: dl.gizway.com
 HTTP 200
+[Captures]
+rev: jsonpath "$.art_revision"
 [Asserts]
-jsonpath "$.icon_url" == "https://dl.gizway.com/assets/github.com/fixture-org/rocket-snail/v0.1.0/store/icon.png"
-jsonpath "$.device_cover_url" == "https://dl.gizway.com/assets/github.com/fixture-org/rocket-snail/v0.1.0/~device/cover.png"
-jsonpath "$.pattern_url" == "https://dl.gizway.com/assets/github.com/fixture-org/rocket-snail/v0.1.0/store/pattern.png"
-jsonpath "$.screenshots[0]" == "https://dl.gizway.com/assets/github.com/fixture-org/rocket-snail/v0.1.0/store/screenshots/planet.jpg"
-jsonpath "$.device_screenshots[0]" == "https://dl.gizway.com/assets/github.com/fixture-org/rocket-snail/v0.1.0/~device/screenshot-1.png"
+jsonpath "$.icon_url" == "https://dl.gizway.com/assets/github.com/fixture-org/rocket-snail/v0.1.0/store/icon.png?rev={{rev}}"
+jsonpath "$.device_cover_url" == "https://dl.gizway.com/assets/github.com/fixture-org/rocket-snail/v0.1.0/~device/cover.png?rev={{rev}}"
+jsonpath "$.pattern_url" == "https://dl.gizway.com/assets/github.com/fixture-org/rocket-snail/v0.1.0/store/pattern.png?rev={{rev}}"
+jsonpath "$.screenshots[0]" == "https://dl.gizway.com/assets/github.com/fixture-org/rocket-snail/v0.1.0/store/screenshots/planet.jpg?rev={{rev}}"
+jsonpath "$.device_screenshots[0]" == "https://dl.gizway.com/assets/github.com/fixture-org/rocket-snail/v0.1.0/~device/screenshot-1.png?rev={{rev}}"
 jsonpath "$.about_urls.en" == "https://gizlet.io/assets/github.com/fixture-org/rocket-snail/v0.1.0/store/about.en.md"
 jsonpath "$.packages[0].url" startsWith "https://gizlet.io/assets/github.com/fixture-org/rocket-snail/v0.1.0/"
 jsonpath "$.packages[0].url" contains ".gzl?sha256="
@@ -107,24 +114,76 @@ GET {{base}}/_data/en/github.com/fixture-org/rocket-snail
 CF-Connecting-IP: 198.51.100.250
 X-Gizlet-Client-IP: 203.0.113.11
 X-Forwarded-Host: gizlet.cc
+X-Gizlet-Store-Art-CDN: dl.gizway.com
 HTTP 200
 [Asserts]
-body contains "https://dl.gizway.com/assets/github.com/fixture-org/rocket-snail/v0.1.0/~web/icon.webp"
-body contains "https://dl.gizway.com/assets/github.com/fixture-org/rocket-snail/v0.1.0/~web/screenshot-1.webp"
+body contains "https://dl.gizway.com/assets/github.com/fixture-org/rocket-snail/v0.1.0/~web/icon.webp?rev={{rev}}"
+body contains "https://dl.gizway.com/assets/github.com/fixture-org/rocket-snail/v0.1.0/~web/screenshot-1.webp?rev={{rev}}"
 
 GET {{base}}/_patterns.css?r=github.com%2Ffixture-org%2Frocket-snail
 CF-Connecting-IP: 198.51.100.250
 X-Gizlet-Client-IP: 203.0.113.11
 X-Forwarded-Host: gizlet.cc
+X-Gizlet-Store-Art-CDN: dl.gizway.com
 HTTP 200
 [Asserts]
-body contains "https://dl.gizway.com/assets/github.com/fixture-org/rocket-snail/v0.1.0/store/pattern.png"
+body contains "https://dl.gizway.com/assets/github.com/fixture-org/rocket-snail/v0.1.0/store/pattern.png?rev={{rev}}"
+
+GET {{base}}/assets/github.com/fixture-org/rocket-snail/v0.1.0/store/cover.jpg?rev={{rev}}
+HTTP 200
+[Asserts]
+header "cache-control" == "public, max-age=31536000, immutable"
+
+GET {{base}}/assets/github.com/fixture-org/rocket-snail/v0.1.0/~device/cover.png?rev={{rev}}
+HTTP 200
+[Asserts]
+header "cache-control" == "public, max-age=31536000, immutable"
+
+GET {{base}}/assets/github.com/fixture-org/rocket-snail/v0.1.0/~web/cover.webp?rev={{rev}}
+HTTP 200
+[Asserts]
+header "cache-control" == "public, max-age=31536000, immutable"
+
+GET {{base}}/assets/github.com/fixture-org/rocket-snail/v0.1.0/~web/cover.webp?rev={{rev}}&rev=99
+HTTP 404
+[Asserts]
+header "cache-control" == "no-store"
+
+GET {{base}}/assets/github.com/fixture-org/rocket-snail/v0.1.0/store/cover.jpg?rev=0
+HTTP 404
+[Asserts]
+header "cache-control" == "no-store"
+
+GET {{base}}/assets/github.com/fixture-org/rocket-snail/v0.1.0/store/about.en.md?rev={{rev}}
+HTTP 200
+[Asserts]
+header "cache-control" == "public, max-age=3600"
+
+# A trusted mirror must opt in with the expected hostname.
+GET {{base}}/api/v1/gizlets?q=hello
+CF-Connecting-IP: 198.51.100.250
+X-Gizlet-Client-IP: 203.0.113.11
+X-Forwarded-Host: gizlet.cc
+HTTP 200
+[Asserts]
+body not contains "dl.gizway.com"
+
+GET {{base}}/api/v1/gizlets?q=hello
+CF-Connecting-IP: 198.51.100.250
+X-Gizlet-Client-IP: 203.0.113.11
+X-Forwarded-Host: gizlet.cc
+X-Gizlet-Store-Art-CDN: unrelated.test
+HTTP 200
+[Asserts]
+body not contains "dl.gizway.com"
+body not contains "unrelated.test"
 
 # A forwarded host alone or a mirror without a CDN mapping keeps the original URLs.
 GET {{base}}/api/v1/gizlets?q=hello
 CF-Connecting-IP: 203.0.113.11
 X-Gizlet-Client-IP: 203.0.113.11
 X-Forwarded-Host: gizlet.cc
+X-Gizlet-Store-Art-CDN: dl.gizway.com
 HTTP 200
 [Asserts]
 jsonpath "$.gizlets[0].device_icon_url" == "https://gizlet.io/assets/github.com/fixture-org/hello-gizlet/v0.2.0/~device/icon.png"
@@ -133,6 +192,7 @@ GET {{base}}/api/v1/gizlets?q=hello
 CF-Connecting-IP: 198.51.100.250
 X-Gizlet-Client-IP: 203.0.113.11
 X-Forwarded-Host: mirror.test
+X-Gizlet-Store-Art-CDN: dl.gizway.com
 HTTP 200
 [Asserts]
 body not contains "dl.gizway.com"

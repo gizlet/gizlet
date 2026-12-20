@@ -6,11 +6,13 @@ import type { Env } from "../../src/env.ts";
 const site = "https://gizlet.io/assets";
 const cdn = "https://dl.gizway.com/assets";
 const env = { DL_ORIGIN: site, STORE_ART_ORIGIN: cdn } as Env;
-const work = { repo: "gizlet.io/author/game", private: false, publish: true, visibility: "published" } as const;
+const work = { repo: "gizlet.io/author/game", private: false, publish: true, visibility: "published", art_revision: "1.1740000000000" } as const;
 
 test("hosted Store images preserve the source key, tag and nested image paths", () => {
   const path = "/gizlet.io/author/game/v1.0.0%2B1/store/covers/Art%2B1.JPEG";
-  assert.equal(storeArtUrl(env, work, "v1.0.0+1", "store/covers/Art+1.JPEG"), cdn + path);
+  assert.equal(storeArtUrl(env, work, "v1.0.0+1", "store/covers/Art+1.JPEG"), `${cdn}${path}?rev=1.1740000000000`);
+  assert.equal(storeArtUrl(env, { ...work, art_revision: "2.1740000000000" }, "v1.0.0+1", "store/covers/Art+1.JPEG"), `${cdn}${path}?rev=2.1740000000000`);
+  assert.equal(storeArtUrl(env, { ...work, art_revision: null }, "v1.0.0+1", "store/covers/Art+1.JPEG"), site + path);
   assert.equal(storeArtUrl({ DL_ORIGIN: site } as Env, work, "v1.0.0+1", "store/covers/Art+1.JPEG"), site + path);
 });
 

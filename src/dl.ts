@@ -2,7 +2,7 @@
 import { Hono, type Context } from "hono";
 import { withAuth } from "./api";
 import { downloadStats, downloadUser } from "./download-session";
-import { dlUrl, isBlocked, isWebHidden, packageUrl, parse, publicStoreArt, type GizletRow, type ReleaseRow } from "./db";
+import { ART_REVISION_SQL, dlUrl, isBlocked, isWebHidden, packageUrl, parse, publicStoreArt, type GizletRow, type ReleaseRow } from "./db";
 import { pgRead, pgWrite, queryOne } from "./pg.ts";
 import { deviceArt, deviceArtKey, storeDeviceArt, WEB_DIR, webArt, webArtKey } from "./device-art";
 import type { Env } from "./env";
@@ -62,7 +62,7 @@ async function logDownload(c: Context<App>, repo: string, tag: string, file: str
 }
 
 /** Serve an R2 object with Range, conditional and immutable caching headers; null when it is not in R2. */
-async function fromR2(c: Context<App>, key: string, file: string, cacheControl: string, sha256: string | null, onDownload: () => void, edgeCache = false): Promise<Response | null> {
+async function fromR2(c: Context<App>, key: string, file: string, cacheControl: string, sha256: string | null, onDownload: () => void, edgeCache = false, artRevision?: number): Promise<Response | null> {
   const request = c.req.raw;
   const cacheKey = edgeCache ? new Request(`${c.env.SITE_ORIGIN}/assets/_cache/v1/${key.split("/").map(encodeURIComponent).join("/")}`) : null;
   if (cacheKey && !request.headers.has("if-range") && !request.headers.has("if-match") && !request.headers.has("if-unmodified-since")) {
@@ -83,6 +83,15 @@ async function fromR2(c: Context<App>, key: string, file: string, cacheControl: 
   }
   const obj = await c.env.BUCKET.get(key, { range: request.headers, onlyIf: request.headers });
   if (!obj) return null;
+  // Originals have one R2 key per tag. A replacement may race this read. Never
+  // store the wrong revision under an immutable URL, even on a conditional GET.
+  if (artRevision !== undefined && obj.customMetadata?.revision !== String(artRevision)) {
+    if (obj.customMetadata?.revision !== undefined) {
+      if ("body" in obj) await obj.body.cancel();
+      return staleArt(c);
+    }
+    cacheControl = "no-store"; // Older mirrors did not record a revision.
+  }
   const headers = new Headers();
   obj.writeHttpMetadata(headers);
   headers.set("etag", obj.httpEtag);
@@ -264,11 +273,18 @@ dl.on(["GET", "HEAD"], "/blog/images/:file", async (c) => {
   return (await fromR2(c, blogImageKey(file), file, IMMUTABLE, null, () => {}, true)) ?? c.text("Not found", 404);
 });
 
-type ArtRelease = Pick<GizletRow, "visibility" | "publish" | "private"> & Pick<ReleaseRow, "status">;
+type ArtRelease = Pick<GizletRow, "visibility" | "publish" | "private"> & Pick<ReleaseRow, "status" | "revision"> & { art_revision: string };
 
-// The same tag can be re-indexed. Only share checked, public art for a bounded time.
-function artCacheControl(row: ArtRelease): string {
-  return row.status === "ready" && publicStoreArt(row) ? "public, max-age=3600" : "private, no-store";
+function staleArt(c: Context<App>) {
+  return c.text("Image revision changed", 404, { "cache-control": "no-store" });
+}
+
+/** Only the exact image URL issued by the Store can acquire an immutable cache entry. */
+function artCacheControl(c: Context<App>, row: ArtRelease, image = true): string | null {
+  const pinned = image && c.req.query("rev") !== undefined;
+  if (pinned && new URL(c.req.url).search !== `?rev=${row.art_revision}`) return null;
+  if (row.status !== "ready" || !publicStoreArt(row)) return "private, no-store";
+  return pinned ? IMMUTABLE : "public, max-age=3600";
 }
 
 /**
@@ -285,13 +301,12 @@ async function resizedArt(c: Context<App>, web: boolean) {
   const row = await queryOne<ArtRelease & {
     owner: string;
     name_repo: string;
-    revision: number;
     spec_json: GizletToml | string;
     source: ReleaseRow["source"];
     is_infected: boolean;
   }>(
     pgWrite(c.env),
-    `SELECT g.owner, g.name_repo, g.visibility, g.publish, g.private, r.status, r.revision, r.spec_json, r.source,
+    `SELECT g.owner, g.name_repo, g.visibility, g.publish, g.private, r.status, r.revision, ${ART_REVISION_SQL} AS art_revision, r.spec_json, r.source,
             (
               EXISTS (SELECT 1 FROM packages p JOIN infected i ON i.sha256 = p.sha256 WHERE p.repo = r.repo AND p.tag = r.tag AND p.revision = r.revision)
               OR EXISTS (SELECT 1 FROM release_assets a JOIN infected i ON i.sha256 = a.sha256 WHERE a.repo = r.repo AND a.tag = r.tag AND a.revision = r.revision AND a.sha256 IS NOT NULL)
@@ -311,9 +326,10 @@ async function resizedArt(c: Context<App>, web: boolean) {
   const art = (web ? webArt(spec) : deviceArt(spec)).get(name);
   if (!art) return c.text("Not found", 404);
   const key = web ? webArtKey(r.key, tag, rel.revision, name) : deviceArtKey(r.key, tag, rel.revision, name);
-  // A re-index makes the art again under the new revision, at the same URL.
-  const serve = (source: ArtRelease) => fromR2(c, key, name, artCacheControl(source), null, () => {});
-  const found = await serve(row);
+  const policy = artCacheControl(c, row);
+  if (!policy) return staleArt(c);
+  const serve = (cacheControl: string) => fromR2(c, key, name, cacheControl, null, () => {});
+  const found = await serve(policy);
   if (found) return found;
   // The mirrored copy only if this revision wrote it: a re-index that could not copy the art
   // leaves the previous revision's in place. Otherwise the file in the repository at the tag, and
@@ -337,8 +353,11 @@ async function resizedArt(c: Context<App>, web: boolean) {
   if (!source && mirrored && labelled === undefined) source = (await c.env.BUCKET.get(artKey(r.key, tag, art.source)))?.body ?? null;
   if (source && (await storeDeviceArt(c.env, key, art, source))) {
     // Blocked (or hidden from web for ~web art) while the art was being made: none is served, and a blocked gizlet's is not kept.
-    const current = await queryOne<Pick<GizletRow, "visibility" | "publish" | "private">>(
-      pgWrite(c.env), "SELECT visibility, publish, private FROM gizlets WHERE repo = $1", [r.key],
+    const current = await queryOne<ArtRelease>(
+      pgWrite(c.env),
+      `SELECT g.visibility, g.publish, g.private, r.status, r.revision, ${ART_REVISION_SQL} AS art_revision
+         FROM gizlets g JOIN releases r ON g.repo = r.repo WHERE g.repo = $1 AND r.tag = $2`,
+      [r.key, tag],
     );
     if (!current) {
       await c.env.BUCKET.delete(key);
@@ -348,7 +367,8 @@ async function resizedArt(c: Context<App>, web: boolean) {
       if (isBlocked(current.visibility)) await c.env.BUCKET.delete(key);
       return c.text(`${r.key} is ${current.visibility}`, 403);
     }
-    return (await serve({ ...current, status: rel.status })) ?? c.text("Not found", 404);
+    if (current.art_revision !== row.art_revision || current.status === "failed") return staleArt(c);
+    return (await serve(artCacheControl(c, current)!)) ?? c.text("Not found", 404);
   }
   if (!web) return c.text("Not found", 404);
   c.header("cache-control", "no-store");
@@ -382,7 +402,7 @@ dl.on(["GET", "HEAD"], `/${KEY}/:tag/:file{.+}`, async (c) => {
   }>(
     pgWrite(c.env),
     `SELECT g.owner, g.name_repo, g.visibility, g.publish, g.private,
-            r.status, r.spec_json, r.source,
+            r.status, r.revision, ${ART_REVISION_SQL} AS art_revision, r.spec_json, r.source,
             p.sha256, p.object,
             a.sha256 AS asset_sha256, a.object AS asset_object,
             (
@@ -434,7 +454,9 @@ dl.on(["GET", "HEAD"], `/${KEY}/:tag/:file{.+}`, async (c) => {
     edgeCache = pinned !== undefined && !g.private;
   } else if (files.art.has(file)) {
     key = artKey(r.key, tag, file);
-    cacheControl = artCacheControl(row);
+    const policy = artCacheControl(c, row, !file.toLowerCase().endsWith(".md"));
+    if (!policy) return staleArt(c);
+    cacheControl = policy;
   } else {
     return c.text("Not found", 404);
   }
@@ -453,7 +475,8 @@ dl.on(["GET", "HEAD"], `/${KEY}/:tag/:file{.+}`, async (c) => {
       c.executionCtx.waitUntil(logDownload(c, r.key, tag, file).catch((e: unknown) => console.error("download event failed", r.key, e)));
     }
   };
-  const res = await fromR2(c, key, file, cacheControl, checksum, isAssetPack ? () => {} : countDownload, edgeCache);
+  const artRevision = !isPackage && !isAssetPack && cacheControl === IMMUTABLE ? row.revision : undefined;
+  const res = await fromR2(c, key, file, cacheControl, checksum, isAssetPack ? () => {} : countDownload, edgeCache, artRevision);
   if (res) return res;
   // Hosted and manually uploaded releases are only ever in R2.
   if (r.key.startsWith(`${HOSTED_HOST}/`) || rel.source === "uploaded") return c.text("Not found", 404);
