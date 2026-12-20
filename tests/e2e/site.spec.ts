@@ -719,8 +719,6 @@ test("home rotates each curated cartridge with its own screen, caption and link"
   await expect(rig.locator(".caption")).toContainText("Pick 1");
   await page.clock.install();
   await rig.getByRole("button", { name: "Play slideshow" }).click();
-  await page.mouse.move(0, 0);
-  await page.locator("#open-url").focus();
   await page.clock.fastForward(7100);
   await expect(rig.locator(".caption")).toContainText("Pick 2");
   await rig.getByRole("button", { name: "Pause slideshow" }).click();

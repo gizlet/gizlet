@@ -26,7 +26,8 @@ export function mount(root, signal) {
     toggle.setAttribute("aria-label", paused ? toggle.dataset.play : toggle.dataset.pause);
     if (paused || document.hidden) return;
     timer = setInterval(() => {
-      if (!rig.matches(":hover, :focus-within")) show(1);
+      // Pressing Play leaves focus on its button. Only pause over the artwork or a focused link.
+      if (!rig.querySelector(".foothold:hover, .handheld:hover, .caption:hover, a:focus")) show(1);
     }, 7000);
   }
 

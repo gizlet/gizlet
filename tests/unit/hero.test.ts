@@ -2,8 +2,30 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { featured, getGizlet, listGizlets, summary } from "../../src/db.ts";
 import { createTestPg, testEnv } from "./pg-test.ts";
+import { MAX_THEMES, pageCss, patternClass, themeClass } from "../../public/static/app/theme.js";
+import { shows, styles } from "../../public/static/app/views/home.js";
 
 const TARGET = "aarch64-unknown-linux-gnu";
+
+test("homepage batches all Hero and shelf styles on initial load and keeps them on navigation", () => {
+  const cards = Array.from({ length: 52 }, (_, i) => ({
+    repo: `github.com/o/card-${i}`,
+    color: `#${(i + 1).toString(16).padStart(6, "0")}`,
+    pattern_url: `https://gizlet.io/assets/${i}/pattern.png`,
+  }));
+  const data = { star: cards[0], moreStars: cards.slice(1, 51), sections: [{ gizlets: [cards[0], cards[51]] }] };
+  const urls = styles(data).map((path: string) => new URL(path, "https://gizlet.io"));
+  const colors = urls.filter((u: URL) => u.pathname.startsWith("/_theme/")).map((u: URL) => u.pathname.split("/").at(-1)!.slice(0, -4).split("-"));
+  const patterns = urls.filter((u: URL) => u.pathname === "/_patterns.css").map((u: URL) => u.searchParams.getAll("r"));
+  for (const batch of [...colors, ...patterns]) assert.ok(batch.length <= MAX_THEMES);
+  assert.deepEqual(colors.flat(), cards.map((g) => g.color.slice(1)));
+  assert.deepEqual(patterns.flat(), cards.map((g) => g.repo).sort());
+  const css = pageCss(shows(data));
+  for (const g of cards) {
+    assert.ok(css.includes(`.${themeClass(g.color)} `));
+    assert.ok(css.includes(`.${patternClass(g.repo)} `));
+  }
+});
 
 async function seedApp(
   pool: import("pg").Pool,
