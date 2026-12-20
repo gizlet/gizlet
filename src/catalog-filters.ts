@@ -5,7 +5,7 @@ type Bind = (value: unknown) => string;
 const EMULATOR_ARRAY_SQL = `ARRAY[${EMULATOR.tags.map((t) => `'${t}'`).join(",")}]::text[]`;
 
 const oldEmulator = `(kind = 'app' AND category = 'app' AND gizlets.tags && ${EMULATOR_ARRAY_SQL})`;
-const oldBrowser = `(repo = 'github.com/gizlet/browser' AND app_id = 'io.gizlet.browser' AND kind = 'app' AND category = 'app'
+const oldBrowser = `(gizlets.repo = 'github.com/gizlet/browser' AND app_id = 'io.gizlet.browser' AND kind = 'app' AND category = 'app'
   AND version IN ('0.1.1', '0.1.2', '0.1.3') AND gizlets.tags <@ ARRAY['web','gamepad','utility','utilities']::text[])`;
 const categorySql = `(CASE WHEN category = 'learning' THEN 'app' WHEN ${oldEmulator} THEN 'game' ELSE category END)`;
 export const tagSql = `(CASE WHEN category = 'learning' AND kind = 'app' THEN array_append(gizlets.tags, 'learning')

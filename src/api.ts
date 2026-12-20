@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { Hono, type Context } from "hono";
 import { cors } from "hono/cors";
 import { githubAccount, gizletManageAccess, lanHandheld, myDevices, myGizlets, myWants, setDeviceInfo, signInMethods, signOutDevice, type AccountUser } from "./account";
@@ -130,6 +131,7 @@ import {
   installTags,
   isBlocked,
   isWebHidden,
+  launcherSummary,
   LIST_SORTS,
   listChannel,
   listGizlets,
@@ -141,6 +143,8 @@ import {
   packageSpecOf,
   parse,
   parseCursorOffset,
+  platformAwesomeCounts,
+  qualityRankEnabled,
   releaseChannels,
   releaseJson,
   rowClassification,
@@ -150,6 +154,7 @@ import {
   VISIBILITIES,
   type Channels,
   type GizletRow,
+  type ListQuery,
   type ListSort,
   type Visibility,
 } from "./db";
@@ -307,7 +312,10 @@ api.get("/api/v1", (c) =>
     version: VERSION,
     source: "https://github.com/gizlet/gizlet",
     endpoints: [
+      "GET /api/v1/store/home?target=&compat=&tier=&channel=&hosted=&split=",
       "GET /api/v1/featured?kind=&target=&tier=&channel=",
+      "GET /api/v1/featured?view=counts&target=&compat=&tier=&channel=&hosted=&split=",
+      "GET /api/v1/gizlets?view=launcher&target=&compat=&tier=&channel=&hosted=&split=",
       "GET /api/v1/runtimes?target=&tier=&channel=",
       "GET /api/v1/gizlets?q=&repo=&kind=&category=&platform=&tag=&target=&tier=&mark=&awesome=&hero=&sort=&scope=&channel=&limit=&cursor=",
       "GET /api/v1/gizlets/github.com/{owner}/{repo}",
@@ -447,15 +455,20 @@ api.get("/api/v1/dev/mail", (c) => {
   return c.json({ ...mail, link: /https?:\/\/\S+/.exec(mail.text)?.[0] ?? null }, 200, { "cache-control": "no-store" });
 });
 
-/** Kind, target and tier from the query, as a device names what it can install (`runtime` is never discovered). */
-function deviceFilter(c: C): { kind?: Kind; target?: string; tier?: Tier } | { error: Response } {
+/** Discovery accepts a primary target and one optional compatible target (e.g. static musl). */
+function deviceFilter(c: C): { kind?: Kind; target?: string; compat?: string; tier?: Tier } | { error: Response } {
   const kind = (c.req.query("kind") || undefined) as Kind | undefined;
   const target = c.req.query("target") || undefined;
+  const compatible = c.req.queries("compat") ?? [];
+  const compat = compatible[0] || undefined;
   const tier = (c.req.query("tier") || undefined) as Tier | undefined;
   if (kind && !DISCOVERY_KINDS.includes(kind)) return { error: apiError(c, 400, "bad_request", `kind must be ${DISCOVERY_KINDS.join(" or ")}`) };
   if (tier && tier !== "lite" && tier !== "full") return { error: apiError(c, 400, "bad_request", "tier must be lite or full") };
   if (target && !TARGET.test(target)) return { error: apiError(c, 400, "bad_request", "target must be a target triple") };
-  return { kind, target, tier };
+  if (compatible.length > 1 || (compat && (!target || !TARGET.test(compat)))) {
+    return { error: apiError(c, 400, "bad_request", "compat requires target and one compatible target triple") };
+  }
+  return { kind, target, compat, tier };
 }
 
 /** For cards as a client on the development channel sees them: adds to a card what its channels offer, read in one query. */
@@ -473,18 +486,89 @@ api.get("/api/v1/featured", async (c) => {
   if ("error" in filter) return filter.error;
   const channel = channelQuery(c);
   if (channel instanceof Response) return channel;
-  const lists = await featured(
-    c.env,
-    { ...filter, hosted: c.req.query("hosted") === "1", maxSplit: parseSplitQuery(c.req.query("split")) },
-    listChannel(channel),
-  );
-  if (channel !== "dev") return c.json(lists);
+  const device = { ...filter, hosted: c.req.query("hosted") === "1", maxSplit: parseSplitQuery(c.req.query("split")) };
+  if (c.req.query("view") === "counts") {
+    const counts = await platformAwesomeCounts(c.env, device, listChannel(channel));
+    return c.json({ platform_awesome_counts: counts, compat: filter.compat });
+  }
+  const lists = await featured(c.env, device, listChannel(channel));
+  if (channel !== "dev") return c.json({ ...lists, compat: filter.compat });
   const add = await addChannels(c.env, [...lists.hero, ...lists.sections.flatMap((s) => s.gizlets)]);
   return c.json({
     hero: lists.hero.map(add),
     sections: lists.sections.map((s) => ({ ...s, gizlets: s.gizlets.map(add) })),
     platform_awesome_counts: lists.platform_awesome_counts,
+    compat: filter.compat,
   });
+});
+
+/** Bind opt-in Launcher pagination to the device, filter and ranking policy. Keep
+ * the ordinary keyset inside so a rollback can still read the position. */
+function launcherCursorScope(env: Env, q: ListQuery): string {
+  const policy = q.sort === "default" || q.sort === "quality" ? qualityRankEnabled(env) : null;
+  const context = [policy, q.sort, q.scope, q.target, q.compat, q.tier, q.channel, q.hosted, q.maxSplit,
+    q.kind, q.category, q.platform, q.genres?.map((genre) => genre.id), q.mark, q.awesome, q.hero, q.q, q.repos];
+  return createHash("sha256").update(JSON.stringify(context)).digest("base64url").slice(0, 22);
+}
+
+function withLauncherScope(cursor: string, context: string): string {
+  const data = JSON.parse(Buffer.from(cursor, "base64url").toString());
+  return Buffer.from(JSON.stringify({ ...data, context })).toString("base64url");
+}
+
+function validLauncherCursor(cursor: string, context: string, sort: ListSort): boolean {
+  try {
+    const data = JSON.parse(Buffer.from(cursor, "base64url").toString());
+    return data?.context === context && data.v === 1 && data.s === sort && Array.isArray(data.k);
+  } catch {
+    return false;
+  }
+}
+
+/** First screen only. Each page continues on /gizlets with its own filter and server order. */
+api.get("/api/v1/store/home", async (c) => {
+  const filter = deviceFilter(c);
+  if ("error" in filter) return filter.error;
+  if (!filter.target || filter.kind) return apiError(c, 400, "bad_request", "store home requires a target and covers all kinds");
+  const channel = channelQuery(c);
+  if (channel instanceof Response) return channel;
+  const device = {
+    ...filter, channel: listChannel(channel), scope: "device" as const,
+    hosted: c.req.query("hosted") === "1", maxSplit: parseSplitQuery(c.req.query("split")),
+  };
+  const gridLimit = 24;
+  const heroLimit = 50;
+  const gridQuery: ListQuery = { ...device, awesome: true, sort: "default", limit: gridLimit + 1 };
+  const heroQuery: ListQuery = { ...device, hero: true, sort: "default", limit: heroLimit + 1 };
+  const [grid, slides, counts] = await Promise.all([
+    listGizlets(c.env, gridQuery),
+    listGizlets(c.env, heroQuery),
+    platformAwesomeCounts(c.env, device, device.channel),
+  ]);
+  const featured = grid.slice(0, gridLimit);
+  const hero = slides.slice(0, heroLimit);
+  const add = channel === "dev" ? await addChannels(c.env, [...featured, ...hero]) : null;
+  const page = (rows: GizletRow[], more: boolean, query: ListQuery) => ({
+    gizlets: rows.map((g) => {
+      const card = launcherSummary(c.env, g);
+      return add ? add(card) : card;
+    }),
+    next_cursor: more ? withLauncherScope(encodeListCursor("default", rows[rows.length - 1]!, rows.length), launcherCursorScope(c.env, query)) : null,
+  });
+  const body = JSON.stringify({
+    featured: page(featured, grid.length > gridLimit, gridQuery),
+    hero: page(hero, slides.length > heroLimit, heroQuery),
+    platform_awesome_counts: counts,
+    compat: filter.compat,
+  });
+  // The host can change which CDN serves the image URLs. Validate the exact representation.
+  const etag = `W/"${createHash("sha256").update(body).digest("base64url")}"`;
+  c.header("etag", etag);
+  c.header("cache-control", "private, no-cache");
+  if (c.req.header("if-none-match")?.split(",").some((value) => [etag, etag.slice(2), "*"].includes(value.trim()))) {
+    return c.body(null, 304);
+  }
+  return c.body(body, 200, { "content-type": "application/json; charset=UTF-8" });
 });
 
 api.get("/api/v1/runtimes", async (c) => {
@@ -514,7 +598,7 @@ api.get("/api/v1/gizlets", async (c) => {
   const tagList = [...new Set(rawTags.flatMap((v) => v.split(",")).map((t) => t.trim().toLowerCase()).filter(Boolean))];
   const filter = deviceFilter(c);
   if ("error" in filter) return filter.error;
-  const { kind, target, tier } = filter;
+  const { kind, target, compat, tier } = filter;
   const channel = channelQuery(c);
   if (channel instanceof Response) return channel;
   if (mark && !MARKS.includes(mark as Mark) && mark !== "awesome") {
@@ -543,13 +627,14 @@ api.get("/api/v1/gizlets", async (c) => {
   if (repos && (repos.length > 24 || repos.some((key) => refOfKey(key)?.key !== key))) {
     return apiError(c, 400, "bad_request", "repo must be a canonical gizlet key, up to 24 per request");
   }
-  const rows = await listGizlets(c.env, {
+  const query: ListQuery = {
     q,
     repos,
     kind,
     category,
     platform: platform as GamePlatform | undefined,
     target,
+    compat,
     tier,
     mark,
     awesome,
@@ -562,11 +647,18 @@ api.get("/api/v1/gizlets", async (c) => {
     maxSplit: scope === "device" ? parseSplitQuery(c.req.query("split")) : undefined,
     limit: limit + 1,
     cursor,
-  });
+  };
+  const launcher = c.req.query("view") === "launcher";
+  const context = launcher ? launcherCursorScope(c.env, query) : null;
+  if (cursor && context && !validLauncherCursor(cursor, context, effectiveSort)) {
+    return apiError(c, 409, "stale_cursor", "The catalog or ranking changed. Request the first page again.");
+  }
+  const rows = await listGizlets(c.env, query);
   const page = rows.slice(0, limit);
-  const cards = page.map((g) => summary(c.env, g));
+  const card = launcher ? launcherSummary : summary;
+  const cards = page.map((g) => card(c.env, g));
   const nextCursor = rows.length > limit && page.length > 0 ? encodeListCursor(effectiveSort, page[page.length - 1]!, parseCursorOffset(cursor) + limit) : null;
-  return c.json({ gizlets: channel === "dev" ? cards.map(await addChannels(c.env, cards)) : cards, next_cursor: nextCursor }, 200, repos ? noStore : {});
+  return c.json({ gizlets: channel === "dev" ? cards.map(await addChannels(c.env, cards)) : cards, next_cursor: nextCursor && context ? withLauncherScope(nextCursor, context) : nextCursor, compat }, 200, repos ? noStore : {});
 });
 
 /** Why a blocked gizlet is not served: 403 `blocked`. */

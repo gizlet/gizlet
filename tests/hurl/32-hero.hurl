@@ -79,6 +79,47 @@ jsonpath "$.hero" count == 1
 jsonpath "$.hero[0].repo" == "github.com/fixture-org/hello-gizlet"
 jsonpath "$.hero[0].hero" == true
 
+# The handheld reads both shelves and the same platform counts in one request.
+GET {{base}}/api/v1/store/home
+HTTP 400
+
+GET {{base}}/api/v1/store/home?target=aarch64-unknown-linux-gnu&compat=aarch64-unknown-linux-musl&tier=lite&channel=dev&hosted=1&split=2
+HTTP 200
+[Captures]
+home_etag: header "ETag"
+[Asserts]
+jsonpath "$.compat" == "aarch64-unknown-linux-musl"
+jsonpath "$.hero.gizlets" count == 1
+jsonpath "$.hero.gizlets[0].repo" == "github.com/fixture-org/hello-gizlet"
+jsonpath "$.hero.gizlets[0].channels" exists
+jsonpath "$.hero.gizlets[0].effective_rank_score" isFloat
+jsonpath "$.hero.gizlets[0].api_url" not exists
+jsonpath "$.hero.next_cursor" == null
+jsonpath "$.featured.gizlets[?(@.awesome == false)]" not exists
+jsonpath "$.platform_awesome_counts.native" isInteger
+
+GET {{base}}/api/v1/store/home?target=aarch64-unknown-linux-gnu&compat=aarch64-unknown-linux-musl&tier=lite&channel=dev&hosted=1&split=2
+If-None-Match: {{home_etag}}
+HTTP 304
+[Asserts]
+body isEmpty
+
+GET {{base}}/api/v1/gizlets?view=launcher&target=aarch64-unknown-linux-gnu&compat=aarch64-unknown-linux-musl&tier=lite&channel=dev&hosted=1&split=2&limit=1
+HTTP 200
+[Captures]
+launcher_cursor: jsonpath "$.next_cursor"
+first_repo: jsonpath "$.gizlets[0].repo"
+
+GET {{base}}/api/v1/gizlets?view=launcher&target=aarch64-unknown-linux-gnu&compat=aarch64-unknown-linux-musl&tier=lite&channel=dev&hosted=1&split=2&limit=1&sort=default&cursor={{launcher_cursor}}
+HTTP 200
+[Asserts]
+jsonpath "$.gizlets[0].repo" != "{{first_repo}}"
+
+GET {{base}}/api/v1/gizlets?view=launcher&target=aarch64-unknown-linux-gnu&tier=lite&channel=dev&hosted=1&split=2&limit=1&cursor={{launcher_cursor}}
+HTTP 409
+[Asserts]
+jsonpath "$.error.code" == "stale_cursor"
+
 # One marked card is static. Two produce a working first link and one more slide.
 GET {{base}}/_data/en/
 HTTP 200
