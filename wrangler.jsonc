@@ -69,7 +69,7 @@
     "GITHUB_APP_CLIENT_ID": "Iv23liesfsX4BHK81hC5",
     "GITHUB_APP_SLUG": "gizlet",
     "REFRESH_AFTER_SECONDS": "120",
-    "QUALITY_DAILY_NEURONS": "9000",
+    "QUALITY_DAILY_NEURONS": "200000",
     "QUALITY_RANK": "1",
     "OIDC_ISSUER": "https://token.actions.githubusercontent.com",
     "OIDC_AUDIENCE": "https://gizlet.io/api",
