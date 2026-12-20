@@ -76,6 +76,34 @@ HTTP 200
 [Asserts]
 body contains "dmca@gizlet.io"
 
+GET https://gizlet.io/dmca?lang=en
+HTTP 200
+[Asserts]
+xpath "string(//h2[@id='game-compatibility'])" == "Third-party games and compatibility"
+xpath "string(//*[@id='copyright-contact']//strong)" contains "within 72 hours"
+xpath "string(//*[@id='copyright-contact']//a/@href)" == "mailto:dmca@gizlet.io"
+
+GET https://gizlet.io/dmca?lang=zh-CN
+HTTP 200
+[Asserts]
+xpath "string(//h2[@id='game-compatibility'])" == "第三方游戏与兼容性"
+xpath "string(//*[@id='copyright-contact']//strong)" contains "72 小时内核实并处理"
+xpath "string(//*[@id='copyright-contact']//a/@href)" == "mailto:dmca@gizlet.io"
+
+GET https://gizlet.io/dmca?lang=zh-TW
+HTTP 200
+[Asserts]
+xpath "string(//h2[@id='game-compatibility'])" == "第三方遊戲與相容性"
+xpath "string(//*[@id='copyright-contact']//strong)" contains "72 小時內查證並處理"
+xpath "string(//*[@id='copyright-contact']//a/@href)" == "mailto:dmca@gizlet.io"
+
+GET https://gizlet.io/dmca?lang=ja
+HTTP 200
+[Asserts]
+xpath "string(//h2[@id='game-compatibility'])" == "第三者のゲームと互換性"
+xpath "string(//*[@id='copyright-contact']//strong)" contains "72 時間以内"
+xpath "string(//*[@id='copyright-contact']//a/@href)" == "mailto:dmca@gizlet.io"
+
 GET https://gizlet.io/explore?kind=service&lang=en
 HTTP 200
 [Asserts]
