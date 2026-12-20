@@ -211,6 +211,11 @@ export function syncAlternates(view, data, t) {
 /** Where this deploy's scripts and stylesheet are: cached for good, since every deploy has its own. */
 export const staticRoot = (version) => `/static/v-${version}`;
 
+/** These static sheets are independent of a gizlet's dynamically generated theme. */
+export const viewSheets = (name, version) => name === "explore"
+  ? ["explore", "platform-gallery", "game-box"].map((file) => `${staticRoot(version)}/${file}.css`)
+  : [];
+
 /**
  * A whole page, as the Worker sends it. `view` is the page's module from views/, `name` its name,
  * `data` what it renders; the browser takes over (main.js starts router.js). `rendered` is when the page was made,
@@ -220,7 +225,7 @@ export function documentHtml(ctx, name, view, data, rendered) {
   const { lang, t } = ctx;
   const here = `${ctx.origin}${ctx.path}`;
   const root = staticRoot(ctx.version);
-  const styles = view.styles?.(data) ?? [];
+  const styles = [...viewSheets(name, ctx.version), ...(view.styles?.(data) ?? [])];
   return html`<!doctype html>
 <html lang="${lang}">
 <head>
@@ -236,6 +241,7 @@ ${view.meta?.(data, ctx) ?? ""}
 ${alternates(view, data, t).map(alternateLink)}${lang !== "ja" ? raw('<link rel="preload" href="/static/fonts/schibsted-grotesk-latin.woff2" as="font" type="font/woff2" crossorigin>') : ""}
 ${LOCALES.map((l) => html`<link rel="alternate" hreflang="${l}" href="${here}?lang=${l}">\n`)}<link rel="alternate" hreflang="x-default" href="${here}">
 <link rel="stylesheet" href="${root}/site.css">
+<link rel="stylesheet" href="${root}/launcher-notice.css">
 <link rel="preload" href="/static/fonts/phosphor-fill.1c2189f52363.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/static/fonts/phosphor-regular.f71bff2f4274.woff2" as="font" type="font/woff2" crossorigin>
 ${styles.map((s) => html`<link rel="stylesheet" href="${s}" data-page>\n`)}${scriptMessages(t)}

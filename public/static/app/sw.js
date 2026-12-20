@@ -28,12 +28,16 @@ const NOT_PAGES = /^\/(?:assets|api|static|blog-frame\/|_[a-z]|status(?:$|[/?])|
 const APP_FILES = [
   "main.js", "router.js", "auth.js", "nav.js", "locales.js", "html.js", "text.js", "theme.js", "ui.js", "components.js", "picker.js", "tabs.js", "menu.js", "copy.js", "dialog.js", "layout.js", "community.js", "sfx.js", "contributors.js", "client.js", "zip-patch.js",
   ...["home", "explore", "gizlet", "gizlet-manage", "developer", "install", "handheld", "create", "os", "dmca", "account", "login", "device", "lan", "message", "shell"].map((v) => `views/${v}.js`),
-  ...["ticker", "hero", "explore-filters", "explore-tags", "sheet", "community", "devices", "install-fan", "flash-steps", "details-target", "login", "device", "lan", "account", "gizlet-manage", "api-keys"].map((b) => `behaviors/${b}.js`),
+  "views/featured.js", "views/launcher-notice.js", "views/launcher-notice-messages.js",
+  "cases/messages.js", "cases/model.js", "cases/viewer.js", "galerie/messages.js",
+  ...["ticker", "hero", "explore-filters", "explore-tags", "featured", "game-box", "platform-gallery", "sheet", "community", "devices", "install-fan", "flash-steps", "details-target", "login", "device", "lan", "account", "gizlet-manage", "api-keys"].map((b) => `behaviors/${b}.js`),
 ];
 
 /** Keep the empty page, and this deploy's files: the scripts, and what the empty page links (stylesheet, fonts, its language's strings). */
 async function keepTheSite() {
   const files = new Set(APP_FILES.map((f) => `/static/v-${VERSION}/app/${f}`));
+  // The platform meshes and case textures stay on demand, like other artwork.
+  for (const file of ["explore.css", "platform-gallery.css", "game-box.css", "launcher-notice.css"]) files.add(`/static/v-${VERSION}/${file}`);
   const shell = await fetch(new Request(SHELL, { cache: "reload" })).catch(() => null);
   if (shell?.ok) {
     const text = await shell.clone().text();

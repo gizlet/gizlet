@@ -357,3 +357,41 @@ test("listRuntimes returns listed ready runtimes for target/tier/channel sorted 
     await db.close();
   }
 });
+
+test("gallery, device filters and saved cards share the public catalog's release and visibility rules", async () => {
+  const db = await createTestPg();
+  const env = testEnv(db.pool);
+  try {
+    const records = [
+      ["github.com/demo/game", "listed", TARGET],
+      ["gizlet.io/demo/game", "published", "aarch64-apple-darwin"],
+      ["github.com/demo/desktop", "listed", "x86_64-pc-windows-msvc"],
+      ["github.com/demo/hidden", "unpublished", TARGET],
+      ["github.com/demo/blocked", "blocked", TARGET],
+      ["github.com/demo/optout", "listed", TARGET],
+    ] as const;
+    for (const [i, [repo, visibility, target]] of records.entries()) {
+      await seedApp(db.pool, { repo, name: `Demo ${i}`, appId: `dev.demo.game${i}`, platform: "gba", awesome: true, visibility, target, publish: !repo.endsWith("optout") });
+      await db.pool.query("UPDATE gizlets SET targets = ARRAY[$2]::text[], web_play = true, screenshots = jsonb_build_array('shot.png') WHERE repo = $1", [repo, target]);
+    }
+    const repos = records.map(([repo]) => repo);
+    const saved = () => listGizlets(env, { repos, limit: 24, scope: "web", hosted: true });
+    const shelf = () => listGizlets(env, { awesome: true, limit: 10, galleryArt: true, platform: "gba" });
+    assert.deepEqual((await saved()).map((g) => g.repo).sort(), repos.slice(0, 3).sort());
+    assert.deepEqual((await shelf()).map((g) => g.repo).sort(), [repos[0], repos[2]].sort());
+    assert.deepEqual((await shelf())[0]!.screenshots, ["shot.png"]);
+    assert.deepEqual((await saved())[0]!.screenshots, []);
+    for (const [device, expected] of [["handheld", [repos[0]]], ["macos", [repos[1]]], ["windows", [repos[2]]], ["web", [repos[0], repos[2]]]] as const) {
+      const found = await listGizlets(env, { scope: "web", limit: 10, device, platform: "gba" });
+      assert.deepEqual(found.map((g) => g.repo).sort(), [...expected].sort(), device);
+      const facets = await exploreFacets(env, { device });
+      assert.equal(facets.find((f) => f.platform === "gba" && !f.tag)?.total_count, found.length, device);
+    }
+    await db.pool.query("UPDATE gizlets SET visibility = 'blocked' WHERE repo = $1", [repos[0]]);
+    await db.pool.query("UPDATE releases SET status = 'failed' WHERE repo = $1", [repos[2]]);
+    assert.deepEqual((await saved()).map((g) => g.repo), [repos[1]]);
+    assert.deepEqual(await shelf(), []);
+  } finally {
+    await db.close();
+  }
+});

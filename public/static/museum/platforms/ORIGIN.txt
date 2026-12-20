@@ -1,0 +1,19 @@
+Gizlet Explore platform gallery
+
+The console miniatures, pixel landscapes, pedestal images, stage design and
+renderer come from Gizlet's original Pocket Museum demo. The nine original
+meshes are all, native, port, nes, snes, gb, gba, pce and psp. The PortMaster,
+WonderSwan, Dreamcast, NAOMI and Atomiswave miniatures adapt the demo's single
+cartridge with custom shell colours, pixel symbols and platform labels. The
+screens and labels are geometry with vertex colours, independent of listings.
+
+The models were built offline with the demo's procedural models.mjs using
+three.js 0.180.0 for vector and matrix math. The browser uses native WebGL
+or Canvas 2D. Each little-endian mesh has two uint32 counts (vertices and
+indices), then 16 bytes per vertex (3 int16 coordinates scaled by 12000,
+3 signed normal bytes scaled by 127, RGB and gloss bytes, 3 padding bytes)
+and uint16 triangle indices.
+
+See pocket-museum-license.txt for the original work and three-license.txt
+for the offline math library. Platform names identify their respective
+systems. All trademarks belong to their respective owners.

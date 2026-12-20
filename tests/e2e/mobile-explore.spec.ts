@@ -58,7 +58,7 @@ test("draft filters dismiss with Back and Escape, apply once, and preserve searc
   await button("Reset").click();
   await expect(button("All tags")).toHaveAttribute("aria-pressed", "true");
   await button("Native").click();
-  await button("Store picks only").click();
+  await button("Listed only").click();
   await button("Racing").click();
   await expect(panel.locator("[data-apply]")).toContainText("(1)");
   await panel.locator("[data-apply]").click();

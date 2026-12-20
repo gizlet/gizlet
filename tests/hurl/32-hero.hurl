@@ -4,7 +4,7 @@
 GET {{base}}/api/v1
 HTTP 200
 [Asserts]
-jsonpath "$.endpoints[*]" contains "GET /api/v1/gizlets?q=&kind=&category=&platform=&tag=&target=&tier=&mark=&awesome=&hero=&sort=&scope=&channel=&limit=&cursor="
+jsonpath "$.endpoints[*]" contains "GET /api/v1/gizlets?q=&repo=&kind=&category=&platform=&tag=&target=&tier=&mark=&awesome=&hero=&sort=&scope=&channel=&limit=&cursor="
 
 # Invalid hero query parameter is rejected.
 GET {{base}}/api/v1/gizlets?hero=maybe
