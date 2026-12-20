@@ -4,6 +4,10 @@ export interface Env {
   /** Cloudflare Images: scales store art into the PNGs handhelds draw (src/device-art.ts). */
   IMAGES: ImagesBinding;
   MIRROR: Queue<MirrorJob>;
+  QUALITY?: Queue<{ id: string }>;
+  AI?: Ai;
+  QUALITY_RANK?: string;
+  QUALITY_DAILY_NEURONS?: string;
   /** Strong-consistency Neon Postgres via Hyperdrive (caching disabled): auth, writes, transactions, crons. */
   HYPERDRIVE: Hyperdrive;
   /** Short-TTL cached Neon Postgres via Hyperdrive: anonymous public read-only SELECT queries. */

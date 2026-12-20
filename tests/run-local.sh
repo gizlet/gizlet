@@ -37,7 +37,7 @@ pnpm exec wrangler r2 object put gizlet-assets/windows/update.json \
 pnpm exec wrangler r2 object put gizlet-assets/windows/releases/v0.1.0/GizletSetup-0.1.0-x64.exe \
   --file tests/fixtures/windows-installer.exe --local --persist-to "$STATE/wrangler"
 
-pnpm exec wrangler dev --port "${DEV_PORT:-0}" --inspector-port 0 --ip 127.0.0.1 --persist-to "$STATE/wrangler" --show-interactive-dev-session=false --log-level info \
+pnpm exec wrangler dev --local --port "${DEV_PORT:-0}" --inspector-port 0 --ip 127.0.0.1 --persist-to "$STATE/wrangler" --show-interactive-dev-session=false --log-level info \
   --var DEV_HOST_OVERRIDE:1 \
   --var "SITE_ORIGIN:$SITE" \
   --var "SITE_DOMAINS:mirror.test,gizlet.cc" \

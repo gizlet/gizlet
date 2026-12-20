@@ -38,8 +38,12 @@
   "browser": { "binding": "BROWSER" },
   "version_metadata": { "binding": "CF_VERSION_METADATA" },
   "send_email": [{ "name": "MAIL", "allowed_sender_addresses": ["hello@gizlet.io"] }],
+  "ai": { "binding": "AI" },
   "queues": {
-    "producers": [{ "binding": "MIRROR", "queue": "gizlet-mirror" }],
+    "producers": [
+      { "binding": "MIRROR", "queue": "gizlet-mirror" },
+      { "binding": "QUALITY", "queue": "gizlet-quality" }
+    ],
     "consumers": [
       {
         "queue": "gizlet-mirror",
@@ -47,7 +51,8 @@
         "max_retries": 5,
         "retry_delay": 30,
         "dead_letter_queue": "gizlet-mirror-dlq"
-      }
+      },
+      { "queue": "gizlet-quality", "max_batch_size": 1, "max_retries": 4, "retry_delay": 60, "max_concurrency": 2 }
     ]
   },
   "triggers": { "crons": ["*/30 * * * *", "17 */6 * * *"] },
@@ -64,6 +69,8 @@
     "GITHUB_APP_CLIENT_ID": "Iv23liesfsX4BHK81hC5",
     "GITHUB_APP_SLUG": "gizlet",
     "REFRESH_AFTER_SECONDS": "120",
+    "QUALITY_DAILY_NEURONS": "9000",
+    "QUALITY_RANK": "1",
     "OIDC_ISSUER": "https://token.actions.githubusercontent.com",
     "OIDC_AUDIENCE": "https://gizlet.io/api",
     "KEEP_MIRRORED_RELEASES": "2",

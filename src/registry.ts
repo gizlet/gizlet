@@ -156,6 +156,11 @@ export async function indexRelease(env: Env, ref: RepoRef, tag: string, opts: In
           [ref.key, tag, spec.version, specJson, nowDate, nowDate, learned, source],
         );
         const revision = revRow!.revision;
+        // Only a new release or an explicit (re)publication requests a fresh review. A
+        // metadata refresh, mirror repair or deployment must never start an AI backfill.
+        if (!existing || opts.force) {
+          await client.query("UPDATE releases SET quality_revision = revision WHERE repo = $1 AND tag = $2 AND revision = $3", [ref.key, tag, revision]);
+        }
         await client.query("DELETE FROM packages WHERE repo = $1 AND tag = $2", [ref.key, tag]);
         // Keep older revisions' release_assets rows until settle() cleans revision < current, so
         // force-republishing a tag can reclaim superseded <repo>/assets/<sha256>.gzla objects.

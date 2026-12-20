@@ -11,9 +11,10 @@ export const title = (d, t) => `${d.state.name} · ${t.account.tabs.gizlets} · 
 
 const safeJson = (value) => raw(JSON.stringify(value).replace(/</g, "\\u003c").replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029"));
 
-export function render(d, { t: all }) {
+export function render(d, { t: all, lang }) {
   const t = all.account;
   const p = all.js.publish;
+  const qLabel = lang === "ja" ? "品質" : lang === "en" ? "Quality" : lang === "zh-TW" ? "品質" : "质量";
   const s = d.state;
   const hosted = s.kind === "hosted";
   const currentId = s.gizlet_id ?? "";
@@ -87,6 +88,7 @@ export function render(d, { t: all }) {
       <button type="button" role="tab" aria-selected="true" data-tab="builds">${p.tabs.builds}</button>
       <button type="button" role="tab" aria-selected="false" data-tab="github">${p.tabs.github}<span class="pub-dot" id="pub-bound"${s.github ? "" : raw(" hidden")}></span></button>
       <button type="button" role="tab" aria-selected="false" data-tab="settings">${p.tabs.settings}</button>
+      <button type="button" role="tab" aria-selected="false" data-tab="quality">${qLabel}</button>
     </div>
     <div class="pub-panel" data-panel="builds"></div>
     <div class="pub-panel" data-panel="github" hidden></div>
@@ -94,6 +96,7 @@ export function render(d, { t: all }) {
       ${linkPanel}
       <div id="gm-settings-extra"></div>
     </div>
+    <div class="pub-panel gm-quality" data-panel="quality" hidden><div class="gm-quality-card" data-gm-quality><p class="note">${qLabel}</p></div></div>
   </section>
   <dialog class="modal pub-dialog" id="pub-dialog"></dialog>
   <input type="file" id="pub-files" multiple hidden>

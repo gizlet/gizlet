@@ -1408,7 +1408,7 @@ export default {
       launchers: "Launchers",
       services: "Services",
       sort: "Sort by",
-      sorts: { default: "Default", likes: "Most liked", updated: "Newest", downloads: "Most downloaded", comments: "Most discussed" },
+      sorts: { default: "Default", quality: "Quality", likes: "Most liked", updated: "Newest", downloads: "Most downloaded", comments: "Most discussed" },
       show: "Show",
       allPublished: "All published",
       picksOnly: "Listed only",

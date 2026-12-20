@@ -1405,7 +1405,7 @@ export default {
       launchers: "启动器",
       services: "服务",
       sort: "排序",
-      sorts: { default: "默认", likes: "最多点赞", updated: "最新", downloads: "下载最多", comments: "讨论最多" },
+      sorts: { default: "默认", quality: "质量", likes: "最多点赞", updated: "最新", downloads: "下载最多", comments: "讨论最多" },
       show: "显示",
       allPublished: "全部已发布",
       picksOnly: "仅看已上架",

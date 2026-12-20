@@ -31,6 +31,7 @@ import {
 import { WEB_DIR } from "./device-art";
 import { developerFor, developerJson, gizletLinks, mergeLinks, type Developer } from "./developers";
 import { DMCA_EMAIL } from "./dmca";
+import { getQualityReport } from "./quality-report";
 import type { Env, Waiter } from "./env";
 import { gizletHistory, publicActivity } from "./fame";
 import type { Locale } from "./i18n";
@@ -87,7 +88,7 @@ export async function homeData(env: Env, badUrl?: string) {
 }
 
 /** Explore's orders (views/explore.js), the first the default. */
-type Sort = Extract<ListSort, "default" | "likes" | "updated" | "downloads" | "comments">;
+type Sort = Extract<ListSort, "default" | "quality" | "likes" | "updated" | "downloads" | "comments">;
 
 /** Aliases used by the handheld. GBC and GB share one catalog. */
 function platformAlias(value?: string) {
@@ -330,6 +331,8 @@ function gizletBasics(env: Env, g: GizletRow, d: Detail) {
     private: d.private,
     visibility: d.visibility,
     publish: d.publish,
+    quality_score: g.quality_score ?? null,
+    quality_grade: g.quality_grade ?? null,
     likes: d.likes,
     comments: d.comments,
     /** Marks shown on its page: scanned. */
@@ -560,7 +563,15 @@ export async function gizletData(env: Env, g: GizletRow, lang: Locale, short: st
     /** Its public history of the last 30 days (src/fame.ts), newest day first. */
     history: history.days,
     flame: d.fame,
+    // The report entry only appears when the public quality endpoint says this gizlet is eligible.
+    quality_available: Boolean(g.publish) && !g.private && (g.visibility === "listed" || g.visibility === "published") && d.packages.some((p) => Boolean(p.url)),
   };
+}
+
+/** Public report data, after the same visibility check as the gizlet page. */
+export async function qualityReportData(env: Env, g: GizletRow) {
+  const report = await getQualityReport(env, g.repo);
+  return report ? { ...report, page: isHostedKey(g.repo) ? `/${g.repo.slice("gizlet.io/".length)}` : `/${g.repo}` } : null;
 }
 
 /**

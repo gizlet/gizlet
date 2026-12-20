@@ -19,7 +19,7 @@ export const shows = (d) => [...(d.featured ?? []), ...d.gizlets];
 export const styles = (d) => gizletStyles(shows(d));
 
 /** Explore's orders, the first the default. */
-export const SORTS = ["default", "likes", "updated", "downloads", "comments"];
+export const SORTS = ["default", "quality", "likes", "updated", "downloads", "comments"];
 
 export function href(f, cursor = 0) {
   const s = new URLSearchParams();

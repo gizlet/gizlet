@@ -103,6 +103,13 @@ async function sha256(blob, onBytes = () => {}) {
 const fileSize = (lang, bytes) =>
   bytes < 1e6 ? `${new Intl.NumberFormat(lang, { maximumFractionDigits: 0 }).format(Math.max(1, bytes / 1e3))} KB` : `${new Intl.NumberFormat(lang, { maximumFractionDigits: 1 }).format(bytes / 1e6)} MB`;
 
+const QUALITY_COPY = {
+  "zh-CN": { title: "质量评测", intro: "查看每个发布包的公开结果，并对具体问题提交异议。发布者不能从这里发起重评。", loading: "正在读取质量报告…", failed: "质量报告暂时无法读取。", noPackages: "没有可查看的发布包。", score: "质量分", complete: "已完成", pending: "评测中", unrated: "待评测", failedStatus: "评测失败", findings: "问题", appeal: "提交异议", rule: "问题规则", message: "说明", send: "提交", sent: "异议已提交。工作人员会在审核后更新状态。", noFindings: "当前报告没有可申诉的问题。", appealState: "异议状态", resolution: "处理结果", judger: "评测器" },
+  "zh-TW": { title: "品質評測", intro: "查看每個發布包的公開結果，並對具體問題提交異議。發布者不能從這裡發起重評。", loading: "正在讀取品質報告…", failed: "品質報告暫時無法讀取。", noPackages: "沒有可查看的發布包。", score: "品質分", complete: "已完成", pending: "評測中", unrated: "待評測", failedStatus: "評測失敗", findings: "問題", appeal: "提交異議", rule: "問題規則", message: "說明", send: "提交", sent: "異議已提交。工作人員會在審核後更新狀態。", noFindings: "目前報告沒有可申訴的問題。", appealState: "異議狀態", resolution: "處理結果", judger: "評測器" },
+  en: { title: "Quality review", intro: "Review each published package and appeal a specific finding. Authors cannot start a rerun here.", loading: "Loading quality reports…", failed: "The quality report is temporarily unavailable.", noPackages: "There are no packages to review.", score: "Quality score", complete: "Complete", pending: "In review", unrated: "Not rated", failedStatus: "Review failed", findings: "findings", appeal: "Appeal a finding", rule: "Finding", message: "Explanation", send: "Submit appeal", sent: "Appeal submitted. Staff will update its status after review.", noFindings: "There are no findings available to appeal.", appealState: "Appeal status", resolution: "Resolution", judger: "Judger" },
+  ja: { title: "品質レビュー", intro: "公開パッケージごとの結果を確認し、具体的な問題に異議を申し立てられます。ここから再評価は開始できません。", loading: "品質レポートを読み込んでいます…", failed: "品質レポートを一時的に読み込めません。", noPackages: "確認できるパッケージはありません。", score: "品質スコア", complete: "完了", pending: "レビュー中", unrated: "未評価", failedStatus: "レビュー失敗", findings: "問題", appeal: "問題に異議を申し立てる", rule: "問題", message: "説明", send: "送信", sent: "異議を送信しました。スタッフが確認後に状態を更新します。", noFindings: "申し立て可能な問題はありません。", appealState: "異議の状態", resolution: "処理結果", judger: "評価器" },
+};
+
 export function mount(root, signal) {
   const s = t.publish;
   const lang = root.ownerDocument.documentElement.lang;
@@ -119,7 +126,7 @@ export function mount(root, signal) {
   let state = JSON.parse(root.querySelector("#gm-state").textContent);
   const H = `/api/v1/gizlets/${state.repo}`;
   const isHosted = () => state.kind === "hosted";
-  let tab = ["builds", "github", "settings"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "builds";
+  let tab = ["builds", "github", "settings", "quality"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "builds";
   let draft = null; // { toml, version, problems, assets: [{name, mount, fileName, file, reuse, prev}], packages: [{target, tier, platform, assets, file}], art: [{path, file, reuse, prevUrl}] }
   let uploading = null;
   let slotCallback = null;
@@ -199,9 +206,77 @@ export function mount(root, signal) {
     for (const p of root.querySelectorAll("[data-panel]")) p.hidden = p.dataset.panel !== tab;
   }
 
+  async function renderQuality() {
+    const box = root.querySelector("[data-gm-quality]");
+    if (!box) return;
+    const q = QUALITY_COPY[lang] ?? QUALITY_COPY.en;
+    box.replaceChildren(el("h2", {}, q.title), el("p", {}, q.intro), el("p", { class: "gm-quality-message", role: "status" }, q.loading));
+    try {
+      const data = await api("GET", `${H}/manage/review`);
+      if (signal.aborted) return;
+      const packages = Array.isArray(data?.packages) ? data.packages : [];
+      if (!packages.length) {
+        box.replaceChildren(el("h2", {}, q.title), el("p", {}, q.noPackages));
+        return;
+      }
+      const children = [el("h2", {}, q.title), el("p", {}, q.intro)];
+      for (const pkg of packages) {
+        const rawStatus = ["complete", "pending", "failed"].includes(pkg.status) ? pkg.status : "unrated";
+        const report = pkg.report ?? null;
+        const status = rawStatus === "complete" && !report ? "unrated" : rawStatus;
+        const statusLabel = status === "complete" ? q.complete : status === "pending" ? q.pending : status === "failed" ? q.failedStatus : q.unrated;
+        const score = report ? `${report.score ?? "—"} / 100 · ${report.grade ?? "—"}` : statusLabel;
+        const meta = [pkg.tag, pkg.target, pkg.tier, pkg.size ? `${Math.round(pkg.size / 1024 / 1024 * 10) / 10} MB` : ""].filter(Boolean).join(" · ");
+        const row = el("div", { class: "gm-quality-package" },
+          el("div", {}, el("strong", {}, pkg.file || "—"), el("small", {}, `${meta}${meta ? " · " : ""}${score}`), report ? el("small", {}, `${q.judger}: ${report.judger_name || "—"} ${report.judger_version || ""}`) : null),
+          el("span", { class: `quality-status quality-status-${status}` }, statusLabel),
+        );
+        children.push(row);
+        const findings = Array.isArray(report?.findings) ? report.findings : [];
+        const appealable = findings.filter((finding) => finding?.severity === "issue");
+        if (report && appealable.length) {
+          const appeal = el("div", { class: "gm-quality-appeal" }, el("h3", {}, q.appeal));
+          const form = el("form", {});
+          const select = el("select", { name: "rule", required: "" }, ...appealable.map((finding) => el("option", { value: finding.rule || "" }, `${finding.rule || "—"} · ${finding.evidence || ""}`)));
+          const textarea = el("textarea", { name: "message", required: "", maxlength: "2000", placeholder: q.message });
+          form.append(el("label", {}, q.rule, select), el("label", {}, q.message, textarea), el("button", { type: "submit", class: "btn small" }, q.send));
+          const notice = el("p", { class: "gm-quality-message", role: "status" });
+          form.addEventListener("submit", async (event) => {
+            event.preventDefault();
+            const button = form.querySelector("button");
+            const message = textarea.value.trim();
+            if (!message) return;
+            button.disabled = true;
+            try {
+              await api("POST", `${H}/manage/review/appeals`, { job_id: report.id, rule: select.value, message });
+              textarea.value = "";
+              notice.textContent = q.sent;
+            } catch (error) {
+              notice.textContent = error.message;
+            } finally {
+              button.disabled = false;
+            }
+          }, { signal });
+          appeal.append(form, notice);
+          children.push(appeal);
+        } else if (report) {
+          children.push(el("p", { class: "gm-quality-message" }, q.noFindings));
+        }
+        const appeals = Array.isArray(report?.appeals) ? report.appeals : [];
+        if (appeals.length) {
+          children.push(el("div", { class: "gm-quality-appeals" }, el("strong", {}, q.appealState), ...appeals.map((appeal) => el("p", { class: "gm-quality-message" }, `${appeal.rule || "—"} · ${appeal.status || "—"}${appeal.resolution ? ` · ${appeal.resolution}` : ""}`))));
+        }
+      }
+      box.replaceChildren(...children);
+    } catch (error) {
+      if (!signal.aborted) box.replaceChildren(el("h2", {}, q.title), el("p", {}, q.failed));
+    }
+  }
+
   function renderTab() {
     if (tab === "builds") renderBuilds();
     else if (tab === "github") renderGithub();
+    else if (tab === "quality") renderQuality();
     else renderSettingsExtra();
   }
 
@@ -1148,7 +1223,7 @@ export function mount(root, signal) {
   }
   addEventListener("hashchange", () => {
     const next = location.hash.slice(1);
-    if (["builds", "github", "settings"].includes(next) && next !== tab) {
+    if (["builds", "github", "settings", "quality"].includes(next) && next !== tab) {
       tab = next;
       renderHead();
       renderTab();
