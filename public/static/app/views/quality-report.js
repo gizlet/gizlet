@@ -71,7 +71,7 @@ function packageLink(pkg, selected, c, lang, page, repo) {
 
 function reportMain(pkg, c, lang, repo) {
   const status = statusKey(pkg);
-  const report = status === "complete" && pkg.report ? pkg.report : null;
+  const report = pkg.report ?? null;
   if (!report) return html`<section class="quality-state quality-state-${status}" aria-live="polite">
     <div class="quality-state-mark" aria-hidden="true">${status === "failed" ? "!" : status === "pending" ? "…" : "○"}</div>
     <h2>${statusText(c, status)}</h2>

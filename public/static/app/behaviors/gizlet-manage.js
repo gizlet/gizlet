@@ -222,7 +222,7 @@ export function mount(root, signal) {
       const children = [el("h2", {}, q.title), el("p", {}, q.intro)];
       for (const pkg of packages) {
         const rawStatus = ["complete", "pending", "failed"].includes(pkg.status) ? pkg.status : "unrated";
-        const report = rawStatus === "complete" ? pkg.report : null;
+        const report = pkg.report ?? null;
         const status = rawStatus === "complete" && !report ? "unrated" : rawStatus;
         const statusLabel = status === "complete" ? q.complete : status === "pending" ? q.pending : status === "failed" ? q.failedStatus : q.unrated;
         const score = report ? `${report.score ?? "—"} / 100 · ${report.grade ?? "—"}` : statusLabel;
@@ -238,7 +238,7 @@ export function mount(root, signal) {
           const appeal = el("div", { class: "gm-quality-appeal" }, el("h3", {}, q.appeal));
           const form = el("form", {});
           const select = el("select", { name: "rule", required: "" }, ...appealable.map((finding) => el("option", { value: finding.rule || "" }, `${finding.rule || "—"} · ${finding.evidence || ""}`)));
-          const textarea = el("textarea", { name: "message", required: "", maxlength: "4000", placeholder: q.message });
+          const textarea = el("textarea", { name: "message", required: "", maxlength: "2000", placeholder: q.message });
           form.append(el("label", {}, q.rule, select), el("label", {}, q.message, textarea), el("button", { type: "submit", class: "btn small" }, q.send));
           const notice = el("p", { class: "gm-quality-message", role: "status" });
           form.addEventListener("submit", async (event) => {

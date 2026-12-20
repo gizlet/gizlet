@@ -127,3 +127,28 @@ test("incomplete archive inspection is an explicit failure even in development",
     (error: unknown) => error instanceof Error && error.message === "quality_archive_incomplete",
   );
 });
+
+test("Q103 requires extraction into saves in the same command", async () => {
+  for (const [script, expected] of [
+    ['mkdir -p "$GIZLET_SAVE_DIR"\ntar -xf jre.tar -C /tmp/runtime', false],
+    ['unzip "$GIZLET_SAVE_DIR/jre.zip" -d /tmp/runtime', false],
+    ['# tar -xf jre.tar -C "$GIZLET_SAVE_DIR"', false],
+    ['unzip jre.zip -d "$GIZLET_SAVE_DIR/java"', true],
+    ['tar -xf openjdk8.tar -C "${GIZLET_SAVE_DIR}/jre"', true],
+  ] as const) {
+    const env = envWithZip({ "manifest.json": '{"kind":"app"}', "launch.sh": script });
+    const result = await judgePackage(env, { ...baseInput, spec: { kind: "app" } });
+    assert.equal(result.findings.some(f => f.rule === "Q103" && f.deduction === 15), expected, script);
+  }
+});
+
+test("an undeclared Java 8 archive suggests an available shared JRE without assuming compatibility", async () => {
+  const env = envWithZip({ "manifest.json": '{"kind":"app"}', "runtime/OpenJDK8U-jre.tar.gz": "archive", "bin/launch": 'tar -xf OpenJDK8U-jre.tar.gz -C "$GIZLET_SAVE_DIR"' });
+  const result = await judgePackage(env, { ...baseInput, sharedJava8: true, spec: { kind: "app" } });
+  const hint = result.findings.find(f => f.rule === "Q101");
+  assert.equal(hint?.severity, "warning");
+  assert.match(hint!.fix, /runtime-java8/);
+  assert.equal(result.score, 85);
+  const absent = await judgePackage(env, { ...baseInput, sharedJava8: false, spec: { kind: "app" } });
+  assert.equal(absent.findings.some(f => f.rule === "Q101"), false);
+});

@@ -42,6 +42,7 @@ export interface QualityPackageInput {
   object: string;
   size: number;
   spec: unknown;
+  sharedJava8?: boolean;
 }
 
 export interface EvidenceFinding {
@@ -89,7 +90,18 @@ const CACHE_PATH = /(?:^|\/)(?:cache|caches|\.cache|tmp|temp|__pycache__)(?:\/|$
 const JAVA_PATH = /(?:^|\/)(?:jre|jdk|java(?:8|[-_]?8)?|runtime-java8)(?:\/|$)|(?:^|\/)(?:bin\/)?java(?:\.exe)?$/i;
 const SHARED_JAVA = /(?:runtime[-_]?java8|java[-_]?8|shared[^\n]{0,32}java\s*8)/i;
 const CUSTOM_JDK = /(?:javac|jdk|custom\s+patch|patched\s+jre|requires?\s+(?:a\s+)?jdk)/i;
-const EXTRACTION = /(?:unzip|7z|tar|bsdtar|extract|expand|cp\s+-r|rsync|mkdir\s+-p)[^\n]{0,220}(?:jre|jdk|java|runtime)|(?:jre|jdk|java|runtime)[^\n]{0,220}(?:unzip|7z|tar|bsdtar|extract|expand|cp\s+-r|rsync|mkdir\s+-p)/i;
+// Match an explicit output argument in the same command as the JRE archive.
+// Merely using the save directory elsewhere (or reading an archive from it) is legitimate.
+function writesRuntimeToSaves(source: string): boolean {
+  return source.replace(/\\\r?\n/g, ' ').split(/[\r\n;&|]+/).some(raw => {
+    const cmd = raw.trim().replace(/\s+#.*$/, '');
+    if (!/^(?:exec\s+)?(?:\S+\/)?(?:unzip|7z|tar|bsdtar|cp|rsync)\s/.test(cmd)) return false;
+    if (!/(?:jre|jdk|java|runtime)/i.test(cmd)) return false;
+    const dest = /(?:\s(?:-d\s*|-C\s*|-o\s*|--directory(?:=|\s+)|into\s+))"?\$(?:GIZLET_SAVE_DIR\b|\{GIZLET_SAVE_DIR\})(?=\/|"|\s|$)/;
+    if (dest.test(cmd)) return true;
+    return /^(?:exec\s+)?(?:\S+\/)?(?:cp|rsync)\s/.test(cmd) && /\s"?\$(?:GIZLET_SAVE_DIR\b|\{GIZLET_SAVE_DIR\})(?:\/[^\s"]*)?"?$/.test(cmd);
+  });
+}
 
 function object(value: unknown): Record<string, unknown> | null {
   return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
@@ -297,6 +309,7 @@ function classificationFacts(
 }
 
 function runtimeFacts(
+  input: QualityPackageInput,
   spec: Record<string, unknown>,
   pkg: Record<string, unknown>,
   manifest: Record<string, unknown> | null,
@@ -313,7 +326,14 @@ function runtimeFacts(
   ].join(" ");
   const javaFiles = entries.filter((entry) => entry.size > 0 && JAVA_PATH.test(entry.name));
   const javaDependency = SHARED_JAVA.test(runtimeValues);
-  if (javaDependency && javaFiles.length && !CUSTOM_JDK.test(`${runtimeValues}\n${Object.values(textFiles).join("\n")}`)) {
+  const javaArchive = entries.find(e => e.size > 0 && /(?:jre|openjdk|temurin|zulu)[-_]?8(?:u|[._-]).*\.(?:zip|tar|gz|xz|sqfs|squashfs)$/i.test(e.name));
+  const custom = /\bjavac\b|patched\s+jre|custom\s+(?:jdk|jre)/i.test(Object.values(textFiles).join("\n"));
+  if (input.sharedJava8 && !javaDependency && javaArchive && !custom && spec.kind !== "runtime") {
+    addCandidate(candidates, "Q101", "warning",
+      `This package carries a possible Java 8 archive (${javaArchive.compressed} compressed bytes). A shared Java 8 JRE is available for this target.`,
+      "If no compiler or custom patch is needed, declare github.com/gizlet/runtime-java8 in runtimes and use its read-only mount.", [pathRef(javaArchive.name)]);
+  }
+  if (spec.kind !== "runtime" && javaDependency && javaFiles.some(entry => /(?:^|\/)bin\/java(?:\.exe)?$/i.test(entry.name)) && !CUSTOM_JDK.test(`${runtimeValues}\n${Object.values(textFiles).join("\n")}`)) {
     const bytes = javaFiles.reduce((sum, entry) => sum + entry.size, 0);
     const javaRefs = javaFiles.slice(0, 4).map((entry) => pathRef(entry.name));
     if (refs[manifestRef("runtimes")]) javaRefs.push(manifestRef("runtimes"));
@@ -332,12 +352,10 @@ function runtimeFacts(
     addCandidate(candidates, "Q102", "issue", `package carries ${nativeLibraries.length} system dynamic librar${nativeLibraries.length === 1 ? "y" : "ies"} already declared as shared`, "Remove system libraries that the selected shared runtime already provides.", nativeLibraries.slice(0, 4).map((entry) => pathRef(entry.name)));
   }
 
-  const script = Object.entries(textFiles)
-    .filter(([name]) => SCRIPT_NAME.test(name) || /(?:launch|start|run|install|setup|boot)/i.test(name))
-    .map(([name, value]) => `${name}\n${value}`)
-    .join("\n");
-  if (/GIZLET_SAVE_DIR/i.test(script) && EXTRACTION.test(script) && /(?:jre|jdk|java|runtime)/i.test(script)) {
-    const scriptNames = Object.keys(textFiles).filter((name) => script.includes(name)).slice(0, 4);
+  const scriptNames = Object.entries(textFiles)
+    .filter(([, source]) => writesRuntimeToSaves(source))
+    .map(([name]) => name).slice(0, 4);
+  if (scriptNames.length) {
     addCandidate(candidates, "Q103", "issue", `startup text in ${scriptNames.join(", ")} extracts a Java runtime beneath GIZLET_SAVE_DIR`, "Keep per-user settings and saves in GIZLET_SAVE_DIR, and read the shared runtime without copying it into the archive.", scriptNames.map(pathRef));
   }
 }
@@ -447,12 +465,12 @@ export async function collectQualityEvidence(env: Env, input: QualityPackageInpu
       let textEntries = 0;
       for (const entry of listed) {
         if (usedText >= MAX_TEXT_TOTAL || textEntries >= MAX_TEXT_ENTRIES || entry.name === "manifest.json" || entry.size === 0 || entry.size > MAX_TEXT_ENTRY) continue;
-        if (!TEXT_EXT.test(entry.name) || (!SCRIPT_NAME.test(entry.name) && !/launch|start|run|install|setup|boot/i.test(entry.name))) continue;
+        if (!SCRIPT_NAME.test(entry.name) && !(TEXT_EXT.test(entry.name) && /launch|start|run|install|setup|boot/i.test(entry.name))) continue;
+        textEntries++;
         const value = await readText(env, archiveKey, entry, Math.min(MAX_TEXT_ENTRY, MAX_TEXT_TOTAL - usedText));
         if (value === null) continue;
         textFiles[safeName(entry.name)] = value.slice(0, MAX_TEXT_ENTRY);
         usedText += value.length;
-        textEntries++;
       }
     } catch (error) {
       archiveError = error instanceof Error ? error.message.slice(0, 240) : "archive inspection failed";
@@ -473,7 +491,7 @@ export async function collectQualityEvidence(env: Env, input: QualityPackageInpu
   }
 
   classificationFacts(input, specRoot, pkg, manifest, refs, candidates);
-  runtimeFacts(specRoot, pkg, manifest, entries, textFiles, refs, candidates);
+  runtimeFacts(input, specRoot, pkg, manifest, entries, textFiles, refs, candidates);
   sizeFacts(input, specRoot, pkg, entries, refs, candidates);
   storeFacts(specRoot, manifest, refs, candidates);
 
@@ -482,10 +500,12 @@ export async function collectQualityEvidence(env: Env, input: QualityPackageInpu
   const summaryObject = {
     identity: { repo: input.repo.slice(0, 180), tag: input.tag.slice(0, 120), revision: input.revision, file: input.file.slice(0, 180), target: input.target.slice(0, 120), tier: input.tier.slice(0, 32), sha256: input.sha256.slice(0, 80) },
     package: { bytes: input.size, compressedBytes, unpackedBytes, entries: entries.length },
-    manifest: manifest ? compact(manifest) : null,
-    paths: entries.slice(0, 160).map((entry) => ({ name: entry.name, size: entry.size, compressed: entry.compressed })),
-    text: Object.fromEntries(Object.entries(textFiles).slice(0, 16).map(([name, value]) => [name, value.slice(0, 2_000)])),
-    spec: compact({ kind: specRoot.kind, category: specRoot.category, subcategory: specRoot.subcategory, platform: specRoot.platform, description: text(specRoot.description, 500), controls: specRoot.controls, screenshots: specRoot.screenshots, assets: specRoot.assets, package: specRoot.packages ? undefined : pkg }),
+    // Only structured facts go to inference. Never send script bodies, environment variables,
+    // arbitrary manifest extensions, or a listing of private archive paths.
+    spec: compact({ name: specRoot.name, kind: specRoot.kind, category: specRoot.category, subcategories: specRoot.subcategories ?? specRoot.tags, platform: specRoot.platform, description: text(specRoot.description, 500), runner: pkg.runner, runtimes: pkg.runtimes }),
+    manifest: compact({ kind: manifest?.kind, category: manifest?.category, platform: manifest?.platform, target: manifest?.target, runtimes: manifest?.runtimes }),
+    sharedJava8: input.sharedJava8,
+    checks: candidates.slice(0, 18).map(({rule, severity, evidence, refs}) => ({rule, severity, evidence, refs})),
   };
   let summary = JSON.stringify(summaryObject);
   if (summary.length > MAX_SUMMARY) summary = summary.slice(0, MAX_SUMMARY);

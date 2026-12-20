@@ -178,7 +178,6 @@ function qualityCatalogSql(
   bind: (value: unknown) => string,
 ): QualityCatalogSql {
   const requested = qualityPackage(query);
-  const tag = channel === "stable" ? "gizlets.stable_tag" : "gizlets.latest_tag";
   const target = requested.target ? bind(requested.target) : null;
   const tierFilter = requested.tier === "lite" ? "p.tier = 'lite'" : requested.tier === "full" ? "p.tier IN ('full', 'lite')" : "true";
   const tierOrder = requested.tier === "full" ? "(p.tier = 'full') DESC, (p.tier = 'lite') DESC" : "(p.tier = 'lite') DESC";
@@ -207,7 +206,7 @@ function qualityCatalogSql(
         LEFT JOIN LATERAL (
           SELECT previous.score
             FROM quality_scores previous
-            JOIN releases pr ON pr.repo = previous.repo AND pr.tag = previous.tag AND pr.revision = previous.revision
+            JOIN releases pr ON pr.repo = previous.repo AND pr.tag = previous.tag
            WHERE previous.repo = p.repo AND previous.target = p.target AND previous.tier = p.tier
              AND (previous.tag, previous.revision, previous.file, previous.sha256)
                  IS DISTINCT FROM (p.tag, p.revision, p.file, p.sha256)
@@ -215,9 +214,20 @@ function qualityCatalogSql(
            ORDER BY previous.seq DESC
            LIMIT 1
         ) previous_quality ON TRUE
-       WHERE current_release.repo = gizlets.repo AND current_release.tag = ${tag}
-         AND current_release.status = 'ready' AND current_release.mirrored AND p.object IS NOT NULL AND p.sha256 IS NOT NULL AND ${targetFilter} AND ${tierFilter}
-       ORDER BY (p.target = 'aarch64-unknown-linux-gnu') DESC, ${tierOrder}, p.file ASC
+       WHERE current_release.repo = gizlets.repo
+         AND current_release.status = 'ready' AND current_release.mirrored
+         AND current_release.repository_id IS NOT DISTINCT FROM gizlets.repository_id
+         AND p.object IS NOT NULL AND p.sha256 IS NOT NULL AND ${targetFilter} AND ${tierFilter}
+         AND ${channel === "stable"
+           ? `(gizlets.stable_tag IS NOT NULL AND (current_release.tag = gizlets.stable_tag OR current_release.tag = gizlets.previous_stable_tag OR (current_release.source = 'github' AND ${stableVersionSql("current_release.version")})))`
+           : `current_release.tag = gizlets.latest_tag`}
+       ORDER BY
+         ${channel === "stable"
+           ? `CASE WHEN current_release.tag = gizlets.stable_tag THEN 0 WHEN current_release.tag = gizlets.previous_stable_tag THEN 1 ELSE 2 END,
+         string_to_array(regexp_replace(split_part(current_release.version, '+', 1), '^v', ''), '.')::int[] DESC,
+         current_release.published_at DESC,`
+           : ""}
+         (p.target = 'aarch64-unknown-linux-gnu') DESC, ${tierOrder}, p.file ASC
        LIMIT 1
     ) quality ON TRUE`;
   const fields = `
@@ -1086,7 +1096,26 @@ function deviceConditions(g: string, f: DeviceFilter, bind: (v: unknown) => stri
   if (f.hosted === false) where.push(`${g}.repo NOT LIKE 'gizlet.io/%'`);
   if (f.kind) where.push(`${g}.kind = ${bind(f.kind)}`);
   const tokens = capabilityTokens(f, channel);
-  if (tokens) where.push(`${g}.install_matrix && ${bind(tokens)}::text[]`);
+  if (tokens) {
+    if (channel === "stable" && f.target) {
+      const tier = f.tier === "lite" ? "p.tier = 'lite'" : "p.tier IN ('lite', 'full')";
+      const split = f.maxSplit === undefined ? "" : `AND p.split <= ${bind(f.maxSplit)}`;
+      where.push(`EXISTS (
+        SELECT 1
+          FROM packages p
+          JOIN releases r ON r.repo = p.repo AND r.tag = p.tag AND r.revision = p.revision
+         WHERE p.repo = ${g}.repo AND p.target = ${bind(f.target)} AND ${tier}
+           AND p.sha256 IS NOT NULL AND r.status = 'ready'
+           AND r.repository_id IS NOT DISTINCT FROM ${g}.repository_id
+           AND ${g}.stable_tag IS NOT NULL
+           AND (r.tag = ${g}.stable_tag OR r.tag = ${g}.previous_stable_tag
+             OR (r.source = 'github' AND ${stableVersionSql("r.version")}))
+           ${split}
+      )`);
+    } else {
+      where.push(`${g}.install_matrix && ${bind(tokens)}::text[]`);
+    }
+  }
   return where;
 }
 

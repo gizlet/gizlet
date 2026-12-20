@@ -39,18 +39,37 @@ async function addPackage(pool: Pool, repo: string, file: string, target = TARGE
   return sha;
 }
 
-async function score(pool: Pool, repo: string, file: string, sha: string, points: number) {
-  const job = `${repo.split("/").at(-1)}-${file}`;
+async function score(pool: Pool, repo: string, file: string, sha: string, points: number, tag = "v1", revision = 1, tier = "lite") {
+  const job = `${repo.split("/").at(-1)}-${tag}-${revision}-${file}`;
   await pool.query(
     `INSERT INTO gizlet_review_jobs (id, repo, tag, revision, file, target, tier, sha256, source, status, finished_at)
-     VALUES ($1, $2, 'v1', 1, $3, $4, 'lite', $5, 'auto', 'complete', now())`,
-    [job, repo, file, TARGET, sha],
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'auto', 'complete', now())`,
+    [job, repo, tag, revision, file, TARGET, tier, sha],
   );
   await pool.query(
     `INSERT INTO gizlet_reviews (job_id, score, grade, summary, findings)
      VALUES ($1, $2, 'C', 'test', '[]'::jsonb)`,
     [job, points],
   );
+}
+
+async function addReleasePackage(
+  pool: Pool,
+  repo: string,
+  { tag, version, file, target = TARGET, tier = "lite", sha = file.padEnd(64, "0"), revision = 1, source = "github", publishedAt = new Date() }:
+    { tag: string; version: string; file: string; target?: string; tier?: string; sha?: string; revision?: number; source?: string; publishedAt?: Date },
+) {
+  await pool.query(
+    `INSERT INTO releases (repo, tag, version, status, warnings, spec_json, mirrored, published_at, updated_at, revision, source)
+     VALUES ($1, $2, $3, 'ready', '[]'::jsonb, '{}'::jsonb, true, $4, $4, $5, $6)`,
+    [repo, tag, version, publishedAt, revision, source],
+  );
+  await pool.query(
+    `INSERT INTO packages (repo, tag, file, target, tier, entry, size, sha256, object, revision)
+     VALUES ($1, $2, $3, $4, $5, 'bin/app', 1, $6, 'object', $7)`,
+    [repo, tag, file, target, tier, sha, revision],
+  );
+  return sha;
 }
 
 test("qualityFactor keeps unrated packages neutral and clamps scores", () => {
@@ -139,6 +158,86 @@ test("pending current packages retain the prior factor for the same channel targ
   }
 });
 
+test("stable quality falls back through previous and eligible GitHub stable releases without using dev scores", async () => {
+  const db = await createTestPg();
+  try {
+    const previousRepo = "github.com/test/stable-previous";
+    await addItem(db.pool, previousRepo);
+    const previousSha = await addPackage(db.pool, previousRepo, "previous.gzl");
+    await score(db.pool, previousRepo, "previous.gzl", previousSha, 40);
+    await addReleasePackage(db.pool, previousRepo, {
+      tag: "v2", version: "2.0.0", file: "other.gzl", target: "x86_64-unknown-linux-gnu",
+      publishedAt: new Date(Date.now() - 10 * DAY),
+    });
+    await db.pool.query(
+      `UPDATE gizlets SET latest_tag = 'v2', stable_tag = 'v2', previous_stable_tag = 'v1', version = '2.0.0',
+       install_matrix = ARRAY[$2]::text[] WHERE repo = $1`,
+      [previousRepo, `s:${TARGET}:lite:0`],
+    );
+    const previousRows = await listGizlets(env(db.pool), {
+      scope: "web", channel: "stable", target: TARGET, tier: "lite", sort: "default", limit: 10, offset: 0,
+    });
+    assert.equal(previousRows.find((g) => g.repo === previousRepo)!.quality_score, 40);
+
+    const eligibleRepo = "github.com/test/stable-github";
+    await addItem(db.pool, eligibleRepo);
+    await addPackage(db.pool, eligibleRepo, "old-other.gzl", "x86_64-unknown-linux-gnu");
+    await addReleasePackage(db.pool, eligibleRepo, {
+      tag: "v2", version: "2.0.0", file: "stable-other.gzl", target: "x86_64-unknown-linux-gnu",
+      publishedAt: new Date(Date.now() - 20 * DAY),
+    });
+    const genericSha = await addReleasePackage(db.pool, eligibleRepo, {
+      tag: "v3", version: "3.0.0", file: "generic.gzl", publishedAt: new Date(Date.now() - 10 * DAY),
+    });
+    await score(db.pool, eligibleRepo, "generic.gzl", genericSha, 80, "v3");
+    const devSha = await addReleasePackage(db.pool, eligibleRepo, {
+      tag: "v4-dev.1", version: "4.0.0-dev.1", file: "dev.gzl", publishedAt: new Date(Date.now() - 5 * DAY),
+    });
+    await score(db.pool, eligibleRepo, "dev.gzl", devSha, 20, "v4-dev.1");
+    await db.pool.query(
+      `UPDATE gizlets SET latest_tag = 'v4-dev.1', stable_tag = 'v2', previous_stable_tag = 'v1', version = '4.0.0-dev.1',
+       install_matrix = ARRAY[$2, $3]::text[] WHERE repo = $1`,
+      [eligibleRepo, `s:${TARGET}:lite:0`, `d:${TARGET}:lite:0`],
+    );
+    const stableRows = await listGizlets(env(db.pool), {
+      scope: "web", channel: "stable", target: TARGET, tier: "lite", sort: "default", limit: 10, offset: 0,
+    });
+    const stableCurrent = stableRows.find((g) => g.repo === eligibleRepo)!;
+    assert.equal(stableCurrent.quality_score, 80);
+    const devRows = await listGizlets(env(db.pool), {
+      scope: "web", channel: "dev", target: TARGET, tier: "lite", sort: "default", limit: 10, offset: 0,
+    });
+    assert.equal(devRows.find((g) => g.repo === eligibleRepo)!.quality_score, 20);
+  } finally {
+    await db.close();
+  }
+});
+
+test("same-tag republishing keeps the old factor when the release revision changes", async () => {
+  const db = await createTestPg();
+  try {
+    const repo = "github.com/test/revision";
+    await addItem(db.pool, repo);
+    const oldSha = await addPackage(db.pool, repo, "old-revision.gzl");
+    await score(db.pool, repo, "old-revision.gzl", oldSha, 30);
+    await db.pool.query("DELETE FROM packages WHERE repo = $1 AND tag = 'v1'", [repo]);
+    await db.pool.query("UPDATE releases SET revision = 2, published_at = now(), updated_at = now() WHERE repo = $1 AND tag = 'v1'", [repo]);
+    await db.pool.query(
+      `INSERT INTO packages (repo, tag, file, target, tier, entry, size, sha256, object, revision)
+       VALUES ($1, 'v1', 'new-revision.gzl', $2, 'lite', 'bin/app', 1, $3, 'object', 2)`,
+      [repo, TARGET, "r".repeat(64)],
+    );
+    const rows = await listGizlets(env(db.pool), {
+      scope: "web", channel: "stable", target: TARGET, tier: "lite", sort: "default", limit: 10, offset: 0,
+    });
+    const current = rows.find((g) => g.repo === repo)!;
+    assert.equal(current.quality_score, null);
+    assert.equal(current.quality_factor, 0.65);
+    assert.equal(current.quality_pending, true);
+  } finally {
+    await db.close();
+  }
+});
 test("a dry run never changes the live listing's state, score, or rank", async (t) => {
   const db = await createTestPg();
   t.after(() => db.close());

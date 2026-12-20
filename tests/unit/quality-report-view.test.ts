@@ -44,3 +44,12 @@ test("quality report view keeps package selection link-first and translates its 
   assert.match(output, /href="\/github\.com\/fixture-org\/quality-demo\/review\?file=demo-lite\.gzl\u0026amp;tag=v1\.2\.0\u0026amp;revision=4"/);
   assert.doesNotMatch(output, /onclick=/i);
 });
+
+test("a pending or failed rerun keeps the previous effective result visible", () => {
+  for (const status of ["pending", "failed"]) {
+    const output = qualityReport.render({ ...data, packages: [{ ...data.packages[0], status }] }, { lang: "en", search: "" }).toString();
+    assert.match(output, /Two verified findings/);
+    assert.match(output, /Q101/);
+    assert.match(output, status === "pending" ? /In review/ : /Review failed/);
+  }
+});

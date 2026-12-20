@@ -10,8 +10,13 @@ interface Job {
   id: string; repo: string; tag: string; revision: number; file: string; target: string;
   tier: string; sha256: string; dry_run: boolean; attempts: number; judger_name: string; judger_version: string;
 }
-interface Input { spec: unknown; size: number; object: string }
-const currentPackage = `SELECT p.size,p.object,r.spec_json AS spec
+interface Input { spec: unknown; size: number; object: string; sharedJava8: boolean }
+const currentPackage = `SELECT p.size,p.object,r.spec_json AS spec,
+    EXISTS (SELECT 1 FROM gizlets rt JOIN releases rr ON rr.repo=rt.repo AND rr.tag=rt.stable_tag
+      JOIN packages rp ON (rp.repo,rp.tag,rp.revision)=(rr.repo,rr.tag,rr.revision)
+      WHERE rt.repo='github.com/gizlet/runtime-java8' AND rt.kind='runtime' AND rt.visibility='listed'
+        AND rt.publish AND NOT rt.private AND rr.status='ready' AND rr.mirrored
+        AND rp.target=p.target AND (rp.tier=p.tier OR rp.tier='lite') AND rp.object IS NOT NULL) AS "sharedJava8"
   FROM gizlet_review_jobs j JOIN packages p USING(repo,tag,revision,file,sha256,target,tier)
   JOIN releases r USING(repo,tag,revision) JOIN gizlets g USING(repo)
   WHERE j.id=$1 AND p.object IS NOT NULL AND p.size IS NOT NULL AND r.status='ready' AND r.mirrored
