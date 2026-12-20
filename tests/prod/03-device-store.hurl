@@ -3,6 +3,20 @@ GET https://gizlet.io/api/v1/featured?kind=app&target=aarch64-unknown-linux-gnu&
 HTTP 200
 [Asserts]
 jsonpath "$.sections[*].gizlets[?(@.kind != 'app')]" not exists
+jsonpath "$.hero" isCollection
+jsonpath "$.hero[0].hero" isBoolean
+
+GET https://gizlet.io/api/v1/gizlets?hero=1&sort=fame&target=aarch64-unknown-linux-gnu&tier=lite
+HTTP 200
+[Asserts]
+jsonpath "$.gizlets" isCollection
+jsonpath "$.gizlets[?(@.hero != true)]" not exists
+jsonpath "$.gizlets[?(@.kind == 'runtime')]" not exists
+
+GET https://gizlet.io/api/v1/gizlets?hero=invalid
+HTTP 400
+[Asserts]
+jsonpath "$.error.code" == "bad_request"
 
 # Releases from before repository ids are indexed again on refresh; listings wait for them.
 GET https://gizlet.io/api/v1/gizlets?kind=app&target=aarch64-unknown-linux-gnu&tier=lite&limit=1
