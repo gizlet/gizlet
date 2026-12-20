@@ -31,8 +31,12 @@ export function mount(root, signal) {
     }, 7000);
   }
 
-  pager.querySelector("[data-prev]").addEventListener("click", () => show(-1), { signal });
-  pager.querySelector("[data-next]").addEventListener("click", () => show(1), { signal });
+  function step(direction) {
+    show(direction);
+    playback(); // Give the chosen slide a full interval, even just before an automatic advance.
+  }
+  pager.querySelector("[data-prev]").addEventListener("click", () => step(-1), { signal });
+  pager.querySelector("[data-next]").addEventListener("click", () => step(1), { signal });
   toggle.addEventListener("click", () => { paused = !paused; playback(); }, { signal });
   motion.addEventListener("change", () => { paused = motion.matches; playback(); }, { signal });
   document.addEventListener("visibilitychange", playback, { signal });

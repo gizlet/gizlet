@@ -717,9 +717,18 @@ test("home rotates each curated cartridge with its own screen, caption and link"
   }
   await rig.getByRole("button", { name: "Previous pick" }).click();
   await expect(rig.locator(".caption")).toContainText("Pick 1");
-  await page.clock.install();
+  const now = Date.now();
+  await page.clock.install({ time: now });
+  await page.clock.pauseAt(now + 60_000);
   await rig.getByRole("button", { name: "Play slideshow" }).click();
-  await page.clock.fastForward(7100);
+  await page.clock.fastForward(6200);
+  await rig.getByRole("button", { name: "Next pick" }).click();
+  await page.clock.fastForward(1100);
+  await expect(rig.locator(".caption")).toContainText("Pick 2");
+  await rig.getByRole("button", { name: "Previous pick" }).click();
+  await page.clock.fastForward(6100);
+  await expect(rig.locator(".caption")).toContainText("Pick 1");
+  await page.clock.fastForward(1100);
   await expect(rig.locator(".caption")).toContainText("Pick 2");
   await rig.getByRole("button", { name: "Pause slideshow" }).click();
   await page.mouse.move(0, 0);
