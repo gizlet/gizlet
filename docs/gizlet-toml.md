@@ -88,6 +88,12 @@ Unknown keys are refused, so a misspelt field is an error rather than silently i
 
 Repository paths are relative to the repository root, `/`-separated, with no empty, `.` or `..` parts, and each part made of letters, digits and `._+-`. The registry reads them at the release tag and mirrors them, at most 10 MiB each. Art may be anywhere in the repository; `store/` is the convention.
 
+### Game compatibility and artwork
+
+For a launcher that needs the player's copy of a game, identify the supported title and version in plain text. Use `description` to say what the launcher provides and which files the player needs. Declare those files in [local asset slots](#shared-asset-packs) with `download = false` and `required = true`. Do not bundle or link to unauthorized copies.
+
+Check the rights to `icon`, `cover`, `screenshots` and images in `about` separately. A launcher’s open-source license and the absence of a ROM do not grant permission to display third-party artwork. Check that you own the rights, have permission for that use or can rely on an applicable legal exception. When in doubt, use an original icon and omit unverified images. See the [Copyright & Intellectual Property Policy](https://gizlet.io/dmca#game-compatibility).
+
 ### Kinds
 
 `kind` says what a gizlet's packages are, and so how a device treats them:

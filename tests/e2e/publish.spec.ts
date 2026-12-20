@@ -537,6 +537,15 @@ test("web publish console supports Schema 5 download=false local slots + optiona
     await expect(page.locator(".gz-local-assets")).toContainText("Local game data required");
     await expect(page.locator(".gz-dlc-card")).toContainText("Chinese Patch");
     await expect(page.locator(".gz-play")).toHaveCount(0);
+    await page.getByRole("link", { name: "Local game data required" }).click();
+    await ready(page, "dmca");
+    await expect(page).toHaveURL(/\/dmca#game-compatibility$/);
+    await expect(page.locator("#game-compatibility")).toBeInViewport();
+    await page.locator('a[href="#copyright-contact"]').click();
+    const contact = page.locator("#copyright-contact");
+    await expect(contact).toBeInViewport();
+    await expect(contact).toContainText("within 72 hours");
+    await expect(contact.getByRole("link")).toHaveAttribute("href", "mailto:dmca@gizlet.io");
     expect(problems).toEqual([]);
   } finally {
     rmSync(tmp, { recursive: true, force: true });

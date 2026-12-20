@@ -5,27 +5,53 @@
 GET {{base}}/dmca?lang=en
 HTTP 200
 [Asserts]
-xpath "string(//h1)" == "DMCA Copyright Policy"
+xpath "string(//h1)" == "Copyright & Intellectual Property Policy"
+xpath "string(//h2[@id='game-compatibility'])" == "Third-party games and compatibility"
+body contains "Local game data required"
+body contains "game ROMs, disc images, original game data"
+body contains "Intellectual property notice"
+body contains "remove, replace or restrict access"
+xpath "string(//*[@id='copyright-contact'])" contains "within 72 hours of receiving your email"
+xpath "string(//*[@id='copyright-contact']//a/@href)" == "mailto:dmca@gizlet.io"
+body contains "Submitting a DMCA Takedown Notice"
 body contains "dmca@gizlet.io"
 body contains "Repeat-Infringer Policy"
-body contains "Editorial Store Picks vs. Self-Published Content"
+body contains "Editorial picks and community submissions"
 
 GET {{base}}/dmca?lang=zh-CN
 HTTP 200
 [Asserts]
-xpath "string(//h1)" == "DMCA 版权政策"
+xpath "string(//h1)" == "版权与知识产权政策"
+xpath "string(//h2[@id='game-compatibility'])" == "第三方游戏与兼容性"
+body contains "需本地游戏资源"
+body contains "不提供游戏 ROM"
+body contains "知识产权声明"
+body contains "删除、替换或限制访问"
+xpath "string(//*[@id='copyright-contact'])" contains "收到投诉邮件后 72 小时内核实并处理"
 body contains "dmca@gizlet.io"
 
 GET {{base}}/dmca?lang=zh-TW
 HTTP 200
 [Asserts]
-xpath "string(//h1)" == "DMCA 版權政策"
+xpath "string(//h1)" == "著作權與智慧財產權政策"
+xpath "string(//h2[@id='game-compatibility'])" == "第三方遊戲與相容性"
+body contains "需本機遊戲資源"
+body contains "不提供遊戲 ROM"
+body contains "智慧財產權聲明"
+body contains "移除或替換相關內容，或限制存取"
+xpath "string(//*[@id='copyright-contact'])" contains "收到申訴郵件後 72 小時內查證並處理"
 body contains "dmca@gizlet.io"
 
 GET {{base}}/dmca?lang=ja
 HTTP 200
 [Asserts]
-xpath "string(//h1)" == "DMCA 著作権ポリシー"
+xpath "string(//h1)" == "著作権・知的財産権ポリシー"
+xpath "string(//h2[@id='game-compatibility'])" == "第三者のゲームと互換性"
+body contains "ローカルゲームデータが必要"
+body contains "ゲームの ROM"
+body contains "知的財産権について"
+body contains "削除または差し替えるか、アクセスを制限"
+xpath "string(//*[@id='copyright-contact'])" contains "メールを受信してから 72 時間以内"
 body contains "dmca@gizlet.io"
 
 GET {{base}}/_data/en/dmca

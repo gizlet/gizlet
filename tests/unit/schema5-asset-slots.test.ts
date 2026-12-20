@@ -1007,8 +1007,9 @@ test("schema 5: Store gizlet view renders local-data badge, hides /play/ button,
 
   for (const lang of LOCALES) {
     const html = String(renderGizlet(baseData, { t: MESSAGES[lang], lang }));
-    assert.match(html, /gz-local-assets/, lang);
-    assert.ok(html.includes(MESSAGES[lang].share.localAssetsRequired), lang);
+    assert.ok(html.includes(`href="/dmca#game-compatibility">${MESSAGES[lang].share.localAssetsRequired}</a>`), lang);
+    const standalone = String(renderGizlet({ ...baseData, requires_local_assets: false }, { t: MESSAGES[lang], lang }));
+    assert.doesNotMatch(standalone, /\/dmca#game-compatibility/, lang);
     assert.doesNotMatch(html, /gz-play/, lang);
     assert.match(html, /gz-dlc-card/, lang);
     assert.match(html, /12\.0 MB/, lang);
