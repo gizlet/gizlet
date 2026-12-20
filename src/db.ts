@@ -846,6 +846,11 @@ export interface ListQuery {
   owner?: string;
   mark?: string;
   awesome?: boolean;
+  /** The Explore gallery uses the displayed release's screenshot count for the back of a box. */
+  galleryArt?: boolean;
+  /** Batch lookup for saved cards. The same scope and eligibility filters still apply. */
+  repos?: readonly string[];
+  device?: BrowseDevice;
   hero?: boolean;
   genres?: readonly Genre[];
   /** Leaves out gizlets in any of these genres (Explore's Apps leave out launchers, which have their own category). */
@@ -1104,11 +1109,26 @@ export function parseCursorOffset(cursor: string | null | undefined): number {
   return Math.min(Math.max(Number.parseInt(cursor, 10) || 0, 0), 2000);
 }
 
+export const BROWSE_DEVICES = ["handheld", "web", "macos", "windows"] as const;
+export type BrowseDevice = (typeof BROWSE_DEVICES)[number];
+
+/** Build targets and emulator families are independent. Match the displayed release's targets. */
+function deviceTarget(device: BrowseDevice) {
+  switch (device) {
+    case "web": return `gizlets.web_play AND NOT gizlets.private AND (gizlets.repo NOT LIKE 'gizlet.io/%' OR '${WEB_TARGET}' = ANY(gizlets.targets))`;
+    case "handheld": return "'aarch64-unknown-linux-gnu' = ANY(gizlets.targets)";
+    case "macos": return "EXISTS (SELECT 1 FROM unnest(gizlets.targets) AS t(target) WHERE t.target LIKE '%-apple-darwin')";
+    case "windows": return "EXISTS (SELECT 1 FROM unnest(gizlets.targets) AS t(target) WHERE t.target LIKE '%-windows-%')";
+  }
+}
+
 /** Search: listed gizlets, or with `scope` `web` what Explore shows. */
 export async function listGizlets(env: Env, query: ListQuery): Promise<GizletRow[]> {
   const where = [SCOPES[query.scope ?? "device"]("gizlets", query.channel)];
   const { params, bind } = sqlBinder();
   if (query.q) where.push(searchCondition(query.q, bind));
+  if (query.repos) where.push(`gizlets.repo = ANY(${bind(query.repos)}::text[])`);
+  if (query.device) where.push(deviceTarget(query.device));
   where.push(...deviceConditions("gizlets", query, bind, query.channel));
   if (query.category === "learning") where.push(genreCondition(LEARNING, bind));
   else if (query.category) where.push(appCategoryCondition(query.category, bind));
@@ -1142,7 +1162,9 @@ export async function listGizlets(env: Env, query: ListQuery): Promise<GizletRow
     if (offset > 0) offsetClause = ` OFFSET ${bind(Math.min(offset, 2000))}`;
   }
   const orderBy = sort === "default" ? defaultOrderSql("gizlets") : ORDER[sort];
-  const sql = `SELECT ${SUMMARY_COLS} FROM gizlets WHERE ${where.join(" AND ")} ORDER BY ${orderBy} LIMIT ${bind(query.limit)}${offsetClause}`;
+  // Only the small gallery needs this column. Do not fetch per-title detail, packages or download links.
+  const fields = query.galleryArt ? `${SUMMARY_COLS}, gizlets.screenshots` : SUMMARY_COLS;
+  const sql = `SELECT ${fields} FROM gizlets WHERE ${where.join(" AND ")} ORDER BY ${orderBy} LIMIT ${bind(query.limit)}${offsetClause}`;
   const rows = await queryAll(pgRead(env), sql, params);
   return rows.map(normalizeGizletRow);
 }
@@ -1191,9 +1213,9 @@ export async function exploreTotal(env: Env): Promise<number> {
  * Aggregated Explore sidebar & mobile filter counts (O(1) via `mv_explore_facets` when unfiltered;
  * SQL-side `GROUP BY` + `pg_trgm` when searching with `q` — never transfers full gizlets rows).
  */
-export async function exploreFacets(env: Env, query: { q?: string; picks?: boolean }): Promise<ExploreFacetBucket[]> {
+export async function exploreFacets(env: Env, query: { q?: string; picks?: boolean; device?: BrowseDevice }): Promise<ExploreFacetBucket[]> {
   const db = pgRead(env);
-  if (!query.q && env.DEV_HOST_OVERRIDE !== "1") {
+  if (!query.q && !query.device && env.DEV_HOST_OVERRIDE !== "1") {
     const refreshed = await queryOne<{ ok: number }>(
       db,
       "SELECT 1 AS ok FROM system_state WHERE key = 'explore_facets_refreshed' AND updated_at > to_timestamp(0)",
@@ -1216,6 +1238,7 @@ export async function exploreFacets(env: Env, query: { q?: string; picks?: boole
   const { params, bind } = sqlBinder();
   const where = [query.picks ? "gizlets.discover_store_dev" : "gizlets.discover_web"];
   if (query.q) where.push(searchCondition(query.q, bind));
+  if (query.device) where.push(deviceTarget(query.device));
   const rows = await queryAll<{ kind: Kind; category: string; platform: string; tag: string; total_count: number; listed_count: number }>(
     db,
     // Launchers are a category of their own, on no platform and with no genre rows, as in

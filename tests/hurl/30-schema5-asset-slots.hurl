@@ -87,6 +87,39 @@ POST {{base}}/api/v1/dev/gizlets/github.com/fixture-org/rom-gba-fixture/visibili
 {"visibility": "listed"}
 HTTP 200
 
+# Explore reads the current game platform and links the rights policy even without JavaScript.
+GET {{base}}/explore?lang=zh-CN&category=game&platform=GBA
+[Options]
+retry: 10
+retry-interval: 300ms
+HTTP 200
+[Asserts]
+xpath "count(//*[@data-platform-selector]//a[@data-platform='gba' and @aria-current='page'])" == 1
+xpath "count(//aside[@class='launcher-note']//a[@href='mailto:dmca@gizlet.io'])" == 1
+xpath "count(//aside[@class='launcher-note']//a[@href='/dmca?lang=zh-CN#copyright-contact'])" == 1
+body contains "仅展示启动器信息，不提供下载。"
+body contains "可能包含用户上传的 ROM。"
+
+GET {{base}}/_data/en/explore?category=game&platform=gba&device=handheld
+HTTP 200
+[Asserts]
+jsonpath "$.data.f.device" == "handheld"
+jsonpath "$.data.f.platform" == "gba"
+jsonpath "$.data.hasPlatforms" == true
+jsonpath "$.data.gizlets[*].repo" contains "github.com/fixture-org/rom-gba-fixture"
+jsonpath "$.data.counts.shown" >= 1
+
+GET {{base}}/_data/ja/explore?platform=GBC&device=windows
+HTTP 200
+[Asserts]
+jsonpath "$.data.f.platform" == "gb"
+jsonpath "$.data.f.device" == "windows"
+
+GET {{base}}/explore?category=game&platform=portmaster
+HTTP 200
+[Asserts]
+xpath "count(//aside[@class='launcher-note'])" == 0
+
 # Device scope with split omitted or split=1 MUST hide Schema 5 (split=2) apps
 GET {{base}}/api/v1/gizlets?target=aarch64-unknown-linux-gnu&tier=lite&q=Fixture&limit=50
 HTTP 200

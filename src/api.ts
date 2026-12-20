@@ -169,7 +169,7 @@ import { latestOsRelease } from "./os-release";
 import { channelState, ensureGizlet, indexRelease, isDeletedGizlet, pickInstallRecovering, scheduleRefreshIfStale, setVisibility } from "./registry";
 import { isRole, rolesOf, setRole } from "./roles";
 import { MARKS, ratingAverage, rescore, type Mark } from "./score";
-import { HOSTED_HOST, hostedRef, isHostedKey, pagePath, parseRepoAddress, repoRef, type RepoRef } from "./repo";
+import { HOSTED_HOST, hostedRef, isHostedKey, pagePath, parseRepoAddress, refOfKey, repoRef, type RepoRef } from "./repo";
 import { canonicalCategory, GENRES } from "./categories";
 import { CATEGORIES, CHANNELS, DISCOVERY_KINDS, GAME_PLATFORMS, IndexError, KINDS, parseSplitBody, parseSplitQuery, storedSpec, type Category, type Channel, type GamePlatform, type Kind, type Tier } from "./schema";
 import { asJson, fromMs, isGizletDeletedError, isPgCode, pgRead, pgWrite, queryAll, queryExec, queryOne, toMs, withTransaction } from "./pg";
@@ -308,7 +308,7 @@ api.get("/api/v1", (c) =>
     endpoints: [
       "GET /api/v1/featured?kind=&target=&tier=&channel=",
       "GET /api/v1/runtimes?target=&tier=&channel=",
-      "GET /api/v1/gizlets?q=&kind=&category=&platform=&tag=&target=&tier=&mark=&awesome=&hero=&sort=&scope=&channel=&limit=&cursor=",
+      "GET /api/v1/gizlets?q=&repo=&kind=&category=&platform=&tag=&target=&tier=&mark=&awesome=&hero=&sort=&scope=&channel=&limit=&cursor=",
       "GET /api/v1/gizlets/github.com/{owner}/{repo}",
       "GET /api/v1/gizlets/github.com/{owner}/{repo}/releases",
       "GET /api/v1/gizlets/github.com/{owner}/{repo}/releases/{tag}",
@@ -532,8 +532,14 @@ api.get("/api/v1/gizlets", async (c) => {
   const cursor = c.req.query("cursor") || undefined;
   const genres = tagList.length ? GENRES.filter((genre) => tagList.some((t) => genre.tags.includes(t))) : undefined;
   const effectiveSort: ListSort = sort ?? "default";
+  const requested = c.req.queries("repo");
+  const repos = requested?.length === 1 && !requested[0] ? undefined : requested;
+  if (repos && (repos.length > 24 || repos.some((key) => refOfKey(key)?.key !== key))) {
+    return apiError(c, 400, "bad_request", "repo must be a canonical gizlet key, up to 24 per request");
+  }
   const rows = await listGizlets(c.env, {
     q,
+    repos,
     kind,
     category,
     platform: platform as GamePlatform | undefined,
@@ -554,7 +560,7 @@ api.get("/api/v1/gizlets", async (c) => {
   const page = rows.slice(0, limit);
   const cards = page.map((g) => summary(c.env, g));
   const nextCursor = rows.length > limit && page.length > 0 ? encodeListCursor(effectiveSort, page[page.length - 1]!, parseCursorOffset(cursor) + limit) : null;
-  return c.json({ gizlets: channel === "dev" ? cards.map(await addChannels(c.env, cards)) : cards, next_cursor: nextCursor });
+  return c.json({ gizlets: channel === "dev" ? cards.map(await addChannels(c.env, cards)) : cards, next_cursor: nextCursor }, 200, repos ? noStore : {});
 });
 
 /** Why a blocked gizlet is not served: 403 `blocked`. */

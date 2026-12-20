@@ -7,6 +7,7 @@ import { canonicalCategory, findGenre, genrePlace, GENRES, LAUNCHER, LEARNING, t
 import type { CardData } from "./card";
 import { listComments } from "./community";
 import {
+  BROWSE_DEVICES,
   encodeListCursor,
   exploreFacets,
   exploreTotal,
@@ -24,6 +25,7 @@ import {
   summary,
   type ExploreFacetBucket,
   type GizletRow,
+  type ListQuery,
   type ListSort,
 } from "./db";
 import { WEB_DIR } from "./device-art";
@@ -87,6 +89,21 @@ export async function homeData(env: Env, badUrl?: string) {
 /** Explore's orders (views/explore.js), the first the default. */
 type Sort = Extract<ListSort, "default" | "likes" | "updated" | "downloads" | "comments">;
 
+/** Aliases used by the handheld. GBC and GB share one catalog. */
+function platformAlias(value?: string) {
+  switch (value) {
+    case "fc": case "famicom": case "红白机": case "紅白機": return "nes";
+    case "sfc": case "超任": return "snes";
+    case "gbc": case "gameboy": case "gameboycolor": return "gb";
+    case "gameboyadvance": return "gba";
+    case "pcengine": case "pc-engine": return "pce";
+    case "wonderswan": return "wswan";
+    case "dreamcast": return "dc";
+    case "playstationportable": return "psp";
+    default: return value;
+  }
+}
+
 /** Explore's filters from its query; anything it does not know is left out. */
 function exploreFilters(query: Record<string, string | undefined>) {
   const q = query.q?.trim().slice(0, 100) || undefined;
@@ -98,7 +115,7 @@ function exploreFilters(query: Record<string, string | undefined>) {
     asKind !== "service" && (CATEGORIES.includes(requestedCategory as Category) || requestedCategory === LAUNCHER.id)
       ? (requestedCategory as ExploreCategory)
       : undefined;
-  const requestedPlatform = query.platform?.trim().toLowerCase();
+  const requestedPlatform = platformAlias(query.platform?.trim().toLowerCase());
   const platform =
     asKind !== "service" && category !== LAUNCHER.id && GAME_PLATFORMS.includes(requestedPlatform as GamePlatform)
       ? (requestedPlatform as GamePlatform)
@@ -119,28 +136,57 @@ function sortOf(query: Record<string, string | undefined>): Sort {
 /** Explore's categories: the apps' own, and launchers (categories.ts LAUNCHER), shown beside them. */
 type ExploreCategory = Category | "launcher";
 
+const FEATURE_PREVIEW = 10;
+
+/** The same public web art as detail pages, with no install or package data. */
+function galleryCard(env: Env, g: GizletRow, lang: Locale) {
+  const s = summary(env, g);
+  const label = localized(s.names, s.name, lang);
+  const genreNames = GENRES.filter((item) => item.under === (s.category ?? s.kind) && item.tags.some((tag) => s.tags.includes(tag)))
+    .slice(0, 2).map((item) => item.names[lang]);
+  const screenshots = s.tag ? parse<string[]>(g.screenshots, []).slice(0, 3)
+    .map((_, i) => storeArtUrl(env, g, s.tag!, `${WEB_DIR}/screenshot-${i + 1}.webp`)) : [];
+  return {
+    ...card(env, s),
+    play_url: undefined,
+    name: label,
+    description: localized(s.descriptions, s.description ?? "", lang),
+    genres: genreNames,
+    screenshots,
+    awesome: s.awesome,
+  };
+}
+
 /** Explore (public/static/app/views/explore.js): a page of gizlets and the counts for its filters. */
 export async function exploreData(env: Env, lang: Locale, query: Record<string, string | undefined>) {
   const pageSize = Math.min(Math.max(Number.parseInt(env.EXPLORE_PAGE_SIZE ?? "", 10) || 24, 1), 100);
   const f = exploreFilters(query);
   const offset = parseCursorOffset(query.cursor);
   const launchers = f.category === LAUNCHER.id;
-  const [rows, buckets] = await Promise.all([
-    listGizlets(env, {
-      q: f.q,
-      kind: f.kind,
-      category: launchers ? "app" : f.category,
-      platform: f.platform,
-      genres: launchers ? [LAUNCHER] : f.genre ? [f.genre] : undefined,
-      // Launchers are counted only under their own category (exploreFacets), so lists of apps,
-      // or of an app genre, leave them out too.
-      excludeGenres: f.category === "app" || (f.genre && !launchers) ? [LAUNCHER] : undefined,
-      sort: f.sort,
-      scope: f.picks ? "device" : "web",
-      limit: pageSize + 1,
-      cursor: query.cursor,
+  const device = BROWSE_DEVICES.find((key) => key === query.device);
+  const scope: Omit<ListQuery, "limit"> = {
+    device,
+    kind: f.kind,
+    category: launchers ? "app" : f.category,
+    platform: f.platform,
+    genres: launchers ? [LAUNCHER] : f.genre ? [f.genre] : undefined,
+    // Launchers are counted only under their own category, including on the featured shelf.
+    excludeGenres: f.category === "app" || (f.genre && !launchers) ? [LAUNCHER] : undefined,
+  };
+  // A featured page has its own cursor. Search and subsequent pages of the ordinary list
+  // never repeat the preview or accidentally filter out uncurated community submissions.
+  const onlyFeatured = !f.q && query.awesome === "1";
+  const featureSize = onlyFeatured ? pageSize : FEATURE_PREVIEW;
+  const preview = !f.q && !query.cursor;
+  const [rows, buckets, gallery] = await Promise.all([
+    onlyFeatured ? [] : listGizlets(env, {
+      ...scope, q: f.q, sort: f.sort, scope: f.picks ? "device" : "web", limit: pageSize + 1, cursor: query.cursor,
     }),
-    exploreFacets(env, { q: f.q }),
+    exploreFacets(env, { q: f.q, device }),
+    onlyFeatured || preview ? listGizlets(env, {
+      ...scope, scope: "device", awesome: true, galleryArt: true, sort: "default",
+      limit: featureSize + 1, cursor: onlyFeatured ? query.cursor : undefined,
+    }) : [],
   ]);
   // The phone panel previews combinations across all pages without fetching each one. Keys are
   // platform then genre (empty = all), values are [published, store picks]. Send no individual rows.
@@ -183,7 +229,7 @@ export async function exploreData(env: Env, lang: Locale, query: Record<string, 
   const more = rows.length > pageSize;
   const nextCursor = more && page.length > 0 ? encodeListCursor(f.sort, page[page.length - 1]!, offset + pageSize) : null;
   return {
-    f: { q: f.q, kind: f.kind, category: f.category, platform: f.platform, genre: f.genre?.id, sort: f.sort, picks: f.picks },
+    f: { q: f.q, kind: f.kind, category: f.category, platform: f.platform, device, genre: f.genre?.id, sort: f.sort, picks: f.picks },
     offset,
     pageSize,
     more,
@@ -204,8 +250,16 @@ export async function exploreData(env: Env, lang: Locale, query: Record<string, 
       id,
       n: count({ kind: "app", ...(f.category ? { category: f.category } : {}), platform: id }),
     })),
+    // The root platform strip enters a game shelf. Exclude services, launchers and apps from those counts.
+    gamePlatforms: !f.kind ? GAME_PLATFORMS.map((id) => ({ id, n: count({ kind: "app", category: "game", platform: id }) })) : undefined,
     genres: { game: genres("game"), app: genres("app"), service: genres("service") },
     gizlets: page.map((g) => card(env, summary(env, g))),
+    hasPlatforms: buckets.some((b) => b.category === "game" && b.platform && b.platform !== "native" && !b.tag && val(b) > 0),
+    onlyFeatured,
+    featured: gallery.slice(0, featureSize).map((g) => galleryCard(env, g, lang)),
+    moreFeatured: gallery.length > featureSize,
+    featureCursor: onlyFeatured && gallery.length > featureSize
+      ? encodeListCursor("default", gallery[featureSize - 1]!, offset + featureSize) : null,
   };
 }
 

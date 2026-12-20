@@ -145,6 +145,13 @@ export default {
     ],
   },
   explore: {
+    gallery: {
+      featured: "精選{group}", all: "全部{group}", results: "搜尋結果", more: "查看全部精選", back: "返回全部", next: "下一頁精選",
+      gizlets: " Gizlets", platformGames: "{platform} 遊戲", platformApps: "{platform} 應用程式", layout: "精選顯示方式",
+      covers: "封面", boxes: "盒裝", loose: "裸卡", inspect: "打開盒子", details: "查看詳情", devices: "執行裝置", anyDevice: "所有裝置",
+      handheld: "掌機", web: "網頁可玩", saved: "我的收藏", save: "收藏《{name}》", remove: "取消收藏《{name}》", local: "收藏儲存在目前的瀏覽器中。",
+      emptySaved: "尚無收藏。點選作品上的愛心即可收藏。", unavailable: "作品已無法公開存取", retry: "重新載入", failed: "暫時無法載入收藏。", loading: "正在載入收藏…", close: "關閉收藏",
+    },
     title: "探索",
     lede: "所有已上架的 gizlet。未上架的也能用連結安裝。",
     label: "搜尋 gizlet",
@@ -1401,7 +1408,7 @@ export default {
       sorts: { default: "預設", likes: "最多讚", updated: "最新", downloads: "下載最多", comments: "討論最多" },
       show: "顯示",
       allPublished: "全部已發布",
-      picksOnly: "只看商店精選",
+      picksOnly: "僅看已上架",
       count: { one: "1 個 gizlet", other: "{n} 個 gizlet" },
       filters: "篩選",
       clear: "清除篩選",

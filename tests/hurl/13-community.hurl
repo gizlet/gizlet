@@ -139,12 +139,12 @@ xpath "string(//nav[@aria-label='Tags']//a[@aria-current='page']/span[1])" == "P
 xpath "string(//p[@class='explore-count'])" == "0 gizlets"
 xpath "count(//a[contains(@class, 'cart')])" == 0
 
-# Store picks only: what handhelds browse.
+# Listed only: what handhelds browse.
 GET {{base}}/explore?q=fan-favourite&picks=1&lang=en
 HTTP 200
 [Asserts]
 xpath "count(//a[contains(@class, 'cart')])" == 0
-xpath "string(//nav[@aria-label='Show']//a[@aria-current='page'])" == "Store picks only"
+xpath "string(//nav[@aria-label='Show']//a[@aria-current='page'])" == "Listed only"
 
 GET {{base}}/explore?genre=nonsense&sort=sideways&lang=en
 HTTP 200

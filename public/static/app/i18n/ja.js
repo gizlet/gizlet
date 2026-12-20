@@ -145,6 +145,13 @@ export default {
     ],
   },
   explore: {
+    gallery: {
+      featured: "注目の{group}", all: "すべての{group}", results: "検索結果", more: "注目の作品をすべて見る", back: "一覧に戻る", next: "注目の作品をもっと見る",
+      gizlets: "Gizlets", platformGames: "{platform} ゲーム", platformApps: "{platform} アプリ", layout: "注目の作品の表示形式",
+      covers: "カバー", boxes: "ケース", loose: "カセット", inspect: "ケースを開く", details: "詳細を見る", devices: "対応端末", anyDevice: "すべての端末",
+      handheld: "携帯ゲーム機", web: "ブラウザ対応", saved: "お気に入り", save: "『{name}』をお気に入りに追加", remove: "『{name}』をお気に入りから削除", local: "お気に入りはこのブラウザに保存されます。",
+      emptySaved: "作品のハートを押すとここに保存できます。", unavailable: "現在公開されていません", retry: "再読み込み", failed: "お気に入りを読み込めませんでした。", loading: "読み込み中…", close: "お気に入りを閉じる",
+    },
     title: "探す",
     lede: "公開中の gizlet の一覧です。リンク限定のものも、リンクからインストールできます。",
     label: "gizlet を検索",
@@ -1401,7 +1408,7 @@ export default {
       sorts: { default: "デフォルト", likes: "いいねが多い順", updated: "新着順", downloads: "ダウンロード数順", comments: "コメントが多い順" },
       show: "表示",
       allPublished: "公開中のすべて",
-      picksOnly: "ストアのおすすめのみ",
+      picksOnly: "ストア掲載分のみ",
       count: { one: "1 件の gizlet", other: "{n} 件の gizlet" },
       filters: "絞り込み",
       clear: "絞り込みを解除",

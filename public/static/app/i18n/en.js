@@ -145,6 +145,13 @@ export default {
     ],
   },
   explore: {
+    gallery: {
+      featured: "Featured {group}", all: "All {group}", results: "Search results", more: "See all featured", back: "Back to all", next: "More featured",
+      gizlets: "Gizlets", platformGames: "{platform} games", platformApps: "{platform} apps", layout: "Featured display",
+      covers: "Covers", boxes: "Boxes", loose: "Cartridges", inspect: "Open case", details: "View details", devices: "Device", anyDevice: "All devices",
+      handheld: "Handheld", web: "Web playable", saved: "Saved", save: "Save {name}", remove: "Remove {name} from saved", local: "Saved on this browser.",
+      emptySaved: "Use the heart on a gizlet to save it here.", unavailable: "No longer publicly available", retry: "Try again", failed: "Couldn’t load your saved gizlets.", loading: "Loading saved gizlets…", close: "Close saved gizlets",
+    },
     title: "Explore",
     lede: "Every listed gizlet. Unlisted ones still install from their link.",
     label: "Search gizlets",
@@ -1404,7 +1411,7 @@ export default {
       sorts: { default: "Default", likes: "Most liked", updated: "Newest", downloads: "Most downloaded", comments: "Most discussed" },
       show: "Show",
       allPublished: "All published",
-      picksOnly: "Store picks only",
+      picksOnly: "Listed only",
       count: { one: "1 gizlet", other: "{n} gizlets" },
       filters: "Filters",
       clear: "Clear filters",

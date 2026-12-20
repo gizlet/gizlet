@@ -101,6 +101,46 @@ HTTP 200
 [Asserts]
 jsonpath "$.platform_awesome_counts.native" >= 1
 
+# Independent preview and expanded page. No play URLs or downloads in gallery data.
+GET {{base}}/_data/en/explore
+HTTP 200
+[Asserts]
+jsonpath "$.data.featured[*].repo" contains "github.com/fixture-org/hello-gizlet"
+jsonpath "$.data.featured[0].awesome" == true
+jsonpath "$.data.featured[*].play_url" not exists
+jsonpath "$.data.featured[*].packages" not exists
+jsonpath "$.data.gizlets" count > 0
+
+GET {{base}}/_data/en/explore?awesome=1
+HTTP 200
+[Asserts]
+jsonpath "$.data.onlyFeatured" == true
+jsonpath "$.data.gizlets" count == 0
+jsonpath "$.data.featured[*].repo" contains "github.com/fixture-org/hello-gizlet"
+
+GET {{base}}/_data/en/explore?q=hello&awesome=1
+HTTP 200
+[Asserts]
+jsonpath "$.data.onlyFeatured" == false
+jsonpath "$.data.featured" count == 0
+jsonpath "$.data.gizlets[*].repo" contains "github.com/fixture-org/hello-gizlet"
+
+GET {{base}}/_data/en/explore?cursor=2
+HTTP 200
+[Asserts]
+jsonpath "$.data.featured" count == 0
+
+# Saved links retain web visibility. Missing keys and runtimes do not reappear.
+GET {{base}}/api/v1/gizlets?scope=web&channel=dev&hosted=1&repo=github.com/fixture-org/hello-gizlet&repo=github.com/fixture-org/mesa-rt&repo=gizlet.io/someone/missing
+HTTP 200
+[Asserts]
+header "cache-control" contains "no-store"
+jsonpath "$.gizlets" count == 1
+jsonpath "$.gizlets[0].repo" == "github.com/fixture-org/hello-gizlet"
+
+GET {{base}}/api/v1/gizlets?repo=badkey
+HTTP 400
+
 # sort=newest succeeds and returns listed gizlets without runtimes.
 GET {{base}}/api/v1/gizlets?sort=newest&limit=10
 HTTP 200
@@ -135,3 +175,8 @@ GET {{base}}/api/v1/gizlets
 HTTP 200
 [Asserts]
 jsonpath "$.gizlets[?(@.repo == 'github.com/fixture-org/hello-gizlet')]" exists
+
+GET {{base}}/_data/en/explore
+HTTP 200
+[Asserts]
+jsonpath "$.data.featured[?(@.repo == 'github.com/fixture-org/hello-gizlet')]" not exists

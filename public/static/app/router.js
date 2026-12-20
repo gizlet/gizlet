@@ -22,7 +22,7 @@ const DATA_CACHE = `gizlet-data-${VERSION}`;
 /** What each view does once on screen (./behaviors). */
 const BEHAVIORS = {
   home: ["ticker", "hero", "sheet", "community"],
-  explore: ["explore-filters", "explore-tags", "sheet", "community"],
+  explore: ["explore-filters", "explore-tags", "sheet", "community", "platform-gallery", "game-box", "featured"],
   developer: ["sheet", "community"],
   card: ["card", "sheet", "community"],
   gizlet: ["devices", "community", "code-copy"],
@@ -331,9 +331,10 @@ async function show(url, page, how, n) {
     load("theme.js"),
   ]);
   const ctx = { lang: page.lang, t: strings, path: url.pathname, search: url.search.slice(1), origin: location.origin, version: VERSION };
-  const styles = view.styles?.(page.data) ?? [];
+  const styles = layout.viewSheets(page.view, VERSION);
   const css = pageSheet ? theme.pageCss(view.shows?.(page.data) ?? []) : null;
-  if (css === null) await linkStyles(styles);
+  if (css === null) styles.push(...(view.styles?.(page.data) ?? []));
+  if (styles.length) await linkStyles(styles);
   if (n !== seq) return;
   const keepScroll = how.history === "none" && how.scroll === "keep" ? scrollY : null;
   const pushing = how.history === "push" && !history.state?.sheet;
@@ -367,7 +368,7 @@ async function show(url, page, how, n) {
       if (!document.adoptedStyleSheets.includes(pageSheet)) document.adoptedStyleSheets = [...document.adoptedStyleSheets, pageSheet];
     }
     main.innerHTML = layout.mainContent(view, view.render(page.data, ctx)).toString();
-    unlinkStyles(css === null ? styles : []);
+    unlinkStyles(styles);
     scrollFor(url, keepScroll ?? how.scroll ?? null);
   }, how.motion);
   if (shown) mount(page.view);
@@ -487,7 +488,9 @@ document.addEventListener("click", (e) => {
   e.preventDefault();
   if (!router.mayLeave()) return;
   const list = url.pathname === location.pathname && !url.hash && a.closest("[data-filter-list]");
-  const scroll = list ? Math.min(scrollY, scrollY + list.getBoundingClientRect().top) : undefined;
+  // Tags beside a gallery should keep the results in view, without jumping back above the stage.
+  const anchor = list && (document.getElementById(list.dataset.filterList) ?? list);
+  const scroll = anchor ? Math.min(scrollY, scrollY + anchor.getBoundingClientRect().top) : undefined;
   a.closest("details[open]")?.removeAttribute("open");
   a.closest("dialog.social-modal[open]")?.close();
   go(url.href, { history: same ? "replace" : "push", motion: elsewhere(url), scroll });

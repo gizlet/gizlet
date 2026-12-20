@@ -10,6 +10,7 @@ import { html, raw } from "../html.js";
 import { day, localized, plural, rich } from "../text.js";
 import { gizletStyles, patternClasses, themeClass } from "../theme.js";
 import { art, cart, copyButton, handheld, icon, pageOf, pill, shell } from "../ui.js";
+import { launcherNotice } from "./launcher-notice.js";
 
 export const wide = true;
 
@@ -72,6 +73,9 @@ function packageRows(d, t) {
 
 const platformLabel = (d, t) =>
   d.kind === "app" && d.platform ? (t.community.explore.platformNames[d.platform] ?? d.platform) : null;
+
+const gameNotice = (d, t, lang) =>
+  d.kind === "app" && d.category === "game" ? launcherNotice(d.platform, t, lang) : "";
 
 /** Listed in the handheld Store, published on the web only and why not listed yet, or kept out of the lists by its developer. */
 function status(d, t) {
@@ -150,6 +154,7 @@ export function render(d, { t, lang }) {
 
 <div class="wrap gz-page">
 ${status(d, t)}
+${gameNotice(d, t, lang)}
 
 ${d.screenshots.length
   ? html`<h2 class="section-title">${s.screenshots}</h2>
@@ -262,6 +267,7 @@ export function sheet(d, { t, lang }) {
       <div class="sheet-social">${likeButton(t, lang, d.repo, name, d.likes, true)}${commentsLink(t, lang, d, `${page}?view=page#comments`)}</div>
       ${installBox(d, t)}
       ${devRow(d, t)}
+      ${gameNotice(d, t, lang)}
       ${developerCard(t, lang, dev, d.links, d.private ? null : d.github_url)}
     </div>
     <div class="sheet-actions"><a class="btn small sheet-open" href="${page}">${c.gizlet.openPage}${icon("arrow-right")}</a>${playButton(d, t)}</div>

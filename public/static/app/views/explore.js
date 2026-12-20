@@ -3,7 +3,9 @@
 // Data: src/pages.ts (exploreData).
 import { signInDialog } from "../community.js";
 import { html } from "../html.js";
-import { plural } from "../text.js";
+import { fmt, plural } from "../text.js";
+import { featureShelf, groupName, saveButton, savedMenu } from "./featured.js";
+import { launcherNotice } from "./launcher-notice.js";
 import { gizletStyles } from "../theme.js";
 import { cart, count, empty, ghostCart, icon, navLink } from "../ui.js";
 
@@ -12,7 +14,7 @@ export const wide = true;
 export const title = (d, t) => `${t.explore.title} · Gizlet`;
 
 /** The gizlets the page shows, whose colours and patterns it needs. */
-export const shows = (d) => d.gizlets;
+export const shows = (d) => [...(d.featured ?? []), ...d.gizlets];
 
 export const styles = (d) => gizletStyles(shows(d));
 
@@ -26,6 +28,8 @@ export function href(f, cursor = 0) {
   if (f.category) s.set("category", f.category);
   if (f.platform) s.set("platform", f.platform);
   if (f.genre) s.set("genre", f.genre);
+  if (f.device) s.set("device", f.device);
+  if (f.awesome) s.set("awesome", "1");
   if (f.sort !== SORTS[0]) s.set("sort", f.sort);
   if (f.picks) s.set("picks", "1");
   if (cursor) s.set("cursor", String(cursor));
@@ -64,6 +68,12 @@ export function render(d, { t, lang }) {
   const x = t.community.explore;
   const { f, counts, gizlets } = d;
   const numbers = new Intl.NumberFormat(lang);
+  const g = e.gallery;
+  // The museum spans the full page above the ordinary category and tag navigation.
+  // Searches skip both the stage and preview, so results stay close to the search box.
+  const browse = !f.q && (d.hasPlatforms || d.onlyFeatured || d.featured?.length > 0);
+  const gallery = browse && (!f.kind || (f.kind === "app" && f.category !== "app" && f.category !== "launcher"));
+  const devices = [[undefined, g.anyDevice], ["handheld", g.handheld], ["web", g.web], ["macos", "macOS"], ["windows", "Windows"]];
   const categoryLink = (kind, category, label, total, short = label) => navLink(
     href({ ...f, kind, category, platform: undefined, genre: undefined }),
     html`${label === short ? html`<span>${label}</span>` : html`<span class="wide-only">${label}</span><span class="mobile-only">${short}</span>`}${count(total, numbers.format(total))}`,
@@ -79,28 +89,23 @@ export function render(d, { t, lang }) {
     </ul>
   </nav>`;
   // Launchers are on no platform (src/categories.ts LAUNCHER): only All platforms of all apps has them.
-  const allPlatformCount = f.category === "game" ? counts.games : f.category === "app" ? counts.apps : counts.games + counts.apps + (counts.launchers ?? 0);
-  const platformBar = f.kind === "app" && Array.isArray(d.platforms) && d.platforms.length
-    ? html`<nav class="explore-platforms navlist" aria-label="${x.platforms}">
-      <ul>
-        <li>${navLink(
-          href({ ...f, kind: "app", category: f.category, platform: undefined, genre: undefined }),
-          html`<span>${x.allPlatforms}</span>${count(allPlatformCount, numbers.format(allPlatformCount))}`,
-          !f.platform,
-        )}</li>
-        ${d.platforms.map((p) => html`<li${p.n === 0 && f.platform !== p.id ? html` class="empty-plat"` : ""}>${navLink(
-          href({ ...f, kind: "app", category: f.category, platform: p.id, genre: undefined }),
-          html`<span>${x.platformNames[p.id] ?? p.id}</span>${count(p.n > 0 ? p.n : null, numbers.format(p.n))}`,
-          f.platform === p.id,
-        )}</li>`)}
-      </ul>
-    </nav>`
-    : "";
+  const allPlatformCount = !f.kind ? counts.all : f.category === "game" ? counts.games : f.category === "app" ? counts.apps : counts.games + counts.apps + (counts.launchers ?? 0);
+  const platforms = !f.kind && gallery ? d.gamePlatforms : f.kind === "app" ? d.platforms : [];
+  const platformLink = (id, n, label) => {
+    const on = f.platform === id;
+    const next = { ...f, platform: id, genre: undefined };
+    if (!f.kind && id) Object.assign(next, { kind: "app", category: "game" });
+    return html`<li${!n && !on ? html` class="empty-plat"` : ""}><a href="${href(next)}" data-platform="${id ?? ""}" data-total="${n}"${on ? html` aria-current="page"` : ""}><span>${label}</span>${count(n || null, numbers.format(n))}</a></li>`;
+  };
+  const platformBar = platforms?.length ? html`<nav class="explore-platforms navlist" aria-label="${x.platforms}"><ul>
+    ${platformLink(undefined, allPlatformCount, x.allPlatforms)}
+    ${platforms.map(({ id, n }) => platformLink(id, n, id === "gb" ? "GB / GBC" : x.platformNames[id] ?? id))}
+  </ul></nav>` : "";
   const genres = Object.values(d.genres).flat().filter((genre) =>
     genre.id === f.genre || ((!f.kind || genre.kind === f.kind) && (!f.category || genre.category === f.category)));
   const tagLink = (genre, label) =>
     navLink(href({ ...f, genre }), html`<span>${label}</span>`, f.genre === genre);
-  const tags = genres.length ? html`<nav class="explore-tags navlist tag-list" aria-label="${x.tags}">
+  const tags = genres.length ? html`<nav class="explore-tags navlist tag-list" aria-label="${x.tags}" data-filter-list="explore-results">
     ${tagLink(undefined, x.allTags)}
     <div class="tag-scroll">
       <div class="tag-wheel">
@@ -108,60 +113,69 @@ export function render(d, { t, lang }) {
       </div>
     </div>
   </nav>` : "";
-  const optionMenu = (field, label, options) => html`<nav aria-label="${label}"${field === "picks" ? html` class="wide-only"` : ""}>
+  const optionMenu = (field, label, options) => html`<nav data-option="${field}" aria-label="${label}"${field === "picks" ? html` class="wide-only"` : ""}>
     <details class="menu-host explore-menu">
-      <summary><span class="visually-hidden">${label}: </span>${options.find(([value]) => value === f[field])[1]}${icon("caret-down")}</summary>
+      <summary><span class="visually-hidden">${label}: </span>${(options.find(([value]) => value === f[field]) ?? options[0])[1]}${icon("caret-down")}</summary>
       <ul class="menu">${options.map(([value, text]) => html`<li><a class="menu-item" href="${href({ ...f, [field]: value })}"${value === f[field] ? html` aria-current="page"` : ""}>${text}${icon("check-regular")}</a></li>`)}</ul>
     </details>
   </nav>`;
   const hidden = (name, value) => (value ? html`<input type="hidden" name="${name}" value="${value}">` : "");
-  const filtered = Boolean(f.kind || f.platform || f.genre || f.picks);
+  const filtered = Boolean(f.kind || f.platform || f.genre || f.picks || f.device);
   const clear = href({ q: f.q, sort: f.sort, picks: false });
   const remove = (field, text) => html`<a href="${href({ ...f, [field]: undefined })}">${text}<span class="x-mark" aria-hidden="true"></span></a>`;
   const active = [
     f.platform && remove("platform", x.platformNames[f.platform] ?? f.platform),
     f.genre && remove("genre", genres.find((g) => g.id === f.genre)?.name ?? f.genre),
     f.picks && remove("picks", x.picksOnly),
+    f.device && remove("device", devices.find(([value]) => value === f.device)?.[1]),
   ].filter(Boolean);
   const recovery = filtered ? html`<a class="btn" href="${clear}">${x.clear}</a>`
     : f.q ? html`<a class="btn" href="${href({ ...f, q: undefined })}">${x.clearSearch}</a>` : "";
-  return html`<section class="band explore-search">
+  const heading = f.q ? g.results : fmt(g.all, { group: groupName(f, t) });
+  return html`<section class="band explore-search${browse ? " browse-intro" : ""}">
   <div class="wrap">
-    <h1 class="display">${e.title}</h1>
+    <h1 class="display">${browse ? t.nav.explore : e.title}</h1>
     <p class="lede">${x.lede}</p>
     <form class="search" action="/explore" method="get" role="search">
       <label for="q" class="visually-hidden">${e.label}</label>
       <div class="addr">
         ${icon("magnifying-glass")}
         <input id="q" name="q" type="search" value="${f.q ?? ""}" placeholder="${e.placeholder}" autocomplete="off" enterkeyhint="search">
-        ${hidden("kind", f.kind)}${hidden("category", f.category)}${hidden("platform", f.platform)}${hidden("genre", f.genre)}${f.sort !== SORTS[0] ? hidden("sort", f.sort) : ""}${f.picks ? hidden("picks", "1") : ""}
+        ${hidden("kind", f.kind)}${hidden("category", f.category)}${hidden("platform", f.platform)}${hidden("genre", f.genre)}${hidden("device", f.device)}${f.sort !== SORTS[0] ? hidden("sort", f.sort) : ""}${f.picks ? hidden("picks", "1") : ""}
         <button type="submit"><span>${e.search}</span><span class="mobile-only ph-icon ph-arrow-right" aria-hidden="true"></span></button>
       </div>
     </form>
   </div>
 </section>
-<div class="wrap explore" id="catalog" data-filter-list>
+<div class="${browse ? "explore gallery-browse" : "wrap explore"}" id="catalog" data-filter-list>
+  ${gallery && platformBar ? html`<div class="platform-selector" data-platform-selector>${platformBar}</div>` : ""}
   <div class="explore-side">
     ${categories}
     ${phoneFilters(d, t)}
+    ${browse ? savedMenu(t) : ""}
     ${tags}
   </div>
-  <div class="explore-main">
-    <div class="explore-head">
+  <div class="explore-main" id="explore-results">
+    ${!gallery ? platformBar : ""}
+    ${f.category !== "app" ? launcherNotice(f.platform, t, lang) : ""}
+    ${featureShelf(d, t, lang, href)}
+    ${d.onlyFeatured ? "" : html`<div class="explore-head" id="all-gizlets">
+      ${browse ? html`<h2 class="gallery-all"><svg class="gallery-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h7v7H3zm11 0h7v7h-7zM3 14h7v7H3zm11 0h7v7h-7z"/></svg><span>${heading}</span></h2>` : ""}
       <p class="explore-count" role="status">${plural(lang, x.count, counts.shown)}</p>
       ${filtered ? html`<a class="explore-clear wide-only" href="${clear}"><span class="x-mark" aria-hidden="true"></span>${x.clear}</a>` : ""}
       <div class="explore-options">
+        ${!browse ? savedMenu(t) : ""}
+        ${browse || f.device ? optionMenu("device", g.devices, devices) : ""}
         ${optionMenu("picks", x.show, [[false, x.allPublished], [true, x.picksOnly]])}
         ${optionMenu("sort", x.sort, SORTS.map((sort) => [sort, x.sorts[sort]]))}
       </div>
     </div>
     ${active.length ? html`<div class="active-filters mobile-only">${active}${active.length > 1 ? html`<a href="${clear}">${x.clear}</a>` : ""}</div>` : ""}
-    ${platformBar}
     ${gizlets.length
-      ? html`<div class="carts">${gizlets.map((g) => cart(g, t, lang))}</div>`
+      ? html`<div class="carts">${gizlets.map((g) => html`<div class="catalog-entry">${cart(g, t, lang)}${saveButton(g, t, lang)}</div>`)}</div>`
       : empty(ghostCart, f.q || filtered ? e.none : x.none, { action: recovery })}
     ${d.more ? html`<p class="more"><a class="btn" href="${href(f, d.nextCursor ?? d.offset + d.pageSize)}">${e.more}</a></p>` : ""}
-    <p class="explore-note mobile-only">${x.lede}</p>
+    <p class="explore-note mobile-only">${x.lede}</p>`}
   </div>
 </div>
 ${signInDialog(t)}`;
