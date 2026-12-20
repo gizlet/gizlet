@@ -213,6 +213,19 @@ test("stable quality falls back through previous and eligible GitHub stable rele
   }
 });
 
+test("a promoted hosted prerelease with build metadata does not break stable ranking", async (t) => {
+  const db = await createTestPg();
+  t.after(() => db.close());
+  const repo = "gizlet.io/test/promoted";
+  await addItem(db.pool, repo);
+  const tag = "v1.2.3-dev.17+build.4";
+  const sha = await addReleasePackage(db.pool, repo, { tag, version: tag.slice(1), file: "promoted.gzl", source: "uploaded" });
+  await score(db.pool, repo, "promoted.gzl", sha, 70, tag);
+  await db.pool.query("UPDATE gizlets SET latest_tag = $2, stable_tag = $2, previous_stable_tag = 'v1' WHERE repo = $1", [repo, tag]);
+  const rows = await listGizlets(env(db.pool), { channel: "stable", target: TARGET, tier: "lite", sort: "default", limit: 10, offset: 0 });
+  assert.equal(rows.find(g => g.repo === repo)?.quality_score, 70);
+});
+
 test("same-tag republishing keeps the old factor when the release revision changes", async () => {
   const db = await createTestPg();
   try {

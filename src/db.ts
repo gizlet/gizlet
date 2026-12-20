@@ -224,7 +224,7 @@ function qualityCatalogSql(
        ORDER BY
          ${channel === "stable"
            ? `CASE WHEN current_release.tag = gizlets.stable_tag THEN 0 WHEN current_release.tag = gizlets.previous_stable_tag THEN 1 ELSE 2 END,
-         string_to_array(regexp_replace(split_part(current_release.version, '+', 1), '^v', ''), '.')::int[] DESC,
+         string_to_array(substring(current_release.version from '^v?([0-9]+(?:[.][0-9]+)*)'), '.')::numeric[] DESC NULLS LAST,
          current_release.published_at DESC,`
            : ""}
          (p.target = 'aarch64-unknown-linux-gnu') DESC, ${tierOrder}, p.file ASC
