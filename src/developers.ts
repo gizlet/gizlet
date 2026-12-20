@@ -111,6 +111,7 @@ export type Developer = ReturnType<typeof developerJson>;
 
 export function developerJson(env: Env, owner: string, d: DeveloperRow | null, privateRepo = false) {
   const login = d?.login ?? owner;
+  const avatarBase = privateRepo ? env.DL_ORIGIN : env.STORE_ART_ORIGIN ?? env.DL_ORIGIN;
   return {
     login,
     kind: d?.kind === "Organization" ? ("organization" as const) : d?.kind ? ("user" as const) : null,
@@ -120,7 +121,7 @@ export function developerJson(env: Env, owner: string, d: DeveloperRow | null, p
     followers: d?.followers ?? null,
     github_url: `https://github.com/${login}`,
     page_url: privateRepo ? null : `${env.SITE_ORIGIN}/github.com/${login}`,
-    avatar_url: d?.avatar ? `${env.DL_ORIGIN}/developers/github.com/${login.toLowerCase()}/${d.avatar.split("/").pop()}` : null,
+    avatar_url: d?.avatar ? `${avatarBase}/developers/github.com/${login.toLowerCase()}/${d.avatar.split("/").pop()}` : null,
     links: parse<Link[]>(d?.links ?? null, []),
   };
 }

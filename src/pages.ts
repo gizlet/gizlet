@@ -20,12 +20,13 @@ import {
   parse,
   parseCursorOffset,
   pickInstall,
+  storeArtUrl,
   summary,
   type ExploreFacetBucket,
   type GizletRow,
   type ListSort,
 } from "./db";
-import { webArtUrl } from "./device-art";
+import { WEB_DIR } from "./device-art";
 import { developerFor, developerJson, gizletLinks, mergeLinks, type Developer } from "./developers";
 import { DMCA_EMAIL } from "./dmca";
 import type { Env, Waiter } from "./env";
@@ -44,7 +45,7 @@ type Detail = Awaited<ReturnType<typeof gizletDetail>>;
 
 /** A gizlet as a cartridge shows it. */
 export function card(env: Env, g: Summary) {
-  const art = (url: string | null, name: string) => (url && g.tag ? webArtUrl(env, g.repo, g.tag, name) : null);
+  const art = (url: string | null, name: string) => (url && g.tag ? storeArtUrl(env, g, g.tag, `${WEB_DIR}/${name}`) : null);
   return {
     repo: g.repo,
     name: g.name,
@@ -283,7 +284,7 @@ function gizletBasics(env: Env, g: GizletRow, d: Detail) {
     /** It has no stable release, so what the page shows is a development release. */
     dev_only: !d.channels.stable && !!d.channels.dev,
     // Thumbnails sized for the page; the full picture opens when one is pressed.
-    screenshots: d.screenshots.map((full, i) => ({ full, src: tag ? webArtUrl(env, g.repo, tag, `screenshot-${i + 1}.webp`) : full })),
+    screenshots: d.screenshots.map((full, i) => ({ full, src: tag ? storeArtUrl(env, g, tag, `${WEB_DIR}/screenshot-${i + 1}.webp`) : full })),
   };
 }
 

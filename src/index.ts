@@ -1,7 +1,7 @@
 import { recordHttpRequest } from "./analytics.ts";
 import { api } from "./api";
 import { blogFrame, isBlogFrame } from "./blog-frame";
-import { RESOLVED_IP_HEADER } from "./client-ip.ts";
+import { resolveClient, RESOLVED_IP_HEADER } from "./client-ip.ts";
 import { cleanup, flushDownloadsAndRankings, scheduledFame } from "./maintenance";
 import { dl } from "./dl";
 import type { Env, MirrorJob } from "./env";
@@ -39,11 +39,21 @@ async function routeRequest(
   if (isBlogFrame(url.pathname)) return blogFrame(request, env);
   // The input module games and the player load, from any origin (src/sdk.ts).
   if (url.pathname.startsWith("/sdk/")) return sdkAsset(request, env);
-  if (url.pathname === "/api/v1" || url.pathname.startsWith("/api/v1/")) return api.fetch(request, env, ctx);
   if (url.pathname.startsWith("/assets/")) {
     url.pathname = url.pathname.slice("/assets".length);
     return dl.fetch(new Request(url, request), env, ctx);
   }
+  // The mirror rewrites ordinary download links itself. Only public Store images get
+  // a direct CDN URL in API responses and pages. Never mutate the shared bindings.
+  if (env.STORE_ART_CDNS && request.headers.has("x-forwarded-host")) {
+    const client = resolveClient(request, env);
+    const cdn = client.viaMirror && env.STORE_ART_CDNS[client.site];
+    // Both ends must agree. The incoming header cannot supply an arbitrary asset host.
+    if (cdn && request.headers.get("x-gizlet-store-art-cdn") === cdn) {
+      env = { ...env, STORE_ART_ORIGIN: `https://${cdn}/assets` };
+    }
+  }
+  if (url.pathname === "/api/v1" || url.pathname.startsWith("/api/v1/")) return api.fetch(request, env, ctx);
   // Browsers and crawlers ask for /favicon.ico whatever the page links.
   if (url.pathname === "/favicon.ico") url.pathname = "/static/favicon.ico";
   // The service worker (public/static/app/sw.js) at the root, so it can serve every page; checked

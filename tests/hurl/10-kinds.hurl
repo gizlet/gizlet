@@ -95,6 +95,21 @@ HTTP 200
 
 # An approved gizlet whose only release is published again keeps its approval, but leaves the
 # lists until the new revision passes its checks: its downloads are held meanwhile.
+GET {{base}}/api/v1/gizlets/github.com/fixture-org/v2-app
+CF-Connecting-IP: 198.51.100.250
+X-Gizlet-Client-IP: 203.0.113.11
+X-Forwarded-Host: gizlet.cc
+X-Gizlet-Store-Art-CDN: dl.gizway.com
+HTTP 200
+[Captures]
+first_art: jsonpath "$.device_icon_url" replace "https://dl.gizway.com" "{{base}}"
+first_revision: jsonpath "$.art_revision"
+
+GET {{first_art}}
+HTTP 200
+[Asserts]
+header "cache-control" == "public, max-age=31536000, immutable"
+
 POST {{fixture}}/_fixture/hold?repo=fixture-org/v2-app
 HTTP 200
 
@@ -146,6 +161,29 @@ GET {{base}}/api/v1/gizlets?q=v2-app
 HTTP 200
 [Asserts]
 jsonpath "$.gizlets" count == 1
+
+# The tag has not changed. The new pin must still invalidate the handheld's URL cache.
+GET {{base}}/api/v1/gizlets/github.com/fixture-org/v2-app
+CF-Connecting-IP: 198.51.100.250
+X-Gizlet-Client-IP: 203.0.113.11
+X-Forwarded-Host: gizlet.cc
+X-Gizlet-Store-Art-CDN: dl.gizway.com
+HTTP 200
+[Captures]
+second_art: jsonpath "$.device_icon_url" replace "https://dl.gizway.com" "{{base}}"
+[Asserts]
+jsonpath "$.art_revision" != "{{first_revision}}"
+variable "second_art" != "{{first_art}}"
+
+GET {{second_art}}
+HTTP 200
+[Asserts]
+header "cache-control" == "public, max-age=31536000, immutable"
+
+GET {{first_art}}
+HTTP 404
+[Asserts]
+header "cache-control" == "no-store"
 
 # Manifests that disagree with gizlet.toml, or that this release cannot read, fail their release.
 GET {{base}}/api/v1/gizlets/github.com/fixture-org/service-as-v1

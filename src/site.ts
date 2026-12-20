@@ -19,7 +19,7 @@ import { blogFeed, blogMapData, blogMarkdown, blogOverviewData, blogPostData, bl
 import { CARD_FRAMES, cardData, cardImage, cardJson, cardUrl, parseCardQuery, RenderUnavailable } from "./card";
 import { CardBusy } from "./card-image";
 import { getProfile, KEEP_REVISIONS, listRevisions, readRevision } from "./cloud";
-import { dlUrl, isWebHidden, parse } from "./db";
+import { ART_REVISION_COL, isWebHidden, parse, storeArtUrl, type GizletRow } from "./db";
 import type { Env } from "./env";
 import { pgRead, queryAll, queryOne } from "./pg";
 import { findHandheld, handheldData, installData, portProgress, wantCounts } from "./devices";
@@ -420,7 +420,7 @@ site.get("/play/:host{github\\.com|gizlet\\.io}/:owner/:repo", async (c) => {
   c.header("content-security-policy", csp.replace("default-src 'self';", `default-src 'self'; frame-src 'self';`));
   return c.html(playerPage({
     repo: g.repo, name: g.name, tag: g.latest_tag!, entry: pkg.entry,
-    icon_url: g.icon ? dlUrl(c.env, g.repo, g.latest_tag!, g.icon) : null, controls,
+    icon_url: g.icon ? storeArtUrl(c.env, g, g.latest_tag!, g.icon) : null, controls,
   }, lang, MESSAGES[lang].player, siteVersion(c.env)));
 });
 
@@ -543,13 +543,13 @@ site.get("/:at{@[A-Za-z0-9][A-Za-z0-9-]{0,38}}", async (c) => {
 site.get("/_patterns.css", async (c) => {
   const repos = [...new Set(c.req.queries("r") ?? [])].filter((r) => /^(?:github\.com|gizlet\.io)\/[a-z0-9_.-]+\/[a-z0-9_.-]+$/.test(r)).slice(0, MAX_THEMES);
   if (!repos.length) return c.notFound();
-  const results = await queryAll<{ repo: string; latest_tag: string; pattern: string }>(
+  const results = await queryAll<Pick<GizletRow, "repo" | "visibility" | "publish" | "private" | "art_revision"> & { latest_tag: string; pattern: string }>(
     pgRead(c.env),
-    `SELECT repo, latest_tag, pattern FROM gizlets
+    `SELECT repo, latest_tag, pattern, visibility, publish, private, ${ART_REVISION_COL} FROM gizlets
       WHERE repo = ANY($1::text[]) AND visibility NOT IN ('unpublished', 'blocked') AND pattern IS NOT NULL AND latest_tag IS NOT NULL`,
     [repos],
   );
-  const css = results.map((g) => patternRule(g.repo, dlUrl(c.env, g.repo, g.latest_tag, g.pattern))).join("");
+  const css = results.map((g) => patternRule(g.repo, storeArtUrl(c.env, g, g.latest_tag, g.pattern))).join("");
   return c.body(css, 200, { "content-type": "text/css; charset=utf-8", "cache-control": "public, max-age=300" });
 });
 
