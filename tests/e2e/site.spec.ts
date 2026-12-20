@@ -351,6 +351,39 @@ test("Learning is an app tag, including on old Explore and API links", async ({ 
   }
 });
 
+test("Launchers have their own Explore category and old tag links still open it", async ({ page, request, problems }) => {
+  const path = "/github.com/fixture-org/permissions-launcher";
+  const query = "q=permissions-launcher";
+  expect((await request.get(`/api/v1/gizlets${path}`)).ok()).toBe(true);
+  await expect.poll(async () => {
+    const list = await request.get(`/api/v1/gizlets?scope=web&kind=app&category=app&tag=launcher&${query}`);
+    return (await list.json()).gizlets.map((g: { repo: string }) => g.repo);
+  }, { timeout: 30_000 }).toEqual([path.slice(1)]);
+
+  const cards = page.locator("main a.cart");
+  const nav = page.locator(".explore-categories");
+  await page.goto(`/explore?${query}&category=app&lang=en`);
+  await ready(page, "explore");
+  await expect(cards).toHaveCount(0);
+  await expect(nav.getByRole("link")).toHaveCount(5);
+  await nav.getByRole("link", { name: /^Launchers/ }).click();
+  await expect(nav.locator("[aria-current]")).toContainText("Launchers");
+  await expect(cards).toHaveCount(1);
+  await expect(cards).toHaveAttribute("href", path);
+  await expect(page.locator(".explore-tags, .explore-platforms")).toHaveCount(0);
+  await expect(page.locator(".explore-count")).toHaveText("1 gizlet");
+
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.goto(`/explore?${query}&category=app&platform=native&genre=launcher&lang=zh-CN`);
+  await ready(page, "explore");
+  await expect(nav.locator("[aria-current]")).toContainText("启动器");
+  await expect(cards).toHaveAttribute("href", path);
+  await page.locator(".filter-toggle").click();
+  await expect(page.locator(".filter-panel fieldset")).toHaveCount(1);
+  await expect(page.locator(".filter-panel [data-apply]")).toContainText("(1)");
+  expect(problems).toEqual([]);
+});
+
 test("Explore tags refine the current category and preserve the other filters", async ({ page }) => {
   await page.goto("/explore?q=rocket&sort=downloads&picks=1");
   await ready(page, "explore");

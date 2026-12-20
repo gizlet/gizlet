@@ -1,4 +1,4 @@
-import { EMULATOR, genrePlace, type Genre } from "./categories.ts";
+import { EMULATOR, genrePlace, LAUNCHER, type Genre } from "./categories.ts";
 
 type Bind = (value: unknown) => string;
 
@@ -20,4 +20,19 @@ export function genreCondition(genre: Genre, bind: Bind): string {
   const place = category ? appCategoryCondition(category, bind) : `kind = ${bind(kind)}`;
   const tags = bind([...genre.tags]);
   return `(${place} AND (${tagSql}) && ${tags}::text[])`;
+}
+
+/** Rows outside a genre, including rows whose tags are NULL (where `genreCondition` is NULL, not false). */
+export function notGenreCondition(genre: Genre, bind: Bind): string {
+  return `NOT COALESCE(${genreCondition(genre, bind)}, false)`;
+}
+
+/**
+ * A runtime platform's apps (`platform=` filters). Launchers have a shelf of their own
+ * (categories.ts LAUNCHER), so no platform lists them: the platform buckets, the launcher shelf
+ * and services stay disjoint and add up to everything (db.ts `platform_awesome_counts`).
+ */
+export function platformCondition(platform: string, bind: Bind): string {
+  const on = platform === "native" ? `(gizlets.platform = 'native' OR gizlets.platform IS NULL)` : `gizlets.platform = ${bind(platform)}`;
+  return `(gizlets.kind = 'app' AND ${on} AND ${notGenreCondition(LAUNCHER, bind)})`;
 }

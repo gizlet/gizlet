@@ -128,7 +128,7 @@ An app lists what it will ask of Gizlet OS beyond what every app may. Installing
 | `saves.manage` | Back up, restore and clear any app's saves in the profile, each after the player confirms |
 | `packages.manage` | Install a `.gzl` from a file and uninstall apps, each after the player confirms |
 
-An app that declares `apps.read` or `apps.launch` can be chosen as a profile's home screen, in place of Gizlet OS's own; give such an app the `launcher` subcategory. Browsing and installing from the Store need no permission: the public API at the origin `gizlet network site` prints, and `gizlet store install`, are open to every app.
+An app that declares `apps.read` or `apps.launch` can be chosen as a profile's home screen, in place of Gizlet OS's own; give such an app the `launcher` subcategory. The subcategory puts it on the Launchers shelf, of its own beside apps and services: Explore's Launchers category and the Launchers platform card in the handheld's Store and My Pocket, and on no runtime platform (not under Native). An app with the `launcher` subcategory (or a legacy `launchers` or `home-screen` tag) and neither of those two permissions is refused, so everything on the shelf can be a home screen. An app that only reads or starts apps, such as a game collection, leaves the subcategory out. Browsing and installing from the Store need no permission: the public API at the origin `gizlet network site` prints, and `gizlet store install`, are open to every app.
 
 Only `kind = "app"` may have the field, each permission once. The build copies it into each package's `manifest.json` as the same list, and Gizlet OS refuses a package whose manifest names a permission it does not know or names one twice. The API returns it for every gizlet (`"permissions": ["apps.read", ...]`, or `[]` without one), and the store page lists them before the app is installed. Gizlet OS releases from before permissions ignore the field, so the app gets none of them there.
 
@@ -139,7 +139,7 @@ Choose zero or more IDs from the row for your gizlet. Explore shows them as tag 
 | Main category | Subcategory IDs |
 | --- | --- |
 | `category = "game"` | `action`, `adventure`, `arcade`, `puzzle`, `platformer`, `rpg`, `racing`, `shooter`, `strategy`, `sports`, `simulation`, `casual`, `emulator` |
-| `category = "app"` (default) | `media`, `reading`, `productivity`, `learning`, `utility`, `developer`, `launcher` |
+| `category = "app"` (default) | `media`, `reading`, `productivity`, `learning`, `utility`, `developer`, `launcher` (needs `apps.read` or `apps.launch` in [`permissions`](#permissions)) |
 | `kind = "service"` | `network`, `sync`, `server` |
 
 The registry defines the IDs, their translated names and the legacy tag aliases in [src/categories.ts](../src/categories.ts). For example, the old game tag `logic` maps to `puzzle`. Write `subcategories = ["puzzle"]` for new releases.

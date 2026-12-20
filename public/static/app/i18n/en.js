@@ -1397,6 +1397,7 @@ export default {
       allTags: "All tags",
       games: "Games",
       apps: "Apps & tools",
+      launchers: "Launchers",
       services: "Services",
       sort: "Sort by",
       sorts: { default: "Default", likes: "Most liked", updated: "Newest", downloads: "Most downloaded", comments: "Most discussed" },

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { findGenre } from "../../src/categories.ts";
-import { encodeListCursor, featured, getGizlet, listGizlets, listRuntimes, summary } from "../../src/db.ts";
+import { encodeListCursor, exploreFacets, featured, getGizlet, listGizlets, listRuntimes, summary } from "../../src/db.ts";
 import { GAME_PLATFORMS } from "../../src/schema.ts";
 import { createTestPg, testEnv } from "./pg-test.ts";
 
@@ -212,14 +212,67 @@ test("awesome flag filters without touching marks/score, mark=awesome stays no-o
     const p3 = await listGizlets(env, { channel: "stable", sort: "newest", limit: 2, cursor: cur2 });
     assert.deepEqual(p3, []);
 
-    // featured.platform_awesome_counts includes all 13 GAME_PLATFORMS + service
+    // featured.platform_awesome_counts includes all 13 GAME_PLATFORMS + service + launcher
     const feat = await featured(env, { target: TARGET, tier: "lite" }, "stable");
-    assert.equal(Object.keys(feat.platform_awesome_counts).length, GAME_PLATFORMS.length + 1);
+    assert.equal(Object.keys(feat.platform_awesome_counts).length, GAME_PLATFORMS.length + 2);
+    assert.equal(feat.platform_awesome_counts.launcher, 0);
     assert.equal(feat.platform_awesome_counts.native, 1);
     assert.equal(feat.platform_awesome_counts.port, 1);
     assert.equal(feat.platform_awesome_counts.service, 1);
     assert.equal(feat.platform_awesome_counts.gba, 0);
     assert.equal(feat.hero.some((g) => g.kind === "runtime"), false);
+  } finally {
+    await db.close();
+  }
+});
+
+test("launchers have a shelf of their own: no platform lists them, and the counts stay disjoint", async () => {
+  const db = await createTestPg();
+  const env = testEnv(db.pool);
+  try {
+    await seedApp(db.pool, { repo: "github.com/o/game", appId: "dev.o.game", name: "Game", platform: null, tags: ["action"], awesome: true, flame: 30 });
+    await seedApp(db.pool, { repo: "github.com/o/tool", appId: "dev.o.tool", name: "Tool", category: "app", platform: "native", tags: ["utility"], awesome: true, flame: 20 });
+    await seedApp(db.pool, { repo: "github.com/o/shelf", appId: "dev.o.shelf", name: "Shelf", category: "app", platform: null, tags: ["launcher"], awesome: true, flame: 10 });
+    // A legacy alias counts as the launcher tag too.
+    await seedApp(db.pool, { repo: "github.com/o/home", appId: "dev.o.home", name: "Home", category: "app", platform: "native", tags: ["home-screen"], awesome: true, flame: 5 });
+    await seedApp(db.pool, { repo: "github.com/o/svc", appId: "dev.o.svc", name: "Svc", kind: "service", category: "app", tags: ["network"], awesome: true, flame: 1 });
+
+    const repos = (rows: { repo: string }[]) => rows.map((g) => g.repo);
+    const base = { channel: "stable" as const, sort: "fame" as const, limit: 20 };
+    assert.deepEqual(repos(await listGizlets(env, { ...base, platform: "native" })), ["github.com/o/game", "github.com/o/tool"], "native leaves launchers out");
+    assert.deepEqual(repos(await listGizlets(env, { ...base, kind: "app", category: "app", platform: "native" })), ["github.com/o/tool"]);
+    assert.deepEqual(repos(await listGizlets(env, { ...base, kind: "app", category: "app", genres: [findGenre("launcher")!] })), ["github.com/o/shelf", "github.com/o/home"], "the shelf the handheld's Launchers card asks for");
+    assert.deepEqual(repos(await listGizlets(env, { ...base, kind: "app", category: "app" })), ["github.com/o/tool", "github.com/o/shelf", "github.com/o/home"], "category=app keeps launchers for older clients");
+    assert.deepEqual(repos(await listGizlets(env, { ...base, kind: "app", category: "app", excludeGenres: [findGenre("launcher")!] })), ["github.com/o/tool"]);
+    assert.equal((await listGizlets(env, base)).length, 5, "everything still lists them");
+
+    const feat = await featured(env, { target: TARGET, tier: "lite" }, "stable");
+    assert.equal(feat.platform_awesome_counts.native, 2);
+    assert.equal(feat.platform_awesome_counts.launcher, 2);
+    assert.equal(feat.platform_awesome_counts.service, 1);
+    const sum = Object.values(feat.platform_awesome_counts).reduce((a, b) => a + b, 0);
+    assert.equal(sum, 5, "every awesome gizlet is in exactly one bucket");
+
+    // Explore's facets: launchers once, under their own category, with no platform or genre rows,
+    // even one that also has another app tag; live (search) and materialized alike.
+    await seedApp(db.pool, { repo: "github.com/o/both", appId: "dev.o.both", name: "Both", category: "app", platform: null, tags: ["launcher", "utility"], flame: 2 });
+    const facetsOf = (rows: { kind: string; category: string; platform: string; tag: string; total_count: number }[]) =>
+      rows.filter((r) => r.total_count > 0).map((r) => `${r.kind}/${r.category}/${r.platform}/${r.tag}=${r.total_count}`).sort();
+    const want = [
+      "app/app/native/=1",
+      "app/app/native/utility=1",
+      "app/game/native/=1",
+      "app/game/native/action=1",
+      "app/launcher//=3",
+      "service///=1",
+      "service///network=1",
+    ];
+    assert.deepEqual(facetsOf(await exploreFacets(env, {})), want, "the live query");
+    await db.pool.query("REFRESH MATERIALIZED VIEW mv_explore_facets");
+    const mv = await db.pool.query("SELECT kind, category, platform, tag, total_count::int AS total_count FROM mv_explore_facets");
+    assert.deepEqual(facetsOf(mv.rows), want, "mv_explore_facets");
+    const utility = await listGizlets(env, { ...base, kind: "app", genres: [findGenre("utility")!], excludeGenres: [findGenre("launcher")!] });
+    assert.deepEqual(repos(utility), ["github.com/o/tool"], "an app genre lists no launchers, as its count says");
   } finally {
     await db.close();
   }
