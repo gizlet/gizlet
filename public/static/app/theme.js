@@ -1,6 +1,6 @@
 // A gizlet's own colour (gizlet.toml `color`) and pattern tile, as classes. The CSP allows no inline
-// styles, so a page links one stylesheet of the colours it shows (/_theme/<version>/<hex>-<hex>.css,
-// written by src/theme.ts) and one of its patterns (/_patterns.css?r=<repo>&r=...).
+// styles, so a page links stylesheets of its colours (/_theme/<version>/<hex>-<hex>.css,
+// written by src/theme.ts) and patterns (/_patterns.css?r=<repo>&r=...).
 
 /** Bump when src/theme.ts changes what it writes: the stylesheets are cached as immutable. */
 export const THEME_VERSION = "2";
@@ -16,10 +16,16 @@ export const themeClass = (color) => {
   return h ? `theme-${h}` : null;
 };
 
-/** The stylesheet for these colours, or null when none has one. */
-export function themeHref(colors) {
-  const hexes = [...new Set(colors.map(hexOf).filter((h) => !!h))].sort().slice(0, MAX_THEMES);
-  return hexes.length ? `/_theme/${THEME_VERSION}/${hexes.join("-")}.css` : null;
+const pageColors = (gizlets) => [...new Set(gizlets.map((g) => hexOf(g?.color)).filter(Boolean))].sort();
+const pagePatterns = (gizlets) => new Map(gizlets.filter((g) => g?.pattern_url).map((g) => [g.repo, g.pattern_url]));
+
+/** Split a page's colours and patterns into requests of at most MAX_THEMES each. */
+function sheets(values, href) {
+  const urls = [];
+  for (let start = 0; start < values.length; start += MAX_THEMES) {
+    urls.push(href(values.slice(start, start + MAX_THEMES)));
+  }
+  return urls;
 }
 
 const fnv = (s) => {
@@ -34,13 +40,13 @@ export const patternClass = (repo) => `pat-${fnv(repo)}`;
 /** Classes for an element showing a gizlet's pattern, or "" without one. */
 export const patternClasses = (g) => (g.pattern_url ? ` has-pattern ${patternClass(g.repo)}` : "");
 
-export function patternHref(gizlets) {
-  const repos = [...new Set(gizlets.filter((g) => g?.pattern_url).map((g) => g.repo))].sort().slice(0, MAX_THEMES);
-  return repos.length ? `/_patterns.css?${repos.map((r) => `r=${encodeURIComponent(r)}`).join("&")}` : null;
+/** A page's stylesheets for the gizlets it shows, deduplicated across the carousel and shelves. */
+export function gizletStyles(gizlets) {
+  return [
+    ...sheets(pageColors(gizlets), (hexes) => `/_theme/${THEME_VERSION}/${hexes.join("-")}.css`),
+    ...sheets([...pagePatterns(gizlets).keys()].sort(), (repos) => `/_patterns.css?${repos.map((r) => `r=${encodeURIComponent(r)}`).join("&")}`),
+  ];
 }
-
-/** A page's stylesheets for the gizlets it shows: their colours and their patterns. */
-export const gizletStyles = (gizlets) => [themeHref(gizlets.map((g) => g?.color)), patternHref(gizlets)].filter((s) => !!s);
 
 function relativeLuminance(hex) {
   const [r, g, b] = [0, 2, 4].map((i) => Number.parseInt(hex.slice(i, i + 2), 16) / 255);
@@ -72,7 +78,5 @@ export const patternRule = (repo, url) => `.${patternClass(repo)} { --pattern: i
  * a page changed in place needs no request before it shows in its colours.
  */
 export function pageCss(gizlets) {
-  const hexes = [...new Set(gizlets.map((g) => hexOf(g?.color)).filter((h) => !!h))].sort().slice(0, MAX_THEMES);
-  const patterns = [...new Map(gizlets.filter((g) => g?.pattern_url).map((g) => [g.repo, g.pattern_url])).entries()].slice(0, MAX_THEMES);
-  return themeCss(hexes) + patterns.map(([repo, url]) => patternRule(repo, url)).join("");
+  return themeCss(pageColors(gizlets)) + Array.from(pagePatterns(gizlets), ([repo, url]) => patternRule(repo, url)).join("");
 }

@@ -146,6 +146,9 @@ test("Explore Games and Apps platform filter bars work across all 4 locales and 
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
     await panel.locator("[data-close]").click();
     await expect(panel).toBeHidden();
+    // The dialog closes before its history.back() finishes. Starting the next navigation
+    // during that traversal can abort it even though the previous panel is hidden.
+    await expect.poll(() => page.evaluate(() => Boolean(history.state?.filters))).toBe(false);
   }
   expect(problems).toEqual([]);
 });

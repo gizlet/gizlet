@@ -1,6 +1,6 @@
 /**
  * A gizlet's own colour (gizlet.toml `color`) for its cartridge shell and its page, and its pattern
- * tile. The CSP allows no inline styles, so the colours a page shows come as one stylesheet,
+ * tile. The CSP allows no inline styles, so colours come in batches of up to MAX_THEMES per stylesheet,
  * /_theme/<version>/<hex>-<hex>.css, whose classes are `theme-<hex>`; it is cached for good, so
  * THEME_VERSION goes up whenever themeCss changes what it writes. Pattern tiles come as
  * /_patterns.css?r=<repo>&r=..., which looks each repository's tile up, so the URLs come from the

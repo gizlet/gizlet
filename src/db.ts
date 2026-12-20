@@ -1101,8 +1101,8 @@ export async function listGizlets(env: Env, query: ListQuery): Promise<GizletRow
   if (query.awesome) {
     where.push(`gizlets.awesome = true`);
   }
-  if (query.hero) {
-    where.push(`gizlets.hero = true`);
+  if (query.hero !== undefined) {
+    where.push(query.hero ? "gizlets.hero = true" : "gizlets.hero = false");
   }
   if (query.genres) {
     where.push(query.genres.length ? `(${query.genres.map((genre) => genreCondition(genre, bind)).join(" OR ")})` : "false");
@@ -1250,17 +1250,17 @@ export async function exploreFacets(env: Env, query: { q?: string; picks?: boole
   }));
 }
 
-/** Home & featured lists: 6 indexed O(log N) queries via `HYPERDRIVE_READ`. */
+/** Home and featured lists. Only the ordinary shelves are truncated. */
 export async function featured(env: Env, filter: DeviceFilter = {}, channel?: Channel) {
   const db = pgRead(env);
-  const run = async (extra: (bind: (v: unknown) => string) => string, orderBy: string, limit: number): Promise<GizletRow[]> => {
+  const run = async (extra: (bind: (v: unknown) => string) => string, orderBy: string, limit?: number): Promise<GizletRow[]> => {
     const { params, bind } = sqlBinder();
     const conds = [publicListed("gizlets", channel), ...deviceConditions("gizlets", filter, bind, channel)];
     const add = extra(bind);
     if (add) conds.push(add);
     const rows = await queryAll(
       db,
-      `SELECT ${SUMMARY_COLS} FROM gizlets WHERE ${conds.join(" AND ")} ORDER BY ${orderBy} LIMIT ${bind(limit)}`,
+      `SELECT ${SUMMARY_COLS} FROM gizlets WHERE ${conds.join(" AND ")} ORDER BY ${orderBy}${limit === undefined ? "" : ` LIMIT ${bind(limit)}`}`,
       params,
     );
     return rows.map(normalizeGizletRow);
@@ -1273,7 +1273,7 @@ export async function featured(env: Env, filter: DeviceFilter = {}, channel?: Ch
     ...deviceConditions("gizlets", { ...filter, kind: undefined }, countBinder.bind, channel),
   ];
   const [heroRows, topRows, games, apps, rankedServices, recent, popular, countRows] = await Promise.all([
-    run(() => "gizlets.hero = true", rankOrder, 50),
+    run(() => "gizlets.hero = true", rankOrder),
     run(() => "", rankOrder, 24),
     run((bind) => appCategoryCondition("game", bind), rankOrder, 24),
     run((bind) => appCategoryCondition("app", bind), rankOrder, 24),

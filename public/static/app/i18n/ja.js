@@ -97,6 +97,7 @@ export default {
     catalogTotal: (n) => `全 ${n} 件`,
     make: "gizlet を作る",
     featured: (name) => `注目 · ${name}`,
+    previousSlide: "前の作品", nextSlide: "次の作品", pauseSlides: "自動再生を一時停止", playSlides: "自動再生を開始",
     openLabel: "リンクから開く",
     openButton: "開く",
     openError: (url) => `「${url}」は GitHub のリポジトリではありません。github.com/owner/repo の形で入力してください。`,

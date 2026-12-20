@@ -12,7 +12,7 @@ export const wide = true;
 export const title = (d, t) => t.meta.title;
 
 /** The gizlets the page shows, whose colours and patterns it needs. */
-export const shows = (d) => [d.star, ...d.sections.flatMap((s) => s.gizlets)];
+export const shows = (d) => [d.star, ...(d.moreStars ?? []), ...d.sections.flatMap((s) => s.gizlets)];
 
 export const styles = (d) => gizletStyles(shows(d));
 
@@ -74,8 +74,10 @@ const community = (t) => {
 };
 
 export function render(d, { t, lang }) {
-  const star = d.star;
-  const screen = star ? html`<span class="now">${art(star, true)}<b>${nameOf(star, lang)}</b></span>` : bootScreen;
+  const { star, moreStars = [] } = d;
+  const screen = (g) => html`<span class="now">${art(g, true)}<b>${nameOf(g, lang)}</b></span>`;
+  const cartridge = (g) => html`<a class="rig-cart cart ${shell(g)}${patternClasses(g)}" href="${pageOf(g.repo)}" tabindex="-1" aria-hidden="true"><span class="grip"></span><span class="label">${art(g)}</span></a>`;
+  const caption = (g) => html`<a class="caption" href="${pageOf(g.repo)}">${t.home.featured(nameOf(g, lang))}</a>`;
   return html`<section class="stage">
   <div class="wrap stage-grid">
     <div class="copy">
@@ -95,10 +97,17 @@ export function render(d, { t, lang }) {
     </div>
     <div class="rig">
       <span class="foothold" data-peetty="perch"><span class="stop" data-peetty="avoid"></span><span class="stop" data-peetty="avoid"></span>${star
-        ? html`<a class="rig-cart cart ${shell(star)}${patternClasses(star)}" href="${pageOf(star.repo)}" tabindex="-1" aria-hidden="true"><span class="grip"></span><span class="label">${art(star)}</span></a>`
+        ? cartridge(star)
         : html`<span class="rig-cart cart s1" aria-hidden="true"><span class="grip"></span><span class="label"><span class="pic p1"></span></span></span>`}</span>
-      ${handheld(screen, "body-sun", "big")}
-      ${star ? html`<a class="caption" href="${pageOf(star.repo)}">${t.home.featured(nameOf(star, lang))}</a>` : ""}
+      ${handheld(star ? screen(star) : bootScreen, "body-sun", "big")}
+      ${star ? caption(star) : ""}
+      ${star && moreStars.length ? html`<div class="hero-pager" hidden>
+        <button type="button" data-prev aria-label="${t.home.previousSlide}">${icon("arrow-left")}</button>
+        <span data-position>1 / ${moreStars.length + 1}</span>
+        <button type="button" data-next aria-label="${t.home.nextSlide}">${icon("arrow-right")}</button>
+        <button type="button" data-toggle data-pause="${t.home.pauseSlides}" data-play="${t.home.playSlides}"></button>
+      </div>
+      ${moreStars.map((g) => html`<template data-hero-slide>${cartridge(g)}${screen(g)}${caption(g)}</template>`)}` : ""}
     </div>
   </div>
 </section>

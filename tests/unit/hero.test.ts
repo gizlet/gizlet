@@ -2,8 +2,30 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { featured, getGizlet, listGizlets, summary } from "../../src/db.ts";
 import { createTestPg, testEnv } from "./pg-test.ts";
+import { MAX_THEMES, pageCss, patternClass, themeClass } from "../../public/static/app/theme.js";
+import { shows, styles } from "../../public/static/app/views/home.js";
 
 const TARGET = "aarch64-unknown-linux-gnu";
+
+test("homepage batches all Hero and shelf styles on initial load and keeps them on navigation", () => {
+  const cards = Array.from({ length: 52 }, (_, i) => ({
+    repo: `github.com/o/card-${i}`,
+    color: `#${(i + 1).toString(16).padStart(6, "0")}`,
+    pattern_url: `https://gizlet.io/assets/${i}/pattern.png`,
+  }));
+  const data = { star: cards[0], moreStars: cards.slice(1, 51), sections: [{ gizlets: [cards[0], cards[51]] }] };
+  const urls = styles(data).map((path: string) => new URL(path, "https://gizlet.io"));
+  const colors = urls.filter((u: URL) => u.pathname.startsWith("/_theme/")).map((u: URL) => u.pathname.split("/").at(-1)!.slice(0, -4).split("-"));
+  const patterns = urls.filter((u: URL) => u.pathname === "/_patterns.css").map((u: URL) => u.searchParams.getAll("r"));
+  for (const batch of [...colors, ...patterns]) assert.ok(batch.length <= MAX_THEMES);
+  assert.deepEqual(colors.flat(), cards.map((g) => g.color.slice(1)));
+  assert.deepEqual(patterns.flat(), cards.map((g) => g.repo).sort());
+  const css = pageCss(shows(data));
+  for (const g of cards) {
+    assert.ok(css.includes(`.${themeClass(g.color)} `));
+    assert.ok(css.includes(`.${patternClass(g.repo)} `));
+  }
+});
 
 async function seedApp(
   pool: import("pg").Pool,
@@ -166,6 +188,9 @@ test("hero flag filters independently of awesome, sorts by requested sort, and d
       ["github.com/o/hero-dl", "github.com/o/hero-fame"],
     );
 
+    const ordinary = await listGizlets(env, { hero: false, channel: "stable", limit: 50 });
+    assert.deepEqual(ordinary.map((g) => g.repo), ["github.com/o/awesome-only"]);
+
     // awesome=true is unaffected by hero=true
     const onlyAwesome = await listGizlets(env, { awesome: true, channel: "stable", sort: "fame", limit: 50 });
     assert.deepEqual(
@@ -187,6 +212,16 @@ test("hero flag filters independently of awesome, sorts by requested sort, and d
     const fallback = await featured(env, { target: TARGET, tier: "lite" }, "stable");
     assert.equal(fallback.hero[0]!.repo, "github.com/o/awesome-only");
     assert.equal(fallback.hero.length, 3);
+
+    // The carousel can be longer than one catalog page without changing the ordinary shelf.
+    for (let n = 1; n <= 51; n++) {
+      await seedApp(db.pool, { repo: `github.com/o/card-${n}`, appId: `dev.o.card-${n}`, name: `Card ${n}`, hero: true, flame: n });
+    }
+    const large = await featured(env, { target: TARGET, tier: "lite" }, "stable");
+    assert.equal(large.hero.length, 51);
+    assert.equal(large.hero[0]!.repo, "github.com/o/card-51");
+    assert.equal(large.hero.at(-1)!.repo, "github.com/o/card-1");
+    assert.equal(large.sections.find((s) => s.id === "featured")!.gizlets.length, 24);
   } finally {
     await db.close();
   }
