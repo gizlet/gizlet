@@ -170,6 +170,7 @@ interface QualityCatalogSql {
   join: string;
   fields: string;
   effectiveRank: string;
+  orderTable: "gizlets" | "quality";
 }
 
 const QUALITY_CACHE_TARGET = "aarch64-unknown-linux-gnu";
@@ -214,6 +215,7 @@ function qualityCatalogSql(
         , quality.factor::double precision AS quality_factor
         , quality.effective_rank_score::double precision AS effective_rank_score`,
       effectiveRank: "quality.effective_rank_score",
+      orderTable: "quality",
     };
   }
   const requested = qualityPackage(query);
@@ -276,7 +278,7 @@ function qualityCatalogSql(
     , quality.pending AS quality_pending
     , COALESCE(quality.factor, 1.0)::double precision AS quality_factor
     , (gizlets.rank_score * COALESCE(quality.factor, 1.0))::double precision AS effective_rank_score`;
-  return { join, fields, effectiveRank: QUALITY_RANK_SQL };
+  return { join, fields, effectiveRank: QUALITY_RANK_SQL, orderTable: "gizlets" };
 }
 
 /** Re-indexing increments revision. Recreating a pruned tag starts at 1 with a new publication time. */
@@ -1070,13 +1072,13 @@ export function defaultOrderSql(table: string, _nowParam?: string): string {
 /** Query-time fallback rank expression. Materialized profiles supply their indexed expression explicitly. */
 const QUALITY_RANK_SQL = "gizlets.rank_score * COALESCE(quality.factor, 1.0)";
 
-function qualityDefaultOrderSql(effectiveRank = QUALITY_RANK_SQL): string {
-  return `${effectiveRank} DESC, gizlets.flame DESC, gizlets.updated_at DESC, gizlets.repo ASC`;
+function qualityDefaultOrderSql(effectiveRank = QUALITY_RANK_SQL, orderTable = "gizlets"): string {
+  return `${effectiveRank} DESC, ${orderTable}.flame DESC, ${orderTable}.updated_at DESC, ${orderTable}.repo ASC`;
 }
 
-function qualityOrderSql(effectiveRank = QUALITY_RANK_SQL): string {
+function qualityOrderSql(effectiveRank = QUALITY_RANK_SQL, orderTable = "gizlets"): string {
   // -1 keeps every unscored package after completed scores, including a valid score of 0.
-  return `COALESCE(quality.score, -1) DESC, ${effectiveRank} DESC, gizlets.flame DESC, gizlets.updated_at DESC, gizlets.repo ASC`;
+  return `COALESCE(quality.score, -1) DESC, ${effectiveRank} DESC, ${orderTable}.flame DESC, ${orderTable}.updated_at DESC, ${orderTable}.repo ASC`;
 }
 
 const ORDER: Record<Exclude<ListSort, "default" | "quality">, string> = {
@@ -1243,15 +1245,17 @@ function keysetWhere(
   bind: (v: unknown) => string,
   qualityEnabled = false,
   qualityRankExpression = QUALITY_RANK_SQL,
+  qualityOrderTable = "gizlets",
 ): string | null {
   const k = payload.k;
   const ts = (v: unknown) => new Date(Number(v));
   const effectiveRank = qualityEnabled ? qualityRankExpression : "gizlets.rank_score";
+  const tieTable = qualityEnabled ? qualityOrderTable : "gizlets";
   switch (sort) {
     case "default": {
       if (k.length !== 4) return null;
       const [r, f, u, repo] = [bind(Number(k[0])), bind(Number(k[1])), bind(ts(k[2])), bind(String(k[3]))];
-      return `(((${effectiveRank}, gizlets.flame, gizlets.updated_at) <= (${r}, ${f}, ${u})) AND ((${effectiveRank}, gizlets.flame, gizlets.updated_at) < (${r}, ${f}, ${u}) OR gizlets.repo > ${repo}))`;
+      return `(((${effectiveRank}, ${tieTable}.flame, ${tieTable}.updated_at) <= (${r}, ${f}, ${u})) AND ((${effectiveRank}, ${tieTable}.flame, ${tieTable}.updated_at) < (${r}, ${f}, ${u}) OR ${tieTable}.repo > ${repo}))`;
     }
     case "quality": {
       if (k.length !== 5) return null;
@@ -1261,7 +1265,7 @@ function keysetWhere(
       }
       const [q, r, f, u, repo] = [bind(Number(k[0])), bind(Number(k[1])), bind(Number(k[2])), bind(ts(k[3])), bind(String(k[4]))];
       const qualityScore = "COALESCE(quality.score, -1)";
-      return `(((${qualityScore}, ${effectiveRank}, gizlets.flame, gizlets.updated_at) <= (${q}, ${r}, ${f}, ${u})) AND ((${qualityScore}, ${effectiveRank}, gizlets.flame, gizlets.updated_at) < (${q}, ${r}, ${f}, ${u}) OR gizlets.repo > ${repo}))`;
+      return `(((${qualityScore}, ${effectiveRank}, ${tieTable}.flame, ${tieTable}.updated_at) <= (${q}, ${r}, ${f}, ${u})) AND ((${qualityScore}, ${effectiveRank}, ${tieTable}.flame, ${tieTable}.updated_at) < (${q}, ${r}, ${f}, ${u}) OR ${tieTable}.repo > ${repo}))`;
     }
     case "fame": {
       if (k.length !== 3) return null;
@@ -1380,7 +1384,7 @@ export async function listGizlets(env: Env, query: ListQuery): Promise<GizletRow
   const keyset = decodeKeyset(query.cursor, sort);
   let offsetClause = "";
   if (keyset) {
-    const cond = keysetWhere(sort, keyset, bind, quality !== null, quality?.effectiveRank);
+    const cond = keysetWhere(sort, keyset, bind, quality !== null, quality?.effectiveRank, quality?.orderTable);
     if (cond) where.push(cond);
   } else {
     const offset = query.offset ?? parseCursorOffset(query.cursor);
@@ -1388,9 +1392,9 @@ export async function listGizlets(env: Env, query: ListQuery): Promise<GizletRow
   }
   const orderBy = quality
     ? sort === "quality"
-      ? qualityOrderSql(quality.effectiveRank)
+      ? qualityOrderSql(quality.effectiveRank, quality.orderTable)
       : sort === "default"
-        ? qualityDefaultOrderSql(quality.effectiveRank)
+        ? qualityDefaultOrderSql(quality.effectiveRank, quality.orderTable)
         : ORDER[sort as Exclude<ListSort, "default" | "quality">]
     : sort === "default" || sort === "quality"
       ? defaultOrderSql("gizlets")
@@ -1574,7 +1578,7 @@ export async function featured(env: Env, filter: DeviceFilter = {}, channel?: Ch
     if (add) conds.push(add);
     const rows = await queryAll(
       db,
-      `SELECT ${SUMMARY_COLS}${quality?.fields ?? ""} FROM gizlets ${quality?.join ?? ""} WHERE ${conds.join(" AND ")} ORDER BY ${quality ? qualityDefaultOrderSql(quality.effectiveRank) : orderBy}${limit === undefined ? "" : ` LIMIT ${bind(limit)}`}`,
+      `SELECT ${SUMMARY_COLS}${quality?.fields ?? ""} FROM gizlets ${quality?.join ?? ""} WHERE ${conds.join(" AND ")} ORDER BY ${quality ? qualityDefaultOrderSql(quality.effectiveRank, quality.orderTable) : orderBy}${limit === undefined ? "" : ` LIMIT ${bind(limit)}`}`,
       params,
     );
     return rows.map(normalizeGizletRow);
