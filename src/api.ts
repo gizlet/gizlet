@@ -521,7 +521,7 @@ api.get("/api/v1/gizlets", async (c) => {
   if (heroParam !== undefined && heroParam !== "" && heroParam !== "0" && heroParam !== "1" && heroParam !== "true" && heroParam !== "false") {
     return apiError(c, 400, "bad_request", "hero must be 0 or 1");
   }
-  const hero = heroParam === "1" || heroParam === "true" ? true : undefined;
+  const hero = heroParam ? heroParam === "1" || heroParam === "true" : undefined;
   if (sort && !LIST_SORTS.includes(sort)) return apiError(c, 400, "bad_request", `sort must be ${LIST_SORTS.join(", ")}`);
   if (scope !== "device" && scope !== "web") return apiError(c, 400, "bad_request", "scope must be device or web");
   if (category && !CATEGORIES.includes(canonicalCategory(category) as Category)) return apiError(c, 400, "bad_request", `category must be one of ${CATEGORIES.join(", ")}`);

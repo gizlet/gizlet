@@ -692,6 +692,46 @@ test("a page changed in place shows its gizlets' colours without asking for a st
   expect(styles).toEqual([]);
 });
 
+test("home rotates each curated cartridge with its own screen, caption and link", async ({ page, problems }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.route("**/_data/en/", async (route) => {
+    const response = await route.fetch();
+    const json = await response.json();
+    const cards = [1, 2, 3, 4].map((n) => ({ ...json.data.star, repo: `github.com/acme/hero-${n}`, name: `Pick ${n}`, names: {} }));
+    json.data.star = cards[0];
+    json.data.moreStars = cards.slice(1);
+    await route.fulfill({ response, json });
+  });
+  await page.goto("/explore");
+  await ready(page, "explore");
+  await page.locator("header .brand").click();
+  await ready(page, "home");
+  const rig = page.locator(".stage .rig");
+  await expect(rig.getByRole("button", { name: "Play slideshow" })).toBeVisible();
+  for (const n of [1, 2, 3, 4, 1]) {
+    await expect(rig.locator(".now b")).toHaveText(`Pick ${n}`);
+    await expect(rig.locator(".caption")).toHaveAttribute("href", `/github.com/acme/hero-${n}`);
+    await expect(rig.locator(".rig-cart")).toHaveAttribute("href", `/github.com/acme/hero-${n}`);
+    await expect(rig.locator("[data-position]")).toHaveText(`${n} / 4`);
+    await rig.getByRole("button", { name: "Next pick" }).click();
+  }
+  await rig.getByRole("button", { name: "Previous pick" }).click();
+  await expect(rig.locator(".caption")).toContainText("Pick 1");
+  await page.clock.install();
+  await rig.getByRole("button", { name: "Play slideshow" }).click();
+  await page.mouse.move(0, 0);
+  await page.locator("#open-url").focus();
+  await page.clock.fastForward(7100);
+  await expect(rig.locator(".caption")).toContainText("Pick 2");
+  await rig.getByRole("button", { name: "Pause slideshow" }).click();
+  await page.mouse.move(0, 0);
+  await page.locator("#open-url").focus();
+  await page.clock.fastForward(7100);
+  await expect(rig.locator(".caption")).toContainText("Pick 2");
+  await expect(rig.getByRole("button", { name: "Play slideshow" })).toBeVisible();
+  expect(problems).toEqual([]);
+});
+
 test("the home shelf keeps a single title and Fame line when switching collections", async ({ page, problems }) => {
   const { data: catalog } = await (await page.request.get("/_data/en/explore")).json();
   // The small local catalogue normally fits in one automatic list.

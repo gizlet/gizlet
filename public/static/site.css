@@ -400,6 +400,12 @@ a.rig-cart:hover { transform: rotate(var(--cart-tilt)); }
 }
 .rig .caption { position: relative; z-index: 1; margin-top: 30px; padding: 7px 14px; font-weight: 700; font-size: 15px; color: #fff; text-decoration: none; background: #ffffff1f; border-radius: 999px; }
 .rig .caption:hover { background: #ffffff33; }
+.rig:has(.hero-pager) { min-width: 0; grid-template-columns: minmax(0, 1fr); }
+.rig:has(.hero-pager) .caption { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hero-pager { position: absolute; z-index: 1; top: calc(100% + 8px); display: flex; align-items: center; gap: 6px; color: #fff; font-size: 14px; font-variant-numeric: tabular-nums; }
+.hero-pager button { display: grid; place-items: center; width: 34px; height: 34px; border: 0; border-radius: 50%; background: #ffffff1f; color: inherit; cursor: pointer; }
+.hero-pager button:is(:hover, :focus-visible) { color: var(--ink); background: var(--sun); }
+.hero-pager [data-toggle] { font-size: 12px; font-weight: 700; }
 
 /* Home: ticker */
 .ticker { overflow: hidden; padding: 15px 0; white-space: nowrap; color: var(--ink); background: var(--sun); border-bottom: 2px solid var(--ink); font-weight: 820; font-size: 16px; text-transform: uppercase; letter-spacing: .02em; }

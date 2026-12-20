@@ -75,6 +75,8 @@ export async function homeData(env: Env, badUrl?: string) {
   });
   return {
     star: hero[0] ? card(env, hero[0]) : null,
+    // With no curation the homepage keeps its original single, top-ranked cartridge.
+    moreStars: hero[0]?.hero ? hero.slice(1).map((g) => card(env, g)) : [],
     total,
     sections: sections.map((s) => ({ id: s.id, title: s.title, titles: s.titles, gizlets: s.gizlets.slice(0, 8).map((g) => card(env, g)) })),
     badUrl,

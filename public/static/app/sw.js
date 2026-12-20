@@ -28,7 +28,7 @@ const NOT_PAGES = /^\/(?:assets|api|static|blog-frame\/|_[a-z]|status(?:$|[/?])|
 const APP_FILES = [
   "main.js", "router.js", "auth.js", "nav.js", "locales.js", "html.js", "text.js", "theme.js", "ui.js", "components.js", "picker.js", "tabs.js", "menu.js", "copy.js", "dialog.js", "layout.js", "community.js", "sfx.js", "contributors.js", "client.js", "zip-patch.js",
   ...["home", "explore", "gizlet", "gizlet-manage", "developer", "install", "handheld", "create", "os", "dmca", "account", "login", "device", "lan", "message", "shell"].map((v) => `views/${v}.js`),
-  ...["ticker", "explore-filters", "explore-tags", "sheet", "community", "devices", "install-fan", "flash-steps", "details-target", "login", "device", "lan", "account", "gizlet-manage", "api-keys"].map((b) => `behaviors/${b}.js`),
+  ...["ticker", "hero", "explore-filters", "explore-tags", "sheet", "community", "devices", "install-fan", "flash-steps", "details-target", "login", "device", "lan", "account", "gizlet-manage", "api-keys"].map((b) => `behaviors/${b}.js`),
 ];
 
 /** Keep the empty page, and this deploy's files: the scripts, and what the empty page links (stylesheet, fonts, its language's strings). */

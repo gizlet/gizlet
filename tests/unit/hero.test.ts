@@ -166,6 +166,9 @@ test("hero flag filters independently of awesome, sorts by requested sort, and d
       ["github.com/o/hero-dl", "github.com/o/hero-fame"],
     );
 
+    const ordinary = await listGizlets(env, { hero: false, channel: "stable", limit: 50 });
+    assert.deepEqual(ordinary.map((g) => g.repo), ["github.com/o/awesome-only"]);
+
     // awesome=true is unaffected by hero=true
     const onlyAwesome = await listGizlets(env, { awesome: true, channel: "stable", sort: "fame", limit: 50 });
     assert.deepEqual(
@@ -187,6 +190,16 @@ test("hero flag filters independently of awesome, sorts by requested sort, and d
     const fallback = await featured(env, { target: TARGET, tier: "lite" }, "stable");
     assert.equal(fallback.hero[0]!.repo, "github.com/o/awesome-only");
     assert.equal(fallback.hero.length, 3);
+
+    // The carousel can be longer than one catalog page without changing the ordinary shelf.
+    for (let n = 1; n <= 51; n++) {
+      await seedApp(db.pool, { repo: `github.com/o/card-${n}`, appId: `dev.o.card-${n}`, name: `Card ${n}`, hero: true, flame: n });
+    }
+    const large = await featured(env, { target: TARGET, tier: "lite" }, "stable");
+    assert.equal(large.hero.length, 51);
+    assert.equal(large.hero[0]!.repo, "github.com/o/card-51");
+    assert.equal(large.hero.at(-1)!.repo, "github.com/o/card-1");
+    assert.equal(large.sections.find((s) => s.id === "featured")!.gizlets.length, 24);
   } finally {
     await db.close();
   }

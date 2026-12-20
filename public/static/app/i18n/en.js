@@ -97,6 +97,7 @@ export default {
     catalogTotal: (n) => `${n} total`,
     make: "Make a gizlet",
     featured: (name) => `Featured · ${name}`,
+    previousSlide: "Previous pick", nextSlide: "Next pick", pauseSlides: "Pause slideshow", playSlides: "Play slideshow",
     openLabel: "Got a link?",
     openButton: "Open",
     openError: (url) => `"${url}" is not a GitHub repository. Try github.com/owner/repo.`,

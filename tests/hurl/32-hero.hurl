@@ -54,6 +54,19 @@ HTTP 200
 jsonpath "$.gizlets[?(@.repo == 'github.com/fixture-org/hello-gizlet')]" exists
 jsonpath "$.gizlets[?(@.kind == 'runtime')]" not exists
 
+GET {{base}}/api/v1/gizlets?hero=0
+HTTP 200
+[Captures]
+second: jsonpath "$.gizlets[0].repo"
+[Asserts]
+jsonpath "$.gizlets[?(@.hero == true)]" not exists
+jsonpath "$.gizlets[0].hero" == false
+
+GET {{base}}/api/v1/gizlets?hero=false
+HTTP 200
+[Asserts]
+jsonpath "$.gizlets[?(@.repo == 'github.com/fixture-org/hello-gizlet')]" not exists
+
 GET {{base}}/api/v1/gizlets?hero=1&sort=downloads
 HTTP 200
 [Asserts]
@@ -65,6 +78,32 @@ HTTP 200
 jsonpath "$.hero" count == 1
 jsonpath "$.hero[0].repo" == "github.com/fixture-org/hello-gizlet"
 jsonpath "$.hero[0].hero" == true
+
+# One marked card is static. Two produce a working first link and one more slide.
+GET {{base}}/_data/en/
+HTTP 200
+[Asserts]
+jsonpath "$.data.star.repo" == "github.com/fixture-org/hello-gizlet"
+jsonpath "$.data.moreStars" count == 0
+
+POST {{base}}/api/v1/dev/gizlets/{{second}}/hero
+{"hero": true}
+HTTP 200
+
+GET {{base}}/_data/en/
+HTTP 200
+[Asserts]
+jsonpath "$.data.moreStars" count == 1
+
+GET {{base}}/
+HTTP 200
+[Asserts]
+xpath "count(//div[@class='hero-pager'])" == 1
+xpath "count(//template[@data-hero-slide])" == 1
+
+POST {{base}}/api/v1/dev/gizlets/{{second}}/hero
+{"hero": false}
+HTTP 200
 
 # Clearing hero removes it from hero=1 while featured().hero falls back to default listed rows.
 POST {{base}}/api/v1/dev/gizlets/github.com/fixture-org/hello-gizlet/hero
@@ -82,3 +121,9 @@ GET {{base}}/api/v1/featured?target=aarch64-unknown-linux-gnu&tier=lite
 HTTP 200
 [Asserts]
 jsonpath "$.hero" count >= 1
+
+GET {{base}}/_data/en/
+HTTP 200
+[Asserts]
+jsonpath "$.data.star.repo" exists
+jsonpath "$.data.moreStars" count == 0

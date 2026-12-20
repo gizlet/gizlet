@@ -97,6 +97,7 @@ export default {
     catalogTotal: (n) => `${n} 個`,
     make: "開發 gizlet",
     featured: (name) => `精選 · ${name}`,
+    previousSlide: "上一張", nextSlide: "下一張", pauseSlides: "暫停輪播", playSlides: "開始輪播",
     openLabel: "有連結？",
     openButton: "打開",
     openError: (url) => `「${url}」不是 GitHub 儲存庫位址。試試 github.com/owner/repo。`,
