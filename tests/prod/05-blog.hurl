@@ -16,6 +16,10 @@ HTTP 200
 xpath "string(//nav[@class='blog-tabs']/a[@aria-current='page']/@href)" == "/blog/map"
 xpath "count(//div[@class='bmap']/section[contains(@class, 'bmap-branch')])" == 4
 xpath "count(//section[contains(@class, 'cat-users')]//li[@class='bmap-group'])" == 3
+# The map lists these published user guides even as newer posts push them onto later pages.
+xpath "count(//section[contains(@class, 'cat-users')]//a[@href='/blog/earn-fame'])" == 1
+xpath "count(//section[contains(@class, 'cat-users')]//a[@href='/blog/launcher-basics'])" == 1
+xpath "count(//section[contains(@class, 'cat-users')]//a[@href='/blog/desktop-launcher'])" == 1
 xpath "string(//section[contains(@class, 'cat-agents')]//a[@href='/blog/skill-for-agents'])" == "The Gizlet skill"
 xpath "string(//section[contains(@class, 'cat-developers')]//a[@href='/blog/your-first-gizlet-in-one-sentence'])" == "Your first Gizlet in one sentence"
 
@@ -34,9 +38,20 @@ xpath "count(//li[@class='blog-item']//h2/a[@href='/blog/gizlet-os'])" == 1
 GET https://gizlet.io/blog/users?lang=en
 HTTP 200
 [Asserts]
-xpath "count(//li[@class='blog-item']//h2/a[@href='/blog/earn-fame'])" == 1
-xpath "count(//li[@class='blog-item']//h2/a[@href='/blog/launcher-basics'])" == 1
-xpath "count(//li[@class='blog-item']//h2/a[@href='/blog/desktop-launcher'])" == 1
+xpath "count(//li[@class='blog-item']//h2/a[starts-with(@href, '/blog/')])" == 10
+xpath "string(//nav[@class='blog-pages']/a[@rel='next']/@href)" == "/blog/users?page=2"
+
+GET https://gizlet.io/blog/users?page=2&lang=en
+HTTP 200
+[Asserts]
+xpath "count(//li[@class='blog-item']//h2/a[starts-with(@href, '/blog/')])" >= 1
+xpath "string(//nav[@class='blog-pages']/a[@rel='prev']/@href)" == "/blog/users"
+
+GET https://gizlet.io/blog/earn-fame?lang=en
+HTTP 200
+[Asserts]
+xpath "count(//article[contains(@class, 'cat-users')]//h1[@lang='en'])" == 1
+xpath "string(//a[@class='blog-back']/@href)" == "/blog/users"
 
 GET https://gizlet.io/blog/developers?lang=en
 HTTP 200

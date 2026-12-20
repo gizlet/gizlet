@@ -3,8 +3,8 @@
 Gizlet turns your handheld into a Pocket AI device. A **gizlet** is one native Linux program or game, written in Rust, Go, Zig, C, Flutter or anything else that builds a native executable, with raylib, Slint or any UI engine. It is released on GitHub and shared by its repository link, `gizlet.io/github.com/<owner>/<repo>`, or uploaded from a computer as a [hosted gizlet](docs/hosted-publish.md), `gizlet.io/<owner>/<slug>`.
 
 - **No review to install.** Anyone with the link can install a gizlet, like a Go module or an npm package.
-- **No store tax.** Developers will sell software and services through the platform directly.
-- **Open.** This repository is the whole service: registry, downloads and accounts, on Cloudflare.
+- **Free and open source.** Gizlet publishes all its code, charges no fees and makes no profit. This repository contains the registry, downloads and accounts service that runs on Cloudflare.
+- **Game compatibility.** Players supply their own game files for launchers marked “Local game data required”. The [copyright policy](https://gizlet.io/dmca#game-compatibility) explains how game names and artwork may appear on Gizlet.
 
 The OS for handhelds is [gizlet/os](https://github.com/gizlet/os). Staff and operator tools (listing approval, take-downs, the blog editor, roles) are the separate [Staff Dashboard](https://github.com/gizlet/gizlet-dashboard) at `dashboard.gizlet.io`.
 

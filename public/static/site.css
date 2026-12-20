@@ -964,7 +964,11 @@ a.flow-link:hover { background: #ffffff26; }
 html:has(.lightbox[open]) { overflow: hidden; }
 .gz-body { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(280px, 1fr); gap: 40px; align-items: start; }
 .prose, .dmca-page { max-width: 40em; }
+.dmca-intro h1 { font-size: clamp(32px, 5.6vw, 72px); line-height: 1.12; text-wrap: balance; }
+.dmca-intro .lede + .lede { margin-top: 10px; }
 .dmca-page { padding-block: 40px 72px; }
+.dmca-page [id] { scroll-margin-top: 24px; }
+.dmca-page .acct-card ul { margin: 8px 0 0; padding-inline-start: 1.3em; }
 .dmca-page .prose { margin-top: 30px; }
 .dmca-page .prose > :last-child { margin-bottom: 0; }
 /* Size the button for both labels before flex decides whether to wrap the row. */

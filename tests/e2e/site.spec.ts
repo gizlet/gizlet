@@ -911,18 +911,23 @@ test("layout: the DMCA contact card separates its actions and reserves room for 
   for (const lang of siteLanguages) {
     await page.goto(`/dmca?lang=${lang}`);
     await ready(page, "dmca");
-    const mail = page.locator('a[href="mailto:dmca@gizlet.io"]'), copy = page.locator("main .copy-btn");
+    const card = page.locator("#copyright-contact");
+    await expect(card.locator("li")).toHaveCount(3);
+    await expect(card.locator("strong")).toContainText("72");
+    const mail = card.locator('a[href="mailto:dmca@gizlet.io"]'), copy = card.locator(".copy-btn");
     await expect(mail).toHaveText("dmca@gizlet.io");
     expect(await mail.locator(".ph-icon").evaluate((icon) => getComputedStyle(icon, "::before").content)).not.toBe("none");
     for (const width of [320, 375, 768, 1440]) {
       await resizeLayout(page, width);
-      const distances = await page.locator(".acct-card").evaluate((el) => {
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${lang} at ${width}px`).toBe(true);
+      const distances = await card.evaluate((el) => {
         const card = el.getBoundingClientRect(), title = el.querySelector("h2")!.getBoundingClientRect();
         const text = el.querySelector("p")!.getBoundingClientRect(), row = el.querySelector(".btns")!.getBoundingClientRect();
+        const deadline = el.querySelector(":scope > p:last-of-type")!.getBoundingClientRect();
         const next = document.querySelectorAll("main h2")[1]!.getBoundingClientRect();
         const end = document.querySelector(".prose > p:last-child")!.getBoundingClientRect();
         return [card.top - document.querySelector(".band")!.getBoundingClientRect().bottom, title.top - card.top - 1,
-          text.top - title.bottom, row.top - text.bottom, card.bottom - row.bottom - 1, next.top - card.bottom,
+          text.top - title.bottom, row.top - deadline.bottom, card.bottom - row.bottom - 1, next.top - card.bottom,
           document.querySelector("footer")!.getBoundingClientRect().top - end.bottom];
       });
       const pad = width <= 720 ? 22 : 26;

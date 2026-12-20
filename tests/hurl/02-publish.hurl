@@ -66,7 +66,11 @@ HTTP 200
 [Asserts]
 jsonpath "$.status" == "ready"
 
+# The mirror marks the release ready before settle() updates the displayed version and artwork.
 GET {{base}}/api/v1/gizlets/github.com/fixture-org/hello-gizlet
+[Options]
+retry: 40
+retry-interval: 250ms
 HTTP 200
 [Asserts]
 jsonpath "$.name" == "Hello Gizlet"

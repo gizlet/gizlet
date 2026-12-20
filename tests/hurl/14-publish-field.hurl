@@ -93,10 +93,10 @@ HTTP 200
 jsonpath "$.status" == "ready"
 jsonpath "$.visibility" == "unpublished"
 
+# Opt-out must apply immediately, even if the previous stable version is still displayed.
 GET {{base}}/api/v1/gizlets/github.com/fixture-org/opt-out
 HTTP 200
 [Asserts]
-jsonpath "$.version" == "2.0.0"
 jsonpath "$.visibility" == "unpublished"
 jsonpath "$.publish" == false
 jsonpath "$.visibility_reason" == "publish = false in gizlet.toml"
@@ -132,6 +132,17 @@ GET {{base}}/github.com/fixture-org/opt-out?lang=en
 HTTP 200
 [Asserts]
 xpath "normalize-space(//p[@class='gz-status'])" contains "Unpublished"
+
+# settle() advances the stable pointer and refreshes the detail after marking the release ready.
+GET {{base}}/api/v1/gizlets/github.com/fixture-org/opt-out
+[Options]
+retry: 40
+retry-interval: 250ms
+HTTP 200
+[Asserts]
+jsonpath "$.version" == "2.0.0"
+jsonpath "$.visibility" == "unpublished"
+jsonpath "$.publish" == false
 
 GET {{base}}/api/v1/gizlets/github.com/fixture-org/opt-out/install?target=aarch64-unknown-linux-gnu&tier=lite
 HTTP 200
@@ -184,6 +195,16 @@ GET {{base}}/api/v1/gizlets?q=opt-out
 HTTP 200
 [Asserts]
 jsonpath "$.gizlets" count == 0
+
+GET {{base}}/api/v1/gizlets/github.com/fixture-org/opt-out
+[Options]
+retry: 40
+retry-interval: 250ms
+HTTP 200
+[Asserts]
+jsonpath "$.version" == "3.0.0"
+jsonpath "$.visibility" == "unpublished"
+jsonpath "$.publish" == false
 
 POST {{base}}/api/v1/updates
 {"target": "aarch64-unknown-linux-gnu", "tier": "lite", "installed": [{"repo": "github.com/fixture-org/opt-out", "repository_id": {{opt_out_repository_id}}, "id": "dev.fixture.optout", "version": "2.0.0"}]}
