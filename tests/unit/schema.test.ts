@@ -1,7 +1,16 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { compareVersions, parseGizletToml, PERMISSIONS, sameSpec, storedSpec } from "../../src/schema.ts";
+import { compareVersions, DEFAULT_APP_PACKAGE_LIMIT_BYTES, normalizeAppPackageLimit, parseGizletToml, PERMISSIONS, sameSpec, storedSpec, totalPackageBytes } from "../../src/schema.ts";
+
+test("user app package limits normalize in bytes", () => {
+  assert.equal(DEFAULT_APP_PACKAGE_LIMIT_BYTES, 100 * 1024 * 1024);
+  assert.equal(normalizeAppPackageLimit(1024 * 1024 * 1024), 1024 * 1024 * 1024);
+  assert.equal(normalizeAppPackageLimit(null), DEFAULT_APP_PACKAGE_LIMIT_BYTES);
+  assert.equal(normalizeAppPackageLimit(0), DEFAULT_APP_PACKAGE_LIMIT_BYTES);
+  assert.equal(totalPackageBytes([40 * 1024 * 1024, 60 * 1024 * 1024]), DEFAULT_APP_PACKAGE_LIMIT_BYTES);
+  assert.ok(totalPackageBytes([40 * 1024 * 1024, 60 * 1024 * 1024 + 1]) > DEFAULT_APP_PACKAGE_LIMIT_BYTES);
+});
 
 test("SemVer precedence", () => {
   // Each version ranks above the one before it (the SemVer 2.0.0 example, plus core cases).

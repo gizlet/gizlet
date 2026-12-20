@@ -372,7 +372,20 @@ const LANG = /^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$/;
 const IMAGE = /\.(png|jpe?g|webp)$/i;
 /** The largest package the registry accepts and mirrors. */
 export const MAX_PACKAGE_BYTES = 2 * 1024 * 1024 * 1024;
+/** The default per-user cap for the combined compressed `.gzl` packages in one app release. */
+export const DEFAULT_APP_PACKAGE_LIMIT_BYTES = 100 * 1024 * 1024;
+/** The largest configurable cap, matching 32 packages at the current per-package maximum. */
+export const MAX_APP_PACKAGE_LIMIT_BYTES = 32 * MAX_PACKAGE_BYTES;
 export const MAX_TOML_BYTES = 64 * 1024;
+
+export function normalizeAppPackageLimit(value: unknown): number {
+  const n = typeof value === "number" ? value : typeof value === "string" ? Number(value) : NaN;
+  return Number.isSafeInteger(n) && n > 0 && n <= MAX_APP_PACKAGE_LIMIT_BYTES ? n : DEFAULT_APP_PACKAGE_LIMIT_BYTES;
+}
+
+export function totalPackageBytes(sizes: readonly number[]): number {
+  return sizes.reduce((total, size) => total + size, 0);
+}
 /** Runtimes a gizlet may ask for. */
 export const RUNTIMES = [1];
 

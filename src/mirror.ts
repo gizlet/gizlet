@@ -21,8 +21,9 @@ import type { RepoRef } from "./repo";
 import { readCapped, reader, repositoryIdAt, UpstreamError, type Reader } from "./github";
 import { fromMs, pgWrite, queryAll, queryExec, queryOne, toMs, withTransaction, type PgExecutor } from "./pg";
 import { artKey, deletePrefix, githubAssetKey, githubAssetTempPrefix, newGithubAssetTempKey, newPackageKey, packagesPrefix, pruneRevisions, TAINTED_LINEAGE_CTE } from "./r2";
+import { appPackageLimitForRelease } from "./package-limit";
 import { refreshLatest } from "./registry";
-import { channelOf, compareVersions, MAX_PACKAGE_BYTES, storedSpec, type GizletToml } from "./schema";
+import { channelOf, compareVersions, MAX_PACKAGE_BYTES, storedSpec, totalPackageBytes, type GizletToml } from "./schema";
 
 export const MAX_ART_BYTES = 10 * 1024 * 1024;
 const MAX_ATTEMPTS = 5;
@@ -424,6 +425,16 @@ export async function mirrorRelease(env: Env, job: MirrorJob, attempt: number): 
       }
       const last = await checkRepository(env, src, ref, rel.repository_id, job.tag);
       if (rel.repository_id == null && !reused && typeof first === "number" && first === last) await learnRepository(env, job, first);
+    }
+
+    if (spec.kind === "app") {
+      const packageSizes = pkgs.map((p) => p.size);
+      if (packageSizes.some((size) => size === null)) throw new Rejected("app package sizes are incomplete");
+      const packageBytes = totalPackageBytes(packageSizes.filter((size): size is number => size !== null));
+      const limit = await appPackageLimitForRelease(env, job.repo, job.tag);
+      if (packageBytes > limit) {
+        throw new Rejected(`all app packages total ${packageBytes} bytes, over the ${limit}-byte user limit`);
+      }
     }
 
     if (await isBlockedOrGone(env, job.repo)) throw new Blocked();

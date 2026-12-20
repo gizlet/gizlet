@@ -182,7 +182,7 @@ Each `target` and `tier` pair appears once. Its package is the release asset nam
 <id>-<version>-<target>-<tier>.gzl
 ```
 
-for example `io.gizlet.rocket-snail-0.1.0-aarch64-unknown-linux-gnu-lite.gzl`, and for the development release tagged `v0.1.0-dev.12`, `io.gizlet.rocket-snail-0.1.0-dev.12-aarch64-unknown-linux-gnu-lite.gzl`: `<version>` is the release's version, from its tag. The registry finds packages by that name, so it needs no GitHub API. It learns their size and sha256 while it mirrors them; a release becomes installable once every package is mirrored and checked.
+for example `io.gizlet.rocket-snail-0.1.0-aarch64-unknown-linux-gnu-lite.gzl`, and for the development release tagged `v0.1.0-dev.12`, `io.gizlet.rocket-snail-0.1.0-dev.12-aarch64-unknown-linux-gnu-lite.gzl`: `<version>` is the release's version, from its tag. The registry finds packages by that name, so it needs no GitHub API. It learns their size and sha256 while it mirrors them; a release becomes installable once every package is mirrored and checked. For `kind = "app"`, the compressed sizes of all `.gzl` packages in one release, across targets and tiers, must add up to the publishing user's configured limit. The default is 100 MiB, and staff can change it per user in the Dashboard. This aggregate cap does not include separate `.gzla` asset packs.
 
 ### Shared asset packs
 

@@ -17,11 +17,12 @@ import type { Env } from "./env";
 import { canManage, githubUser, appCanManage, repoDetails, userRepoList, UpstreamError, UserTokenRejected } from "./github";
 import { KEEP_HOSTED } from "./hosted-keep";
 import { enforceSingleVersionAssets } from "./mirror";
+import { appPackageLimitForUser } from "./package-limit";
 import { deleteGizlet, indexRelease, refreshLatest } from "./registry";
 import { artKey, deletePrefix } from "./r2";
 import { hostedRef, isHostedKey, pagePath, repoRef, slugOk, type RepoRef } from "./repo";
 import { validateSpecDependencies } from "./runtimes";
-import { compareVersions, IndexError, MAX_PACKAGE_BYTES, MAX_TOML_BYTES, packageAssetsSchema, parseGizletToml, platformOf, storedSpec, type AssetKind, type Category, type DetectRule, type GamePlatform, type GizletToml, type Kind, type Platform, type Tier } from "./schema";
+import { compareVersions, IndexError, MAX_PACKAGE_BYTES, MAX_TOML_BYTES, packageAssetsSchema, parseGizletToml, platformOf, storedSpec, totalPackageBytes, type AssetKind, type Category, type DetectRule, type GamePlatform, type GizletToml, type Kind, type Platform, type Tier } from "./schema";
 import { MAX_WEB_PACKAGE, WEB_TARGET } from "./check";
 import {
   fromMs,
@@ -1439,6 +1440,13 @@ export async function registerBuildPackages(env: Env, build: BuildRow, body: Rec
     throw new HostedProblem(422, "extra_package", `gizlet.toml does not list ${extraPackage.join(", ") || "a package uploaded twice"}; add it to [[packages]] or leave it out`, {
       packages: extraPackage,
     });
+  }
+  const packageBytes = totalPackageBytes(packages.map((p) => p.size));
+  if (spec.kind === "app") {
+    const limit = await appPackageLimitForUser(env, build.created_by);
+    if (packageBytes > limit) {
+      throw new HostedProblem(422, "bad_file", `all app packages total ${packageBytes} bytes, over the ${limit}-byte user limit`);
+    }
   }
 
   const db = pgWrite(env);
