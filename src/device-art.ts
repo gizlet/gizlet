@@ -69,15 +69,11 @@ export const webRoot = (repo: string, tag: string) => `${repo}/${tag}/web/`;
 /** R2 key of a web art file of one release revision. */
 export const webArtKey = (repo: string, tag: string, revision: number, name: string) => `${webRoot(repo, tag)}r${revision}/q${WEB_QUALITY}-${name}`;
 
-export const webArtUrl = (env: Env, repo: string, tag: string, name: string) => `${env.DL_ORIGIN}/${repo}/${encodeURIComponent(tag)}/${WEB_DIR}/${name}`;
-
 /**
  * R2 key of a device art file of one release revision: a re-index whose art cannot be made again
  * never leaves the previous revision's art in place.
  */
 export const deviceArtKey = (repo: string, tag: string, revision: number, name: string) => `${deviceRoot(repo, tag)}r${revision}/${name}`;
-
-export const deviceArtUrl = (env: Env, repo: string, tag: string, name: string) => `${env.DL_ORIGIN}/${repo}/${encodeURIComponent(tag)}/${DEVICE_DIR}/${name}`;
 
 /** Scale (and for device art, crop) `bytes` to the art's size and format; null when it is not an image Images can read. */
 export async function renderDeviceArt(env: Env, bytes: Uint8Array | ReadableStream<Uint8Array>, art: DeviceArt): Promise<ArrayBuffer | null> {

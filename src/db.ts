@@ -1,7 +1,7 @@
 import type { Env } from "./env";
 import { GENRES, LAUNCHER, LEARNING, type Genre } from "./categories.ts";
 import { appCategoryCondition, genreCondition, notGenreCondition, platformCondition } from "./catalog-filters.ts";
-import { deviceArtUrl } from "./device-art.ts";
+import { DEVICE_DIR } from "./device-art.ts";
 import {
   asJson,
   pgRead,
@@ -294,9 +294,25 @@ export interface PackageAssetJson {
 
 export const parse = <T>(s: unknown, fallback: T): T => asJson<T>(s, fallback);
 
-/** A download URL: a package (a release asset name) or art (a repository path). */
+function releaseFileUrl(base: string, repo: string, tag: string, file: string): string {
+  return `${base}/${repo}/${encodeURIComponent(tag)}/${file.split("/").map(encodeURIComponent).join("/")}`;
+}
+
+/** Packages, asset packs, Markdown and publishing links stay on the site's download route. */
 export function dlUrl(env: Env, repo: string, tag: string, file: string): string {
-  return `${env.DL_ORIGIN}/${repo}/${encodeURIComponent(tag)}/${file.split("/").map(encodeURIComponent).join("/")}`;
+  return releaseFileUrl(env.DL_ORIGIN, repo, tag, file);
+}
+
+type ArtSource = Pick<GizletRow, "private" | "publish" | "visibility">;
+
+export function publicStoreArt(g: ArtSource): boolean {
+  return !g.private && !!g.publish && (g.visibility === "listed" || g.visibility === "published");
+}
+
+/** Originals and resized artwork share a path on the site and the mirror's CDN. */
+export function storeArtUrl(env: Env, g: ArtSource & { repo: string }, tag: string, file: string): string {
+  const base = env.STORE_ART_ORIGIN && publicStoreArt(g) ? env.STORE_ART_ORIGIN : env.DL_ORIGIN;
+  return releaseFileUrl(base, g.repo, tag, file);
 }
 
 /** A gizlet's flame: its Fame over every season, with the downloads counted before seasons (src/fame.ts). */
@@ -339,9 +355,9 @@ export function summary(env: Env, g: GizletRow) {
     tags,
     color: g.color,
     license: g.license,
-    icon_url: g.icon && g.latest_tag ? dlUrl(env, g.repo, g.latest_tag, g.icon) : null,
-    cover_url: g.cover && g.latest_tag ? dlUrl(env, g.repo, g.latest_tag, g.cover) : null,
-    pattern_url: g.pattern && g.latest_tag ? dlUrl(env, g.repo, g.latest_tag, g.pattern) : null,
+    icon_url: g.icon && g.latest_tag ? storeArtUrl(env, g, g.latest_tag, g.icon) : null,
+    cover_url: g.cover && g.latest_tag ? storeArtUrl(env, g, g.latest_tag, g.cover) : null,
+    pattern_url: g.pattern && g.latest_tag ? storeArtUrl(env, g, g.latest_tag, g.pattern) : null,
     play_url:
       !isWebHidden(g.visibility) && !isPrivate && g.latest_tag && isWebPlay
         ? targets.includes(WEB_TARGET)
@@ -350,8 +366,8 @@ export function summary(env: Env, g: GizletRow) {
             ? null
             : `https://${g.owner.toLowerCase()}.github.io/${encodeURIComponent(g.name_repo)}/`
         : null,
-    device_icon_url: g.icon && g.latest_tag ? deviceArtUrl(env, g.repo, g.latest_tag, "icon.png") : null,
-    device_cover_url: g.cover && g.latest_tag ? deviceArtUrl(env, g.repo, g.latest_tag, "cover.png") : null,
+    device_icon_url: g.icon && g.latest_tag ? storeArtUrl(env, g, g.latest_tag, `${DEVICE_DIR}/icon.png`) : null,
+    device_cover_url: g.cover && g.latest_tag ? storeArtUrl(env, g, g.latest_tag, `${DEVICE_DIR}/cover.png`) : null,
     version: g.version,
     tag: g.latest_tag,
     created_at: new Date(g.created_at).toISOString(),
@@ -514,8 +530,8 @@ export async function gizletDetail(env: Env, g: GizletRow) {
         ? `https://github.com/${bound.github_repo}`
         : null
       : `https://github.com/${g.owner}/${g.name_repo}`,
-    screenshots: tag ? shots.map((s) => dlUrl(env, g.repo, tag, s)) : [],
-    device_screenshots: tag ? shots.map((_, i) => deviceArtUrl(env, g.repo, tag, `screenshot-${i + 1}.png`)) : [],
+    screenshots: tag ? shots.map((s) => storeArtUrl(env, g, tag, s)) : [],
+    device_screenshots: tag ? shots.map((_, i) => storeArtUrl(env, g, tag, `${DEVICE_DIR}/screenshot-${i + 1}.png`)) : [],
     about_urls: tag
       ? Object.fromEntries(Object.entries(parse<Record<string, string>>(g.about, {})).map(([k, f]) => [k, dlUrl(env, g.repo, tag, f)]))
       : {},

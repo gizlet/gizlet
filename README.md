@@ -81,6 +81,10 @@ pnpm minify --in-place    # minify public/static as CI does; undo with git check
 
 Run a mirror with [Gizlet Mirror](https://github.com/gizlet/gizlet-mirror). Gizlet OS and the desktop Launchers use a mirror once its domain is listed in the DNS TXT record `sites.gizlet.io` (country code to domain, such as `cn: gizlet.cc`); `GIZLET_MIRROR` overrides it for one run. OAuth sign-in on a mirror needs its callback registered with the provider and the domain listed in `GITHUB_OAUTH_MIRRORS` (and `X_OAUTH_MIRRORS`, `DISCORD_OAUTH_MIRRORS`) in `wrangler.jsonc`.
 
+`STORE_ART_CDNS` maps a trusted mirror to its public image host. For `gizlet.cc`, API responses and Store pages link directly to `https://dl.gizway.com/assets/` for public icons, covers, screenshots, patterns and developer avatars. Clients fetch images without a token or a redirect through the mirror. The Worker uses the same trusted mirror IP and site checks as request analytics. Unmapped sites keep their own asset links.
+
+Original and resized Store images from ready public releases allow one hour of caching. A tag can be re-indexed, so purge the affected CDN paths on takedown or immediate replacement. Private, hidden and opted-out works keep site image URLs and `private, no-store` responses. Markdown, packages and asset packs keep their existing download URLs and mirror policies.
+
 ## Credentials and deployment
 
 Credentials are SOPS files encrypted to the `gizlet` age key, edited with `scripts/sops.sh edit <file>`:

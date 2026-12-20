@@ -36,6 +36,26 @@ HTTP 200
 jsonpath "$.status" == "ready"
 jsonpath "$.mirrored" == true
 
+# Private artwork stays on the original asset route, even behind the CDN-enabled mirror.
+GET {{base}}/api/v1/gizlets/github.com/fixture-org/secret-gizlet
+CF-Connecting-IP: 198.51.100.250
+X-Gizlet-Client-IP: 203.0.113.11
+X-Forwarded-Host: gizlet.cc
+HTTP 200
+[Asserts]
+body not contains "dl.gizway.com"
+jsonpath "$.device_icon_url" == "https://gizlet.io/assets/github.com/fixture-org/secret-gizlet/v1.2.0/~device/icon.png"
+
+GET {{base}}/assets/github.com/fixture-org/secret-gizlet/v1.2.0/~device/icon.png
+HTTP 200
+[Asserts]
+header "cache-control" == "private, no-store"
+
+GET {{base}}/assets/github.com/fixture-org/secret-gizlet/v1.2.0/store/icon.png
+HTTP 200
+[Asserts]
+header "cache-control" == "private, no-store"
+
 # Its CI can publish: the token says private, and the app can read it.
 GET {{fixture}}/token?repo=fixture-org/secret-gizlet&ref=refs/tags/v1.0.0&visibility=private
 HTTP 200

@@ -21,6 +21,10 @@ export interface Env {
   /** Comma-separated bootstrap super-admins (`id:<userId>` or verified `email:<address>`), synced with gizlet-dashboard. */
   BOOTSTRAP_ADMINS?: string;
   DL_ORIGIN: string;
+  /** Trusted mirror hostname to public Store image CDN hostname. */
+  STORE_ART_CDNS?: Record<string, string>;
+  /** Set only on the current request when it arrived through a configured mirror. */
+  STORE_ART_ORIGIN?: string;
   /** github.com, or a fixture server in local tests. */
   GITHUB_WEB: string;
   GITHUB_RAW: string;
