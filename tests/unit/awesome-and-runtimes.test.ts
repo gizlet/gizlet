@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { findGenre } from "../../src/categories.ts";
-import { encodeListCursor, exploreFacets, featured, getGizlet, listGizlets, listRuntimes, summary } from "../../src/db.ts";
+import { encodeListCursor, exploreFacets, featured, getGizlet, launcherSummary, listGizlets, listRuntimes, platformAwesomeCounts, summary } from "../../src/db.ts";
 import { GAME_PLATFORMS } from "../../src/schema.ts";
 import { createTestPg, testEnv } from "./pg-test.ts";
 
@@ -104,6 +104,45 @@ async function seedApp(
     ],
   );
 }
+
+test("device discovery counts each repository once and pages the union of both targets", async () => {
+  const db = await createTestPg();
+  const env = testEnv(db.pool);
+  const musl = "aarch64-unknown-linux-musl";
+  try {
+    for (const [name, target, flame] of [["gnu", TARGET, 10], ["both", TARGET, 20], ["musl", musl, 30], ["other", "x86_64-unknown-linux-musl", 40]] as const) {
+      await seedApp(db.pool, { repo: `github.com/o/${name}`, appId: `dev.o.${name}`, name, target, awesome: true, flame });
+    }
+    await db.pool.query(
+      `INSERT INTO packages (repo, tag, file, target, tier, entry, size, sha256, revision)
+       SELECT repo, tag, 'second.gzl', $1, tier, entry, size, sha256, revision FROM packages WHERE repo = 'github.com/o/both'`, [musl],
+    );
+    await seedApp(db.pool, { repo: "gizlet.io/o/hosted", appId: "dev.o.hosted", name: "hosted", awesome: true, target: musl });
+    await db.pool.query("UPDATE packages SET split = 2 WHERE repo = 'gizlet.io/o/hosted'");
+    const device = { target: TARGET, tier: "lite", hosted: false, maxSplit: 2 } as const;
+    const union = { ...device, compat: musl };
+    for (const channel of ["stable", "dev"] as const) {
+      assert.equal((await platformAwesomeCounts(env, device, channel)).native, 2);
+      assert.equal((await platformAwesomeCounts(env, { ...device, target: musl }, channel)).native, 2);
+      const counts = await platformAwesomeCounts(env, union, channel);
+      assert.equal(counts.native, 3);
+      assert.deepEqual((await featured(env, union, channel)).platform_awesome_counts, counts);
+      assert.equal((await platformAwesomeCounts(env, { ...union, hosted: true, maxSplit: 1 }, channel)).native, 3);
+      assert.equal((await platformAwesomeCounts(env, { ...union, hosted: true }, channel)).native, 4);
+      const query = { ...union, channel, sort: "fame", awesome: true, limit: 2 } as const;
+      const page = await listGizlets(env, query);
+      assert.deepEqual(page.map((g) => g.name), ["musl", "both"]);
+      const cursor = encodeListCursor("fame", page[1]!, 2);
+      assert.deepEqual((await listGizlets(env, { ...query, cursor })).map((g) => g.name), ["gnu"]);
+      const card = launcherSummary(env, page[0]!);
+      const full = summary(env, page[0]!);
+      assert.deepEqual({ ...full, ...card }, full);
+      assert.ok(JSON.stringify(card).length < JSON.stringify(full).length);
+    }
+  } finally {
+    await db.close();
+  }
+});
 
 test("awesome flag filters without touching marks/score, mark=awesome stays no-op, and sort=newest keyset paginates", async () => {
   const db = await createTestPg();

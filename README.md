@@ -48,6 +48,10 @@ One Cloudflare Worker serves every host:
 
 Every route with a gizlet's key takes `github.com/{owner}/{repo}` or, for a hosted gizlet, `gizlet.io/{owner}/{slug}`. `GET /api/v1` lists the endpoints; handlers are in `src/api.ts`. Errors are `{"error": {"code", "message"}}`.
 
+`GET /api/v1/store/home?target=aarch64-unknown-linux-gnu&compat=aarch64-unknown-linux-musl&tier=lite&channel=dev&hosted=1&split=2` returns the first `featured` page (24 `awesome` cards), the independent `hero` page (50 marked slides) and `platform_awesome_counts` together. Each page has `gizlets` and `next_cursor`. Continue on `/api/v1/gizlets` with the same device parameters, `view=launcher&sort=default` and either `awesome=1` or `hero=1`. Append the results in server order. An empty hero page allows the client to show the first three grid items. Save the home response with its `ETag` and send `If-None-Match` to reuse it on `304`. Launcher cursors are scoped to the device, filters and ranking policy. On `409 stale_cursor`, restart at page one.
+
+`GET /api/v1/gizlets?view=launcher` keeps the localized summaries, device artwork and channel information used by the handheld. `GET /api/v1/featured?view=counts` returns just `platform_awesome_counts` without building the shelves. Both discovery routes accept `target` and one optional `compat` target triple. The server matches either target before counting and paging, returns each repository once and echoes `compat` when applied. Use the same filters with `next_cursor`. Older servers ignore these options and omit the echo, so clients can still query the second target separately. Installation always names a single target.
+
 Clients authenticate with a session cookie (writes need the site's `Origin`), a device-flow bearer token, or a personal API key (`Authorization: Bearer gzk_…`, created in Account → Security; scope `account` or `publish`). See the [user API guide](https://gizlet.io/blog/agent-user-api).
 
 ## Development

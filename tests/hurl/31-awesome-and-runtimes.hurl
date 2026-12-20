@@ -101,6 +101,33 @@ HTTP 200
 [Asserts]
 jsonpath "$.platform_awesome_counts.native" >= 1
 
+# A musl primary can also run the GNU fixture when it explicitly includes that target.
+GET {{base}}/api/v1/featured?view=counts&target=aarch64-unknown-linux-musl&compat=aarch64-unknown-linux-gnu&tier=lite&channel=dev&hosted=1&split=2
+HTTP 200
+[Asserts]
+jsonpath "$.compat" == "aarch64-unknown-linux-gnu"
+jsonpath "$.platform_awesome_counts.native" >= 1
+jsonpath "$.hero" not exists
+jsonpath "$.sections" not exists
+
+GET {{base}}/api/v1/gizlets?view=launcher&target=aarch64-unknown-linux-musl&compat=aarch64-unknown-linux-gnu&tier=lite&channel=dev&hosted=1&split=2&awesome=1&sort=fame
+HTTP 200
+[Asserts]
+jsonpath "$.compat" == "aarch64-unknown-linux-gnu"
+jsonpath "$.gizlets[*].repo" contains "github.com/fixture-org/hello-gizlet"
+jsonpath "$.gizlets[0].channels" exists
+jsonpath "$.gizlets[0].permissions" exists
+jsonpath "$.gizlets[0].names" exists
+jsonpath "$.gizlets[0].api_url" not exists
+jsonpath "$.gizlets[0].targets" not exists
+
+GET {{base}}/api/v1/gizlets?compat=aarch64-unknown-linux-musl
+HTTP 400
+GET {{base}}/api/v1/featured?view=counts&target=aarch64-unknown-linux-gnu&compat=invalid
+HTTP 400
+GET {{base}}/api/v1/gizlets?target=aarch64-unknown-linux-gnu&compat=aarch64-unknown-linux-musl&compat=x86_64-unknown-linux-musl
+HTTP 400
+
 # Independent preview and expanded page. No play URLs or downloads in gallery data.
 GET {{base}}/_data/en/explore
 HTTP 200
