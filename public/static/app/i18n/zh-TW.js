@@ -1405,7 +1405,7 @@ export default {
       launchers: "啟動器",
       services: "服務",
       sort: "排序",
-      sorts: { default: "預設", likes: "最多讚", updated: "最新", downloads: "下載最多", comments: "討論最多" },
+      sorts: { default: "預設", quality: "品質", likes: "最多讚", updated: "最新", downloads: "下載最多", comments: "討論最多" },
       show: "顯示",
       allPublished: "全部已發布",
       picksOnly: "僅看已上架",

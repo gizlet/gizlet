@@ -9,6 +9,7 @@ import { sweepHosted } from "./hosted";
 import { authorCheck } from "./fame-authors";
 import { mirrorRelease, requeueStuck } from "./mirror";
 import { withPgScope } from "./pg.ts";
+import { dispatchQuality, runQuality } from "./quality-jobs.ts";
 import { isPlayFile, playFile } from "./play";
 import { sdkAsset } from "./sdk";
 import { refreshStale, retryDeletedFiles } from "./registry";
@@ -119,10 +120,21 @@ export default {
     await withPgScope(env, undefined, async () => {
       for (const msg of batch.messages) {
         try {
-          await mirrorRelease(env, msg.body, msg.attempts);
+          if ("id" in msg.body) {
+            const delay = await runQuality(env, msg.body.id);
+            if (delay !== null) {
+              msg.retry({ delaySeconds: delay });
+              continue;
+            }
+          } else {
+            await mirrorRelease(env, msg.body, msg.attempts);
+            // A failed dispatch leaves durable work for the scheduled outbox drain.
+            await dispatchQuality(env, msg.body).catch(() => console.error("quality dispatch deferred"));
+          }
           msg.ack();
         } catch (e) {
-          console.error("mirror failed", msg.body, e);
+          if ("id" in msg.body) console.error("quality worker failed", msg.body.id);
+          else console.error("mirror failed", msg.body, e);
           msg.retry({ delaySeconds: Math.min(30 * msg.attempts, 300) });
         }
       }
@@ -133,6 +145,7 @@ export default {
     if (env.READ_ONLY_MAINTENANCE === "1") return;
     await withPgScope(env, ctx, async (trackedCtx) => {
       trackedCtx.waitUntil(requeueStuck(env));
+      trackedCtx.waitUntil(dispatchQuality(env));
       trackedCtx.waitUntil(sweepHosted(env).catch((e: unknown) => console.error("hosted sweep failed", e)));
       trackedCtx.waitUntil(retryDeletedFiles(env));
       trackedCtx.waitUntil(flushDownloadsAndRankings(env, event.cron === REFRESH_CRON).catch((e: unknown) => console.error("rankings/downloads maintenance failed", e)));
@@ -144,4 +157,4 @@ export default {
       }
     });
   },
-} satisfies ExportedHandler<Env & { ASSETS: Fetcher }, MirrorJob>;
+} satisfies ExportedHandler<Env & { ASSETS: Fetcher }, MirrorJob | { id: string }>;

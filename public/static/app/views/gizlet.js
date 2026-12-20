@@ -128,6 +128,9 @@ export function render(d, { t, lang }) {
   const theme = themeClass(d.color) ? ` ${themeClass(d.color)}` : "";
   const screen = d.screenshots[0] ? html`<img class="shot" src="${d.screenshots[0].src}" alt="">` : html`<span class="now">${art(d, true)}</span>`;
   const dev = d.developer;
+  const reportEntry = d.quality_available
+    ? html`<a class="gz-quality-link" href="${pageOf(d.repo)}/review"><span class="quality-mini-grade">${d.quality_grade && d.quality_score != null ? `${d.quality_grade} · ${d.quality_score}` : "Q"}</span>${lang === "ja" ? "品質レポート" : lang === "en" ? "Quality report" : lang === "zh-TW" ? "品質報告" : "质量报告"}</a>`
+    : "";
 
   return html`<section class="band gz-band${theme}${patternClasses(d)}">
   <div class="wrap gz-hero">
@@ -139,6 +142,7 @@ export function render(d, { t, lang }) {
       ${description ? html`<p class="lede">${description}</p>` : ""}
       ${playButton(d, t)}
       ${installBox(d, t)}
+      ${reportEntry}
       ${installable ? "" : html`<p class="gz-wait">${s.checking}</p>`}
       ${devRow(d, t)}
       <div class="gz-social">${likeButton(t, lang, d.repo, name, d.likes, true)}${commentsLink(t, lang, d, "#comments")}</div>

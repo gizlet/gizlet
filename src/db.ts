@@ -134,6 +134,99 @@ export interface GizletRow {
   updated_at: number;
   checked_at: number;
   rank_score?: number;
+  /** The completed quality score for the package selected by the current catalog filters. */
+  quality_score?: number | null;
+  quality_grade?: string | null;
+  quality_factor?: number;
+  effective_rank_score?: number;
+  quality_pending?: boolean;
+}
+
+/** Quality ranking is opt-in so report-card preview can run without changing catalog order. */
+export function qualityRankEnabled(env: Pick<Env, "QUALITY_RANK">): boolean {
+  return env.QUALITY_RANK === "1";
+}
+
+/** A missing score keeps the prior effective rank. Scores are clamped defensively to the public range. */
+export function qualityFactor(score: number | null | undefined): number {
+  if (score == null || !Number.isFinite(score)) return 1;
+  return 0.5 + Math.max(0, Math.min(100, score)) / 200;
+}
+
+/**
+ * Selects the package whose quality report can affect a catalog row. An explicit target is
+ * matched exactly. Unqualified cards use the current release's ARM64 Lite package first,
+ * matching the package shown by the catalog's default install choice.
+ */
+function qualityPackage(query: Pick<ListQuery, "target" | "tier" | "scope">): { target: string | null; tier: string | null } {
+  return {
+    target: query.target ?? null,
+    tier: query.tier ?? null,
+  };
+}
+
+interface QualityCatalogSql {
+  join: string;
+  fields: string;
+  effectiveRank: string;
+}
+
+/** Correlates one current release package with its latest completed report and pending fallback. */
+function qualityCatalogSql(
+  query: Pick<ListQuery, "target" | "tier" | "scope">,
+  channel: Channel | undefined,
+  bind: (value: unknown) => string,
+): QualityCatalogSql {
+  const requested = qualityPackage(query);
+  const tag = channel === "stable" ? "gizlets.stable_tag" : "gizlets.latest_tag";
+  const target = requested.target ? bind(requested.target) : null;
+  const tierFilter = requested.tier === "lite" ? "p.tier = 'lite'" : requested.tier === "full" ? "p.tier IN ('full', 'lite')" : "true";
+  const tierOrder = requested.tier === "full" ? "(p.tier = 'full') DESC, (p.tier = 'lite') DESC" : "(p.tier = 'lite') DESC";
+  const targetFilter = target ? `p.target = ${target}` : "true";
+  const history = channel === "stable"
+    ? `(pr.tag = gizlets.stable_tag OR pr.tag = gizlets.previous_stable_tag OR (pr.source = 'github' AND ${stableVersionSql("pr.version")}))`
+    : "pr.published_at <= current_release.published_at";
+  const join = `
+    LEFT JOIN LATERAL (
+      SELECT current_quality.score AS score,
+             current_quality.grade AS grade,
+             (EXISTS (
+                SELECT 1 FROM gizlet_review_jobs pending_job
+                 WHERE pending_job.repo = p.repo AND pending_job.tag = p.tag AND pending_job.revision = p.revision
+                   AND pending_job.file = p.file AND pending_job.sha256 = p.sha256
+                   AND NOT pending_job.dry_run AND pending_job.status IN ('queued', 'running', 'retry')
+              ) OR (current_quality.score IS NULL AND previous_quality.score IS NOT NULL)) AS pending,
+             (0.5 + COALESCE(current_quality.score, previous_quality.score)::double precision / 200.0) AS factor
+        FROM releases current_release
+        JOIN packages p
+          ON p.repo = current_release.repo AND p.tag = current_release.tag AND p.revision = current_release.revision
+        LEFT JOIN quality_scores current_quality
+          ON current_quality.repo = p.repo AND current_quality.tag = p.tag AND current_quality.revision = p.revision
+         AND current_quality.file = p.file AND current_quality.target = p.target AND current_quality.tier = p.tier
+         AND current_quality.sha256 = p.sha256
+        LEFT JOIN LATERAL (
+          SELECT previous.score
+            FROM quality_scores previous
+            JOIN releases pr ON pr.repo = previous.repo AND pr.tag = previous.tag AND pr.revision = previous.revision
+           WHERE previous.repo = p.repo AND previous.target = p.target AND previous.tier = p.tier
+             AND (previous.tag, previous.revision, previous.file, previous.sha256)
+                 IS DISTINCT FROM (p.tag, p.revision, p.file, p.sha256)
+             AND pr.status = 'ready' AND ${history}
+           ORDER BY previous.seq DESC
+           LIMIT 1
+        ) previous_quality ON TRUE
+       WHERE current_release.repo = gizlets.repo AND current_release.tag = ${tag}
+         AND current_release.status = 'ready' AND current_release.mirrored AND p.object IS NOT NULL AND p.sha256 IS NOT NULL AND ${targetFilter} AND ${tierFilter}
+       ORDER BY (p.target = 'aarch64-unknown-linux-gnu') DESC, ${tierOrder}, p.file ASC
+       LIMIT 1
+    ) quality ON TRUE`;
+  const fields = `
+    , quality.score AS quality_score
+    , quality.grade AS quality_grade
+    , quality.pending AS quality_pending
+    , COALESCE(quality.factor, 1.0)::double precision AS quality_factor
+    , (gizlets.rank_score * COALESCE(quality.factor, 1.0))::double precision AS effective_rank_score`;
+  return { join, fields, effectiveRank: QUALITY_RANK_SQL };
 }
 
 /** Re-indexing increments revision. Recreating a pruned tag starts at 1 with a new publication time. */
@@ -172,6 +265,15 @@ export function normalizeGizletRow(raw: Record<string, unknown>): GizletRow {
     fame_base: Number(raw.fame_base ?? 0),
     flame: Number(raw.flame ?? 0),
     rank_score: raw.rank_score == null ? undefined : Number(raw.rank_score),
+    ...(Object.prototype.hasOwnProperty.call(raw, "quality_score")
+      ? {
+          quality_score: raw.quality_score == null ? null : Number(raw.quality_score),
+          quality_grade: raw.quality_grade == null ? null : String(raw.quality_grade),
+          quality_factor: raw.quality_factor == null ? undefined : Number(raw.quality_factor),
+          effective_rank_score: raw.effective_rank_score == null ? undefined : Number(raw.effective_rank_score),
+          quality_pending: raw.quality_pending == null ? false : asBool(raw.quality_pending as boolean | number),
+        }
+      : {}),
     visibility_locked: asBool(raw.visibility_locked as boolean | number),
     publish: asBool(raw.publish as boolean | number),
     web_play: asBool(raw.web_play as boolean | number),
@@ -398,6 +500,18 @@ export function summary(env: Env, g: GizletRow) {
     share_url: isWebHidden(g.visibility) ? null : `${env.SITE_ORIGIN}${pagePath(g.repo)}`,
     api_url: `${env.SITE_ORIGIN}/api/v1/gizlets/${g.repo}`,
     hosted: isHostedKey(g.repo),
+    ...(Object.prototype.hasOwnProperty.call(g, "quality_score")
+      ? {
+          quality: {
+            score: g.quality_score,
+            status: g.quality_pending || g.quality_score == null ? "pending" : "complete",
+            ...(g.quality_grade ? { grade: g.quality_grade } : {}),
+          },
+          quality_factor: g.quality_factor ?? 1,
+          base_rank_score: g.rank_score ?? null,
+          effective_rank_score: g.effective_rank_score ?? g.rank_score ?? null,
+        }
+      : {}),
   };
 }
 
@@ -870,8 +984,8 @@ export interface ListQuery {
 
 export const listChannel = (channel: Channel | null): Channel => channel ?? "stable";
 
-export type ListSort = "default" | "fame" | "newest" | "updated" | "score" | "rating" | "downloads" | "likes" | "comments";
-export const LIST_SORTS: readonly ListSort[] = ["default", "fame", "newest", "updated", "score", "rating", "downloads", "likes", "comments"];
+export type ListSort = "default" | "quality" | "fame" | "newest" | "updated" | "score" | "rating" | "downloads" | "likes" | "comments";
+export const LIST_SORTS: readonly ListSort[] = ["default", "quality", "fame", "newest", "updated", "score", "rating", "downloads", "likes", "comments"];
 
 export const DEFAULT_RANK_WEIGHTS = {
   fameMax: 100,
@@ -901,7 +1015,18 @@ export function defaultOrderSql(table: string, _nowParam?: string): string {
   return `${table}.rank_score DESC, ${table}.flame DESC, ${table}.updated_at DESC, ${table}.repo ASC`;
 }
 
-const ORDER: Record<Exclude<ListSort, "default">, string> = {
+const QUALITY_RANK_SQL = "gizlets.rank_score * COALESCE(quality.factor, 1.0)";
+
+function qualityDefaultOrderSql(): string {
+  return `${QUALITY_RANK_SQL} DESC, gizlets.flame DESC, gizlets.updated_at DESC, gizlets.repo ASC`;
+}
+
+function qualityOrderSql(): string {
+  // -1 keeps every unscored package after completed scores, including a valid score of 0.
+  return `COALESCE(quality.score, -1) DESC, ${QUALITY_RANK_SQL} DESC, gizlets.flame DESC, gizlets.updated_at DESC, gizlets.repo ASC`;
+}
+
+const ORDER: Record<Exclude<ListSort, "default" | "quality">, string> = {
   fame: "gizlets.flame DESC, gizlets.updated_at DESC, gizlets.repo ASC",
   newest: "gizlets.created_at DESC, gizlets.repo ASC",
   updated: "gizlets.updated_at DESC, gizlets.repo ASC",
@@ -989,7 +1114,10 @@ export function encodeListCursor(sort: ListSort, last: GizletRow, _nextOffset: n
   let k: (number | string)[];
   switch (sort) {
     case "default":
-      k = [last.rank_score ?? defaultScore(last.flame, last.created_at, last.updated_at, Date.now()), last.flame, last.updated_at, last.repo];
+      k = [last.effective_rank_score ?? last.rank_score ?? defaultScore(last.flame, last.created_at, last.updated_at, Date.now()), last.flame, last.updated_at, last.repo];
+      break;
+    case "quality":
+      k = [last.quality_score ?? -1, last.effective_rank_score ?? last.rank_score ?? defaultScore(last.flame, last.created_at, last.updated_at, Date.now()), last.flame, last.updated_at, last.repo];
       break;
     case "fame":
       k = [last.flame, last.updated_at, last.repo];
@@ -1032,14 +1160,25 @@ function decodeKeyset(cursor: string | null | undefined, sort: ListSort): Keyset
   }
 }
 
-function keysetWhere(sort: ListSort, payload: KeysetPayload, bind: (v: unknown) => string): string | null {
+function keysetWhere(sort: ListSort, payload: KeysetPayload, bind: (v: unknown) => string, qualityEnabled = false): string | null {
   const k = payload.k;
   const ts = (v: unknown) => new Date(Number(v));
+  const effectiveRank = qualityEnabled ? QUALITY_RANK_SQL : "gizlets.rank_score";
   switch (sort) {
     case "default": {
       if (k.length !== 4) return null;
       const [r, f, u, repo] = [bind(Number(k[0])), bind(Number(k[1])), bind(ts(k[2])), bind(String(k[3]))];
-      return `((gizlets.rank_score, gizlets.flame, gizlets.updated_at) <= (${r}, ${f}, ${u}) AND ((gizlets.rank_score, gizlets.flame, gizlets.updated_at) < (${r}, ${f}, ${u}) OR gizlets.repo > ${repo}))`;
+      return `(((${effectiveRank}, gizlets.flame, gizlets.updated_at) <= (${r}, ${f}, ${u})) AND ((${effectiveRank}, gizlets.flame, gizlets.updated_at) < (${r}, ${f}, ${u}) OR gizlets.repo > ${repo}))`;
+    }
+    case "quality": {
+      if (k.length !== 5) return null;
+      if (!qualityEnabled) {
+        const [r, f, u, repo] = [bind(Number(k[1])), bind(Number(k[2])), bind(ts(k[3])), bind(String(k[4]))];
+        return `((gizlets.rank_score, gizlets.flame, gizlets.updated_at) <= (${r}, ${f}, ${u}) AND ((gizlets.rank_score, gizlets.flame, gizlets.updated_at) < (${r}, ${f}, ${u}) OR gizlets.repo > ${repo}))`;
+      }
+      const [q, r, f, u, repo] = [bind(Number(k[0])), bind(Number(k[1])), bind(Number(k[2])), bind(ts(k[3])), bind(String(k[4]))];
+      const qualityScore = "COALESCE(quality.score, -1)";
+      return `(((${qualityScore}, ${effectiveRank}, gizlets.flame, gizlets.updated_at) <= (${q}, ${r}, ${f}, ${u})) AND ((${qualityScore}, ${effectiveRank}, gizlets.flame, gizlets.updated_at) < (${q}, ${r}, ${f}, ${u}) OR gizlets.repo > ${repo}))`;
     }
     case "fame": {
       if (k.length !== 3) return null;
@@ -1126,6 +1265,10 @@ function deviceTarget(device: BrowseDevice) {
 export async function listGizlets(env: Env, query: ListQuery): Promise<GizletRow[]> {
   const where = [SCOPES[query.scope ?? "device"]("gizlets", query.channel)];
   const { params, bind } = sqlBinder();
+  const sort = query.sort ?? "default";
+  const quality = qualityRankEnabled(env) && (sort === "default" || sort === "quality")
+    ? qualityCatalogSql(query, query.channel, bind)
+    : null;
   if (query.q) where.push(searchCondition(query.q, bind));
   if (query.repos) where.push(`gizlets.repo = ANY(${bind(query.repos)}::text[])`);
   if (query.device) where.push(deviceTarget(query.device));
@@ -1151,20 +1294,27 @@ export async function listGizlets(env: Env, query: ListQuery): Promise<GizletRow
   if (query.genres) {
     where.push(query.genres.length ? `(${query.genres.map((genre) => genreCondition(genre, bind)).join(" OR ")})` : "false");
   }
-  const sort = query.sort ?? "default";
   const keyset = decodeKeyset(query.cursor, sort);
   let offsetClause = "";
   if (keyset) {
-    const cond = keysetWhere(sort, keyset, bind);
+    const cond = keysetWhere(sort, keyset, bind, quality !== null);
     if (cond) where.push(cond);
   } else {
     const offset = query.offset ?? parseCursorOffset(query.cursor);
     if (offset > 0) offsetClause = ` OFFSET ${bind(Math.min(offset, 2000))}`;
   }
-  const orderBy = sort === "default" ? defaultOrderSql("gizlets") : ORDER[sort];
+  const orderBy = quality
+    ? sort === "quality"
+      ? qualityOrderSql()
+      : sort === "default"
+        ? qualityDefaultOrderSql()
+        : ORDER[sort as Exclude<ListSort, "default" | "quality">]
+    : sort === "default" || sort === "quality"
+      ? defaultOrderSql("gizlets")
+      : ORDER[sort as Exclude<ListSort, "default" | "quality">];
   // Only the small gallery needs this column. Do not fetch per-title detail, packages or download links.
-  const fields = query.galleryArt ? `${SUMMARY_COLS}, gizlets.screenshots` : SUMMARY_COLS;
-  const sql = `SELECT ${fields} FROM gizlets WHERE ${where.join(" AND ")} ORDER BY ${orderBy} LIMIT ${bind(query.limit)}${offsetClause}`;
+  const fields = `${query.galleryArt ? `${SUMMARY_COLS}, gizlets.screenshots` : SUMMARY_COLS}${quality?.fields ?? ""}`;
+  const sql = `SELECT ${fields} FROM gizlets ${quality?.join ?? ""} WHERE ${where.join(" AND ")} ORDER BY ${orderBy} LIMIT ${bind(query.limit)}${offsetClause}`;
   const rows = await queryAll(pgRead(env), sql, params);
   return rows.map(normalizeGizletRow);
 }
@@ -1300,14 +1450,22 @@ export async function exploreFacets(env: Env, query: { q?: string; picks?: boole
 /** Home and featured lists. Only the ordinary shelves are truncated. */
 export async function featured(env: Env, filter: DeviceFilter = {}, channel?: Channel) {
   const db = pgRead(env);
-  const run = async (extra: (bind: (v: unknown) => string) => string, orderBy: string, limit?: number): Promise<GizletRow[]> => {
+  const run = async (
+    extra: (bind: (v: unknown) => string) => string,
+    orderBy: string,
+    limit?: number,
+    ranked = false,
+  ): Promise<GizletRow[]> => {
     const { params, bind } = sqlBinder();
+    const quality = ranked && qualityRankEnabled(env)
+      ? qualityCatalogSql({ ...filter, scope: filter.target ? "device" : "web" }, channel, bind)
+      : null;
     const conds = [publicListed("gizlets", channel), ...deviceConditions("gizlets", filter, bind, channel)];
     const add = extra(bind);
     if (add) conds.push(add);
     const rows = await queryAll(
       db,
-      `SELECT ${SUMMARY_COLS} FROM gizlets WHERE ${conds.join(" AND ")} ORDER BY ${orderBy}${limit === undefined ? "" : ` LIMIT ${bind(limit)}`}`,
+      `SELECT ${SUMMARY_COLS}${quality?.fields ?? ""} FROM gizlets ${quality?.join ?? ""} WHERE ${conds.join(" AND ")} ORDER BY ${quality ? qualityDefaultOrderSql() : orderBy}${limit === undefined ? "" : ` LIMIT ${bind(limit)}`}`,
       params,
     );
     return rows.map(normalizeGizletRow);
@@ -1320,11 +1478,11 @@ export async function featured(env: Env, filter: DeviceFilter = {}, channel?: Ch
     ...deviceConditions("gizlets", { ...filter, kind: undefined }, countBinder.bind, channel),
   ];
   const [heroRows, topRows, games, apps, rankedServices, recent, popular, countRows] = await Promise.all([
-    run(() => "gizlets.hero = true", rankOrder),
-    run(() => "", rankOrder, 24),
-    run((bind) => appCategoryCondition("game", bind), rankOrder, 24),
-    run((bind) => appCategoryCondition("app", bind), rankOrder, 24),
-    run(() => `gizlets.kind = 'service'`, rankOrder, 24),
+    run(() => "gizlets.hero = true", rankOrder, undefined, true),
+    run(() => "", rankOrder, 24, true),
+    run((bind) => appCategoryCondition("game", bind), rankOrder, 24, true),
+    run((bind) => appCategoryCondition("app", bind), rankOrder, 24, true),
+    run(() => `gizlets.kind = 'service'`, rankOrder, 24, true),
     run(() => "", `gizlets.updated_at DESC, gizlets.repo ASC`, 12),
     run(() => `gizlets.downloads > 0`, `gizlets.downloads DESC, gizlets.updated_at DESC, gizlets.repo ASC`, 12),
     // One bucket each, so the cards' counts add up: services, launchers (whatever their platform), then platforms.

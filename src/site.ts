@@ -19,7 +19,7 @@ import { blogFeed, blogMapData, blogMarkdown, blogOverviewData, blogPostData, bl
 import { CARD_FRAMES, cardData, cardImage, cardJson, cardUrl, parseCardQuery, RenderUnavailable } from "./card";
 import { CardBusy } from "./card-image";
 import { getProfile, KEEP_REVISIONS, listRevisions, readRevision } from "./cloud";
-import { ART_REVISION_COL, isWebHidden, parse, storeArtUrl, type GizletRow } from "./db";
+import { ART_REVISION_COL, getGizletRead, isWebHidden, parse, storeArtUrl, type GizletRow } from "./db";
 import type { Env } from "./env";
 import { pgRead, queryAll, queryOne } from "./pg";
 import { findHandheld, handheldData, installData, portProgress, wantCounts } from "./devices";
@@ -29,7 +29,7 @@ import { MAX_THEMES, patternRule, THEME_FILE, THEME_VERSION, themeCss } from "./
 import { DEFAULT_LOCALE, LOCALES, matchLocale, MESSAGES, requestLocale, type Locale } from "./i18n";
 import { ensureGizlet } from "./registry";
 import { currentLink, LINK_MAX, LINK_MIN, resolveLink, shortLinkIn } from "./links";
-import { cardPageData, developerData, dmcaData, exploreData, gizletData, homeData, sheetData } from "./pages";
+import { cardPageData, developerData, dmcaData, exploreData, gizletData, homeData, qualityReportData, sheetData } from "./pages";
 import { HOSTED_HOST, hostedRef, pagePath, parseRepoAddress, refOfKey, repoRef, type RepoRef } from "./repo";
 import { shopRegions } from "./shop";
 import { siteVersion } from "./version";
@@ -113,6 +113,7 @@ site.get(`${DATA_PREFIX}*`, async (c) => {
   const lang = m && LOCALES.find((l) => l === m[1]);
   const path = m?.[2] ?? "/";
   if (!lang || path.startsWith(DATA_PREFIX)) return c.json({ error: { code: "not_found", message: "no such page" } }, 404);
+  if (/\/review$/.test(path)) c.header("cache-control", "no-store");
   url.pathname = path;
   return site.fetch(new Request(url, c.req.raw), { ...c.env, DATA_LANG: lang }, c.executionCtx);
 });
@@ -433,6 +434,26 @@ site.get("/publish", (c) => {
   const r = raw ? refOfKey(raw) : null;
   return go(c, r ? `/account/gizlets/${r.key}` : "/account#gizlets", 302);
 });
+
+/**
+ * A public quality report for one visible gizlet. Package selection is a query on the report page,
+ * so the same response remains safe to cache and the browser can render it link-first.
+ */
+async function qualityReportPage(c: Context<App>, r: RepoRef | null) {
+  if (!r) return respond(c, "message", { kind: "notRepo" }, 404);
+  // Reports never index a repository. Read the existing row and let the report module enforce its
+  // public eligibility rules before returning the package-level result.
+  const g = await getGizletRead(c.env, r.key);
+  if (!g) return notFound(c);
+  if (isWebHidden(g.visibility) || g.private || !g.publish) return notFound(c);
+  const data = await qualityReportData(c.env, g);
+  if (!data) return notFound(c);
+  c.header("cache-control", "no-store");
+  return respond(c, "quality-report", data);
+}
+
+site.get("/github.com/:owner/:repo/review", (c) => qualityReportPage(c, repoRef(c.req.param("owner"), c.req.param("repo"))));
+site.get("/:owner/:repo/review", (c) => qualityReportPage(c, hostedRef(c.req.param("owner"), c.req.param("repo"))));
 
 /**
  * Share page: github.com/<owner>/<repo>. Opening it on a device installs the gizlet. With

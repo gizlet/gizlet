@@ -1,0 +1,120 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import type { Env } from '../../src/env.ts';
+import { dispatchQuality, runQuality } from '../../src/quality-jobs.ts';
+import { getQualityReport, qualityBadge, submitAppeal } from '../../src/quality-report.ts';
+import { createTestPg, seedUser, testEnv } from './pg-test.ts';
+
+const repo = 'github.com/demo/mail';
+const tag = 'v1.2.0';
+const file = 'star-mail.gzl';
+const digest = 'a'.repeat(64);
+const judge = async () => ({
+  score: 70, grade: 'C', summary: 'Two issues', neurons: 45,
+  findings: ['Q101','Q103'].map(rule => ({ rule, severity: 'issue' as const, deduction: 15, evidence: 'JRE', fix: 'Mount the shared JRE' })),
+});
+
+async function setup(t: import('node:test').TestContext) {
+  const db = await createTestPg();
+  t.after(() => db.close());
+  const {pool} = db;
+  const messages:string[] = [];
+  const env = testEnv(pool,{QUALITY:{sendBatch: async (batch: {body:{id:string}}[]) => messages.push(...batch.map(x=>x.body.id))}}) as unknown as Env;
+  await pool.query(`INSERT INTO gizlets(repo,owner,name_repo,app_id,name,created_at,updated_at,checked_at,latest_tag,stable_tag)
+    VALUES ($1,'demo','mail','io.test.mail','Mail',now(),now(),now(),$2,$2)`,[repo,tag]);
+  await pool.query(`INSERT INTO releases(repo,tag,version,status,spec_json,published_at,updated_at,quality_revision)
+    VALUES ($1,$2,'1.2.0','checking','{}',now(),now(),1)`,[repo,tag]);
+  await pool.query(`INSERT INTO packages(repo,tag,file,target,tier,entry,size,object,sha256,revision)
+    VALUES ($1,$2,$3,'aarch64-unknown-linux-gnu','lite','bin/launch',100,'r2/key',$4,1)`,[repo,tag,file,digest]);
+  const ready = () => pool.query(`UPDATE releases SET status='ready',mirrored=true WHERE repo=$1`,[repo]);
+  const manual = async (dryRun=false, sha=digest) => (await pool.query(`SELECT quality_enqueue($1,$2,1,$3,$4,'staff',$5) AS id`,[repo,tag,file,sha,dryRun])).rows[0].id as string;
+  const status = async (id:string) => (await pool.query('SELECT * FROM gizlet_review_jobs WHERE id=$1',[id])).rows[0];
+  return { env,pool,messages,ready,manual,status };
+}
+
+test('a published .gzl is scored once, trials stay private and rejudging keeps history', async t => {
+  const { env,pool,messages,ready,manual,status } = await setup(t);
+  await ready();
+  await dispatchQuality(env,{repo,tag,revision:1});
+  assert.equal(messages.length,1);
+  const id = messages[0]!;
+  assert.equal(await manual(),id);
+  assert.equal(await manual(false,'changed'),null);
+  assert.equal((await getQualityReport(env,repo))?.packages[0]?.status,'pending');
+  let calls=0;
+  const run = () => runQuality(env,id,async () => { calls++; return judge(); });
+  await Promise.all([run(),run()]);
+  assert.equal(calls,1);
+  assert.equal((await status(id)).status,'complete');
+  const read = async () => (await getQualityReport(env,repo))!.packages[0]!;
+  const pkg = await read();
+  assert.equal(pkg.report?.judger_name,'Firefly');
+  assert.equal(pkg.report?.judger_version,'1.0.0');
+  assert.equal(pkg.report?.score,70);
+  assert.match(qualityBadge(pkg),/C · 70/);
+  assert.equal((await pool.query('SELECT score FROM quality_scores')).rows[0]?.score,70);
+  const trial = await manual(true);
+  await runQuality(env,trial,async () => ({...await judge(),score:100,grade:'A+',findings:[],summary:'trial-only'}));
+  assert.equal((await status(trial)).status,'complete');
+  assert.equal((await read()).report?.id,id);
+  assert.equal((await read()).history.length,0);
+  assert.equal((await pool.query('SELECT job_id FROM quality_scores')).rows[0]?.job_id,id);
+  const second=await manual();
+  assert.notEqual(id,second);
+  assert.equal((await read()).report?.id,id);
+  await runQuality(env,second,judge);
+  assert.equal((await read()).history[0]?.id,id);
+  assert.equal((await read()).report?.id,second);
+  assert.equal((await pool.query('SELECT neurons FROM quality_daily_usage')).rows[0]?.neurons,135);
+  await pool.query(`UPDATE releases SET status='checking'`);
+  await ready();
+  await dispatchQuality(env);
+  assert.equal(messages.length,1,'replaying the mirror must not requeue');
+  await seedUser(pool,'alice');
+  assert.equal(await submitAppeal(env,repo,'alice',trial,'Q101','wrong'),null);
+  assert.equal(await submitAppeal(env,repo,'alice',id,'Q101','superseded'),null);
+  const appeal=await submitAppeal(env,repo,'alice',second,'Q101','private reason');
+  assert.ok(appeal);
+  assert.equal(await submitAppeal(env,repo,'alice',second,'Q101','duplicate'),null);
+  assert.ok(!JSON.stringify(await read()).includes('private reason'));
+  assert.equal((await getQualityReport(env,repo,true))?.packages[0]?.report?.appeals?.[0]?.message,'private reason');
+  await pool.query(`SELECT quality_resolve($1,true,'confirmed','staff')`,[appeal.id]);
+  assert.equal((await read()).report?.score,85);
+  assert.equal((await read()).report?.grade,'B');
+  assert.equal((await read()).history[0]?.score,70);
+  for (const edit of ["private=true", "private=false,publish=false", "publish=true,visibility='unpublished'", "visibility='blocked'"]) {
+    await pool.query(`UPDATE gizlets SET ${edit}`);
+    assert.equal(await getQualityReport(env,repo),null);
+  }
+});
+
+test('legacy releases do not backfill, invalid results and stale jobs never publish', async t => {
+  const {env,pool,ready,manual,status,messages}=await setup(t);
+  await pool.query('UPDATE releases SET quality_revision=NULL');
+  await ready();
+  await dispatchQuality(env);
+  assert.deepEqual(messages,[]);
+  const id=await manual();
+  const invalid = async () => ({...await judge(),score:99});
+  for (let n=1;n<=3;n++) {
+    await pool.query(`UPDATE gizlet_review_jobs SET available_at=now()`);
+    await runQuality(env,id,invalid);
+    assert.equal((await status(id)).status,n<3?'retry':'failed');
+  }
+  assert.equal((await pool.query('SELECT * FROM quality_scores')).rows.length,0);
+  assert.equal((await pool.query(`SELECT quality_retry($1) AS id`,[id])).rows[0].id,id);
+  await runQuality(env,id,async () => {await pool.query('UPDATE releases SET revision=2'); return judge();});
+  assert.equal((await status(id)).status,'stale');
+  assert.equal((await pool.query('SELECT * FROM gizlet_reviews')).rows.length,0);
+});
+
+test('budget limits delay queue work without calling the model or publishing a default score',async t=>{
+  const {env,ready,manual,status}=await setup(t);
+  await ready();
+  const id=await manual();
+  env.QUALITY_DAILY_NEURONS='0';
+  await runQuality(env,id,async()=>{throw new Error('should never run');});
+  const row=await status(id);
+  assert.equal(row.status,'retry');assert.equal(row.stage,'budget');assert.equal(row.attempts,0);
+  assert.equal((await getQualityReport(env,repo))?.packages[0]?.report,null);
+});

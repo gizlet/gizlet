@@ -173,6 +173,7 @@ import { HOSTED_HOST, hostedRef, isHostedKey, pagePath, parseRepoAddress, refOfK
 import { canonicalCategory, GENRES } from "./categories";
 import { CATEGORIES, CHANNELS, DISCOVERY_KINDS, GAME_PLATFORMS, IndexError, KINDS, parseSplitBody, parseSplitQuery, storedSpec, type Category, type Channel, type GamePlatform, type Kind, type Tier } from "./schema";
 import { asJson, fromMs, isGizletDeletedError, isPgCode, pgRead, pgWrite, queryAll, queryExec, queryOne, toMs, withTransaction } from "./pg";
+import { getQualityReport, qualityBadge, submitAppeal } from "./quality-report.ts";
 
 export const VERSION = "2.5.0";
 
@@ -322,6 +323,11 @@ api.get("/api/v1", (c) =>
       "POST /api/v1/publish",
       "POST /api/v1/hosted/inspect",
       "GET, POST /api/v1/hosted",
+      "GET /api/v1/gizlets/{github.com|gizlet.io}/{owner}/{repo}/review",
+      "GET /api/v1/gizlets/{github.com|gizlet.io}/{owner}/{repo}/review.svg?file=",
+      "GET /api/v1/gizlets/{github.com|gizlet.io}/{owner}/{repo}/releases/{tag}/review?target=&tier=&file=",
+      "GET /api/v1/gizlets/{github.com|gizlet.io}/{owner}/{repo}/manage/review",
+      "POST /api/v1/gizlets/{github.com|gizlet.io}/{owner}/{repo}/manage/review/appeals",
       "GET /api/v1/gizlets/{github.com|gizlet.io}/{owner}/{repo}/manage",
       "GET /api/v1/gizlets/{github.com|gizlet.io}/{owner}/{repo}/builds",
       "POST /api/v1/gizlets/{github.com|gizlet.io}/{owner}/{repo}/builds",
@@ -590,6 +596,33 @@ async function gizletOr404(c: C): Promise<{ gizlet: GizletRow } | { error: Respo
 }
 
 const GIZLET = `/api/v1/gizlets/${KEY}`;
+
+api.get(`${GIZLET}/review`, async (c) => {
+  const r = ref(c);
+  const data = r && await getQualityReport(c.env, r.key);
+  return data ? c.json(data, 200, noStore) : apiError(c, 404, "not_found", "No public report");
+});
+
+api.get(`${GIZLET}/review.svg`, async (c) => {
+  const r = ref(c);
+  const { file, tag, revision } = c.req.query();
+  const data = r && await getQualityReport(c.env, r.key);
+  const pkg = data?.packages.find(p => (!file || p.file === file) && (!tag || p.tag === tag) && (!revision || String(p.revision) === revision));
+  if (!pkg) return apiError(c, 404, "not_found", "No public report");
+  return new Response(qualityBadge(pkg), { headers: {
+    ...noStore, "content-type": "image/svg+xml; charset=utf-8", "x-content-type-options": "nosniff",
+    "content-security-policy": "default-src 'none'; sandbox",
+  }});
+});
+
+api.get(`${GIZLET}/releases/:tag/review`, async (c) => {
+  const r = ref(c);
+  const data = r && await getQualityReport(c.env, r.key);
+  const tag = c.req.param("tag");
+  const { target, tier, file } = c.req.query();
+  const packages = data?.packages.filter(p => p.tag === tag && (!target || target === p.target) && (!tier || tier === p.tier) && (!file || file === p.file));
+  return packages?.length ? c.json({ ...data, tag, packages }, 200, noStore) : apiError(c, 404, "not_found", "No public report");
+});
 
 api.get(GIZLET, async (c) => {
   const r = await gizletOr404(c);
@@ -1182,6 +1215,34 @@ async function handleManageState(c: C, caller: HostedCaller) {
   }
   return c.json(await repoManageState(c.env, access.gizlet, access.canManage), 200, noStore);
 }
+
+async function qualityOwner(c: C, caller: HostedCaller) {
+  const u = userOf(caller);
+  const r = ref(c);
+  const access = r && await gizletManageAccess(c.env, u.pool, u.user, r);
+  if (!r || !access || (access.kind === "github" && !access.canManage)) {
+    throw new HostedProblem(404, "not_found", "No managed report");
+  }
+  return { repo: r.key, author: u.user.id };
+}
+
+api.get(`${GIZLET}/manage/review`, (c) => hostedCall(c, "publish", async caller => {
+  const { repo } = await qualityOwner(c, caller);
+  const report = await getQualityReport(c.env, repo, true);
+  return report ? c.json(report, 200, noStore) : apiError(c, 404, "not_found", "No managed report");
+}));
+
+api.post(`${GIZLET}/manage/review/appeals`, (c) => hostedCall(c, "publish", async caller => {
+  const { repo, author } = await qualityOwner(c, caller);
+  const body = await jsonBody(c);
+  const { job_id: job, rule, message } = body ?? {};
+  if (typeof job !== "string" || job.length > 80 || typeof rule !== "string" || !/^Q[0-9]{3}$/.test(rule) ||
+      typeof message !== "string" || !message.trim() || message.length > 2000 || message.includes("\0")) {
+    return apiError(c, 400, "bad_request", "Provide the review ID, rule and 1–2000 characters of explanation");
+  }
+  const result = await submitAppeal(c.env, repo, author, job, rule, message.trim());
+  return result ? c.json(result, 201, noStore) : apiError(c, 409, "not_appealable", "Finding unavailable or already appealed");
+}));
 
 api.get(`${GIZLET}/manage`, (c) => hostedCall(c, "publish", (caller) => handleManageState(c, caller)));
 api.get(`${GIZLET}/builds`, (c) => hostedCall(c, "publish", (caller) => handleManageState(c, caller)));

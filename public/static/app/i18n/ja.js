@@ -1405,7 +1405,7 @@ export default {
       launchers: "ランチャー",
       services: "サービス",
       sort: "並べ替え",
-      sorts: { default: "デフォルト", likes: "いいねが多い順", updated: "新着順", downloads: "ダウンロード数順", comments: "コメントが多い順" },
+      sorts: { default: "デフォルト", quality: "品質順", likes: "いいねが多い順", updated: "新着順", downloads: "ダウンロード数順", comments: "コメントが多い順" },
       show: "表示",
       allPublished: "公開中のすべて",
       picksOnly: "ストア掲載分のみ",

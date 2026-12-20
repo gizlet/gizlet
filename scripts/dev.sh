@@ -45,7 +45,7 @@ EOF
 # --local-upstream keeps the browser's Host and Origin; by default wrangler rewrites them to gizlet.io.
 launch_worker() {
   local deadline
-  pnpm exec wrangler dev --port "$PORT" --inspector-port 0 --ip 127.0.0.1 --local-upstream "localhost:$PORT" --persist-to "$STATE/wrangler" --show-interactive-dev-session=false --log-level info \
+  pnpm exec wrangler dev --local --port "$PORT" --inspector-port 0 --ip 127.0.0.1 --local-upstream "localhost:$PORT" --persist-to "$STATE/wrangler" --show-interactive-dev-session=false --log-level info \
     --var DEV_HOST_OVERRIDE:1 \
     --var "SITE_ORIGIN:$SITE" \
     --var "DL_ORIGIN:$SITE/assets" \

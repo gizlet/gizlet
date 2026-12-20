@@ -20,7 +20,8 @@ import * as lan from "./lan.js";
 import * as login from "./login.js";
 import * as message from "./message.js";
 import * as post from "./post.js";
+import * as qualityReport from "./quality-report.js";
 import * as shell from "./shell.js";
 import * as shop from "./shop.js";
 
-export const VIEWS = { account, blog, "blog-map": blogMap, "blog-section": blogSection, card, cloud, controllers, create, developer, device, dmca, explore, gizlet, "gizlet-manage": gizletManage, handheld, home, install, lan, login, message, post, shell, shop };
+export const VIEWS = { account, blog, "blog-map": blogMap, "blog-section": blogSection, card, cloud, controllers, create, developer, device, dmca, explore, gizlet, "gizlet-manage": gizletManage, handheld, home, install, lan, login, message, post, "quality-report": qualityReport, shell, shop };
