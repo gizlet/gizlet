@@ -342,9 +342,11 @@ test("installers have a handheld-only shelf: disjoint counts, API filtering, and
 
     // Disjoint shelf queries in db.ts.
     assert.deepEqual(repos(await listGizlets(env, { ...base, category: "installer" })), ["github.com/o/inst-nes", "github.com/o/inst-port"]);
+    assert.deepEqual(repos(await listGizlets(env, { ...base, genres: [INSTALLER] })), ["github.com/o/inst-nes", "github.com/o/inst-port"], "bare tag=installer keeps launcher precedence");
     assert.deepEqual(repos(await listGizlets(env, { ...base, kind: "app", category: "app", genres: [INSTALLER] })), ["github.com/o/inst-nes", "github.com/o/inst-port"]);
     assert.deepEqual(repos(await listGizlets(env, { ...base, category: "launcher" })), ["github.com/o/shelf", "github.com/o/dual"]);
     assert.deepEqual(repos(await listGizlets(env, { ...base, kind: "app", category: "app", genres: [LAUNCHER] })), ["github.com/o/shelf", "github.com/o/dual"]);
+    assert.deepEqual(repos(await listGizlets(env, { ...base, genres: [LAUNCHER, INSTALLER] })), ["github.com/o/shelf", "github.com/o/inst-nes", "github.com/o/inst-port", "github.com/o/dual"]);
     assert.deepEqual(repos(await listGizlets(env, { ...base, category: "app" })), ["github.com/o/tool"], "category=app excludes both launchers and installers");
     assert.deepEqual(repos(await listGizlets(env, { ...base, category: "app", genres: [findGenre("utility")!] })), ["github.com/o/tool"]);
     assert.deepEqual(repos(await listGizlets(env, { ...base, category: "game" })), ["github.com/o/game", "github.com/o/pm-game"]);

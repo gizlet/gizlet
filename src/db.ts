@@ -1406,7 +1406,8 @@ export async function listGizlets(env: Env, query: ListQuery): Promise<GizletRow
     where.push(query.hero ? "gizlets.hero = true" : "gizlets.hero = false");
   }
   if (query.genres) {
-    where.push(query.genres.length ? `(${query.genres.map((genre) => genreCondition(genre, bind)).join(" OR ")})` : "false");
+    const cond = (genre: Genre) => (genre === INSTALLER ? installerShelfCondition(bind) : genreCondition(genre, bind));
+    where.push(query.genres.length ? `(${query.genres.map(cond).join(" OR ")})` : "false");
   }
   const keyset = decodeKeyset(query.cursor, sort);
   let offsetClause = "";
