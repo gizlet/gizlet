@@ -761,6 +761,7 @@ addRelease("fixture-org/background-service", "1.0.0", { kind: "service", backgro
 // Permissions (tests/hurl/29-permissions.hurl): a launcher that declares them in gizlet.toml and, in
 // another order, in manifest.json; one whose manifest.json leaves one out; and a service with them.
 addRelease("fixture-org/permissions-launcher", "1.0.0", { category: "app", subcategories: ["launcher"], permissions: ["apps.read", "apps.launch", "status.read"], manifest: { permissions: ["status.read", "apps.launch", "apps.read"] }, targets: handheld });
+addRelease("fixture-org/store-installer", "1.0.0", { category: "app", subcategories: ["installer"], platform: "native", permissions: ["apps.read", "apps.launch", "assets.scan", "store.install"], manifest: { permissions: ["store.install", "assets.scan", "apps.launch", "apps.read"] }, targets: handheld });
 addRelease("fixture-org/permissions-mismatch", "1.0.0", { category: "app", permissions: ["apps.read", "fs.external"], manifest: { permissions: ["apps.read"] }, targets: handheld });
 addRelease("fixture-org/permissions-service", "1.0.0", { kind: "service", permissions: ["apps.read"], targets: handheld });
 // Apps and services that run without root (tests/hurl/24-no-root.hurl): an app with its own root

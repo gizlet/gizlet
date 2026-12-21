@@ -40,6 +40,7 @@ export function href(f, cursor = 0) {
 /** Plain links before enhancement. The dialog edits a draft and only follows the final combination. */
 function phoneFilters({ f, platforms, filters }, t) {
   const x = t.community.explore;
+  const visiblePlatforms = (platforms ?? []).filter(({ id }) => id !== "portmaster");
   const tags = filters?.tags ?? [];
   const totals = filters?.totals ?? {};
   const count = [f.picks, f.platform, f.genre].filter(Boolean).length;
@@ -53,7 +54,7 @@ function phoneFilters({ f, platforms, filters }, t) {
     <summary>${title}</summary>
     <div class="filter-choices" data-totals="${JSON.stringify(totals)}" data-current="${JSON.stringify(f)}">
       <fieldset><legend>${x.show}</legend>${choice("picks", false, x.allPublished)}${choice("picks", true, x.picksOnly)}</fieldset>
-      ${f.kind === "app" && platforms.length ? html`<fieldset><legend>${x.platforms}</legend>${choice("platform", undefined, x.allPlatforms)}${platforms.map(({ id }) => choice("platform", id, x.platformNames[id] ?? id))}</fieldset>` : ""}
+      ${f.kind === "app" && visiblePlatforms.length ? html`<fieldset><legend>${x.platforms}</legend>${choice("platform", undefined, x.allPlatforms)}${visiblePlatforms.map(({ id }) => choice("platform", id, x.platformNames[id] ?? id))}</fieldset>` : ""}
       ${tags.length ? html`<fieldset><legend>${x.tags}</legend>${choice("genre", undefined, x.allTags)}${tags.map(({ id, name }) => choice("genre", id, name))}</fieldset>` : ""}
     </div>
   </details>
@@ -90,7 +91,7 @@ export function render(d, { t, lang }) {
   </nav>`;
   // Launchers are on no platform (src/categories.ts LAUNCHER): only All platforms of all apps has them.
   const allPlatformCount = !f.kind ? counts.all : f.category === "game" ? counts.games : f.category === "app" ? counts.apps : counts.games + counts.apps + (counts.launchers ?? 0);
-  const platforms = !f.kind && gallery ? d.gamePlatforms : f.kind === "app" ? d.platforms : [];
+  const platforms = (!f.kind && gallery ? d.gamePlatforms : f.kind === "app" ? d.platforms : [])?.filter(({ id }) => id !== "portmaster") ?? [];
   const platformLink = (id, n, label) => {
     const on = f.platform === id;
     const next = { ...f, platform: id, genre: undefined };

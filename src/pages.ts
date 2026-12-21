@@ -3,7 +3,7 @@
  * a page (src/site.ts), or sends it as JSON to the browser, which renders the same views. Art comes
  * sized for the web (src/device-art.ts, `~web`).
  */
-import { canonicalCategory, findGenre, genrePlace, GENRES, LAUNCHER, LEARNING, type Genre } from "./categories";
+import { canonicalCategory, findGenre, genrePlace, GENRES, INSTALLER, LAUNCHER, LEARNING, type Genre } from "./categories";
 import type { CardData } from "./card";
 import { listComments } from "./community";
 import {
@@ -68,7 +68,10 @@ export function card(env: Env, g: Summary) {
 }
 
 export async function homeData(env: Env, badUrl?: string) {
-  const [{ hero, sections: all }, total] = await Promise.all([featured(env), exploreTotal(env)]);
+  const [{ hero, sections: all }, total] = await Promise.all([
+    featured(env, {}, undefined, { excludeGenres: [INSTALLER] }),
+    exploreTotal(env),
+  ]);
   // Skip sections whose top 8 gizlets are identical to an earlier section (small catalogs).
   const seenLists = new Set<string>();
   const sections = all.filter((s) => {
@@ -86,6 +89,9 @@ export async function homeData(env: Env, badUrl?: string) {
     badUrl,
   };
 }
+
+/** Platforms shown in Web Explore filter UIs (`portmaster` stays in GAME_PLATFORMS for compatibility). */
+const EXPLORE_PLATFORMS = GAME_PLATFORMS.filter((id) => id !== "portmaster");
 
 /** Explore's orders (views/explore.js), the first the default. */
 type Sort = Extract<ListSort, "default" | "quality" | "likes" | "updated" | "downloads" | "comments">;
@@ -125,7 +131,7 @@ function exploreFilters(query: Record<string, string | undefined>) {
   // Launchers have no subcategories of their own; a link to the old launcher tag opens their category.
   const askedGenre = findGenre(query.genre) ?? (query.category === "learning" && kind === "app" ? LEARNING : undefined);
   if (askedGenre === LAUNCHER && kind !== "service") return { q, kind: "app" as Kind, category: LAUNCHER.id as ExploreCategory, platform: undefined, genre: undefined, sort: sortOf(query), picks: query.picks === "1" };
-  const genre = category === LAUNCHER.id ? undefined : askedGenre;
+  const genre = category === LAUNCHER.id || askedGenre === INSTALLER ? undefined : askedGenre;
   return { q, kind, category, platform, genre, sort: sortOf(query), picks: query.picks === "1" };
 }
 
@@ -168,11 +174,11 @@ export async function exploreData(env: Env, lang: Locale, query: Record<string, 
   const scope: Omit<ListQuery, "limit"> = {
     device,
     kind: f.kind,
-    category: launchers ? "app" : f.category,
+    category: launchers ? LAUNCHER.id : f.category,
     platform: f.platform,
-    genres: launchers ? [LAUNCHER] : f.genre ? [f.genre] : undefined,
-    // Launchers are counted only under their own category, including on the featured shelf.
-    excludeGenres: f.category === "app" || (f.genre && !launchers) ? [LAUNCHER] : undefined,
+    genres: launchers ? undefined : f.genre ? [f.genre] : undefined,
+    // Launchers are counted only under their own category; installers are handheld Store-only.
+    excludeGenres: launchers ? undefined : f.category === "app" || f.genre ? [LAUNCHER, INSTALLER] : [INSTALLER],
   };
   // A featured page has its own cursor. Search and subsequent pages of the ordinary list
   // never repeat the preview or accidentally filter out uncurated community submissions.
@@ -215,7 +221,7 @@ export async function exploreData(env: Env, lang: Locale, query: Record<string, 
     return n;
   };
   const genres = (under: Genre["under"]) =>
-    GENRES.filter((g) => g.under === under && g !== LAUNCHER)
+    GENRES.filter((g) => g.under === under && g !== LAUNCHER && g !== INSTALLER)
       .map((g) => ({
         g,
         n: count({
@@ -245,17 +251,17 @@ export async function exploreData(env: Env, lang: Locale, query: Record<string, 
     },
     filters: {
       totals,
-      tags: GENRES.filter((g) => totals[""]?.[g.id] || g === f.genre).map((g) => ({ id: g.id, name: g.names[lang] })),
+      tags: GENRES.filter((g) => g !== LAUNCHER && g !== INSTALLER && (totals[""]?.[g.id] || g === f.genre)).map((g) => ({ id: g.id, name: g.names[lang] })),
     },
-    platforms: launchers ? [] : GAME_PLATFORMS.map((id) => ({
+    platforms: launchers ? [] : EXPLORE_PLATFORMS.map((id) => ({
       id,
       n: count({ kind: "app", ...(f.category ? { category: f.category } : {}), platform: id }),
     })),
     // The root platform strip enters a game shelf. Exclude services, launchers and apps from those counts.
-    gamePlatforms: !f.kind ? GAME_PLATFORMS.map((id) => ({ id, n: count({ kind: "app", category: "game", platform: id }) })) : undefined,
+    gamePlatforms: !f.kind ? EXPLORE_PLATFORMS.map((id) => ({ id, n: count({ kind: "app", category: "game", platform: id }) })) : undefined,
     genres: { game: genres("game"), app: genres("app"), service: genres("service") },
     gizlets: page.map((g) => card(env, summary(env, g))),
-    hasPlatforms: buckets.some((b) => b.category === "game" && b.platform && b.platform !== "native" && !b.tag && val(b) > 0),
+    hasPlatforms: buckets.some((b) => b.category === "game" && b.platform && b.platform !== "native" && b.platform !== "portmaster" && !b.tag && val(b) > 0),
     onlyFeatured,
     featured: gallery.slice(0, featureSize).map((g) => galleryCard(env, g, lang)),
     moreFeatured: gallery.length > featureSize,
@@ -497,7 +503,7 @@ export async function gizletData(env: Env, g: GizletRow, lang: Locale, short: st
   const [who, thread, mine, about, history, devPackages, runtimeDeps] = await Promise.all([
     around(env, g, d, ctx),
     listComments(env, g.repo, null),
-    listGizlets(env, { owner: g.owner, host: isHostedKey(g.repo) ? "gizlet.io" : "github.com", scope: "web", sort: "likes", limit: 5, offset: 0 }),
+    listGizlets(env, { owner: g.owner, host: isHostedKey(g.repo) ? "gizlet.io" : "github.com", scope: "web", excludeGenres: [INSTALLER], sort: "likes", limit: 5, offset: 0 }),
     aboutHtml(env, g, lang),
     gizletHistory(env, g.repo),
     dev ? getPackages(env, g.repo, dev.tag) : Promise.resolve([]),

@@ -95,6 +95,8 @@ HTTP 200
 jsonpath "$.platform_awesome_counts.native" >= 1
 jsonpath "$.platform_awesome_counts.port" isInteger
 jsonpath "$.platform_awesome_counts.service" isInteger
+jsonpath "$.platform_awesome_counts.launcher" isInteger
+jsonpath "$.platform_awesome_counts.installer" isInteger
 
 GET {{base}}/api/v1/featured?target=aarch64-unknown-linux-gnu&tier=lite&channel=dev
 HTTP 200

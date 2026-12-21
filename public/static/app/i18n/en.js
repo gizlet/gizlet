@@ -562,6 +562,8 @@ export default {
       "fs.external": "Manage files on the TF2 card",
       "saves.manage": "Back up, restore and clear saves",
       "packages.manage": "Install and uninstall apps",
+      "assets.scan": "Scan local game and ROM indexes",
+      "store.install": "Request Store package installs",
     },
     links: "Links",
     website: "Website",

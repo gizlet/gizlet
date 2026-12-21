@@ -192,15 +192,36 @@ test("gizlet.toml: permissions, for apps only, each once", () => {
   const none = parseGizletToml(minimal);
   assert.ok(!("permissions" in none), "left out when not declared");
   assert.ok(!("permissions" in parseGizletToml(`permissions = []\n${minimal}`)), "an empty list declares none");
+  assert.equal(PERMISSIONS.length, 10);
+  assert.ok(PERMISSIONS.includes("assets.scan"));
+  assert.ok(PERMISSIONS.includes("store.install"));
   assert.throws(() => parseGizletToml(`permissions = ["apps.write"]\n${minimal}`), /permissions\[0\] must be one of apps\.read, apps\.launch/);
   assert.throws(() => parseGizletToml(`permissions = ["APPS.READ"]\n${minimal}`), /permissions\[0\] must be one of/);
-  assert.throws(() => parseGizletToml(`permissions = "apps.read"\n${minimal}`), /permissions must be a list of at most 8/);
+  assert.throws(() => parseGizletToml(`permissions = "apps.read"\n${minimal}`), /permissions must be a list of at most 10/);
   assert.throws(() => parseGizletToml(`permissions = [1]\n${minimal}`), /permissions\[0\] must be one of/);
   assert.throws(() => parseGizletToml(`permissions = ["apps.read", "status.read", "apps.read"]\n${minimal}`), /permissions\[2\] "apps\.read" is listed twice/);
   assert.throws(() => parseGizletToml(`kind = "service"\npermissions = ["apps.read"]\n${minimal}`), /permissions are for apps; a service has none/);
+  assert.throws(() => parseGizletToml(`kind = "service"\npermissions = ["assets.scan"]\n${minimal}`), /permissions are for apps; a service has none/);
+  assert.throws(() => parseGizletToml(`kind = "service"\npermissions = ["store.install"]\n${minimal}`), /permissions are for apps; a service has none/);
   assert.throws(() => parseGizletToml(`kind = "service"\npermissions = []\n${minimal}`), /permissions are for apps/);
   assert.ok(sameSpec(JSON.stringify(none), none), "a release without permissions is not indexed again");
   assert.ok(!sameSpec(JSON.stringify(none), parseGizletToml(`permissions = ["apps.read"]\n${minimal}`)), "adding permissions is a change");
+});
+
+test("gizlet.toml: installer is a subcategory of apps and accepts assets.scan + store.install", () => {
+  const installer = parseGizletToml(
+    `category = "app"\nsubcategories = ["installer"]\nplatform = "native"\npermissions = ["apps.read", "apps.launch", "assets.scan", "store.install"]\n${minimal}`,
+  );
+  assert.deepEqual(installer.tags, ["installer"]);
+  assert.equal(installer.category, "app");
+  assert.equal(installer.platform, "native");
+  assert.deepEqual(installer.permissions, ["apps.read", "apps.launch", "assets.scan", "store.install"]);
+  assert.deepEqual(parseGizletToml(`category = "app"\ntags = ["installers"]\n${minimal}`).tags, ["installer"]);
+  assert.throws(() => parseGizletToml(`category = "game"\nsubcategories = ["installer"]\n${minimal}`), /installer/);
+  assert.throws(() => parseGizletToml(`kind = "service"\nsubcategories = ["installer"]\n${minimal}`), /installer/);
+  // Existing portmaster packages remain valid in the schema.
+  const pm = parseGizletToml(`category = "game"\nplatform = "portmaster"\n${minimal}`);
+  assert.equal(pm.platform, "portmaster");
 });
 
 test("gizlet.toml: launcher is a subcategory of apps", () => {

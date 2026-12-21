@@ -562,6 +562,8 @@ export default {
       "fs.external": "管理 TF2 外置卡文件",
       "saves.manage": "备份、还原与清空存档",
       "packages.manage": "本地安装与卸载应用",
+      "assets.scan": "扫描本地游戏与 ROM 索引",
+      "store.install": "请求从商店安装应用包",
     },
     links: "链接",
     website: "网站",

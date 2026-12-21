@@ -562,6 +562,8 @@ export default {
       "fs.external": "TF2 カードのファイル管理",
       "saves.manage": "セーブのバックアップ・復元・消去",
       "packages.manage": "アプリのインストールとアンインストール",
+      "assets.scan": "ローカルのゲーム・ROM 索引をスキャン",
+      "store.install": "ストアからのパッケージ導入を要求",
     },
     links: "リンク",
     website: "ウェブサイト",
