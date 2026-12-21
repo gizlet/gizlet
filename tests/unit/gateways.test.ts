@@ -11,13 +11,16 @@ import {
   applyToGateway,
   approveGatewayMember,
   clearGatewayEndpoint,
+  clearGatewayPeerEndpoint,
   connectToGateway,
   createGateway,
   deleteGateway,
   inviteToGateway,
   listGatewayMembers,
+  listGatewayPeers,
   listMyGateways,
   MAX_GATEWAYS_PER_USER,
+  MAX_PEERS_PER_USER,
   parseDirectAddr,
   parseDirectAddrs,
   parseEndpointId,
@@ -25,10 +28,14 @@ import {
   parseGatewayName,
   parseJoinCode,
   parseMaxDevices,
+  parsePeerDirectAddrs,
+  PEER_ENDPOINT_TTL_MS,
+  pruneExpiredGatewayPeers,
   removeGatewayMember,
   SUBNET_V4,
   updateGateway,
   upsertGatewayEndpoint,
+  upsertGatewayPeerEndpoint,
 } from "../../src/gateways.ts";
 import { GW_TICKET_SECONDS, GW_TICKET_TYP, lanKeys, signGatewayTicket } from "../../src/lan.ts";
 import type { Env } from "../../src/env.ts";
@@ -81,6 +88,9 @@ test("gateway field validators reject invalid names, ports, virtual subnet, loop
     "203.0.113.42:51821",
     "[240e:390::1]:51821",
   ]);
+  assert.deepEqual(parseDirectAddrs([]), []);
+  assert.equal(parsePeerDirectAddrs([]), null);
+  assert.deepEqual(parsePeerDirectAddrs(["203.0.113.42:51821", "203.0.113.42:51821"]), ["203.0.113.42:51821"]);
   assert.equal(parseDirectAddrs(Array.from({ length: 17 }, (_, i) => `192.168.1.${i + 1}:51821`)), null);
 });
 
@@ -291,6 +301,212 @@ test("Postgres 0014_lan_gateways lifecycle: mutual consent, kick/re-invite, sing
     await pool.query(`DELETE FROM "user" WHERE id = 'u_owner'`);
     const left = await pool.query(`SELECT count(*)::int AS n FROM "lanGateway"`);
     assert.equal(left.rows[0]!.n, 0);
+  } finally {
+    await pool.end();
+    await server.stop();
+    await database.close();
+  }
+});
+
+test("Postgres 0024_lan_gateway_peers lifecycle: report, connect inline, TTL, per-user cap, kick & clear", async () => {
+  const database = await PGlite.create(undefined, { extensions: { pg_trgm } });
+  const server = await servePGlite(database, 0);
+  const pool = new pg.Pool({ connectionString: server.url });
+  const pem = generateKeyPairSync("ed25519").privateKey.export({ type: "pkcs8", format: "pem" }) as string;
+  const env = testEnv(pool, { LAN_TICKET_KEY: pem }) as unknown as Env;
+  const EP_HOST = "1".repeat(64);
+  const EP_OWNER_HH = "2".repeat(64);
+  const EP_ALICE_1 = "3".repeat(64);
+  const EP_ALICE_2 = "4".repeat(64);
+  const EP_BOB_1 = "5".repeat(64);
+  try {
+    const migrations = new URL("../../migrations/pg/", import.meta.url);
+    for (const file of (await readdir(migrations)).filter((name) => name.endsWith(".sql")).sort()) {
+      await pool.query(await readFile(new URL(file, migrations), "utf8"));
+    }
+
+    await pool.query(`
+      INSERT INTO "user" (id, name, email, "emailVerified", handle) VALUES
+        ('u_owner', 'Owner', 'owner@example.test', true, 'owner'),
+        ('u_alice', 'Alice', 'alice@example.test', true, 'alice'),
+        ('u_bob',   'Bob',   'bob@example.test',   true, 'bob');
+      INSERT INTO "session" (id, token, "userId", "clientId", "expiresAt", "updatedAt") VALUES
+        ('sess_host', 'tok_host', 'u_owner', 'gizlet-desktop', now() + interval '1 day', now());
+    `);
+
+    const created = await createGateway(pool, "u_owner", { name: "Punch LAN", acceptApplies: true, maxDevices: 32 });
+    assert.ok("gateway" in created);
+    const gw = created.gateway;
+    const t0 = Date.now();
+
+    // Pending or non-member cannot report, clear, or list peer endpoints.
+    const applied = await applyToGateway(pool, "u_alice", gw.join_code!);
+    assert.ok(!("problem" in applied));
+    assert.deepEqual(
+      await upsertGatewayPeerEndpoint(pool, "u_alice", "gizlet-os", gw.id, { endpointId: EP_ALICE_1, directAddrs: ["203.0.113.10:54321"] }, t0),
+      { problem: "forbidden" },
+    );
+    assert.deepEqual(
+      await upsertGatewayPeerEndpoint(pool, "u_bob", "gizlet-os", gw.id, { endpointId: EP_BOB_1, directAddrs: ["203.0.113.11:54321"] }, t0),
+      { problem: "forbidden" },
+    );
+    assert.deepEqual(await listGatewayPeers(pool, "u_alice", gw.id, t0), { problem: "forbidden" });
+    assert.deepEqual(await listGatewayPeers(pool, "u_owner", "gw_000000000000", t0), { problem: "not_found" });
+
+    // Approve Alice and invite/accept Bob.
+    assert.ok(!("problem" in (await approveGatewayMember(pool, "u_owner", gw.id, "u_alice"))));
+    assert.ok(!("problem" in (await inviteToGateway(env, pool, "u_owner", gw.id, "@bob"))));
+    assert.ok(!("problem" in (await approveGatewayMember(pool, "u_bob", gw.id, "u_bob"))));
+
+    // Empty directAddrs rejected.
+    assert.deepEqual(
+      await upsertGatewayPeerEndpoint(pool, "u_alice", "gizlet-os", gw.id, { endpointId: EP_ALICE_1, directAddrs: [] }, t0),
+      { problem: "bad_direct_addrs" },
+    );
+
+    // Offline /connect with inline peer must fail with gateway_offline and leave no peer row.
+    assert.deepEqual(
+      await connectToGateway(env, pool, { id: "u_alice", name: "Alice", handle: "alice" }, "gizlet-os", gw.id, {
+        now: t0,
+        peer: { endpointId: EP_ALICE_1, directAddrs: ["203.0.113.10:54321"] },
+      }),
+      { problem: "gateway_offline" },
+    );
+    const emptyBefore = await listGatewayPeers(pool, "u_owner", gw.id, t0);
+    assert.ok(!("problem" in emptyBefore) && emptyBefore.peers.length === 0);
+
+    // Standalone PUT /peers/me works even before host registers, and non-admin still cannot list peers.
+    const regAlice = await upsertGatewayPeerEndpoint(
+      pool,
+      "u_alice",
+      "gizlet-os",
+      gw.id,
+      { endpointId: EP_ALICE_1, directAddrs: ["203.0.113.10:54321", "[240e:390::2]:54321"] },
+      t0,
+    );
+    assert.ok(!("problem" in regAlice));
+    assert.equal(regAlice.gateway_id, gw.id);
+    assert.equal(regAlice.ttl_seconds, PEER_ENDPOINT_TTL_MS / 1000);
+    assert.deepEqual(await listGatewayPeers(pool, "u_alice", gw.id, t0), { problem: "forbidden" });
+
+    // Owner brings host online -> heartbeat immediately returns Alice's peer endpoint, and excludes hostEndpointId.
+    await upsertGatewayPeerEndpoint(
+      pool,
+      "u_owner",
+      "gizlet-desktop",
+      gw.id,
+      { endpointId: EP_HOST, directAddrs: ["203.0.113.1:51821"] },
+      t0,
+    );
+    await upsertGatewayPeerEndpoint(
+      pool,
+      "u_owner",
+      "gizlet-os",
+      gw.id,
+      { endpointId: EP_OWNER_HH, directAddrs: ["203.0.113.2:54321"] },
+      t0 + 100,
+    );
+    const hb = await upsertGatewayEndpoint(
+      pool,
+      "u_owner",
+      "sess_host",
+      gw.id,
+      { endpointId: EP_HOST, directAddrs: ["203.0.113.1:51821"], takeover: false },
+      t0 + 200,
+    );
+    assert.ok(!("problem" in hb));
+    assert.equal(hb.peers.length, 2);
+    assert.deepEqual(
+      hb.peers.map((p) => [p.user_id, p.endpoint_id, p.client]),
+      [
+        ["u_owner", EP_OWNER_HH, "gizlet-os"],
+        ["u_alice", EP_ALICE_1, "gizlet-os"],
+      ],
+    );
+
+    // Inline /connect registers Alice's second endpoint alongside returning gateway & ticket.
+    const conn = await connectToGateway(env, pool, { id: "u_alice", name: "Alice", handle: "alice" }, "gizlet-os", gw.id, {
+      now: t0 + 300,
+      peer: { endpointId: EP_ALICE_2, directAddrs: ["203.0.113.10:54322"] },
+    });
+    assert.ok(!("problem" in conn));
+    assert.equal(conn.peer?.endpoint_id, EP_ALICE_2);
+    assert.deepEqual(conn.peer?.direct_addrs, ["203.0.113.10:54322"]);
+
+    // Cross-user isolation: Bob reporting EP_ALICE_1 does not overwrite or erase Alice's row.
+    const regBobSameId = await upsertGatewayPeerEndpoint(
+      pool,
+      "u_bob",
+      "gizlet-cli",
+      gw.id,
+      { endpointId: EP_ALICE_1, directAddrs: ["203.0.113.99:40000"] },
+      t0 + 400,
+    );
+    assert.ok(!("problem" in regBobSameId));
+    assert.deepEqual(await clearGatewayPeerEndpoint(pool, "u_bob", gw.id, EP_ALICE_1), { ok: true });
+    const afterBobClear = await listGatewayPeers(pool, "u_owner", gw.id, t0 + 500);
+    assert.ok(!("problem" in afterBobClear));
+    assert.ok(afterBobClear.peers.some((p) => p.user_id === "u_alice" && p.endpoint_id === EP_ALICE_1));
+    assert.ok(!afterBobClear.peers.some((p) => p.user_id === "u_bob"));
+
+    // Per-user cap (MAX_PEERS_PER_USER): Bob reporting 10 endpoints retains only the newest 8.
+    for (let i = 0; i < MAX_PEERS_PER_USER + 2; i++) {
+      const ep = i.toString(16).padStart(64, "c");
+      const r = await upsertGatewayPeerEndpoint(
+        pool,
+        "u_bob",
+        "gizlet-os",
+        gw.id,
+        { endpointId: ep, directAddrs: [`203.0.113.20:${50000 + i}`] },
+        t0 + 1000 + i * 10,
+      );
+      assert.ok(!("problem" in r));
+    }
+    const capped = await listGatewayPeers(pool, "u_owner", gw.id, t0 + 2000);
+    assert.ok(!("problem" in capped));
+    const bobPeers = capped.peers.filter((p) => p.user_id === "u_bob");
+    assert.equal(bobPeers.length, MAX_PEERS_PER_USER);
+    assert.equal(bobPeers[0]!.direct_addrs[0], `203.0.113.20:${50000 + MAX_PEERS_PER_USER + 1}`);
+    assert.ok(!bobPeers.some((p) => p.direct_addrs[0] === "203.0.113.20:50000"));
+    // Even on an identical timestamp tie with a lexicographically smallest endpointId, the newly reported endpoint is retained.
+    const smallestEp = "0".repeat(64);
+    const sameTick = t0 + 1000 + (MAX_PEERS_PER_USER + 1) * 10;
+    assert.ok(
+      !("problem" in (await upsertGatewayPeerEndpoint(pool, "u_bob", "gizlet-os", gw.id, { endpointId: smallestEp, directAddrs: ["203.0.113.20:50999"] }, sameTick))),
+    );
+    const afterTie = await listGatewayPeers(pool, "u_owner", gw.id, t0 + 2000);
+    assert.ok(!("problem" in afterTie));
+    const bobAfterTie = afterTie.peers.filter((p) => p.user_id === "u_bob");
+    assert.equal(bobAfterTie.length, MAX_PEERS_PER_USER);
+    assert.ok(bobAfterTie.some((p) => p.endpoint_id === smallestEp));
+
+    // Voluntary clear without endpointId removes all of Bob's peer rows.
+    assert.deepEqual(await clearGatewayPeerEndpoint(pool, "u_bob", gw.id), { ok: true });
+    const afterBobAllClear = await listGatewayPeers(pool, "u_owner", gw.id, t0 + 2100);
+    assert.ok(!("problem" in afterBobAllClear));
+    assert.equal(afterBobAllClear.peers.filter((p) => p.user_id === "u_bob").length, 0);
+
+    // Kicking Alice immediately removes all of Alice's peer rows.
+    assert.deepEqual(await removeGatewayMember(pool, "u_owner", gw.id, "u_alice", "active"), { action: "kicked", rev: 2 });
+    const afterKick = await listGatewayPeers(pool, "u_owner", gw.id, t0 + 2200);
+    assert.ok(!("problem" in afterKick));
+    assert.equal(afterKick.peers.filter((p) => p.user_id === "u_alice").length, 0);
+    assert.equal(
+      Number((await pool.query<{ n: number }>(`SELECT count(*)::int AS n FROM "lanGatewayPeer" WHERE "userId" = 'u_alice'`)).rows[0]!.n),
+      0,
+    );
+
+    // TTL boundary: owner's handheld was seen at t0 + 100.
+    const atBoundary = await listGatewayPeers(pool, "u_owner", gw.id, t0 + 100 + PEER_ENDPOINT_TTL_MS);
+    assert.ok(!("problem" in atBoundary) && atBoundary.peers.length === 1);
+    const expired = await listGatewayPeers(pool, "u_owner", gw.id, t0 + 100 + PEER_ENDPOINT_TTL_MS + 1);
+    assert.ok(!("problem" in expired) && expired.peers.length === 0);
+
+    // Scheduled cleanup prunes expired rows cleanly.
+    const pruned = await pruneExpiredGatewayPeers(pool, t0 + 100 + PEER_ENDPOINT_TTL_MS + 1);
+    assert.equal(pruned, 2); // EP_HOST + EP_OWNER_HH
+    const remaining = await pool.query<{ n: number }>(`SELECT count(*)::int AS n FROM "lanGatewayPeer"`);
+    assert.equal(remaining.rows[0]!.n, 0);
   } finally {
     await pool.end();
     await server.stop();

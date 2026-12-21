@@ -7,12 +7,14 @@ import {
   applyToGateway,
   approveGatewayMember,
   clearGatewayEndpoint,
+  clearGatewayPeerEndpoint,
   connectToGateway,
   createGateway,
   deleteGateway,
   GATEWAY_ID,
   inviteToGateway,
   listGatewayMembers,
+  listGatewayPeers,
   listMyGateways,
   MAX_GATEWAYS_PER_USER,
   parseDirectAddrs,
@@ -21,9 +23,11 @@ import {
   parseGatewayName,
   parseJoinCode,
   parseMaxDevices,
+  parsePeerDirectAddrs,
   removeGatewayMember,
   updateGateway,
   upsertGatewayEndpoint,
+  upsertGatewayPeerEndpoint,
 } from "./gateways";
 import { createAuth, DEVICE_CLIENTS, DEVICE_ID, devGithubUrl, devOutbox, linkOrigin, PUBLISH_CLIENT, PUBLISH_IDLE_MS, siteDomains } from "./auth";
 import { resolveClient, withResolvedIp } from "./client-ip.ts";
@@ -370,6 +374,8 @@ api.get("/api/v1", (c) =>
       "POST /api/v1/gateways/{id}/members/{userId}/approve",
       "DELETE /api/v1/gateways/{id}/members/{userId}?status=",
       "PUT|DELETE /api/v1/gateways/{id}/endpoint",
+      "GET /api/v1/gateways/{id}/peers",
+      "PUT|DELETE /api/v1/gateways/{id}/peers/me",
       "POST /api/v1/gateways/{id}/connect",
       "GET /api/v1/me/cloud",
       "POST /api/v1/me/cloud/profiles",
@@ -2016,18 +2022,111 @@ api.delete("/api/v1/gateways/:id/endpoint", (c) =>
   }),
 );
 
+api.get("/api/v1/gateways/:id/peers", (c) =>
+  signedIn(c, async (u, pool) => {
+    const id = c.req.param("id");
+    if (!GATEWAY_ID.test(id)) return apiError(c, 404, "not_found", "no such gateway");
+    const res = await listGatewayPeers(pool, u.id, id);
+    if ("problem" in res) {
+      return res.problem === "not_found"
+        ? apiError(c, 404, "not_found", "no such gateway")
+        : apiError(c, 403, "forbidden", "only a gateway admin can view peer endpoints");
+    }
+    return c.json(res, 200, noStore);
+  }),
+);
+
+api.put("/api/v1/gateways/:id/peers/me", (c) =>
+  signedIn(c, async (u, pool, session) => {
+    const id = c.req.param("id");
+    if (!GATEWAY_ID.test(id)) return apiError(c, 404, "not_found", "no such gateway");
+    const b = await cloudBody<{ endpoint_id?: unknown; direct_addrs?: unknown }>(c);
+    if (!b || Array.isArray(b)) {
+      return apiError(c, 400, "bad_request", 'send application/json {"endpoint_id", "direct_addrs"}');
+    }
+    const endpointId = parseEndpointId(b.endpoint_id);
+    if (!endpointId) return apiError(c, 400, "bad_endpoint_id", "endpoint_id must be 64 lowercase hex characters");
+    const directAddrs = parsePeerDirectAddrs(b.direct_addrs);
+    if (!directAddrs) {
+      return apiError(c, 400, "bad_direct_addrs", "direct_addrs must be 1 to 16 valid ip:port or [ipv6]:port entries");
+    }
+    const res = await upsertGatewayPeerEndpoint(pool, u.id, gatewayClientKind(session), id, {
+      endpointId,
+      directAddrs,
+    });
+    if ("problem" in res) {
+      switch (res.problem) {
+        case "not_found": return apiError(c, 404, "not_found", "no such gateway");
+        case "forbidden": return apiError(c, 403, "forbidden", "only active gateway members can report an endpoint");
+        case "bad_direct_addrs":
+          return apiError(c, 400, "bad_direct_addrs", "direct_addrs must be 1 to 16 valid ip:port or [ipv6]:port entries");
+      }
+    }
+    return c.json(res, 200, noStore);
+  }),
+);
+
+api.delete("/api/v1/gateways/:id/peers/me", (c) =>
+  signedIn(c, async (u, pool) => {
+    if (browserCsrfBlocked(c)) return apiError(c, 403, "invalid_origin", "send application/json or use this site");
+    const id = c.req.param("id");
+    if (!GATEWAY_ID.test(id)) return apiError(c, 404, "not_found", "no such gateway");
+    const rawEndpoint = c.req.query("endpoint_id");
+    let endpointId: string | undefined;
+    if (rawEndpoint !== undefined) {
+      const parsed = parseEndpointId(rawEndpoint);
+      if (!parsed) return apiError(c, 400, "bad_endpoint_id", "endpoint_id must be 64 lowercase hex characters");
+      endpointId = parsed;
+    }
+    const res = await clearGatewayPeerEndpoint(pool, u.id, id, endpointId);
+    if ("problem" in res) {
+      return res.problem === "not_found"
+        ? apiError(c, 404, "not_found", "no such gateway")
+        : apiError(c, 403, "forbidden", "only active gateway members can clear their endpoint");
+    }
+    return c.body(null, 204, noStore);
+  }),
+);
+
 api.post("/api/v1/gateways/:id/connect", (c) =>
   signedIn(c, async (u, pool, session) => {
     if (browserCsrfBlocked(c)) return apiError(c, 403, "invalid_origin", "send application/json or use this site");
     const id = c.req.param("id");
     if (!GATEWAY_ID.test(id)) return apiError(c, 404, "not_found", "no such gateway");
-    const res = await connectToGateway(c.env, pool, u, gatewayClientKind(session), id);
+    let peer: { endpointId: string; directAddrs: string[] } | undefined;
+    if (isJson(c)) {
+      const raw = await c.req.text();
+      if (raw.trim().length > 0) {
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(raw);
+        } catch {
+          return apiError(c, 400, "bad_request", 'send application/json {} or {"endpoint_id", "direct_addrs"}');
+        }
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+          return apiError(c, 400, "bad_request", 'send application/json {} or {"endpoint_id", "direct_addrs"}');
+        }
+        const b = parsed as { endpoint_id?: unknown; direct_addrs?: unknown };
+        if (b.endpoint_id !== undefined || b.direct_addrs !== undefined) {
+          const endpointId = parseEndpointId(b.endpoint_id);
+          if (!endpointId) return apiError(c, 400, "bad_endpoint_id", "endpoint_id must be 64 lowercase hex characters");
+          const directAddrs = parsePeerDirectAddrs(b.direct_addrs);
+          if (!directAddrs) {
+            return apiError(c, 400, "bad_direct_addrs", "direct_addrs must be 1 to 16 valid ip:port or [ipv6]:port entries");
+          }
+          peer = { endpointId, directAddrs };
+        }
+      }
+    }
+    const res = await connectToGateway(c.env, pool, u, gatewayClientKind(session), id, { peer });
     if ("problem" in res) {
       switch (res.problem) {
         case "unavailable": return apiError(c, 503, "unavailable", "LAN Gateway tickets are not set up on this site");
         case "not_found": return apiError(c, 404, "not_found", "no such gateway");
         case "forbidden": return apiError(c, 403, "forbidden", "only active gateway members can connect");
         case "gateway_offline": return apiError(c, 409, "gateway_offline", "this gateway is currently offline");
+        case "bad_direct_addrs":
+          return apiError(c, 400, "bad_direct_addrs", "direct_addrs must be 1 to 16 valid ip:port or [ipv6]:port entries");
       }
     }
     return c.json(res, 200, noStore);

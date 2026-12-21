@@ -3,6 +3,7 @@ import { retryAccountCleanup } from "./account-deletion.ts";
 import { sweepCloud, withCloudPool } from "./cloud.ts";
 import type { Env } from "./env";
 import { fameWork, maintainFame, type AuthorCheck } from "./fame.ts";
+import { pruneExpiredGatewayPeers } from "./gateways.ts";
 import { pgWrite, refreshFameLeaderboardView, refreshMaterializedViewsIfDirty } from "./pg.ts";
 
 /** Drain sharded download counters into `gizlets.downloads`, decay `rank_score`, and refresh dirty MVs. */
@@ -37,7 +38,11 @@ export async function flushDownloadsAndRankings(env: Env, fullDecay = false): Pr
 /** The queues and their deadlines live in Postgres. Try both on every maintenance tick. */
 export async function cleanup(env: Env): Promise<void> {
   await withCloudPool(env, async (pool) => {
-    for (const [kind, run] of [["cloud", sweepCloud], ["account", retryAccountCleanup]] as const) {
+    for (const [kind, run] of [
+      ["cloud", sweepCloud],
+      ["account", retryAccountCleanup],
+      ["gateway-peers", (_env: Env, p: Pool) => pruneExpiredGatewayPeers(p)],
+    ] as const) {
       const start = Date.now();
       try {
         await run(env, pool);

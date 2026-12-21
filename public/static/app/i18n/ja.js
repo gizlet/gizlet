@@ -1241,7 +1241,9 @@ export default {
     lanOpening: "開いています…",
     deviceAbout: {
       "gizlet-publish": "コンピュータ上のエージェントかスクリプトが、gizlet の公開を求めています：ビルドのアップロードと安定版の指定。アカウントの変更、クラウドセーブの閲覧、AI クレジットの利用はできず、90 日使われないと失効します。",
-      "gizlet-desktop": "Mac または PC の Gizlet ランチャーが、ホスト型 gizlet を公開するためにアカウントへのサインインを求めています。",
+      "gizlet-desktop": "Mac または PC の Gizlet ランチャーがアカウントへのサインインを求めています。ホスト型 gizlet の公開や、仮想 LAN ホスト時の公開 UDP エンドポイントの通知に使われます。",
+      "gizlet-os": "Gizlet 携帯機がアカウントへのサインインを求めています。仮想 LAN に接続する際、直接接続のために公開 UDP エンドポイントを通知します。",
+      "gizlet-cli": "Gizlet CLI がアカウントへのサインインを求めています。仮想 LAN の利用時に、直接接続のため公開 UDP エンドポイントを通知します。",
     },
     requestFailed: "エラーが発生しました（{status}）。",
     nav: { failed: "ページを読み込めませんでした。", offline: "オフラインです。このページはこの端末に保存されていません。", retry: "再試行" },

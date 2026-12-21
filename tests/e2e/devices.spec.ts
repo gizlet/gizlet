@@ -84,6 +84,7 @@ test("/device pre-claims a QR code, shows progress while approving, and approves
   await ready(page, "device");
   const claimResponse = await preClaim;
   expect(claimResponse.headers()["cache-control"]).toBe("no-store");
+  await expect(page.locator("#device-about")).toContainText("Virtual LAN");
 
   // Hold the approval response long enough to verify instant disabled/status feedback and no repeat GET /device.
   const deviceRequestsAfterClick: string[] = [];
