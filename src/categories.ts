@@ -31,6 +31,12 @@ export const EMULATOR = g("emulator", "game", ["emulators", "emulation", "retroa
 export const LAUNCHER = g("launcher", "app", ["launchers", "home-screen"], "Launchers", "启动器", "啟動器", "ランチャー");
 /** The permissions that make an app selectable as a profile's home screen on Gizlet OS. */
 export const LAUNCHER_PERMISSIONS = ["apps.read", "apps.launch"] as const;
+/**
+ * Handheld Store installers for ported games and console ROMs (docs/gizlet-toml.md#subcategories).
+ * Stored as an app subcategory, but shown only on the handheld Store's Installers shelf: excluded
+ * from runtime platforms, ordinary Apps/Games shelves, and Web Explore.
+ */
+export const INSTALLER = g("installer", "app", ["installers"], "Installers", "安装器", "安裝器", "インストーラー");
 
 export const GENRES: readonly Genre[] = [
   g("action", "game", ["fighting", "beat-em-up", "hack-and-slash"], "Action", "动作", "動作", "アクション"),
@@ -53,6 +59,7 @@ export const GENRES: readonly Genre[] = [
   g("utility", "app", ["utilities", "tool", "tools", "files", "system", "settings"], "Utilities", "实用工具", "實用工具", "ユーティリティ"),
   g("developer", "app", ["development", "programming", "terminal", "code", "shell"], "Developer tools", "开发者工具", "開發者工具", "開発ツール"),
   LAUNCHER,
+  INSTALLER,
   g("network", "service", ["vpn", "networking", "proxy", "dns", "remote"], "Network & remote", "网络与远程", "網路與遠端", "ネットワーク・リモート"),
   g("sync", "service", ["backup", "cloud", "saves", "syncing"], "Sync & backup", "同步与备份", "同步與備份", "同期・バックアップ"),
   g("server", "service", ["web", "http", "media-server", "streaming"], "Servers", "服务器", "伺服器", "サーバー"),

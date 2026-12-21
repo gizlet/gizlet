@@ -179,7 +179,7 @@ import { channelState, ensureGizlet, indexRelease, isDeletedGizlet, pickInstallR
 import { isRole, rolesOf, setRole } from "./roles";
 import { MARKS, ratingAverage, rescore, type Mark } from "./score";
 import { HOSTED_HOST, hostedRef, isHostedKey, pagePath, parseRepoAddress, refOfKey, repoRef, type RepoRef } from "./repo";
-import { canonicalCategory, GENRES } from "./categories";
+import { canonicalCategory, GENRES, INSTALLER, LAUNCHER } from "./categories";
 import { CATEGORIES, CHANNELS, DISCOVERY_KINDS, GAME_PLATFORMS, IndexError, KINDS, parseSplitBody, parseSplitQuery, storedSpec, type Category, type Channel, type GamePlatform, type Kind, type Tier } from "./schema";
 import { asJson, fromMs, isGizletDeletedError, isPgCode, pgRead, pgWrite, queryAll, queryExec, queryOne, toMs, withTransaction } from "./pg";
 import { getQualityReport, qualityBadge, submitAppeal } from "./quality-report.ts";
@@ -512,8 +512,9 @@ api.get("/api/v1/featured", async (c) => {
  * the ordinary keyset inside so a rollback can still read the position. */
 function launcherCursorScope(env: Env, q: ListQuery): string {
   const policy = q.sort === "default" || q.sort === "quality" ? qualityRankEnabled(env) : null;
-  const context = [policy, q.sort, q.scope, q.target, q.compat, q.tier, q.channel, q.hosted, q.maxSplit,
+  const context: unknown[] = [policy, q.sort, q.scope, q.target, q.compat, q.tier, q.channel, q.hosted, q.maxSplit,
     q.kind, q.category, q.platform, q.genres?.map((genre) => genre.id), q.mark, q.awesome, q.hero, q.q, q.repos];
+  if (q.excludeGenres?.length) context.push(q.excludeGenres.map((genre) => genre.id));
   return createHash("sha256").update(JSON.stringify(context)).digest("base64url").slice(0, 22);
 }
 
@@ -620,7 +621,10 @@ api.get("/api/v1/gizlets", async (c) => {
   const hero = heroParam ? heroParam === "1" || heroParam === "true" : undefined;
   if (sort && !LIST_SORTS.includes(sort)) return apiError(c, 400, "bad_request", `sort must be ${LIST_SORTS.join(", ")}`);
   if (scope !== "device" && scope !== "web") return apiError(c, 400, "bad_request", "scope must be device or web");
-  if (category && !CATEGORIES.includes(canonicalCategory(category) as Category)) return apiError(c, 400, "bad_request", `category must be one of ${CATEGORIES.join(", ")}`);
+  const apiCategories = [...CATEGORIES, LAUNCHER.id, INSTALLER.id] as const;
+  if (category && !apiCategories.includes(canonicalCategory(category) as (typeof apiCategories)[number])) {
+    return apiError(c, 400, "bad_request", `category must be one of ${apiCategories.join(", ")}`);
+  }
   if (category && kind === "service") return apiError(c, 400, "bad_request", "category is for apps; services have none");
   if (platform && !GAME_PLATFORMS.includes(platform as GamePlatform)) return apiError(c, 400, "bad_request", `platform must be one of ${GAME_PLATFORMS.join(", ")}`);
   if (platform && kind === "service") return apiError(c, 400, "bad_request", "platform is for apps; services have none");
@@ -633,6 +637,9 @@ api.get("/api/v1/gizlets", async (c) => {
   if (repos && (repos.length > 24 || repos.some((key) => refOfKey(key)?.key !== key))) {
     return apiError(c, 400, "bad_request", "repo must be a canonical gizlet key, up to 24 per request");
   }
+  const asksInstaller = category === INSTALLER.id || Boolean(genres?.includes(INSTALLER));
+  const asksLauncher = category === LAUNCHER.id || Boolean(genres?.includes(LAUNCHER));
+  const excludeGenres = scope === "web" && !asksInstaller && !asksLauncher && !repos ? [INSTALLER] : undefined;
   const query: ListQuery = {
     q,
     repos,
@@ -648,6 +655,7 @@ api.get("/api/v1/gizlets", async (c) => {
     sort: effectiveSort,
     scope,
     genres,
+    excludeGenres,
     channel: listChannel(channel),
     hosted: c.req.query("hosted") === "1",
     maxSplit: scope === "device" ? parseSplitQuery(c.req.query("split")) : undefined,

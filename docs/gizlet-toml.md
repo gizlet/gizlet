@@ -82,7 +82,7 @@ entry = "bin/rocket-snail"
 | `hosted` | no | `gizlet.io/<owner>/<slug>`, in lower case: this project is a [hosted gizlet](hosted-publish.md), published by uploading it to that address rather than from GitHub. A build uploaded there must have it or leave it out; a GitHub release that has it fails to index. Its `version` must be a plain `X.Y.Z`; each upload becomes the development release `<version>-dev.<build>` (see [Versions and builds](hosted-publish.md#versions-builds-and-the-explicit-stable-pointer)). It is not written into `manifest.json` |
 | `web_play` | no | A public app without a web package can set `true` to add **Play online** to its cartridge, opening the repository's GitHub Pages game (`https://OWNER.github.io/REPO/`) in a separate window. An app whose release has a [web package](#web-packages) gets **Play online** for the gizlet.io player instead, and needs no `web_play`. Disallowed for `service` and `runtime` |
 | `background` | no | Apps only: `["audio"]` lets the app keep playing on Gizlet OS after the player leaves it for the home screen. `audio` is the only value; a service or runtime with this field, or any other value, is an error. Copied into `manifest.json`. See [Background](#background) |
-| `permissions` | no | Apps only: what the app may ask of Gizlet OS beyond what every app may, from `apps.read`, `apps.launch`, `status.read`, `system.open`, `device.control`, `fs.external`, `saves.manage` and `packages.manage`, each listed once. A service or runtime with this field, or any other value, is an error. Copied into `manifest.json`. See [Permissions](#permissions) |
+| `permissions` | no | Apps only: what the app may ask of Gizlet OS beyond what every app may, from `apps.read`, `apps.launch`, `status.read`, `system.open`, `device.control`, `fs.external`, `saves.manage`, `packages.manage`, `assets.scan` and `store.install`, each listed once. A service or runtime with this field, or any other value, is an error. Copied into `manifest.json`. See [Permissions](#permissions) |
 
 Unknown keys are refused, so a misspelt field is an error rather than silently ignored.
 
@@ -121,7 +121,7 @@ permissions = ["apps.read", "apps.launch", "status.read", "system.open"]
 subcategories = ["launcher"]
 ```
 
-An app lists what it will ask of Gizlet OS beyond what every app may. Installing grants none of them: on the handheld, each profile turns them on one by one in the app's details, a permission a new version adds starts off, and kids mode never gives `fs.external`, `saves.manage` or `packages.manage`. The app asks for what it was granted over the socket in `GIZLET_HOST_SOCK`, or with `gizlet host`; see [Custom launchers](https://github.com/gizlet/os/blob/main/launcher/README.md#custom-launchers).
+An app lists what it will ask of Gizlet OS beyond what every app may. Installing grants none of them: on the handheld, each profile turns them on one by one in the app's details, a permission a new version adds starts off, and kids mode never gives `fs.external`, `saves.manage`, `packages.manage`, `assets.scan` or `store.install`. The app asks for what it was granted over the socket in `GIZLET_HOST_SOCK`, or with `gizlet host`; see [Custom launchers](https://github.com/gizlet/os/blob/main/launcher/README.md#custom-launchers).
 
 | Permission | Lets the app |
 | --- | --- |
@@ -133,8 +133,10 @@ An app lists what it will ask of Gizlet OS beyond what every app may. Installing
 | `fs.external` | Manage files on the TF2 card, USB drives and, on handhelds with a `GIZLETDATA` partition, the system card's data partition (`/media/tf1`), except its top-level `apps/` folder |
 | `saves.manage` | Back up, restore and clear any app's saves in the profile, each after the player confirms |
 | `packages.manage` | Install a `.gzl` from a file and uninstall apps, each after the player confirms |
+| `assets.scan` | List mounted storage volumes' L1 file index status, trigger an L1 index refresh, and run stateless read-only rule matching from a rules file inside the app's own package without modifying system asset rules or bindings |
+| `store.install` | Request sequential installation of one or more Store packages through the handheld's `store_jobs` queue, after a single player confirmation |
 
-An app that declares `apps.read` or `apps.launch` can be chosen as a profile's home screen, in place of Gizlet OS's own; give such an app the `launcher` subcategory. The subcategory puts it on the Launchers shelf, of its own beside apps and services: Explore's Launchers category and the Launchers platform card in the handheld's Store and My Pocket, and on no runtime platform (not under Native). An app with the `launcher` subcategory (or a legacy `launchers` or `home-screen` tag) and neither of those two permissions is refused, so everything on the shelf can be a home screen. An app that only reads or starts apps, such as a game collection, leaves the subcategory out. Browsing and installing from the Store need no permission: the public API at the origin `gizlet network site` prints, and `gizlet store install`, are open to every app.
+An app that declares `apps.read` or `apps.launch` can be chosen as a profile's home screen, in place of Gizlet OS's own; give such an app the `launcher` subcategory. The subcategory puts it on the Launchers shelf, of its own beside apps and services: Explore's Launchers category and the Launchers shelf in the handheld's Store and My Pocket, and on no runtime platform (not under Native). An app with the `launcher` subcategory (or a legacy `launchers` or `home-screen` tag) and neither of those two permissions is refused, so everything on the shelf can be a home screen. An app that only reads or starts apps, such as a game collection or installer, leaves the `launcher` subcategory out. Browsing the public Store API at the origin `gizlet network site` prints needs no permission; queuing Store installs through the handheld's `store_jobs` broker uses `store.install`.
 
 Only `kind = "app"` may have the field, each permission once. The build copies it into each package's `manifest.json` as the same list, and Gizlet OS refuses a package whose manifest names a permission it does not know or names one twice. The API returns it for every gizlet (`"permissions": ["apps.read", ...]`, or `[]` without one), and the store page lists them before the app is installed. Gizlet OS releases from before permissions ignore the field, so the app gets none of them there.
 
@@ -145,12 +147,14 @@ Choose zero or more IDs from the row for your gizlet. Explore shows them as tag 
 | Main category | Subcategory IDs |
 | --- | --- |
 | `category = "game"` | `action`, `adventure`, `arcade`, `puzzle`, `platformer`, `rpg`, `racing`, `shooter`, `strategy`, `sports`, `simulation`, `casual`, `emulator` |
-| `category = "app"` (default) | `media`, `reading`, `productivity`, `learning`, `utility`, `developer`, `launcher` (needs `apps.read` or `apps.launch` in [`permissions`](#permissions)) |
+| `category = "app"` (default) | `media`, `reading`, `productivity`, `learning`, `utility`, `developer`, `launcher` (needs `apps.read` or `apps.launch` in [`permissions`](#permissions)), `installer` (handheld Store Installers shelf) |
 | `kind = "service"` | `network`, `sync`, `server` |
 
 The registry defines the IDs, their translated names and the legacy tag aliases in [src/categories.ts](../src/categories.ts). For example, the old game tag `logic` maps to `puzzle`. Write `subcategories = ["puzzle"]` for new releases.
 
 Learning apps use `category = "app"` and `subcategories = ["learning"]`. The registry also reads earlier releases that used the category `learning` or the subcategory `education` and returns the canonical app category and learning tag.
+
+Handheld Store installers use `category = "app"` and `subcategories = ["installer"]` (legacy alias `installers`), typically alongside `permissions = ["apps.read", "apps.launch", "assets.scan", "store.install"]`. Like `launcher`, `installer` occupies a disjoint shelf of its own: it is counted separately under `platform_awesome_counts.installer`, queried via `GET /api/v1/gizlets?category=installer` (or `tag=installer`), and excluded from runtime platform filters (`platform=native`, etc.) and ordinary `category=app` / `category=game` queries. Installers are intended only for the handheld Store and are omitted from Web Explore's default views and counts (direct item URLs and explicit API `category=installer` queries remain accessible).
 
 ### Packages
 

@@ -324,9 +324,10 @@ export type Background = (typeof BACKGROUNDS)[number];
 /**
  * What an app may declare in `permissions` (docs/gizlet-toml.md#permissions): installed apps, starting
  * them, the device's status, the built-in Launcher's pages, device controls, removable storage,
- * every app's saves and local packages. Gizlet OS refuses a package that declares anything else.
+ * every app's saves, local packages, stateless local asset scanning and Store installs. Gizlet OS
+ * refuses a package that declares anything else.
  */
-export const PERMISSIONS = ["apps.read", "apps.launch", "status.read", "system.open", "device.control", "fs.external", "saves.manage", "packages.manage"] as const;
+export const PERMISSIONS = ["apps.read", "apps.launch", "status.read", "system.open", "device.control", "fs.external", "saves.manage", "packages.manage", "assets.scan", "store.install"] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
 export const BUTTONS = ["dpad", "a", "b", "x", "y", "l", "r", "start", "select"] as const;

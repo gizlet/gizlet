@@ -981,9 +981,10 @@ test("platform NULL defaults to native on all kind = app, exploreFacets/exploreD
       const nativePos = barHtml.search(/platform=native(?:&amp;|")/);
       const portPos = barHtml.search(/platform=port(?:&amp;|")/);
       const pmPos = barHtml.search(/platform=portmaster(?:&amp;|")/);
-      assert.ok(nativePos >= 0 && portPos > nativePos && pmPos > portPos, lang);
+      assert.ok(nativePos >= 0 && portPos > nativePos && pmPos === -1, lang);
       assert.ok(barHtml.includes(`<span>${portLabel}</span>`), lang);
       assert.ok(exploreHtml.includes(`<span class="cart-platform">${portLabel}</span>`), lang);
+      assert.ok(exploreHtml.includes(`<span class="cart-platform">PortMaster</span>`), lang);
       assert.match(exploreHtml, /platform=psp/, lang);
       assert.match(exploreHtml, /platform=dc/, lang);
       assert.match(exploreHtml, /platform=naomi/, lang);

@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { findGenre } from "../../src/categories.ts";
-import { encodeListCursor, exploreFacets, featured, getGizlet, launcherSummary, listGizlets, listRuntimes, platformAwesomeCounts, summary } from "../../src/db.ts";
+import { findGenre, INSTALLER, LAUNCHER } from "../../src/categories.ts";
+import { encodeListCursor, exploreFacets, exploreTotal, featured, getGizlet, launcherSummary, listGizlets, listRuntimes, platformAwesomeCounts, summary } from "../../src/db.ts";
+import { LOCALES, MESSAGES } from "../../src/i18n.ts";
 import { GAME_PLATFORMS } from "../../src/schema.ts";
+import { render as renderExplore } from "../../public/static/app/views/explore.js";
+import { render as renderGizlet } from "../../public/static/app/views/gizlet.js";
 import { createTestPg, testEnv } from "./pg-test.ts";
 
 const TARGET = "aarch64-unknown-linux-gnu";
@@ -251,10 +254,11 @@ test("awesome flag filters without touching marks/score, mark=awesome stays no-o
     const p3 = await listGizlets(env, { channel: "stable", sort: "newest", limit: 2, cursor: cur2 });
     assert.deepEqual(p3, []);
 
-    // featured.platform_awesome_counts includes all 13 GAME_PLATFORMS + service + launcher
+    // featured.platform_awesome_counts includes all 13 GAME_PLATFORMS + service + launcher + installer
     const feat = await featured(env, { target: TARGET, tier: "lite" }, "stable");
-    assert.equal(Object.keys(feat.platform_awesome_counts).length, GAME_PLATFORMS.length + 2);
+    assert.equal(Object.keys(feat.platform_awesome_counts).length, GAME_PLATFORMS.length + 3);
     assert.equal(feat.platform_awesome_counts.launcher, 0);
+    assert.equal(feat.platform_awesome_counts.installer, 0);
     assert.equal(feat.platform_awesome_counts.native, 1);
     assert.equal(feat.platform_awesome_counts.port, 1);
     assert.equal(feat.platform_awesome_counts.service, 1);
@@ -281,13 +285,15 @@ test("launchers have a shelf of their own: no platform lists them, and the count
     assert.deepEqual(repos(await listGizlets(env, { ...base, platform: "native" })), ["github.com/o/game", "github.com/o/tool"], "native leaves launchers out");
     assert.deepEqual(repos(await listGizlets(env, { ...base, kind: "app", category: "app", platform: "native" })), ["github.com/o/tool"]);
     assert.deepEqual(repos(await listGizlets(env, { ...base, kind: "app", category: "app", genres: [findGenre("launcher")!] })), ["github.com/o/shelf", "github.com/o/home"], "the shelf the handheld's Launchers card asks for");
-    assert.deepEqual(repos(await listGizlets(env, { ...base, kind: "app", category: "app" })), ["github.com/o/tool", "github.com/o/shelf", "github.com/o/home"], "category=app keeps launchers for older clients");
+    assert.deepEqual(repos(await listGizlets(env, { ...base, category: "launcher" })), ["github.com/o/shelf", "github.com/o/home"], "category=launcher queries the launcher shelf directly");
+    assert.deepEqual(repos(await listGizlets(env, { ...base, kind: "app", category: "app" })), ["github.com/o/tool"], "category=app excludes launchers and installers");
     assert.deepEqual(repos(await listGizlets(env, { ...base, kind: "app", category: "app", excludeGenres: [findGenre("launcher")!] })), ["github.com/o/tool"]);
     assert.equal((await listGizlets(env, base)).length, 5, "everything still lists them");
 
     const feat = await featured(env, { target: TARGET, tier: "lite" }, "stable");
     assert.equal(feat.platform_awesome_counts.native, 2);
     assert.equal(feat.platform_awesome_counts.launcher, 2);
+    assert.equal(feat.platform_awesome_counts.installer, 0);
     assert.equal(feat.platform_awesome_counts.service, 1);
     const sum = Object.values(feat.platform_awesome_counts).reduce((a, b) => a + b, 0);
     assert.equal(sum, 5, "every awesome gizlet is in exactly one bucket");
@@ -312,6 +318,169 @@ test("launchers have a shelf of their own: no platform lists them, and the count
     assert.deepEqual(facetsOf(mv.rows), want, "mv_explore_facets");
     const utility = await listGizlets(env, { ...base, kind: "app", genres: [findGenre("utility")!], excludeGenres: [findGenre("launcher")!] });
     assert.deepEqual(repos(utility), ["github.com/o/tool"], "an app genre lists no launchers, as its count says");
+  } finally {
+    await db.close();
+  }
+});
+
+test("installers have a handheld-only shelf: disjoint counts, API filtering, and excluded from Web Explore", async () => {
+  const db = await createTestPg();
+  const env = testEnv(db.pool);
+  try {
+    await seedApp(db.pool, { repo: "github.com/o/game", appId: "dev.o.game", name: "Game", platform: null, tags: ["action"], awesome: true, flame: 50 });
+    await seedApp(db.pool, { repo: "github.com/o/pm-game", appId: "dev.o.pm", name: "Legacy PM", platform: "portmaster", tags: ["action"], awesome: true, flame: 45 });
+    await seedApp(db.pool, { repo: "github.com/o/tool", appId: "dev.o.tool", name: "Tool", category: "app", platform: "native", tags: ["utility"], awesome: true, flame: 40 });
+    await seedApp(db.pool, { repo: "github.com/o/shelf", appId: "dev.o.shelf", name: "Shelf", category: "app", platform: "native", tags: ["launcher"], awesome: true, flame: 30 });
+    await seedApp(db.pool, { repo: "github.com/o/inst-nes", appId: "dev.o.inst-nes", name: "NES Installer", category: "app", platform: "native", tags: ["installer"], awesome: true, flame: 25 });
+    await seedApp(db.pool, { repo: "github.com/o/inst-port", appId: "dev.o.inst-port", name: "Port Installer", category: "app", platform: null, tags: ["installers", "utility"], awesome: true, flame: 20 });
+    // Launcher takes precedence over installer if a row carries both tags.
+    await seedApp(db.pool, { repo: "github.com/o/dual", appId: "dev.o.dual", name: "Dual", category: "app", platform: "native", tags: ["launcher", "installer"], awesome: true, flame: 15 });
+    await seedApp(db.pool, { repo: "github.com/o/svc", appId: "dev.o.svc", name: "Svc", kind: "service", category: "app", tags: ["network"], awesome: true, flame: 10 });
+
+    const repos = (rows: { repo: string }[]) => rows.map((g) => g.repo);
+    const base = { channel: "stable" as const, sort: "fame" as const, limit: 20 };
+
+    // Disjoint shelf queries in db.ts.
+    assert.deepEqual(repos(await listGizlets(env, { ...base, category: "installer" })), ["github.com/o/inst-nes", "github.com/o/inst-port"]);
+    assert.deepEqual(repos(await listGizlets(env, { ...base, kind: "app", category: "app", genres: [INSTALLER] })), ["github.com/o/inst-nes", "github.com/o/inst-port"]);
+    assert.deepEqual(repos(await listGizlets(env, { ...base, category: "launcher" })), ["github.com/o/shelf", "github.com/o/dual"]);
+    assert.deepEqual(repos(await listGizlets(env, { ...base, kind: "app", category: "app", genres: [LAUNCHER] })), ["github.com/o/shelf", "github.com/o/dual"]);
+    assert.deepEqual(repos(await listGizlets(env, { ...base, category: "app" })), ["github.com/o/tool"], "category=app excludes both launchers and installers");
+    assert.deepEqual(repos(await listGizlets(env, { ...base, category: "app", genres: [findGenre("utility")!] })), ["github.com/o/tool"]);
+    assert.deepEqual(repos(await listGizlets(env, { ...base, category: "game" })), ["github.com/o/game", "github.com/o/pm-game"]);
+    assert.deepEqual(repos(await listGizlets(env, { ...base, platform: "native" })), ["github.com/o/game", "github.com/o/tool"]);
+    assert.deepEqual(repos(await listGizlets(env, { ...base, platform: "portmaster" })), ["github.com/o/pm-game"]);
+    assert.equal((await listGizlets(env, base)).length, 8, "unfiltered device list includes everything");
+
+    // platformAwesomeCounts partitions all 8 awesome gizlets across disjoint buckets including installer.
+    const feat = await featured(env, { target: TARGET, tier: "lite" }, "stable");
+    assert.equal(Object.keys(feat.platform_awesome_counts).length, GAME_PLATFORMS.length + 3);
+    assert.equal(feat.platform_awesome_counts.native, 2);
+    assert.equal(feat.platform_awesome_counts.portmaster, 1);
+    assert.equal(feat.platform_awesome_counts.launcher, 2);
+    assert.equal(feat.platform_awesome_counts.installer, 2);
+    assert.equal(feat.platform_awesome_counts.service, 1);
+    assert.equal(Object.values(feat.platform_awesome_counts).reduce((a, b) => a + b, 0), 8);
+    assert.deepEqual(
+      feat.sections.find((s) => s.id === "apps")?.gizlets.map((g) => g.repo),
+      ["github.com/o/tool"],
+      "featured apps section excludes launchers and installers",
+    );
+
+    // Live exploreFacets, mv_explore_facets, and exploreTotal exclude pure installers while keeping dual-tag under launcher.
+    const facetsOf = (rows: { kind: string; category: string; platform: string; tag: string; total_count: number }[]) =>
+      rows.filter((r) => r.total_count > 0).map((r) => `${r.kind}/${r.category}/${r.platform}/${r.tag}=${r.total_count}`).sort();
+    const want = [
+      "app/app/native/=1",
+      "app/app/native/utility=1",
+      "app/game/native/=1",
+      "app/game/native/action=1",
+      "app/game/portmaster/=1",
+      "app/game/portmaster/action=1",
+      "app/launcher//=2",
+      "service///=1",
+      "service///network=1",
+    ];
+    assert.deepEqual(facetsOf(await exploreFacets(env, {})), want, "live exploreFacets");
+    await db.pool.query("REFRESH MATERIALIZED VIEW mv_explore_facets");
+    const mv = await db.pool.query("SELECT kind, category, platform, tag, total_count::int AS total_count FROM mv_explore_facets");
+    assert.deepEqual(facetsOf(mv.rows), want, "mv_explore_facets");
+    assert.equal(await exploreTotal(env), 6, "exploreTotal excludes installers");
+
+    // Web home call (`excludeGenres: [INSTALLER]`) excludes installers from hero and every section.
+    const webFeat = await featured(env, {}, undefined, { excludeGenres: [INSTALLER] });
+    const webFeatRepos = [...webFeat.hero.map((g) => g.repo), ...webFeat.sections.flatMap((s) => s.gizlets.map((g) => g.repo))];
+    assert.equal(webFeatRepos.includes("github.com/o/inst-nes"), false);
+    assert.equal(webFeatRepos.includes("github.com/o/inst-port"), false);
+    assert.equal(webFeatRepos.includes("github.com/o/dual"), true, "launcher precedence preserved when excluding installers");
+
+    // Web Explore view omits PortMaster from both desktop nav and mobile filter panel, and has no Installers tab.
+    for (const lang of LOCALES) {
+      const t = MESSAGES[lang];
+      const html = String(
+        renderExplore(
+          {
+            f: { q: undefined, kind: "app", category: "game", platform: undefined, genre: undefined, sort: "default", picks: false },
+            offset: 0,
+            pageSize: 24,
+            more: false,
+            counts: { shown: 2, all: 6, games: 2, apps: 1, launchers: 2, services: 1 },
+            platforms: GAME_PLATFORMS.map((id) => ({ id, n: id === "native" || id === "portmaster" ? 1 : 0 })),
+            filters: { tags: [], totals: {} },
+            genres: { game: [], app: [], service: [] },
+            gizlets: [],
+          },
+          { t, lang },
+        ),
+      );
+      assert.doesNotMatch(html, /platform=portmaster/, lang);
+      assert.doesNotMatch(html, /data-value="portmaster"/, lang);
+      assert.doesNotMatch(html, /category=installer/, lang);
+
+      // Direct installer detail page renders localized assets.scan and store.install permissions.
+      const instHtml = String(
+        renderGizlet(
+          {
+            repo: "github.com/o/inst-nes",
+            name: "NES Installer",
+            names: {},
+            kind: "app",
+            category: "app",
+            platform: "native",
+            color: null,
+            version: "1.0.0",
+            tag: "v1.0.0",
+            icon_url: null,
+            cover_url: null,
+            pattern_url: null,
+            play_url: null,
+            fame: 0,
+            description: "Installs NES games",
+            descriptions: {},
+            github_url: "https://github.com/o/inst-nes",
+            private: false,
+            visibility: "listed",
+            publish: true,
+            likes: 0,
+            comments: 0,
+            marks: [],
+            rating: { avg: 0, count: 0 },
+            dev_only: false,
+            screenshots: [],
+            developer: { login: "o", kind: "org", name: "O", bio: null, location: null, followers: null, github_url: "https://github.com/o", page_url: "https://gizlet.io/github.com/o", avatar_url: null, links: [] },
+            links: [],
+            owner: "o",
+            license: "MIT",
+            updated_at: "2026-12-21T00:00:00Z",
+            downloads: 0,
+            tags: ["installer"],
+            background: [],
+            permissions: ["apps.read", "apps.launch", "assets.scan", "store.install"],
+            optional_assets: [],
+            why: null,
+            controls: [],
+            packages: [],
+            runtime_deps: [],
+            mount_names: [],
+            runner: null,
+            args: [],
+            payload: null,
+            rootfs: null,
+            dev: null,
+            about: null,
+            thread: { comments: [], more: false },
+            more: [],
+            short: null,
+            host: "gizlet.io",
+            history: [],
+            flame: 0,
+          },
+          { t, lang },
+        ),
+      );
+      assert.ok(instHtml.includes(t.share.permission["assets.scan"]), lang);
+      assert.ok(instHtml.includes(t.share.permission["store.install"]), lang);
+    }
   } finally {
     await db.close();
   }

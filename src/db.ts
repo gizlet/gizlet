@@ -1,6 +1,6 @@
 import type { Env } from "./env";
-import { GENRES, LAUNCHER, LEARNING, type Genre } from "./categories.ts";
-import { appCategoryCondition, genreCondition, notGenreCondition, platformCondition } from "./catalog-filters.ts";
+import { GENRES, INSTALLER, LAUNCHER, LEARNING, type Genre } from "./categories.ts";
+import { appCategoryCondition, genreCondition, installerShelfCondition, notGenreCondition, notInstallerShelfCondition, platformCondition } from "./catalog-filters.ts";
 import { DEVICE_DIR } from "./device-art.ts";
 import {
   asJson,
@@ -1360,10 +1360,37 @@ export async function listGizlets(env: Env, query: ListQuery): Promise<GizletRow
   if (query.repos) where.push(`gizlets.repo = ANY(${bind(query.repos)}::text[])`);
   if (query.device) where.push(deviceTarget(query.device));
   where.push(...deviceConditions("gizlets", query, bind, query.channel));
-  if (query.category === "learning") where.push(genreCondition(LEARNING, bind));
-  else if (query.category) where.push(appCategoryCondition(query.category, bind));
+  if (query.category === LAUNCHER.id) {
+    where.push(genreCondition(LAUNCHER, bind));
+  } else if (query.category === INSTALLER.id) {
+    where.push(installerShelfCondition(bind));
+  } else if (query.category === "learning") {
+    where.push(genreCondition(LEARNING, bind));
+    if (!query.genres?.includes(LAUNCHER)) where.push(notGenreCondition(LAUNCHER, bind));
+    if (!query.genres?.includes(INSTALLER)) where.push(notGenreCondition(INSTALLER, bind));
+  } else if (query.category === "app") {
+    where.push(appCategoryCondition("app", bind));
+    if (!query.genres?.includes(LAUNCHER)) {
+      where.push(notGenreCondition(LAUNCHER, bind));
+      if (!query.genres?.includes(INSTALLER)) where.push(notGenreCondition(INSTALLER, bind));
+    }
+  } else if (query.category === "game") {
+    where.push(appCategoryCondition("game", bind));
+    if (!query.genres?.includes(LAUNCHER)) where.push(notGenreCondition(LAUNCHER, bind));
+    if (!query.genres?.includes(INSTALLER)) where.push(notGenreCondition(INSTALLER, bind));
+  } else if (query.category) {
+    where.push(appCategoryCondition(query.category, bind));
+  }
   if (query.platform) where.push(platformCondition(query.platform, bind));
-  if (query.excludeGenres?.length) where.push(...query.excludeGenres.map((genre) => notGenreCondition(genre, bind)));
+  if (query.excludeGenres?.length) {
+    where.push(
+      ...query.excludeGenres.map((genre) =>
+        genre === INSTALLER && !query.excludeGenres?.includes(LAUNCHER)
+          ? notInstallerShelfCondition(bind)
+          : notGenreCondition(genre, bind),
+      ),
+    );
+  }
   if (query.owner) where.push(`lower(gizlets.owner) = lower(${bind(query.owner)})`);
   if (query.host) where.push(`gizlets.repo LIKE ${bind(`${query.host}/%`)}`);
   if (query.ownerUserId) {
@@ -1442,7 +1469,8 @@ export async function exploreTotal(env: Env): Promise<number> {
       return Number(row?.n ?? 0);
     }
   }
-  const row = await queryOne<{ n: number }>(db, `SELECT COUNT(*)::bigint AS n FROM gizlets WHERE discover_web`);
+  const { params, bind } = sqlBinder();
+  const row = await queryOne<{ n: number }>(db, `SELECT COUNT(*)::bigint AS n FROM gizlets WHERE discover_web AND ${notInstallerShelfCondition(bind)}`, params);
   return Number(row?.n ?? 0);
 }
 
@@ -1478,8 +1506,9 @@ export async function exploreFacets(env: Env, query: { q?: string; picks?: boole
   if (query.device) where.push(deviceTarget(query.device));
   const rows = await queryAll<{ kind: Kind; category: string; platform: string; tag: string; total_count: number; listed_count: number }>(
     db,
-    // Launchers are a category of their own, on no platform and with no genre rows, as in
-    // mv_explore_facets (migrations/pg/0021_explore_launcher_shelf.sql).
+    // Launchers are a category of their own, on no platform and with no genre rows; installers are
+    // handheld Store-only and excluded from Web Explore facets, as in mv_explore_facets
+    // (migrations/pg/0025_explore_installer_shelf.sql).
     `WITH canon AS (
        SELECT
          repo,
@@ -1492,7 +1521,9 @@ export async function exploreFacets(env: Env, query: { q?: string; picks?: boole
        WHERE ${where.join(" AND ")}
      ),
      flagged AS (
-       SELECT *, (kind = 'app' AND ccat = 'app' AND ctags && ${bind([...LAUNCHER.tags])}::text[]) AS launcher
+       SELECT *,
+         (kind = 'app' AND ccat = 'app' AND ctags && ${bind([...LAUNCHER.tags])}::text[]) AS launcher,
+         (kind = 'app' AND ccat = 'app' AND ctags && ${bind([...INSTALLER.tags])}::text[]) AS installer
        FROM canon
      ),
      base AS (
@@ -1504,6 +1535,7 @@ export async function exploreFacets(env: Env, query: { q?: string; picks?: boole
          (visibility = 'listed') AS listed,
          ctags
        FROM flagged
+       WHERE NOT (installer AND NOT launcher)
      ),
      gmap(gkind, gcat, raw_tag, genre_id) AS (${GENRE_TAG_MAP_SQL})
      SELECT kind, category, platform, ''::text AS tag,
@@ -1546,6 +1578,7 @@ export async function platformAwesomeCounts(env: Env, filter: DeviceFilter, chan
     pgRead(env),
     `SELECT CASE WHEN gizlets.kind = 'service' THEN 'service'
                  WHEN COALESCE(${genreCondition(LAUNCHER, bind)}, false) THEN 'launcher'
+                 WHEN COALESCE(${genreCondition(INSTALLER, bind)}, false) THEN 'installer'
                  ELSE COALESCE(gizlets.platform, 'native') END AS key,
             COUNT(*)::bigint AS n
        FROM gizlets
@@ -1553,7 +1586,7 @@ export async function platformAwesomeCounts(env: Env, filter: DeviceFilter, chan
       GROUP BY 1`,
     params,
   );
-  const counts = Object.fromEntries([...GAME_PLATFORMS, "service", "launcher"].map((key) => [key, 0]));
+  const counts = Object.fromEntries([...GAME_PLATFORMS, "service", "launcher", "installer"].map((key) => [key, 0]));
   for (const row of rows) {
     if (Object.hasOwn(counts, row.key)) counts[row.key] = Number(row.n);
   }
@@ -1561,7 +1594,12 @@ export async function platformAwesomeCounts(env: Env, filter: DeviceFilter, chan
 }
 
 /** Home and featured lists. Only the ordinary shelves are truncated. */
-export async function featured(env: Env, filter: DeviceFilter = {}, channel?: Channel) {
+export async function featured(
+  env: Env,
+  filter: DeviceFilter = {},
+  channel?: Channel,
+  options: { excludeGenres?: readonly Genre[] } = {},
+) {
   const db = pgRead(env);
   const run = async (
     extra: (bind: (v: unknown) => string) => string,
@@ -1574,6 +1612,15 @@ export async function featured(env: Env, filter: DeviceFilter = {}, channel?: Ch
       ? qualityCatalogSql({ ...filter, scope: filter.target ? "device" : "web" }, channel, bind)
       : null;
     const conds = [publicListed("gizlets", channel), ...deviceConditions("gizlets", filter, bind, channel)];
+    if (options.excludeGenres?.length) {
+      conds.push(
+        ...options.excludeGenres.map((genre) =>
+          genre === INSTALLER && !options.excludeGenres?.includes(LAUNCHER)
+            ? notInstallerShelfCondition(bind)
+            : notGenreCondition(genre, bind),
+        ),
+      );
+    }
     const add = extra(bind);
     if (add) conds.push(add);
     const rows = await queryAll(
@@ -1587,8 +1634,8 @@ export async function featured(env: Env, filter: DeviceFilter = {}, channel?: Ch
   const [heroRows, topRows, games, apps, rankedServices, recent, popular, platform_awesome_counts] = await Promise.all([
     run(() => "gizlets.hero = true", rankOrder, undefined, true),
     run(() => "", rankOrder, 24, true),
-    run((bind) => appCategoryCondition("game", bind), rankOrder, 24, true),
-    run((bind) => appCategoryCondition("app", bind), rankOrder, 24, true),
+    run((bind) => `${appCategoryCondition("game", bind)} AND ${notGenreCondition(LAUNCHER, bind)} AND ${notGenreCondition(INSTALLER, bind)}`, rankOrder, 24, true),
+    run((bind) => `${appCategoryCondition("app", bind)} AND ${notGenreCondition(LAUNCHER, bind)} AND ${notGenreCondition(INSTALLER, bind)}`, rankOrder, 24, true),
     run(() => `gizlets.kind = 'service'`, rankOrder, 24, true),
     run(() => "", `gizlets.updated_at DESC, gizlets.repo ASC`, 12),
     run(() => `gizlets.downloads > 0`, `gizlets.downloads DESC, gizlets.updated_at DESC, gizlets.repo ASC`, 12),
