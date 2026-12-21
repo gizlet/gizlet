@@ -8,7 +8,7 @@ export function mount(root, signal) {
   const about = root.querySelector("#device-about");
   const allow = form.querySelector('button[value="approve"]');
   const allowText = allow.textContent;
-  /** What a launcher or an agent asks for (src/auth.ts DEVICE_CLIENTS); handhelds need no words. */
+  /** What a device or agent asks for (src/auth.ts DEVICE_CLIENTS). */
   const describe = (status) => {
     const text = t.deviceAbout?.[status?.client_id];
     about.textContent = text ?? "";

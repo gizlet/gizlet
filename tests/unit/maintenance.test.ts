@@ -52,7 +52,7 @@ test("Fame handles backfill, both pending kinds and settlement when due", async 
   assert.ok(season?.settled_at);
 });
 
-test("each cleanup tick tries both queues on one pool even after a cloud failure", async (t) => {
+test("each cleanup tick tries all maintenance queues on one pool even after a cloud failure", async (t) => {
   const env = { HYPERDRIVE: { connectionString: "postgres://localhost:1" } } as Env;
   const errors = t.mock.method(console, "error", () => {});
   const scans: pg.Pool[] = [];
@@ -61,14 +61,16 @@ test("each cleanup tick tries both queues on one pool even after a cloud failure
       scans.push(this);
       throw Error("cloud unavailable");
     }
-    if (sql.includes("UPDATE account_deletion_cleanup")) scans.push(this);
-    return { rows: [] };
+    if (sql.includes("UPDATE account_deletion_cleanup") || sql.includes('DELETE FROM "lanGatewayPeer"')) scans.push(this);
+    return { rows: [], rowCount: 0 };
   });
   await cleanup(env);
   await cleanup(env);
-  assert.equal(scans.length, 4);
+  assert.equal(scans.length, 6);
   assert.equal(scans[0], scans[1]);
-  assert.equal(scans[2], scans[3]);
-  assert.notEqual(scans[0], scans[2]);
+  assert.equal(scans[1], scans[2]);
+  assert.equal(scans[3], scans[4]);
+  assert.equal(scans[4], scans[5]);
+  assert.notEqual(scans[0], scans[3]);
   assert.deepEqual(errors.mock.calls.map(c => c.arguments.slice(0, 2)), [["cleanup failed", "cloud"], ["cleanup failed", "cloud"]]);
 });

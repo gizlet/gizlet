@@ -137,10 +137,19 @@ HTTP 201
 jsonpath "$.gateway_id" == "{{gw_id}}"
 jsonpath "$.status" == "pending_admin"
 
-# Pending member cannot connect or self-approve
+# Pending member cannot connect, self-approve, or report/list peer endpoints
 POST {{base}}/api/v1/gateways/{{gw_id}}/connect
 Authorization: Bearer {{alice_os}}
 {}
+HTTP 403
+
+PUT {{base}}/api/v1/gateways/{{gw_id}}/peers/me
+Authorization: Bearer {{alice_os}}
+{"endpoint_id": "3333333333333333333333333333333333333333333333333333333333333333", "direct_addrs": ["203.0.113.10:54321"]}
+HTTP 403
+
+GET {{base}}/api/v1/gateways/{{gw_id}}/peers
+Authorization: Bearer {{alice_os}}
 HTTP 403
 
 POST {{base}}/api/v1/gateways/{{gw_id}}/members/{{alice_id}}/approve
@@ -231,6 +240,99 @@ jsonpath "$.ticket" split "." nth 1 base64UrlSafeDecode decode "utf-8" jsonpath 
 jsonpath "$.ticket" split "." nth 1 base64UrlSafeDecode decode "utf-8" jsonpath "$.client" == "gizlet-os"
 jsonpath "$.ticket" split "." nth 1 base64UrlSafeDecode decode "utf-8" jsonpath "$.rev" == 1
 
+# --- Alice reports peer endpoints (standalone PUT + inline /connect), Owner queries GET /peers ---
+# Validation & authorization checks
+PUT {{base}}/api/v1/gateways/{{gw_id}}/peers/me
+Authorization: Bearer {{alice_os}}
+{"endpoint_id": "3333333333333333333333333333333333333333333333333333333333333333", "direct_addrs": []}
+HTTP 400
+[Asserts]
+jsonpath "$.error.code" == "bad_direct_addrs"
+
+PUT {{base}}/api/v1/gateways/{{gw_id}}/peers/me
+Authorization: Bearer {{alice_os}}
+{"endpoint_id": "3333333333333333333333333333333333333333333333333333333333333333", "direct_addrs": ["10.199.1.5:54321"]}
+HTTP 400
+[Asserts]
+jsonpath "$.error.code" == "bad_direct_addrs"
+
+PUT {{base}}/api/v1/gateways/{{gw_id}}/peers/me
+Origin: null
+Authorization: Bearer {{alice_os}}
+{"endpoint_id": "3333333333333333333333333333333333333333333333333333333333333333", "direct_addrs": ["203.0.113.10:54321"]}
+HTTP 403
+[Asserts]
+jsonpath "$.error.code" == "invalid_origin"
+
+PUT {{base}}/api/v1/gateways/{{gw_id}}/peers/me
+Authorization: Bearer {{alice_os}}
+{"endpoint_id": "3333333333333333333333333333333333333333333333333333333333333333", "direct_addrs": ["203.0.113.10:54321", "[240e:390::2]:54321"]}
+HTTP 200
+[Asserts]
+header "cache-control" == "no-store"
+jsonpath "$.gateway_id" == "{{gw_id}}"
+jsonpath "$.endpoint_id" == "3333333333333333333333333333333333333333333333333333333333333333"
+jsonpath "$.direct_addrs[0]" == "203.0.113.10:54321"
+jsonpath "$.direct_addrs[1]" == "[240e:390::2]:54321"
+jsonpath "$.ttl_seconds" == 120
+
+# Non-admin active member cannot list peer endpoints
+GET {{base}}/api/v1/gateways/{{gw_id}}/peers
+Authorization: Bearer {{alice_os}}
+HTTP 403
+
+# Partial/malformed peer payload on /connect is rejected
+POST {{base}}/api/v1/gateways/{{gw_id}}/connect
+Authorization: Bearer {{alice_os}}
+{"endpoint_id": "4444444444444444444444444444444444444444444444444444444444444444"}
+HTTP 400
+[Asserts]
+jsonpath "$.error.code" == "bad_direct_addrs"
+
+# Inline peer reporting on /connect registers second endpoint in one round trip
+POST {{base}}/api/v1/gateways/{{gw_id}}/connect
+Authorization: Bearer {{alice_os}}
+{"endpoint_id": "4444444444444444444444444444444444444444444444444444444444444444", "direct_addrs": ["203.0.113.10:54322"]}
+HTTP 200
+[Asserts]
+header "cache-control" == "no-store"
+jsonpath "$.gateway.id" == "{{gw_id}}"
+jsonpath "$.peer.endpoint_id" == "4444444444444444444444444444444444444444444444444444444444444444"
+jsonpath "$.peer.direct_addrs[0]" == "203.0.113.10:54322"
+jsonpath "$.peer.ttl_seconds" == 120
+
+# Owner queries GET /peers and sees both of Alice's active endpoints
+GET {{base}}/api/v1/gateways/{{gw_id}}/peers
+Authorization: Bearer {{owner_web}}
+HTTP 200
+[Asserts]
+header "cache-control" == "no-store"
+jsonpath "$.gateway_id" == "{{gw_id}}"
+jsonpath "$.ttl_seconds" == 120
+jsonpath "$.peers" count == 2
+jsonpath "$.peers[?(@.endpoint_id == '3333333333333333333333333333333333333333333333333333333333333333')].handle" contains "gwalice{{run}}"
+jsonpath "$.peers[?(@.endpoint_id == '3333333333333333333333333333333333333333333333333333333333333333')].client" contains "gizlet-os"
+
+# Owner's heartbeat PUT /endpoint also carries active peer endpoints
+PUT {{base}}/api/v1/gateways/{{gw_id}}/endpoint
+Authorization: Bearer {{owner_web}}
+{"endpoint_id": "2222222222222222222222222222222222222222222222222222222222222222", "direct_addrs": ["203.0.113.99:51821"]}
+HTTP 200
+[Asserts]
+jsonpath "$.peers" count == 2
+
+# Alice deletes one specific endpoint -> count drops to 1
+DELETE {{base}}/api/v1/gateways/{{gw_id}}/peers/me?endpoint_id=4444444444444444444444444444444444444444444444444444444444444444
+Authorization: Bearer {{alice_os}}
+HTTP 204
+
+GET {{base}}/api/v1/gateways/{{gw_id}}/peers
+Authorization: Bearer {{owner_web}}
+HTTP 200
+[Asserts]
+jsonpath "$.peers" count == 1
+jsonpath "$.peers[0].endpoint_id" == "3333333333333333333333333333333333333333333333333333333333333333"
+
 # Non-admin does not see join_code in GET /api/v1/me/gateways
 GET {{base}}/api/v1/me/gateways
 Authorization: Bearer {{alice_os}}
@@ -274,7 +376,7 @@ HTTP 403
 [Asserts]
 jsonpath "$.error.code" == "kicked"
 
-# Host heartbeat receives kicked list
+# Host heartbeat receives kicked list and Alice's peer endpoints were cleared on kick
 PUT {{base}}/api/v1/gateways/{{gw_id}}/endpoint
 Authorization: Bearer {{owner_web}}
 {"endpoint_id": "2222222222222222222222222222222222222222222222222222222222222222", "direct_addrs": ["203.0.113.99:51821"]}
@@ -284,6 +386,13 @@ jsonpath "$.rev" == 2
 jsonpath "$.shared" == false
 jsonpath "$.kicked[0].user_id" == "{{alice_id}}"
 jsonpath "$.kicked[0].kicked_at" isInteger
+jsonpath "$.peers" count == 0
+
+GET {{base}}/api/v1/gateways/{{gw_id}}/peers
+Authorization: Bearer {{owner_web}}
+HTTP 200
+[Asserts]
+jsonpath "$.peers" count == 0
 
 # Owner re-invites Alice -> pending_user, rev bumps to 3 -> Alice sees invite & accepts
 POST {{base}}/api/v1/gateways/{{gw_id}}/invite
@@ -307,6 +416,28 @@ Authorization: Bearer {{alice_os}}
 HTTP 200
 [Asserts]
 jsonpath "$.status" == "active"
+
+# Re-admitted Alice can report again; DELETE /peers/me without endpoint_id clears all her endpoints
+PUT {{base}}/api/v1/gateways/{{gw_id}}/peers/me
+Authorization: Bearer {{alice_os}}
+{"endpoint_id": "5555555555555555555555555555555555555555555555555555555555555555", "direct_addrs": ["203.0.113.10:54325"]}
+HTTP 200
+
+DELETE {{base}}/api/v1/gateways/{{gw_id}}/peers/me?endpoint_id=not-hex
+Authorization: Bearer {{alice_os}}
+HTTP 400
+[Asserts]
+jsonpath "$.error.code" == "bad_endpoint_id"
+
+DELETE {{base}}/api/v1/gateways/{{gw_id}}/peers/me
+Authorization: Bearer {{alice_os}}
+HTTP 204
+
+GET {{base}}/api/v1/gateways/{{gw_id}}/peers
+Authorization: Bearer {{owner_web}}
+HTTP 200
+[Asserts]
+jsonpath "$.peers" count == 0
 
 # --- Host stops immediately -> Alice gets 409 gateway_offline ---
 DELETE {{base}}/api/v1/gateways/{{gw_id}}/endpoint?endpoint_id=2222222222222222222222222222222222222222222222222222222222222222

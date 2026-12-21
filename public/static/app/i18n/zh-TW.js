@@ -1241,7 +1241,9 @@ export default {
     lanOpening: "正在打開…",
     deviceAbout: {
       "gizlet-publish": "電腦上的 agent 或腳本請求發布你的 gizlet：上傳 build 與設定正式版。它不能修改帳號、查看雲端存檔，也不能使用 AI 額度，90 天不用自動失效。",
-      "gizlet-desktop": "Mac 或 Windows 上的 Gizlet 啟動器請求登入你的帳號，用來發布你的託管 gizlet。",
+      "gizlet-desktop": "Mac 或 Windows 上的 Gizlet 啟動器請求登入你的帳號，用於發布託管 gizlet，並在託管虛擬區域網路時上報電腦的公網 UDP Endpoint 用於直連。",
+      "gizlet-os": "一部 Gizlet 掌機請求登入你的帳號。連接虛擬區域網路時，它會上報自身的公網 UDP Endpoint 用於建立直連。",
+      "gizlet-cli": "Gizlet CLI 請求登入你的帳號。使用虛擬區域網路時，它會上報自身的公網 UDP Endpoint 用於建立直連。",
     },
     requestFailed: "發生錯誤（{status}）。",
     nav: { failed: "頁面沒有載入。", offline: "你已離線，這個頁面沒有儲存在這部裝置上。", retry: "重試" },

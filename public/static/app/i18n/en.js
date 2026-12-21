@@ -1244,7 +1244,9 @@ export default {
     lanOpening: "Opening…",
     deviceAbout: {
       "gizlet-publish": "An agent or script on a computer asks to publish your gizlets: upload builds and set stable releases. It cannot change your account, read your cloud saves or use your AI credits, and it ends after 90 days unused.",
-      "gizlet-desktop": "The Gizlet Launcher on a Mac or PC asks to sign in to your account, to publish your hosted gizlets.",
+      "gizlet-desktop": "The Gizlet Launcher on a Mac or PC asks to sign in to your account, to publish your hosted gizlets and report your computer's public UDP endpoint when hosting a Virtual LAN.",
+      "gizlet-os": "A Gizlet handheld asks to sign in to your account. When you connect to a Virtual LAN, it reports its public UDP endpoint to enable direct connections.",
+      "gizlet-cli": "The Gizlet CLI asks to sign in to your account. When used with Virtual LAN, it reports its public UDP endpoint for direct connections.",
     },
     requestFailed: "Something went wrong ({status}).",
     nav: { failed: "This page did not load.", offline: "You are offline, and this page is not saved on this device.", retry: "Try again" },

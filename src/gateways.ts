@@ -5,7 +5,8 @@
  *
  * Control plane only: gizlet.io never carries data-plane traffic and stores no device IDs or IP
  * leases. Tables `"lanGateway"` and `"lanGatewayMember"` are created in migration
- * `migrations/pg/0014_lan_gateways.sql`.
+ * `migrations/pg/0014_lan_gateways.sql`, and `"lanGatewayPeer"` (ephemeral member endpoints for
+ * zero-relay UDP hole-punching) in `migrations/pg/0024_lan_gateway_peers.sql`.
  */
 import type { Pool, PoolClient } from "pg";
 import type { Env } from "./env";
@@ -23,6 +24,9 @@ export const DEFAULT_MAX_DEVICES = 32;
 export const MIN_MAX_DEVICES = 2;
 export const MAX_MAX_DEVICES = 253;
 export const HOST_ONLINE_MS = 120_000;
+export const PEER_ENDPOINT_TTL_MS = 120_000;
+export const MAX_PEERS_PER_USER = 8;
+export const MAX_GATEWAY_PEERS = 256;
 export const MAX_DIRECT_ADDRS = 16;
 
 export const ENDPOINT_ID = /^[0-9a-f]{64}$/;
@@ -96,6 +100,25 @@ export interface GatewayMemberView {
   kicked_at: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface GatewayPeerEndpoint {
+  user_id: string;
+  handle: string | null;
+  name: string;
+  client: GatewayClientKind;
+  endpoint_id: string;
+  direct_addrs: string[];
+  seen_at: string;
+}
+
+export interface GatewayPeerRegistration {
+  gateway_id: string;
+  endpoint_id: string;
+  direct_addrs: string[];
+  seen_at: string;
+  expires_at: string;
+  ttl_seconds: number;
 }
 
 /** Normalize and validate a Gateway display name (1..48 visible characters). */
@@ -185,6 +208,12 @@ export function parseDirectAddrs(v: unknown): string[] | null {
     if (!out.includes(normalized)) out.push(normalized);
   }
   return out;
+}
+
+/** Validate a non-empty list of 1..16 peer direct socket addresses for hole-punching. */
+export function parsePeerDirectAddrs(v: unknown): string[] | null {
+  const out = parseDirectAddrs(v);
+  return out && out.length > 0 ? out : null;
 }
 
 /** Parse JSON-encoded `hostDirectAddrs` safely. */
@@ -770,21 +799,199 @@ export async function removeGatewayMember(
             WHERE "gatewayId" = $1 AND "userId" = $2`,
           [gatewayId, targetUserId],
         );
+        await client.query(`DELETE FROM "lanGatewayPeer" WHERE "gatewayId" = $1 AND "userId" = $2`, [gatewayId, targetUserId]);
         const revRes = await client.query<{ rev: number }>(
           `UPDATE "lanGateway" SET "rev" = "rev" + 1, "updatedAt" = now() WHERE "id" = $1 RETURNING "rev"`,
           [gatewayId],
         );
         return { action: "kicked", rev: Number(revRes.rows[0]!.rev) };
       }
+      await client.query(`DELETE FROM "lanGatewayPeer" WHERE "gatewayId" = $1 AND "userId" = $2`, [gatewayId, targetUserId]);
       await client.query(`DELETE FROM "lanGatewayMember" WHERE "gatewayId" = $1 AND "userId" = $2`, [gatewayId, targetUserId]);
       return { action: "removed", rev: Number(gw.rev) };
     }
 
     // Self-removal: kicked members may not erase their own kick record.
     if (target.status === "kicked") return { problem: "forbidden" };
+    await client.query(`DELETE FROM "lanGatewayPeer" WHERE "gatewayId" = $1 AND "userId" = $2`, [gatewayId, targetUserId]);
     await client.query(`DELETE FROM "lanGatewayMember" WHERE "gatewayId" = $1 AND "userId" = $2`, [gatewayId, targetUserId]);
     return { action: "removed", rev: Number(gw.rev) };
   });
+}
+
+function normalizeClientKind(raw: string): GatewayClientKind {
+  return raw === "gizlet-os" || raw === "gizlet-desktop" || raw === "gizlet-cli" ? raw : "gizlet-cli";
+}
+
+async function queryActivePeers(
+  db: Db,
+  gatewayId: string,
+  excludeEndpointId: string | null,
+  now: number,
+): Promise<GatewayPeerEndpoint[]> {
+  const cutoff = new Date(now - PEER_ENDPOINT_TTL_MS);
+  const { rows } = await db.query<{
+    userId: string;
+    handle: string | null;
+    name: string;
+    client: string;
+    endpointId: string;
+    directAddrs: string;
+    seenAt: Date;
+  }>(
+    `SELECT p."userId", u.handle, u.name, p."client", p."endpointId", p."directAddrs", p."seenAt"
+       FROM "lanGatewayPeer" p
+       JOIN "lanGatewayMember" m
+         ON m."gatewayId" = p."gatewayId"
+        AND m."userId" = p."userId"
+        AND m."status" = 'active'
+       JOIN "user" u ON u.id = p."userId"
+      WHERE p."gatewayId" = $1
+        AND p."seenAt" >= $2
+        AND ($3::text IS NULL OR p."endpointId" <> $3)
+      ORDER BY p."seenAt" DESC, p."endpointId" ASC
+      LIMIT $4`,
+    [gatewayId, cutoff, excludeEndpointId, MAX_GATEWAY_PEERS],
+  );
+  return rows.map((r) => ({
+    user_id: r.userId,
+    handle: r.handle ?? null,
+    name: r.name,
+    client: normalizeClientKind(r.client),
+    endpoint_id: r.endpointId,
+    direct_addrs: storedDirectAddrs(r.directAddrs),
+    seen_at: iso(r.seenAt),
+  }));
+}
+
+async function savePeerEndpoint(
+  client: PoolClient,
+  gatewayId: string,
+  userId: string,
+  clientKind: GatewayClientKind,
+  endpointId: string,
+  directAddrs: string[],
+  now: number,
+): Promise<GatewayPeerRegistration> {
+  const seenAt = new Date(now);
+  const cutoff = new Date(now - PEER_ENDPOINT_TTL_MS);
+  await client.query(
+    `DELETE FROM "lanGatewayPeer"
+      WHERE "gatewayId" = $1 AND "userId" = $2 AND "seenAt" < $3`,
+    [gatewayId, userId, cutoff],
+  );
+  await client.query(
+    `INSERT INTO "lanGatewayPeer" ("gatewayId", "userId", "endpointId", "directAddrs", "client", "seenAt")
+     VALUES ($1, $2, $3, $4, $5, $6)
+     ON CONFLICT ("gatewayId", "userId", "endpointId") DO UPDATE
+       SET "directAddrs" = EXCLUDED."directAddrs",
+           "client" = EXCLUDED."client",
+           "seenAt" = EXCLUDED."seenAt"`,
+    [gatewayId, userId, endpointId, JSON.stringify(directAddrs), clientKind, seenAt],
+  );
+  await client.query(
+    `DELETE FROM "lanGatewayPeer"
+      WHERE "gatewayId" = $1
+        AND "userId" = $2
+        AND "endpointId" NOT IN (
+          SELECT "endpointId"
+            FROM "lanGatewayPeer"
+           WHERE "gatewayId" = $1 AND "userId" = $2
+           ORDER BY ("endpointId" = $4) DESC, "seenAt" DESC, "endpointId" DESC
+           LIMIT $3
+        )`,
+    [gatewayId, userId, MAX_PEERS_PER_USER, endpointId],
+  );
+  return {
+    gateway_id: gatewayId,
+    endpoint_id: endpointId,
+    direct_addrs: directAddrs,
+    seen_at: iso(seenAt),
+    expires_at: iso(new Date(now + PEER_ENDPOINT_TTL_MS)),
+    ttl_seconds: Math.floor(PEER_ENDPOINT_TTL_MS / 1000),
+  };
+}
+
+/** Register or refresh an active member device's ephemeral UDP direct endpoints for hole-punching. */
+export async function upsertGatewayPeerEndpoint(
+  pool: Pool,
+  callerUserId: string,
+  clientKind: GatewayClientKind,
+  gatewayId: string,
+  input: { endpointId: string; directAddrs: string[] },
+  now = Date.now(),
+): Promise<GatewayPeerRegistration | { problem: "not_found" | "forbidden" | "bad_direct_addrs" }> {
+  if (input.directAddrs.length === 0) return { problem: "bad_direct_addrs" };
+  return withTransaction(pool, async (client) => {
+    const gwRes = await client.query<{ id: string }>(`SELECT "id" FROM "lanGateway" WHERE "id" = $1 FOR SHARE`, [gatewayId]);
+    if (!gwRes.rows[0]) return { problem: "not_found" };
+
+    const memRes = await client.query<{ status: GatewayMemberStatus }>(
+      `SELECT "status" FROM "lanGatewayMember" WHERE "gatewayId" = $1 AND "userId" = $2 FOR UPDATE`,
+      [gatewayId, callerUserId],
+    );
+    if (memRes.rows[0]?.status !== "active") return { problem: "forbidden" };
+
+    return savePeerEndpoint(client, gatewayId, callerUserId, clientKind, input.endpointId, input.directAddrs, now);
+  });
+}
+
+/** Clear one or all of the calling member's reported peer endpoints on a Gateway. */
+export async function clearGatewayPeerEndpoint(
+  pool: Pool,
+  callerUserId: string,
+  gatewayId: string,
+  endpointId?: string,
+): Promise<{ ok: true } | { problem: "not_found" | "forbidden" }> {
+  return withTransaction(pool, async (client) => {
+    const gwRes = await client.query<{ id: string }>(`SELECT "id" FROM "lanGateway" WHERE "id" = $1 FOR SHARE`, [gatewayId]);
+    if (!gwRes.rows[0]) return { problem: "not_found" };
+
+    const memRes = await client.query<{ status: GatewayMemberStatus }>(
+      `SELECT "status" FROM "lanGatewayMember" WHERE "gatewayId" = $1 AND "userId" = $2 FOR UPDATE`,
+      [gatewayId, callerUserId],
+    );
+    if (memRes.rows[0]?.status !== "active") return { problem: "forbidden" };
+
+    if (endpointId) {
+      await client.query(
+        `DELETE FROM "lanGatewayPeer" WHERE "gatewayId" = $1 AND "userId" = $2 AND "endpointId" = $3`,
+        [gatewayId, callerUserId, endpointId],
+      );
+    } else {
+      await client.query(`DELETE FROM "lanGatewayPeer" WHERE "gatewayId" = $1 AND "userId" = $2`, [gatewayId, callerUserId]);
+    }
+    return { ok: true };
+  });
+}
+
+/** List all currently fresh peer direct endpoints reported by active members (admin only). */
+export async function listGatewayPeers(
+  pool: Pool,
+  callerUserId: string,
+  gatewayId: string,
+  now = Date.now(),
+): Promise<
+  | { gateway_id: string; rev: number; ttl_seconds: number; peers: GatewayPeerEndpoint[] }
+  | { problem: "not_found" | "forbidden" }
+> {
+  const authz = await requireAdmin(pool, gatewayId, callerUserId, false);
+  if ("problem" in authz) return authz;
+  const excludeHost = isHostOnline(authz.gateway.hostEndpointId, authz.gateway.hostSeenAt, now) ? authz.gateway.hostEndpointId : null;
+  const peers = await queryActivePeers(pool, gatewayId, excludeHost, now);
+  return {
+    gateway_id: authz.gateway.id,
+    rev: Number(authz.gateway.rev),
+    ttl_seconds: Math.floor(PEER_ENDPOINT_TTL_MS / 1000),
+    peers,
+  };
+}
+
+/** Remove expired peer endpoint announcements across all Gateways (called by scheduled cleanup). */
+export async function pruneExpiredGatewayPeers(pool: Pool, now = Date.now()): Promise<number> {
+  const cutoff = new Date(now - PEER_ENDPOINT_TTL_MS);
+  const res = await pool.query(`DELETE FROM "lanGatewayPeer" WHERE "seenAt" < $1`, [cutoff]);
+  return res.rowCount ?? 0;
 }
 
 /** Register or heartbeat the active Gateway Host's direct Iroh endpoint (single-active-host lock). */
@@ -803,6 +1010,7 @@ export async function upsertGatewayEndpoint(
       owner_user_id: string;
       shared: boolean;
       kicked: Array<{ user_id: string; kicked_at: number }>;
+      peers: GatewayPeerEndpoint[];
     }
   | { problem: "not_found" | "forbidden" }
   | { problem: "host_conflict"; host_endpoint_id: string; host_seen_at: string }
@@ -832,21 +1040,20 @@ export async function upsertGatewayEndpoint(
       [gatewayId, sessionId, input.endpointId, JSON.stringify(input.directAddrs)],
     );
 
-    const [kickedRes, sharedRes] = await Promise.all([
-      client.query<{ userId: string; kickedAt: Date }>(
-        `SELECT "userId", "kickedAt" FROM "lanGatewayMember"
-          WHERE "gatewayId" = $1 AND "status" = 'kicked' AND "kickedAt" IS NOT NULL
-          ORDER BY "kickedAt" DESC`,
-        [gatewayId],
-      ),
-      client.query<{ shared: boolean }>(
-        `SELECT EXISTS (
-           SELECT 1 FROM "lanGatewayMember"
-            WHERE "gatewayId" = $1 AND "status" = 'active' AND "userId" <> $2
-         ) AS "shared"`,
-        [gatewayId, gw.ownerUserId],
-      ),
-    ]);
+    const kickedRes = await client.query<{ userId: string; kickedAt: Date }>(
+      `SELECT "userId", "kickedAt" FROM "lanGatewayMember"
+        WHERE "gatewayId" = $1 AND "status" = 'kicked' AND "kickedAt" IS NOT NULL
+        ORDER BY "kickedAt" DESC`,
+      [gatewayId],
+    );
+    const sharedRes = await client.query<{ shared: boolean }>(
+      `SELECT EXISTS (
+         SELECT 1 FROM "lanGatewayMember"
+          WHERE "gatewayId" = $1 AND "status" = 'active' AND "userId" <> $2
+       ) AS "shared"`,
+      [gatewayId, gw.ownerUserId],
+    );
+    const peers = await queryActivePeers(client, gatewayId, input.endpointId, now);
 
     return {
       subnet_v4: SUBNET_V4,
@@ -858,6 +1065,7 @@ export async function upsertGatewayEndpoint(
         user_id: r.userId,
         kicked_at: Math.floor(new Date(r.kickedAt).getTime() / 1000),
       })),
+      peers,
     };
   });
 }
@@ -891,14 +1099,18 @@ export async function clearGatewayEndpoint(
   });
 }
 
-/** Look up an online Gateway's direct addresses and issue a 5-minute EdDSA admission ticket for an active member. */
+/**
+ * Look up an online Gateway's direct addresses and issue a 5-minute EdDSA admission ticket for an
+ * active member. When `peer` is provided, also records the member device's ephemeral UDP direct
+ * endpoints for zero-relay hole-punching in the same request.
+ */
 export async function connectToGateway(
   env: Env,
   pool: Pool,
   user: { id: string; name: string; githubLogin?: string | null; handle?: string | null },
-  client: GatewayClientKind,
+  clientKind: GatewayClientKind,
   gatewayId: string,
-  now = Date.now(),
+  opts: { now?: number; peer?: { endpointId: string; directAddrs: string[] } } = {},
 ): Promise<
   | {
       gateway: {
@@ -910,12 +1122,15 @@ export async function connectToGateway(
         direct_addrs: string[];
       };
       ticket: string;
+      peer?: GatewayPeerRegistration;
     }
-  | { problem: "unavailable" | "not_found" | "forbidden" | "gateway_offline" }
+  | { problem: "unavailable" | "not_found" | "forbidden" | "gateway_offline" | "bad_direct_addrs" }
 > {
   if (!env.LAN_TICKET_KEY) return { problem: "unavailable" };
+  if (opts.peer && opts.peer.directAddrs.length === 0) return { problem: "bad_direct_addrs" };
+  const now = opts.now ?? Date.now();
 
-  const gwRes = await pool.query<{
+  type GwRow = {
     id: string;
     name: string;
     ownerUserId: string;
@@ -924,24 +1139,63 @@ export async function connectToGateway(
     hostDirectAddrs: string | null;
     hostSeenAt: Date | null;
     shared: boolean;
-  }>(
-    `SELECT g."id", g."name", g."ownerUserId", g."rev", g."hostEndpointId", g."hostDirectAddrs", g."hostSeenAt",
+  };
+
+  const lookupSql = `SELECT g."id", g."name", g."ownerUserId", g."rev", g."hostEndpointId", g."hostDirectAddrs", g."hostSeenAt",
             EXISTS (SELECT 1 FROM "lanGatewayMember" x WHERE x."gatewayId" = g."id" AND x."status" = 'active' AND x."userId" <> g."ownerUserId") AS "shared"
        FROM "lanGateway" g
-      WHERE g."id" = $1`,
-    [gatewayId],
-  );
-  const gw = gwRes.rows[0];
-  if (!gw) return { problem: "not_found" };
+      WHERE g."id" = $1`;
 
-  const memRes = await pool.query<{ status: GatewayMemberStatus }>(
-    `SELECT "status" FROM "lanGatewayMember" WHERE "gatewayId" = $1 AND "userId" = $2`,
-    [gatewayId, user.id],
-  );
-  if (memRes.rows[0]?.status !== "active") return { problem: "forbidden" };
+  let gw: GwRow;
+  let registeredPeer: GatewayPeerRegistration | undefined;
 
-  if (!isHostOnline(gw.hostEndpointId, gw.hostSeenAt, now) || !gw.hostEndpointId) {
-    return { problem: "gateway_offline" };
+  if (opts.peer) {
+    const peerInput = opts.peer;
+    type ConnectTx = { gw: GwRow; peer: GatewayPeerRegistration } | { problem: "not_found" | "forbidden" | "gateway_offline" };
+    const tx = await withTransaction<ConnectTx>(pool, async (txClient) => {
+      const gwRes = await txClient.query<GwRow>(`${lookupSql} FOR SHARE OF g`, [gatewayId]);
+      const found = gwRes.rows[0];
+      if (!found) return { problem: "not_found" };
+
+      const memRes = await txClient.query<{ status: GatewayMemberStatus }>(
+        `SELECT "status" FROM "lanGatewayMember" WHERE "gatewayId" = $1 AND "userId" = $2 FOR UPDATE`,
+        [gatewayId, user.id],
+      );
+      if (memRes.rows[0]?.status !== "active") return { problem: "forbidden" };
+
+      if (!isHostOnline(found.hostEndpointId, found.hostSeenAt, now) || !found.hostEndpointId) {
+        return { problem: "gateway_offline" };
+      }
+
+      const peer = await savePeerEndpoint(
+        txClient,
+        gatewayId,
+        user.id,
+        clientKind,
+        peerInput.endpointId,
+        peerInput.directAddrs,
+        now,
+      );
+      return { gw: found, peer };
+    });
+    if ("problem" in tx) return tx;
+    gw = tx.gw;
+    registeredPeer = tx.peer;
+  } else {
+    const gwRes = await pool.query<GwRow>(lookupSql, [gatewayId]);
+    const found = gwRes.rows[0];
+    if (!found) return { problem: "not_found" };
+
+    const memRes = await pool.query<{ status: GatewayMemberStatus }>(
+      `SELECT "status" FROM "lanGatewayMember" WHERE "gatewayId" = $1 AND "userId" = $2`,
+      [gatewayId, user.id],
+    );
+    if (memRes.rows[0]?.status !== "active") return { problem: "forbidden" };
+
+    if (!isHostOnline(found.hostEndpointId, found.hostSeenAt, now) || !found.hostEndpointId) {
+      return { problem: "gateway_offline" };
+    }
+    gw = found;
   }
 
   const ensured = await ensureHandle(env, pool, { id: user.id, githubLogin: user.githubLogin ?? null, handle: user.handle ?? null });
@@ -952,7 +1206,7 @@ export async function connectToGateway(
     gatewayId: gw.id,
     sub: user.id,
     handle,
-    client,
+    client: clientKind,
     rev: Number(gw.rev),
   });
 
@@ -962,9 +1216,10 @@ export async function connectToGateway(
       name: gw.name,
       owner_user_id: gw.ownerUserId,
       shared: Boolean(gw.shared),
-      endpoint_id: gw.hostEndpointId,
+      endpoint_id: gw.hostEndpointId!,
       direct_addrs: storedDirectAddrs(gw.hostDirectAddrs),
     },
     ticket,
+    ...(registeredPeer ? { peer: registeredPeer } : {}),
   };
 }
