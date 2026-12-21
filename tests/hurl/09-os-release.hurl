@@ -29,6 +29,8 @@ xpath "count(//li[@id='step-2']//a[@href='/assets/windows/latest/x64'])" == 1
 xpath "string(//li[@id='step-3']//div[@class='image-pick']/b)" == "R36 镜像"
 xpath "string(//li[@id='step-3']//div[@class='image-pick'])" contains "R36MAX2"
 xpath "string(//li[@id='step-3']//div[@class='image-pick'])" contains "Kinhank K36"
+xpath "string(//li[@id='step-3']//div[@class='image-pick'])" contains "Powkiddy RGB20S"
+xpath "string(//li[@id='step-3']//div[@class='image-pick'])" contains "Powkiddy RGB10X"
 body contains "质子 OS 发布版本 <b>v0.2.10</b>"
 xpath "count(//a[contains(@href, '.img.gz')])" == 1
 xpath "string(//li[@id='step-3']//details[@class='manual']//a[contains(@href, '.img.gz')]/@href)" == "https://gizlet.io/assets/releases/v0.2.10/soc/rockchip/rk3326/gizlet-os-rk3326.img.gz"
@@ -57,6 +59,23 @@ xpath "string(//details[@class='manual']//a[contains(@href, '.img.gz')]/@href)" 
 xpath "string(//details[@class='manual']//a[contains(@href, 'SHA256SUMS')]/@href)" == "https://gizlet.io/assets/releases/v0.2.10/soc/rockchip/rk3326/SHA256SUMS"
 body contains "Gizlet OS release <b>v0.2.10</b>"
 xpath "string(//li[@id='step-4']//dl[@class='boot-notes'])" contains "1024×768"
+
+# Powkiddy RK3326 handhelds use the shared R36 image with manual Start board selection.
+GET {{base}}/install/rgb20s?lang=en
+HTTP 200
+[Asserts]
+xpath "string(//h1)" == "Powkiddy RGB20S"
+xpath "string(//li[@id='step-3']//div[@class='image-pick']/b)" == "R36 image"
+xpath "count(//details[@class='manual']//a[contains(@href, '.img.gz')])" == 1
+xpath "string(//details[@class='manual']//a[contains(@href, '.img.gz')]/@href)" == "https://gizlet.io/assets/releases/v0.2.10/soc/rockchip/rk3326/gizlet-os-rk3326.img.gz"
+
+GET {{base}}/install/rgb10x?lang=en
+HTTP 200
+[Asserts]
+xpath "string(//h1)" == "Powkiddy RGB10X"
+xpath "string(//li[@id='step-3']//div[@class='image-pick']/b)" == "R36 image"
+xpath "count(//details[@class='manual']//a[contains(@href, '.img.gz')])" == 1
+xpath "string(//details[@class='manual']//a[contains(@href, '.img.gz')]/@href)" == "https://gizlet.io/assets/releases/v0.2.10/soc/rockchip/rk3326/gizlet-os-rk3326.img.gz"
 
 # RK3566 handhelds use the shared RK3566 image with manual Start board selection.
 GET {{base}}/install/rg353v?lang=en

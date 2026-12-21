@@ -1042,7 +1042,7 @@ test("the Flash tab opens a handheld's guide, one step at a time", async ({ page
   await expect(page.locator('.fan-drawer:not([hidden])')).toHaveCount(0);
   await page.locator('[data-toggle-deck="rk3326"]').click();
   await expect(page.locator('#fan-panel-rk3326')).toBeVisible();
-  await expect(page.locator('#fan-panel-rk3326 .m-card')).toHaveCount(6);
+  await expect(page.locator('#fan-panel-rk3326 .m-card')).toHaveCount(8);
   // First card (R36S / R36S V30) is previewed by default; clicking its guide CTA opens /install/r36s.
   await page.locator('#fan-panel-rk3326 [data-dock-guide]').click();
   await ready(page, "handheld");

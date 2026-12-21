@@ -25,8 +25,8 @@ test("handheldCatalog returns supported and catalog handhelds with normalized me
   assert.equal(new Set(list.map((h) => h.id)).size, list.length);
   const supported = list.filter((h) => h.supported);
   assert.equal(supported.length, SUPPORTED.length);
-  assert.equal(SUPPORTED.length, 20);
-  for (const id of ["r36s", "r36max2", "k36", "rg353v", "rg-353vs", "rg-353m", "rg-353p", "rg-353ps", "rg40xxh", "rg-35xx-pro", "trimui-brick-pro"]) {
+  assert.equal(SUPPORTED.length, 22);
+  for (const id of ["r36s", "r36max2", "k36", "rgb20s", "rgb10x", "rg353v", "rg-353vs", "rg-353m", "rg-353p", "rg-353ps", "rg40xxh", "rg-35xx-pro", "trimui-brick-pro"]) {
     const entry = list.find((h) => h.id === id);
     assert.ok(entry, `missing ${id}`);
     assert.equal(entry.supported, true);
@@ -141,8 +141,12 @@ test("legacy gameconsole.r36s and gameconsole.r36 manifests stay scoped to compa
   assert.ok(handheldImage(findHandheld("r36s")!, r36sOnly));
   assert.equal(handheldImage(findHandheld("r36max2")!, r36sOnly), null);
   assert.equal(handheldImage(findHandheld("k36")!, r36sOnly), null);
+  assert.equal(handheldImage(findHandheld("rgb20s")!, r36sOnly), null);
+  assert.equal(handheldImage(findHandheld("rgb10x")!, r36sOnly), null);
   assert.equal(handheldData("r36max2", r36sOnly)?.release, null);
   assert.deepEqual(handheldData("k36", r36sOnly)?.downloads, []);
+  assert.deepEqual(handheldData("rgb20s", r36sOnly)?.downloads, []);
+  assert.deepEqual(handheldData("rgb10x", r36sOnly)?.downloads, []);
 
   const r36Family: OsReleaseSet = {
     tag: "v0.7.3",
@@ -159,4 +163,6 @@ test("legacy gameconsole.r36s and gameconsole.r36 manifests stay scoped to compa
   assert.ok(handheldImage(findHandheld("r36s")!, r36Family));
   assert.ok(handheldImage(findHandheld("r36max2")!, r36Family));
   assert.equal(handheldImage(findHandheld("k36")!, r36Family), null);
+  assert.equal(handheldImage(findHandheld("rgb20s")!, r36Family), null);
+  assert.equal(handheldImage(findHandheld("rgb10x")!, r36Family), null);
 });

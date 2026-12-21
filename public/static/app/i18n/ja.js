@@ -282,6 +282,8 @@ export default {
       variants: "クローン基板 R36S V12（8 GB eMMC）、V20、G80C / G80CA の Panel 8（ST7703）または Panel 9（NV3051D）",
       max2: "R36MAX2、1024×768",
       k36: "Kinhank K36（Clone Type 1・外付けアンプ）、Panel 8（ST7703）または Panel 9（NV3051D）",
+      rgb20s: "Powkiddy RGB20S（3.5 インチ 640×480 縦型デュアルスティック、NV3051D / ST7703 パネル起動時自動判別、コミュニティ対応）",
+      rgb10x: "Powkiddy RGB10X（3.5 インチ 640×480 横型シングルスティック、NV3051D / ST7703 パネル起動時自動判別、コミュニティ対応）",
       rk3566_353v: "Anbernic RG353V（起動時に v1 NV3051D / v2 ST7703 パネルを自動判別、2 GB RAM、内蔵 Android eMMC は変更しません、実験版）",
       rk3566_353vs: "Anbernic RG353VS（起動時に v1 NV3051D / v2 ST7703 パネルを自動判別、1 GB RAM、実験版）",
       rk3566_353m: "Anbernic RG353M（起動時に v1 / v2 パネルを自動判別、メタル横型・外付けアンプ、内蔵 eMMC は保持、実験版）",
@@ -316,7 +318,7 @@ export default {
       decks: {
         rk3326: {
           title: "R36 シリーズ",
-          badge: "6 基板",
+          badge: "8 基板",
           summary: "機種・基板を選んで 4 ステップガイドへ · 起動時に自動判別",
         },
         rk3566: {
@@ -348,6 +350,8 @@ export default {
         "r36s-g80c": { sub: "3.5\" 640×480 · Clone Type 2", note: "eMMC なしクローン基板 G80C / G80CA-MB V1.1–V1.3。起動時に自動判別します。" },
         r36max2: { sub: "4.5\" 1024×768 · 自動判別", note: "1024×768 レイアウト、内蔵 Wi-Fi、ヘッドホン/スピーカー自動切替にそのまま対応します。" },
         k36: { sub: "3.5\" 640×480 · 外付けアンプ", note: "Clone Type 1 外付けアンプ機種。デスクトップアプリで起動ボードに Kinhank K36 を手動選択します。" },
+        rgb20s: { sub: "3.5\" 640×480 縦型 · デュアルスティック", note: "Powkiddy 縦型 RK3326 機種（振動モーター対応）。書き込み時に Powkiddy RGB20S を手動選択（NV3051D / ST7703 自動判別）。" },
+        rgb10x: { sub: "3.5\" 640×480 横型 · シングルスティック", note: "Powkiddy 横型 RK3326 機種。書き込み時に Powkiddy RGB10X を手動選択（NV3051D / ST7703 自動判別）。" },
         rg353v: { sub: "3.5\" 640×480 縦型 · 2 GB", note: "RK3566 の既定ボード。起動時に v1/v2 パネルを自動判別し、内蔵 Android eMMC は変更せず TF1 から起動します（実験版）。" },
         "rg-353vs": { sub: "3.5\" 640×480 縦型 · 1 GB", note: "1 GB Linux 専用縦型（eMMC なし）。書き込み時に Anbernic RG353VS を手動選択します（v1/v2 パネル自動判別・実験版）。" },
         "rg-353m": { sub: "3.5\" 640×480 メタル横型", note: "メタル筐体・ホールスティック・外付けアンプ機種。Anbernic RG353M を選択し、内蔵 Android eMMC は保持されます（実験版）。" },
@@ -415,6 +419,20 @@ export default {
       k36: {
         unsupported: [],
         notes: [{ title: "起動ボードの手動選択", text: "Kinhank K36 は自動判別されないため、デスクトップアプリ（または GIZLETBOOT の dtbs/selection.txt）で Kinhank K36 を選択してください。" }],
+      },
+      rgb20s: {
+        unsupported: [],
+        notes: [
+          { title: "起動ボードの手動選択", text: "Powkiddy RGB20S は自動判別されないため、デスクトップアプリで Powkiddy RGB20S を選択（または GIZLETBOOT/dtbs/selection.txt に rgb20s.dtb を記載）してください。" },
+          { title: "コミュニティ対応", text: "起動時に NV3051D / ST7703 パネルを自動判別し、デュアルスティック・PWM 振動・OTG 切替・2 スロット microSD に対応します。ロット差異があれば GitHub で gizlet.log / uboot.log をお寄せください。" },
+        ],
+      },
+      rgb10x: {
+        unsupported: [],
+        notes: [
+          { title: "起動ボードの手動選択", text: "Powkiddy RGB10X はハードウェア判別 ADC 値が初代 R36S と重なるため自動判別されません。デスクトップアプリで Powkiddy RGB10X を選択（または GIZLETBOOT/dtbs/selection.txt に rgb10x.dtb を記載）してください。" },
+          { title: "コミュニティ対応", text: "起動時に NV3051D / ST7703 パネルを自動判別します。前面のマイナス（-）ボタンが FN システムメニューに対応します。ロット差異があれば GitHub で gizlet.log / uboot.log をお寄せください。" },
+        ],
       },
       rg353v: {
         unsupported: [],

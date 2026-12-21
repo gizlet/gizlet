@@ -282,6 +282,8 @@ export default {
       variants: "克隆主板 R36S V12（8 GB eMMC）、V20 和 G80C / G80CA，Panel 8（ST7703）或 Panel 9（NV3051D）",
       max2: "R36MAX2，1024×768",
       k36: "Kinhank K36（Clone Type 1 外置功放），Panel 8（ST7703）或 Panel 9（NV3051D）",
+      rgb20s: "Powkiddy RGB20S（泡机堂 3.5 英寸 640×480 竖版双摇杆，开机自动探测 NV3051D / ST7703 屏幕，社区适配）",
+      rgb10x: "Powkiddy RGB10X（泡机堂 3.5 英寸 640×480 横版单摇杆，开机自动探测 NV3051D / ST7703 屏幕，社区适配）",
       rk3566_353v: "Anbernic RG353V（开机自动探测 v1 NV3051D / v2 ST7703 屏幕，2 GB 内存，不动内置安卓 eMMC，实验性社区适配）",
       rk3566_353vs: "Anbernic RG353VS（开机自动探测 v1 NV3051D / v2 ST7703 屏幕，1 GB 内存，实验性社区适配）",
       rk3566_353m: "Anbernic RG353M（开机自动探测 v1 / v2 屏幕，金属横版 + 外置功放，不动内置安卓 eMMC，实验性社区适配）",
@@ -316,7 +318,7 @@ export default {
       decks: {
         rk3326: {
           title: "R36 系列",
-          badge: "6 块主板",
+          badge: "8 块主板",
           summary: "点击你的机型或主板进入四步教程 · 开机自动识板读屏",
         },
         rk3566: {
@@ -348,6 +350,8 @@ export default {
         "r36s-g80c": { sub: "3.5\" 640×480 · Clone Type 2", note: "常见无 eMMC 克隆主板 G80C / G80CA-MB V1.1–V1.3，开机自动识别。" },
         r36max2: { sub: "4.5\" 1024×768 · 自动识别", note: "自动切换 1024×768 高分屏与启动器排版，原生驱动板载 Wi-Fi 与耳机自动切换。" },
         k36: { sub: "3.5\" 640×480 · 外置功放", note: "Clone Type 1 外置功放机型，刷卡时在电脑版 Gizlet 将启动主板手动设为 Kinhank K36。" },
+        rgb20s: { sub: "3.5\" 640×480 竖版 · 双摇杆", note: "泡机堂竖版双摇杆 RK3326 机型（含震动马达），刷卡时手动选 Powkiddy RGB20S，开机自动读屏。" },
+        rgb10x: { sub: "3.5\" 640×480 横版 · 单摇杆", note: "泡机堂横版单摇杆 RK3326 机型，刷卡时手动选 Powkiddy RGB10X，开机自动读屏。" },
         rg353v: { sub: "3.5\" 640×480 竖版 · 2 GB", note: "RK3566 默认主板；开机自动探测 v1/v2 屏，仅从 TF1 启动不改写机身安卓 eMMC（实验性社区适配）。" },
         "rg-353vs": { sub: "3.5\" 640×480 竖版 · 1 GB", note: "1 GB 单系统竖版机型（无 eMMC）；刷卡时手动选 Anbernic RG353VS，开机自动探测 v1/v2 屏（实验性）。" },
         "rg-353m": { sub: "3.5\" 640×480 金属横版", note: "金属横版双霍尔摇杆 + 外置功放；刷卡时选 Anbernic RG353M，不改动内置安卓 eMMC（实验性）。" },
@@ -415,6 +419,20 @@ export default {
       k36: {
         unsupported: [],
         notes: [{ title: "需要手动选择启动主板", text: "Kinhank K36 不自动识别，请在电脑版 Gizlet 写入时（或修改 GIZLETBOOT 的 dtbs/selection.txt）选择 Kinhank K36。" }],
+      },
+      rgb20s: {
+        unsupported: [],
+        notes: [
+          { title: "需要手动选择启动主板", text: "Powkiddy RGB20S 不自动识别，请在电脑版 Gizlet 写入时选择 Powkiddy RGB20S（或在 GIZLETBOOT/dtbs/selection.txt 写入 rgb20s.dtb）。" },
+          { title: "社区适配说明", text: "开机自动探测 NV3051D 与 ST7703 屏幕，支持双摇杆、PWM 震动、OTG 模式切换与双卡槽；如不同批次有异常欢迎在 GitHub 反馈 gizlet.log / uboot.log。" },
+        ],
+      },
+      rgb10x: {
+        unsupported: [],
+        notes: [
+          { title: "需要手动选择启动主板", text: "Powkiddy RGB10X 的硬件分压与原版 R36S 重叠，因此不自动识别；请在电脑版 Gizlet 写入时手动选择 Powkiddy RGB10X（或在 GIZLETBOOT/dtbs/selection.txt 写入 rgb10x.dtb）。" },
+          { title: "社区适配说明", text: "开机自动探测 NV3051D 与 ST7703 屏幕，正面减号键（-）对应 FN 系统菜单；如不同批次有异常欢迎在 GitHub 反馈 gizlet.log / uboot.log。" },
+        ],
       },
       rg353v: {
         unsupported: [],

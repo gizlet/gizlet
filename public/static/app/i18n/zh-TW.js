@@ -282,6 +282,8 @@ export default {
       variants: "複製主機板 R36S V12（8 GB eMMC）、V20 和 G80C / G80CA，Panel 8（ST7703）或 Panel 9（NV3051D）",
       max2: "R36MAX2，1024×768",
       k36: "Kinhank K36（Clone Type 1 外置功放），Panel 8（ST7703）或 Panel 9（NV3051D）",
+      rgb20s: "Powkiddy RGB20S（3.5 吋 640×480 豎版雙搖桿，開機自動偵測 NV3051D / ST7703 螢幕，社群適配）",
+      rgb10x: "Powkiddy RGB10X（3.5 吋 640×480 橫版單搖桿，開機自動偵測 NV3051D / ST7703 螢幕，社群適配）",
       rk3566_353v: "Anbernic RG353V（開機自動偵測 v1 NV3051D / v2 ST7703 螢幕，2 GB 記憶體，不動內建 Android eMMC，實驗性社群適配）",
       rk3566_353vs: "Anbernic RG353VS（開機自動偵測 v1 NV3051D / v2 ST7703 螢幕，1 GB 記憶體，實驗性社群適配）",
       rk3566_353m: "Anbernic RG353M（開機自動偵測 v1 / v2 螢幕，金屬橫版 + 外置功放，不動內建 Android eMMC，實驗性社群適配）",
@@ -316,7 +318,7 @@ export default {
       decks: {
         rk3326: {
           title: "R36 系列",
-          badge: "6 塊主機板",
+          badge: "8 塊主機板",
           summary: "點擊你的機型或主機板進入四步教學 · 開機自動辨識螢幕",
         },
         rk3566: {
@@ -348,6 +350,8 @@ export default {
         "r36s-g80c": { sub: "3.5\" 640×480 · Clone Type 2", note: "常見無 eMMC 複製主機板 G80C / G80CA-MB V1.1–V1.3，開機自動辨識。" },
         r36max2: { sub: "4.5\" 1024×768 · 自動辨識", note: "自動切換 1024×768 高解析度與啟動器版面，原生驅動內建 Wi-Fi 與耳機自動切換。" },
         k36: { sub: "3.5\" 640×480 · 外置功放", note: "Clone Type 1 外置功放機型，寫卡時在電腦版 Gizlet 將啟動主機板手動設為 Kinhank K36。" },
+        rgb20s: { sub: "3.5\" 640×480 豎版 · 雙搖桿", note: "Powkiddy 豎版雙搖桿 RK3326 機型（含震動馬達），寫卡時手動選 Powkiddy RGB20S，開機自動辨識螢幕。" },
+        rgb10x: { sub: "3.5\" 640×480 橫版 · 單搖桿", note: "Powkiddy 橫版單搖桿 RK3326 機型，寫卡時手動選 Powkiddy RGB10X，開機自動辨識螢幕。" },
         rg353v: { sub: "3.5\" 640×480 豎版 · 2 GB", note: "RK3566 預設主機板；開機自動偵測 v1/v2 螢幕，僅從 TF1 啟動不更動內建 Android eMMC（實驗性社群適配）。" },
         "rg-353vs": { sub: "3.5\" 640×480 豎版 · 1 GB", note: "1 GB 單系統豎版機型（無 eMMC）；寫卡時手動選 Anbernic RG353VS，開機自動偵測 v1/v2 螢幕（實驗性）。" },
         "rg-353m": { sub: "3.5\" 640×480 金屬橫版", note: "金屬橫版雙霍爾搖桿 + 外置功放；寫卡時選 Anbernic RG353M，不更動內建 Android eMMC（實驗性）。" },
@@ -415,6 +419,20 @@ export default {
       k36: {
         unsupported: [],
         notes: [{ title: "需手動選擇啟動主機板", text: "Kinhank K36 不自動辨識，請在電腦版 Gizlet 寫入時（或修改 GIZLETBOOT 的 dtbs/selection.txt）選擇 Kinhank K36。" }],
+      },
+      rgb20s: {
+        unsupported: [],
+        notes: [
+          { title: "需手動選擇啟動主機板", text: "Powkiddy RGB20S 不自動辨識，請在電腦版 Gizlet 寫入時選擇 Powkiddy RGB20S（或在 GIZLETBOOT/dtbs/selection.txt 寫入 rgb20s.dtb）。" },
+          { title: "社群適配說明", text: "開機自動偵測 NV3051D 與 ST7703 螢幕，支援雙搖桿、PWM 震動、OTG 模式切換與雙卡槽；若不同批次有異常歡迎至 GitHub 回報 gizlet.log / uboot.log。" },
+        ],
+      },
+      rgb10x: {
+        unsupported: [],
+        notes: [
+          { title: "需手動選擇啟動主機板", text: "Powkiddy RGB10X 的硬體分壓與原版 R36S 重疊，因此不自動辨識；請在電腦版 Gizlet 寫入時手動選擇 Powkiddy RGB10X（或在 GIZLETBOOT/dtbs/selection.txt 寫入 rgb10x.dtb）。" },
+          { title: "社群適配說明", text: "開機自動偵測 NV3051D 與 ST7703 螢幕，正面減號鍵（-）對應 FN 系統選單；若不同批次有異常歡迎至 GitHub 回報 gizlet.log / uboot.log。" },
+        ],
       },
       rg353v: {
         unsupported: [],
