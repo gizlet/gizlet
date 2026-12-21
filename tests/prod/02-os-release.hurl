@@ -61,6 +61,18 @@ HTTP 200
 xpath "string(//h1)" == "R36MAX2"
 xpath "string(//details[@class='manual']//a[contains(@href, '.img.gz')]/@href)" == "https://gizlet.io/assets/releases/{{os_version}}/{{os_image_path}}"
 
+GET https://gizlet.io/install/rgb20s?lang=en
+HTTP 200
+[Asserts]
+xpath "string(//h1)" == "Powkiddy RGB20S"
+xpath "string(//details[@class='manual']//a[contains(@href, '.img.gz')]/@href)" == "https://gizlet.io/assets/releases/{{os_version}}/{{os_image_path}}"
+
+GET https://gizlet.io/install/rgb10x?lang=en
+HTTP 200
+[Asserts]
+xpath "string(//h1)" == "Powkiddy RGB10X"
+xpath "string(//details[@class='manual']//a[contains(@href, '.img.gz')]/@href)" == "https://gizlet.io/assets/releases/{{os_version}}/{{os_image_path}}"
+
 GET https://gizlet.io/install/rg353v?lang=en
 HTTP 200
 [Asserts]
@@ -86,6 +98,8 @@ HTTP 200
 xpath "count(//section[@id='choose']//*[@data-deck])" == 4
 xpath "count(//a[contains(@class,'m-card')][@href='/install/r36s'])" == 4
 xpath "count(//a[contains(@class,'m-card')][@href='/install/r36max2'])" == 1
+xpath "count(//a[contains(@class,'m-card')][@href='/install/rgb20s'])" == 1
+xpath "count(//a[contains(@class,'m-card')][@href='/install/rgb10x'])" == 1
 xpath "count(//a[contains(@class,'m-card')][@href='/install/rg353v'])" == 1
 xpath "count(//a[contains(@class,'m-card')][@href='/install/rg-35xx-pro'])" == 1
 xpath "count(//a[contains(@class,'deck-cart')][@href='/install/trimui-brick-pro'])" == 1

@@ -12,10 +12,12 @@ jsonpath "$.handhelds[?(@.id == 'r35s')].wants" == 0
 GET {{base}}/api/v1/handhelds?status=supported
 HTTP 200
 [Asserts]
-jsonpath "$.handhelds" count == 20
+jsonpath "$.handhelds" count == 22
 jsonpath "$.handhelds[*].id" contains "r36s"
 jsonpath "$.handhelds[*].id" contains "r36max2"
 jsonpath "$.handhelds[*].id" contains "k36"
+jsonpath "$.handhelds[*].id" contains "rgb20s"
+jsonpath "$.handhelds[*].id" contains "rgb10x"
 jsonpath "$.handhelds[*].id" contains "rg353v"
 jsonpath "$.handhelds[*].id" contains "rg40xxh"
 jsonpath "$.handhelds[*].id" contains "rg-35xx-pro"
@@ -33,7 +35,7 @@ HTTP 200
 [Asserts]
 jsonpath "$.total" == 5
 jsonpath "$.soc" == "rk3566"
-jsonpath "$.soc_groups[?(@.id == 'rk3326')].count" == 3
+jsonpath "$.soc_groups[?(@.id == 'rk3326')].count" == 5
 jsonpath "$.soc_groups[?(@.id == 'rk3566')].count" == 5
 jsonpath "$.soc_groups[?(@.id == 'h700')].count" == 11
 jsonpath "$.soc_groups[?(@.id == 'a133')].count" == 1
@@ -221,12 +223,12 @@ HTTP 200
 [Asserts]
 jsonpath "$.handhelds[0].id" == "r36h"
 jsonpath "$.handhelds[0].wants" == 1
-jsonpath "$.total" == 11
+jsonpath "$.total" == 10
 
 GET {{base}}/api/v1/handhelds?status=catalog
 HTTP 200
 [Asserts]
-jsonpath "$.total" == 574
+jsonpath "$.total" == 573
 jsonpath "$.pages" == 15
 jsonpath "$.soc" == null
 jsonpath "$.soc_groups[0].id" == "rk3326"
@@ -236,6 +238,8 @@ jsonpath "$.handhelds[0].soc_group" == "rk3326"
 jsonpath "$.handhelds[0].wants" == 1
 jsonpath "$.handhelds[*].id" not contains "r36h"
 jsonpath "$.handhelds[*].id" not contains "k36"
+jsonpath "$.handhelds[*].id" not contains "rgb20s"
+jsonpath "$.handhelds[*].id" not contains "rgb10x"
 jsonpath "$.handhelds[*].id" not contains "r36s"
 jsonpath "$.handhelds[*].id" not contains "rg353v"
 jsonpath "$.handhelds[*].id" not contains "rg-353m"

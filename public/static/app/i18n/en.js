@@ -282,6 +282,8 @@ export default {
       variants: "Clone boards R36S V12 (8 GB eMMC), V20 and G80C / G80CA with Panel 8 (ST7703) or Panel 9 (NV3051D)",
       max2: "R36MAX2, 1024×768",
       k36: "Kinhank K36 (Clone Type 1 with external speaker amp), Panel 8 (ST7703) or Panel 9 (NV3051D)",
+      rgb20s: "Powkiddy RGB20S (3.5\" 640×480 vertical dual sticks, NV3051D & ST7703 panels auto-probed at boot, community profile)",
+      rgb10x: "Powkiddy RGB10X (3.5\" 640×480 horizontal single stick, NV3051D & ST7703 panels auto-probed at boot, community profile)",
       rk3566_353v: "Anbernic RG353V (v1 NV3051D & v2 ST7703 panels auto-detected at boot, 2 GB RAM, dual-boot eMMC untouched, experimental)",
       rk3566_353vs: "Anbernic RG353VS (v1 NV3051D & v2 ST7703 panels auto-detected at boot, 1 GB RAM, experimental)",
       rk3566_353m: "Anbernic RG353M (v1 & v2 panels auto-detected at boot, metal shell, stereo external amp, eMMC untouched, experimental)",
@@ -316,7 +318,7 @@ export default {
       decks: {
         rk3326: {
           title: "R36 Family",
-          badge: "6 boards",
+          badge: "8 boards",
           summary: "Pick your model or board to start the 4-step guide · auto panel detection",
         },
         rk3566: {
@@ -348,6 +350,8 @@ export default {
         "r36s-g80c": { sub: "3.5\" 640×480 · Clone Type 2", note: "Common no-eMMC clone boards G80C / G80CA-MB V1.1–V1.3; auto-detected at boot." },
         r36max2: { sub: "4.5\" 1024×768 · Auto", note: "Automatically enables the 1024×768 layout, onboard Wi-Fi, and headphone/speaker switching." },
         k36: { sub: "3.5\" 640×480 · Ext. amp", note: "Clone Type 1 with external speaker amp; pick Kinhank K36 manually in the desktop app when flashing." },
+        rgb20s: { sub: "3.5\" 640×480 vertical · dual sticks", note: "Powkiddy vertical RK3326 unit with PWM rumble; pick Powkiddy RGB20S manually when flashing (NV3051D & ST7703 auto-probed)." },
+        rgb10x: { sub: "3.5\" 640×480 horizontal · single stick", note: "Powkiddy horizontal RK3326 unit; pick Powkiddy RGB10X manually when flashing (NV3051D & ST7703 auto-probed)." },
         rg353v: { sub: "3.5\" 640×480 vertical · 2 GB", note: "Default RK3566 DTB; auto-detects v1/v2 panels at boot, boots from TF1 without modifying Android eMMC (experimental, community-tested)." },
         "rg-353vs": { sub: "3.5\" 640×480 vertical · 1 GB", note: "Linux-only 1 GB vertical unit (no eMMC); pick Anbernic RG353VS when flashing, v1/v2 panels auto-detected (experimental)." },
         "rg-353m": { sub: "3.5\" 640×480 horizontal · metal", note: "Metal horizontal unit with external speaker amp and Hall sticks; pick Anbernic RG353M, Android eMMC stays untouched (experimental)." },
@@ -415,6 +419,20 @@ export default {
       k36: {
         unsupported: [],
         notes: [{ title: "Manual board selection", text: "Kinhank K36 is not auto-detected. Pick Kinhank K36 as the Start board in the Gizlet desktop app (or in dtbs/selection.txt on GIZLETBOOT)." }],
+      },
+      rgb20s: {
+        unsupported: [],
+        notes: [
+          { title: "Manual board selection", text: "Powkiddy RGB20S is not auto-detected. Pick Powkiddy RGB20S as the Start board in the Gizlet desktop app (or write rgb20s.dtb to dtbs/selection.txt on GIZLETBOOT)." },
+          { title: "Community profile", text: "Auto-probes NV3051D and ST7703 panels at boot and drives dual sticks, PWM rumble, OTG host/device mode, and dual TF slots. Share gizlet.log / uboot.log on GitHub if your batch behaves differently." },
+        ],
+      },
+      rgb10x: {
+        unsupported: [],
+        notes: [
+          { title: "Manual board selection", text: "Powkiddy RGB10X shares the R36S hardware revision ADC range, so it is not auto-detected. Pick Powkiddy RGB10X as the Start board in the Gizlet desktop app (or write rgb10x.dtb to dtbs/selection.txt on GIZLETBOOT)." },
+          { title: "Community profile", text: "Auto-probes NV3051D and ST7703 panels at boot; the front minus (-) button opens the Gizlet FN system menu. Share gizlet.log / uboot.log on GitHub if your batch behaves differently." },
+        ],
       },
       rg353v: {
         unsupported: [],
