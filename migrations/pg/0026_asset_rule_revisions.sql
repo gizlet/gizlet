@@ -197,7 +197,7 @@ BEGIN
         'runner', pkg_runner,
         'args', pkg_args,
         'entry', pkg_entry,
-        'can_direct_launch', (direct_ok AND rec.asset = ANY(pkg_assets)),
+        'can_direct_launch', (direct_ok AND rec.asset = ANY(pkg_assets) AND rec.mount = pkg_entry),
         'asset', rec.asset,
         'kind', rec.kind,
         'mount', rec.mount,

@@ -592,11 +592,6 @@ export async function reportInfected(env: Env, job: MirrorJob, report: string, e
     // Acquire exclusive infection lock before reading/inserting infected hashes so no concurrent
     // mirror transition to `ready` or `setStableTag` can commit while propagation is in flight.
     await lockInfectedExclusive(client);
-    const res = await queryExec(
-      client,
-      "UPDATE releases SET scan = 'infected', scan_report = $1::jsonb, status = 'failed', error = $2, updated_at = $3 WHERE repo = $4 AND tag = $5 AND revision = $6",
-      [report, error, nowDate, job.repo, job.tag, job.revision],
-    );
     await client.query(
       `${TAINTED_LINEAGE_CTE}
        INSERT INTO infected (sha256, repo, tag, error, created_at)
@@ -605,13 +600,41 @@ export async function reportInfected(env: Env, job: MirrorJob, report: string, e
        ON CONFLICT (sha256) DO NOTHING`,
       [job.repo, job.tag, job.revision, error, nowDate],
     );
-    await client.query(
-      `UPDATE releases SET status = 'failed', error = $1, updated_at = $2
-        WHERE status <> 'failed'
-          AND EXISTS (SELECT 1 FROM releases WHERE repo = $3 AND tag = $4 AND revision = $5)
-          AND EXISTS (${INFECTED_PACKAGES})`,
-      [error, nowDate, job.repo, job.tag, job.revision],
+    // Pre-lock every affected parent gizlet row in deterministic repo order BEFORE updating any
+    // release so asset-rule triggers never acquire a second gizlet row lock while already holding
+    // `asset_rule_rev_counter` (which would deadlock with concurrent single-repo gizlets updates).
+    const locked = await queryAll<{ repo: string }>(
+      client,
+      `SELECT repo
+         FROM gizlets
+        WHERE repo = $1
+           OR repo IN (
+             SELECT releases.repo
+               FROM releases
+              WHERE releases.status <> 'failed'
+                AND EXISTS (SELECT 1 FROM releases r0 WHERE r0.repo = $1 AND r0.tag = $2 AND r0.revision = $3)
+                AND EXISTS (${INFECTED_PACKAGES})
+           )
+        ORDER BY repo ASC
+          FOR NO KEY UPDATE`,
+      [job.repo, job.tag, job.revision],
     );
+    const lockedRepos = locked.map((row) => row.repo);
+    const res = await queryExec(
+      client,
+      "UPDATE releases SET scan = 'infected', scan_report = $1::jsonb, status = 'failed', error = $2, updated_at = $3 WHERE repo = $4 AND tag = $5 AND revision = $6",
+      [report, error, nowDate, job.repo, job.tag, job.revision],
+    );
+    if (lockedRepos.length) {
+      await client.query(
+        `UPDATE releases SET status = 'failed', error = $1, updated_at = $2
+          WHERE repo = ANY($6::text[])
+            AND status <> 'failed'
+            AND EXISTS (SELECT 1 FROM releases WHERE repo = $3 AND tag = $4 AND revision = $5)
+            AND EXISTS (${INFECTED_PACKAGES})`,
+        [error, nowDate, job.repo, job.tag, job.revision, lockedRepos],
+      );
+    }
     return res;
   });
   if (!changed) return false;

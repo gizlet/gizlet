@@ -524,6 +524,74 @@ test(
           false,
           "blocked gizlet must be tombstoned after concurrent release-first commit",
         );
+
+        // Multi-repo quarantine propagation (reportInfected pattern) concurrent with a single-repo
+        // metadata update on the second repo must not deadlock when all affected parent gizlet rows
+        // are pre-locked in repo order before allocating any asset-rule revision.
+        await pool.query("UPDATE gizlets SET visibility = 'listed' WHERE repo = $1", ["gizlet.io/idy/conc-a"]);
+        await pool.query("UPDATE releases SET status = 'ready' WHERE repo = $1", ["gizlet.io/idy/conc-a"]);
+        const sharedSha = "deadbeef".repeat(8);
+        await pool.query(
+          `INSERT INTO packages (repo, tag, file, target, tier, entry, revision, sha256)
+           VALUES
+             ('gizlet.io/idy/conc-a', 'v0.1.0', 'a.gzl', 'aarch64-unknown-linux-gnu', 'lite', 'rom/a.nes', 1, $1),
+             ('gizlet.io/idy/conc-b', 'v0.1.0', 'b.gzl', 'aarch64-unknown-linux-gnu', 'lite', 'rom/b.gba', 1, $1)
+           ON CONFLICT (repo, tag, file) DO UPDATE SET sha256 = EXCLUDED.sha256`,
+          [sharedSha],
+        );
+
+        // Hold repo B's parent gizlet lock + asset_rule_rev_counter in clientB, while clientA runs
+        // multi-repo quarantine starting at repo A and propagating to repo B.
+        await clientB.query("BEGIN");
+        await clientB.query("UPDATE gizlets SET name = 'Game B v3' WHERE repo = $1", ["gizlet.io/idy/conc-b"]);
+
+        let quarantineDone = false;
+        const quarantinePromise = (async () => {
+          await clientA.query("BEGIN");
+          await clientA.query("SELECT pg_advisory_xact_lock(hashtextextended('infected:global', 0))");
+          await clientA.query(
+            "INSERT INTO infected (sha256, repo, tag, error, created_at) VALUES ($1, 'gizlet.io/idy/conc-a', 'v0.1.0', 'malware', now()) ON CONFLICT (sha256) DO NOTHING",
+            [sharedSha],
+          );
+          const locked = await clientA.query<{ repo: string }>(
+            `SELECT repo
+               FROM gizlets
+              WHERE repo = 'gizlet.io/idy/conc-a'
+                 OR repo IN (
+                   SELECT r.repo FROM releases r
+                    WHERE r.status <> 'failed'
+                      AND EXISTS (SELECT 1 FROM packages p JOIN infected i ON i.sha256 = p.sha256
+                                   WHERE p.repo = r.repo AND p.tag = r.tag AND p.revision = r.revision)
+                 )
+              ORDER BY repo ASC
+                FOR NO KEY UPDATE`,
+          );
+          const lockedRepos = locked.rows.map((r) => r.repo);
+          await clientA.query(
+            "UPDATE releases SET scan = 'infected', status = 'failed', error = 'malware' WHERE repo = 'gizlet.io/idy/conc-a' AND tag = 'v0.1.0' AND revision = 1",
+          );
+          await clientA.query(
+            `UPDATE releases SET status = 'failed', error = 'malware'
+              WHERE repo = ANY($1::text[])
+                AND status <> 'failed'
+                AND EXISTS (SELECT 1 FROM packages p JOIN infected i ON i.sha256 = p.sha256
+                             WHERE p.repo = releases.repo AND p.tag = releases.tag AND p.revision = releases.revision)`,
+            [lockedRepos],
+          );
+          await clientA.query("COMMIT");
+          quarantineDone = true;
+        })();
+
+        // Quarantine must wait cleanly on repo B's parent gizlet lock before taking the revision counter.
+        await new Promise((r) => setTimeout(r, 150));
+        assert.equal(quarantineDone, false, "multi-repo quarantine must wait on repo B parent lock before revision allocation");
+
+        await clientB.query("COMMIT");
+        await quarantinePromise;
+        assert.equal(quarantineDone, true);
+
+        const afterQuarantine = await listAssetRuleDiff(env, { since: 0, limit: 500 });
+        assert.equal(afterQuarantine.upserts.length, 0, "both quarantined repos must be tombstoned without deadlocking");
       } finally {
         await clientA.query("ROLLBACK").catch(() => {});
         await clientB.query("ROLLBACK").catch(() => {});
@@ -828,8 +896,9 @@ test("asset-rules diff: can_direct_launch evaluates only the selected handheld p
   try {
     const env = testEnv(db.pool) as unknown as Env;
 
-    // 1. Handheld `lite` references only local `rom` (download=false), while `full`/desktop references a
-    //    required hosted `hd-pack` (download=true) AND a desktop-only detected asset `desktop-rom`.
+    // 1. Handheld `lite` references local `rom` (mount = entry, download=false) AND auxiliary local
+    //    `bios` (mount != entry, download=false), while `full`/desktop references a required hosted
+    //    `hd-pack` (download=true) AND a desktop-only detected asset `desktop-rom`.
     await seedGizletWithDetect(db.pool, {
       repo: "gizlet.io/idy/multi-pkg-ok",
       appId: "io.gizlet.multipkg.ok",
@@ -853,7 +922,7 @@ test("asset-rules diff: can_direct_launch evaluates only the selected handheld p
             tier: "lite",
             runner: "github.com/gizlet/runtime-rag",
             entry: "rom/game.nes",
-            assets: ["rom"],
+            assets: ["rom", "bios"],
           },
           {
             target: "aarch64-unknown-linux-gnu",
@@ -875,6 +944,7 @@ test("asset-rules diff: can_direct_launch evaluates only the selected handheld p
       `INSERT INTO release_assets (
          repo, tag, revision, name, file, mount, kind, download, required, detect_json
        ) VALUES
+         ($1, 'v0.1.0', 1, 'bios', '', 'bios/sys.bin', 'file', false, false, '[{"files":["sys.bin"]}]'::jsonb),
          ($1, 'v0.1.0', 1, 'hd-pack', 'hd-pack.gzla', 'hd', 'dir', true, true, NULL),
          ($1, 'v0.1.0', 1, 'desktop-rom', '', 'rom/desktop.nes', 'file', false, true, '[{"extensions":[".nes"]}]'::jsonb)`,
       ["gizlet.io/idy/multi-pkg-ok"],
@@ -918,6 +988,11 @@ test("asset-rules diff: can_direct_launch evaluates only the selected handheld p
     const byKey = new Map(snap.upserts.map((u) => [`${u.repo}#${u.asset}`, u]));
 
     assert.equal(byKey.get("gizlet.io/idy/multi-pkg-ok#rom")?.can_direct_launch, true);
+    assert.equal(
+      byKey.get("gizlet.io/idy/multi-pkg-ok#bios")?.can_direct_launch,
+      false,
+      "auxiliary detected asset whose mount != entry must not be marked directly launchable",
+    );
     assert.equal(byKey.get("gizlet.io/idy/multi-pkg-ok#desktop-rom")?.can_direct_launch, false);
     assert.equal(byKey.get("gizlet.io/idy/lite-needs-dl#rom")?.can_direct_launch, false);
     assert.equal(byKey.get("gizlet.io/idy/lite-no-assets#rom")?.can_direct_launch, false);
