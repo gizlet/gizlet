@@ -2,13 +2,13 @@ import type { APIRequestContext, Page } from "@playwright/test";
 import { expect, ready, test } from "./helpers";
 
 /** Sign a console in through the device flow, approved by the browser's account; its bearer token. */
-async function signInDevice(page: Page, device: APIRequestContext, origin: string): Promise<string> {
-  const code = await (await device.post("/api/v1/auth/device/code", { data: { client_id: "gizlet-os" } })).json();
+async function signInDevice(page: Page, device: APIRequestContext, origin: string, clientId = "gizlet-os"): Promise<string> {
+  const code = await (await device.post("/api/v1/auth/device/code", { data: { client_id: clientId } })).json();
   expect((await page.request.get("/api/v1/auth/device", { params: { user_code: code.user_code } })).ok()).toBe(true);
   expect((await page.request.post("/api/v1/auth/device/approve", { headers: { origin }, data: { userCode: code.user_code } })).ok()).toBe(true);
   const token = await (
     await device.post("/api/v1/auth/device/token", {
-      data: { client_id: "gizlet-os", device_code: code.device_code, grant_type: "urn:ietf:params:oauth:grant-type:device_code" },
+      data: { client_id: clientId, device_code: code.device_code, grant_type: "urn:ietf:params:oauth:grant-type:device_code" },
     })
   ).json();
   expect(typeof token.access_token).toBe("string");
@@ -55,6 +55,73 @@ test("signed-in devices are listed by the name they report", async ({ page, requ
   await expect(page.getByText("gizlet-a1b2 is signed out.")).toBeVisible();
   await expect(devices).toHaveCount(1);
   expect((await request.get("/api/v1/me", { headers: { authorization: `Bearer ${named}` } })).status()).toBe(401);
+  await expect(problems).toEqual([]);
+});
+
+test("account handhelds tab lists signed-in handhelds, confirms removal, and stays synced with security", async ({ page, request, baseURL, problems }) => {
+  const origin = baseURL!;
+  await page.context().setExtraHTTPHeaders({ "cf-connecting-ip": "192.0.2.90" });
+  await signInBrowser(page, origin, `handhelds-tab-${Date.now()}@example.com`);
+
+  // Sign in two handhelds (gizlet-os) and one desktop launcher (gizlet-desktop).
+  const hh1 = await signInDevice(page, request, origin, "gizlet-os");
+  expect((await request.put("/api/v1/me/device", {
+    headers: { authorization: `Bearer ${hh1}` },
+    data: { name: "gizlet-7c7f", model: "R36S V30", os_version: "0.4.61" },
+  })).status()).toBe(200);
+  const hh2 = await signInDevice(page, request, origin, "gizlet-os");
+  expect((await request.put("/api/v1/me/device", {
+    headers: { authorization: `Bearer ${hh2}` },
+    data: { name: "gizlet-99aa", model: "R36MAX2", os_version: "0.6.4" },
+  })).status()).toBe(200);
+  const desktop = await signInDevice(page, request, origin, "gizlet-desktop");
+  expect((await request.put("/api/v1/me/device", {
+    headers: { authorization: `Bearer ${desktop}` },
+    data: { name: "My Laptop", model: null, os_version: null },
+  })).status()).toBe(200);
+
+  await page.goto("/account#handhelds");
+  await page.reload();
+  await ready(page, "account");
+  await expect(page.locator("#panel-handhelds")).toBeVisible();
+  const handheldRows = page.locator("#panel-handhelds #handheld-devices li");
+  const securityRows = page.locator("#panel-security #devices li");
+  // Only gizlet-os devices appear under Signed-in handhelds; Security keeps all 3.
+  await expect(handheldRows).toHaveCount(2);
+  await expect(securityRows).toHaveCount(3);
+  await expect(handheldRows.filter({ hasText: "My Laptop" })).toHaveCount(0);
+  const first = handheldRows.filter({ hasText: "gizlet-7c7f" });
+  await expect(first.locator("b")).toHaveText("gizlet-7c7f");
+  await expect(first.locator("small").first()).toHaveText("R36S V30 · Gizlet OS 0.4.61");
+  await expect(first.locator("small")).toHaveCount(2);
+
+  // Dismissing the confirm dialog leaves both lists and the session untouched.
+  page.once("dialog", (d) => d.dismiss());
+  await first.getByRole("button", { name: "Remove / Sign out" }).click();
+  await expect(handheldRows).toHaveCount(2);
+  await expect(securityRows).toHaveCount(3);
+  expect((await request.get("/api/v1/me", { headers: { authorization: `Bearer ${hh1}` } })).status()).toBe(200);
+
+  // Accepting the confirm dialog removes it from both tabs and revokes its session.
+  page.once("dialog", async (d) => {
+    expect(d.message()).toContain("gizlet-7c7f");
+    await d.accept();
+  });
+  await first.getByRole("button", { name: "Remove / Sign out" }).click();
+  await expect(page.getByText("gizlet-7c7f is signed out.")).toBeVisible();
+  await expect(handheldRows).toHaveCount(1);
+  await expect(securityRows).toHaveCount(2);
+  expect((await request.get("/api/v1/me", { headers: { authorization: `Bearer ${hh1}` } })).status()).toBe(401);
+
+  // Signing out the second handheld from #security also clears it from #handhelds.
+  await page.locator("#tab-security").click();
+  await expect(page.locator("#panel-security")).toBeVisible();
+  await securityRows.filter({ hasText: "gizlet-99aa" }).getByRole("button", { name: "Sign out" }).click();
+  await expect(page.getByText("gizlet-99aa is signed out.")).toBeVisible();
+  await expect(securityRows).toHaveCount(1);
+  await page.locator("#tab-handhelds").click();
+  await expect(page.locator("#handheld-devices")).toBeHidden();
+  await expect(page.locator("#no-handheld-devices")).toBeVisible();
   await expect(problems).toEqual([]);
 });
 

@@ -95,7 +95,26 @@ export function render(d, { t: all, lang }) {
     end: html`<a class="set-link" href="/api/v1/ai/docs" data-native>Swagger UI</a><button type="button" class="${d.openrouter ? "secondary " : ""}small" id="openrouter-action" data-connected="${d.openrouter ? "true" : "false"}">${d.openrouter ? t.unlinkGithub : t.openrouterConnect}</button>`,
   }))}`;
 
-  const handhelds = setGroup(t.wants, { lede: t.wantsText, panel: false }, html`<ul class="want-cards" id="wants"${d.wants.length ? "" : raw(" hidden")}>${d.wants.map((h, i) => {
+  const deviceRow = (s, buttonText, buttonCls) => {
+    // The device's own name (its hostname) once it has said it, else the client it signed in as;
+    // under it the model and system it reports, as it reports them.
+    const client = t.deviceNames[s.client_id] ?? s.client_id;
+    const name = s.name || client;
+    const about = [s.model, s.os_version ? `${client} ${s.os_version}` : null].filter(Boolean).join(" · ");
+    return setRow({
+      tag: "li",
+      icon: [deviceIcon(s.client_id), "grey"],
+      title: name,
+      sub: about,
+      note: t.deviceTimes(day(lang, s.signed_in_at), day(lang, s.last_active_at)),
+      end: html`<button type="button" class="secondary small ${buttonCls}" data-session="${s.id}" data-name="${name}">${buttonText}</button>`,
+    });
+  };
+  const boundHandhelds = d.devices.filter((s) => s.client_id === "gizlet-os");
+
+  const handhelds = html`${setGroup(t.boundHandhelds, { id: "bound-handhelds", lede: t.boundHandheldsText }, html`<ul id="handheld-devices"${boundHandhelds.length ? "" : raw(" hidden")}>${boundHandhelds.map((s) =>
+    deviceRow(s, t.removeHandheld, "remove-handheld"),
+  )}</ul>${setFoot(rich(t.noBoundHandhelds), { id: "no-handheld-devices", hidden: boundHandhelds.length > 0 })}`)}${setGroup(t.wants, { lede: t.wantsText, panel: false }, html`<ul class="want-cards" id="wants"${d.wants.length ? "" : raw(" hidden")}>${d.wants.map((h, i) => {
     const supported = h.status === "released";
     return html`<li class="want-card">
   <div class="want-art">${handheld(html`<span class="hh-label">${h.name}</span>`, BODIES[i % BODIES.length], "tiny")}</div>
@@ -110,7 +129,7 @@ export function render(d, { t: all, lang }) {
   </div>
 </li>`;
   })}</ul>
-${empty("game-controller", t.noWants, { id: "no-wants", hidden: d.wants.length > 0, action: html`<a class="btn" href="/install?status=all#handhelds">${t.findHandhelds}</a>` })}`);
+${empty("game-controller", t.noWants, { id: "no-wants", hidden: d.wants.length > 0, action: html`<a class="btn" href="/install?status=all#handhelds">${t.findHandhelds}</a>` })}`)}`;
 
   const fame = famePanel(all, lang, d.fame, d.contribution, host);
 
@@ -305,21 +324,9 @@ ${store.profiles.length < store.max_profiles
     title: t.thisBrowser,
     sub: t.inUse,
     end: html`<button type="button" class="secondary small" id="signout">${t.signOut}</button>`,
-  })}<ul id="devices"${d.devices.length ? "" : raw(" hidden")}>${d.devices.map((s) => {
-    // The device's own name (its hostname) once it has said it, else the client it signed in as;
-    // under it the model and system it reports, as it reports them.
-    const client = t.deviceNames[s.client_id] ?? s.client_id;
-    const name = s.name || client;
-    const about = [s.model, s.os_version ? `${client} ${s.os_version}` : null].filter(Boolean).join(" · ");
-    return setRow({
-      tag: "li",
-      icon: [deviceIcon(s.client_id), "grey"],
-      title: name,
-      sub: about,
-      note: t.deviceTimes(day(lang, s.signed_in_at), day(lang, s.last_active_at)),
-      end: html`<button type="button" class="secondary small signout-device" data-session="${s.id}" data-name="${name}">${t.signOutDevice}</button>`,
-    });
-  })}</ul>${setFoot(rich(t.noDevices), { id: "no-devices", hidden: d.devices.length > 0 })}`)}${setGroup(
+  })}<ul id="devices"${d.devices.length ? "" : raw(" hidden")}>${d.devices.map((s) =>
+    deviceRow(s, t.signOutDevice, "signout-device"),
+  )}</ul>${setFoot(rich(t.noDevices), { id: "no-devices", hidden: d.devices.length > 0 })}`)}${setGroup(
     t.apiKeys.title,
     { id: "api-keys", titleId: "api-keys-title", lede: html`${t.apiKeys.lede} <a href="/blog/agent-user-api">${t.apiKeys.guide}<span aria-hidden="true"> →</span></a>` },
     html`<ul id="api-key-list" hidden></ul>${setFold({

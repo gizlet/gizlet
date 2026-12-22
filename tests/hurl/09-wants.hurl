@@ -175,7 +175,10 @@ GET {{base}}/account?lang=en
 Authorization: Bearer {{wanter}}
 HTTP 200
 [Asserts]
-xpath "string(//section[@id='panel-handhelds']//h2)" == "Handhelds you want"
+xpath "string((//section[@id='panel-handhelds']//h2)[1])" == "Signed-in handhelds"
+xpath "string((//section[@id='panel-handhelds']//h2)[2])" == "Handhelds you want"
+xpath "count(//ul[@id='handheld-devices']/li)" == 0
+xpath "boolean(//p[@id='no-handheld-devices'])" == true
 xpath "count(//ul[@id='wants']/li)" == 2
 xpath "string(//ul[@id='wants']/li[1]//h3)" == "R36H"
 xpath "count(//ul[@id='wants']//div[contains(@class, 'handheld')])" == 2
