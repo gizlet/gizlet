@@ -139,9 +139,10 @@ async function lockInfectedExclusive(exec: PgExecutor): Promise<void> {
 
 async function setStatus(env: Env, job: MirrorJob, status: ReleaseRow["status"], error: string | null, warnings: string[] = [], mirrored = false): Promise<boolean> {
   return withTransaction(env, async (client) => {
-    // Global lock order: infected:global -> release:ptr:<repo> -> row locks (deadlock-free).
+    // Global lock order: infected:global -> release:ptr:<repo> -> gizlets (parent) -> releases (deadlock-free).
     if (status === "ready") await lockInfectedShared(client);
     await lockReleasePtr(client, job.repo);
+    await client.query("SELECT 1 FROM gizlets WHERE repo = $1 FOR NO KEY UPDATE", [job.repo]);
     const changes = await queryExec(
       client,
       `UPDATE releases SET status = $1, error = $2, warnings = $3::jsonb, mirrored = $4, updated_at = $5

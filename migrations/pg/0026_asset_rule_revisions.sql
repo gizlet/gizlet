@@ -70,6 +70,7 @@ DECLARE
   pkg_args jsonb := '[]'::jsonb;
   pkg_entry text := NULL;
   pkg_assets text[] := '{}'::text[];
+  pkg_has_embedded boolean := false;
   direct_ok boolean := false;
   art_rev text := NULL;
   rec record;
@@ -140,14 +141,24 @@ BEGIN
         SELECT COALESCE(array_agg(elem), '{}'::text[]) INTO pkg_assets
           FROM jsonb_array_elements_text(pkg -> 'assets') elem;
       END IF;
+      pkg_has_embedded := (
+        NULLIF(btrim(COALESCE(pkg ->> 'rootfs', '')), '') IS NOT NULL
+        OR NULLIF(btrim(COALESCE(pkg ->> 'payload', '')), '') IS NOT NULL
+        OR CASE WHEN jsonb_typeof(pkg -> 'runtimes') = 'array'
+                THEN jsonb_array_length(pkg -> 'runtimes') > 0
+                ELSE false
+           END
+      );
     END IF;
 
-    -- Zero-code shared-runtime shell: runner is set, entry points directly at a detected
-    -- local asset mount referenced by the selected handheld package, and none of that
-    -- package's referenced assets require a hosted .gzla pack download.
+    -- Zero-code shared-runtime shell: runner is set, no embedded rootfs/payload or extra runtimes
+    -- from the .gzl are required, entry points directly at a detected local asset mount referenced
+    -- by the selected handheld package, and none of that package's referenced assets require a
+    -- hosted .gzla pack download.
     direct_ok := (
       pkg_runner IS NOT NULL
       AND pkg_entry IS NOT NULL
+      AND NOT pkg_has_embedded
       AND cardinality(pkg_assets) > 0
       AND EXISTS (
         SELECT 1

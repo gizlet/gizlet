@@ -592,6 +592,35 @@ test(
 
         const afterQuarantine = await listAssetRuleDiff(env, { since: 0, limit: 500 });
         assert.equal(afterQuarantine.upserts.length, 0, "both quarantined repos must be tombstoned without deadlocking");
+
+        // Concurrent non-ready setStatus transition (`mirroring`) vs quarantine on the SAME repo must
+        // not deadlock because both acquire parent `gizlets` FOR NO KEY UPDATE before updating `releases`.
+        await pool.query("DELETE FROM infected WHERE sha256 = $1", [sharedSha]);
+        await pool.query("UPDATE releases SET scan = NULL, status = 'pending', error = NULL WHERE repo = 'gizlet.io/idy/conc-a'");
+
+        await clientA.query("BEGIN");
+        await clientA.query("SELECT 1 FROM gizlets WHERE repo = 'gizlet.io/idy/conc-a' FOR NO KEY UPDATE");
+        await clientA.query("UPDATE releases SET status = 'mirroring' WHERE repo = 'gizlet.io/idy/conc-a' AND tag = 'v0.1.0' AND revision = 1");
+
+        let quarantineAfterStatusDone = false;
+        const quarantineAfterStatusPromise = (async () => {
+          await clientB.query("BEGIN");
+          await clientB.query("SELECT pg_advisory_xact_lock(hashtextextended('infected:global', 0))");
+          await clientB.query("SELECT repo FROM gizlets WHERE repo = 'gizlet.io/idy/conc-a' ORDER BY repo ASC FOR NO KEY UPDATE");
+          await clientB.query("UPDATE releases SET scan = 'infected', status = 'failed', error = 'malware' WHERE repo = 'gizlet.io/idy/conc-a' AND tag = 'v0.1.0' AND revision = 1");
+          await clientB.query("COMMIT");
+          quarantineAfterStatusDone = true;
+        })();
+
+        await new Promise((r) => setTimeout(r, 150));
+        assert.equal(quarantineAfterStatusDone, false, "quarantine must wait on parent gizlet lock held by setStatus");
+
+        await clientA.query("COMMIT");
+        await quarantineAfterStatusPromise;
+        assert.equal(quarantineAfterStatusDone, true);
+
+        const finalStatus = await pool.query<{ status: string }>("SELECT status FROM releases WHERE repo = 'gizlet.io/idy/conc-a' AND tag = 'v0.1.0'");
+        assert.equal(finalStatus.rows[0]!.status, "failed");
       } finally {
         await clientA.query("ROLLBACK").catch(() => {});
         await clientB.query("ROLLBACK").catch(() => {});
@@ -984,6 +1013,44 @@ test("asset-rules diff: can_direct_launch evaluates only the selected handheld p
       detect: [{ extensions: [".nes"] }],
     });
 
+    // 4. Runner-backed packages requiring embedded `rootfs`, `payload`, or extra `runtimes` from the .gzl
+    //    cannot direct-launch without installing the package.
+    for (const [slug, extra] of [
+      ["with-rootfs", { rootfs: "root.sqfs" }],
+      ["with-payload", { payload: "game.sqfs" }],
+      ["with-runtimes", { runtimes: ["github.com/gizlet/runtime-mesa"] }],
+    ] as const) {
+      await seedGizletWithDetect(db.pool, {
+        repo: `gizlet.io/idy/${slug}`,
+        appId: `io.gizlet.${slug.replace("-", ".")}`,
+        name: slug,
+        platform: "nes",
+        runner: "github.com/gizlet/runtime-rag",
+        entry: "rom/game.nes",
+        mount: "rom/game.nes",
+        assetName: "rom",
+        detect: [{ extensions: [".nes"] }],
+        specOverride: {
+          id: `io.gizlet.${slug.replace("-", ".")}`,
+          name: slug,
+          version: "0.1.0",
+          kind: "app",
+          category: "game",
+          platform: "nes",
+          packages: [
+            {
+              target: "aarch64-unknown-linux-gnu",
+              tier: "lite",
+              runner: "github.com/gizlet/runtime-rag",
+              entry: "rom/game.nes",
+              assets: ["rom"],
+              ...extra,
+            },
+          ],
+        },
+      });
+    }
+
     const snap = await listAssetRuleDiff(env, { since: 0, limit: 500 });
     const byKey = new Map(snap.upserts.map((u) => [`${u.repo}#${u.asset}`, u]));
 
@@ -996,6 +1063,9 @@ test("asset-rules diff: can_direct_launch evaluates only the selected handheld p
     assert.equal(byKey.get("gizlet.io/idy/multi-pkg-ok#desktop-rom")?.can_direct_launch, false);
     assert.equal(byKey.get("gizlet.io/idy/lite-needs-dl#rom")?.can_direct_launch, false);
     assert.equal(byKey.get("gizlet.io/idy/lite-no-assets#rom")?.can_direct_launch, false);
+    assert.equal(byKey.get("gizlet.io/idy/with-rootfs#rom")?.can_direct_launch, false);
+    assert.equal(byKey.get("gizlet.io/idy/with-payload#rom")?.can_direct_launch, false);
+    assert.equal(byKey.get("gizlet.io/idy/with-runtimes#rom")?.can_direct_launch, false);
   } finally {
     await db.close();
   }
