@@ -33,11 +33,14 @@ async function seedGizletWithDetect(
     visibility?: string;
     publish?: boolean;
     gizletKind?: string;
+    pkgAssets?: string[] | null;
     specOverride?: Record<string, unknown>;
   },
 ) {
   const tag = opts.tag ?? "v0.1.0";
   const [owner, nameRepo] = opts.repo.split("/").slice(-2);
+  const assetName = opts.assetName ?? "rom";
+  const pkgAssets = opts.pkgAssets === undefined ? [assetName] : opts.pkgAssets;
   const spec = opts.specOverride ?? {
     id: opts.appId,
     name: opts.name,
@@ -52,6 +55,7 @@ async function seedGizletWithDetect(
         entry: opts.entry,
         ...(opts.runner ? { runner: opts.runner } : {}),
         ...(opts.args?.length ? { args: opts.args } : {}),
+        ...(pkgAssets ? { assets: pkgAssets } : {}),
       },
     ],
   };
@@ -460,6 +464,66 @@ test(
           pollAfterB.upserts.map((u) => ({ repo: u.repo, name: u.name })),
           [{ repo: "gizlet.io/idy/conc-b", name: "Game B v2" }],
         );
+
+        // Concurrent visibility takedown vs release status transition on the SAME repo must not deadlock
+        // (both `releases_sync_asset_rules` and `releases_sync_discovery` acquire parent `gizlets` lock first).
+        // Case 1: visibility update holds gizlets row -> release status update waits cleanly without deadlock.
+        await pool.query("UPDATE releases SET status = 'mirroring' WHERE repo = $1", ["gizlet.io/idy/conc-a"]);
+        await clientA.query("BEGIN");
+        await clientA.query("UPDATE gizlets SET visibility = 'blocked' WHERE repo = $1", ["gizlet.io/idy/conc-a"]);
+
+        await clientB.query("BEGIN");
+        let releaseReadyDone = false;
+        const releaseReadyPromise = clientB
+          .query("UPDATE releases SET status = 'ready' WHERE repo = $1", ["gizlet.io/idy/conc-a"])
+          .then(async () => {
+            await clientB.query("COMMIT");
+            releaseReadyDone = true;
+          });
+
+        await new Promise((r) => setTimeout(r, 150));
+        assert.equal(releaseReadyDone, false, "release status update must wait on parent gizlet lock");
+
+        await clientA.query("COMMIT");
+        await releaseReadyPromise;
+        assert.equal(releaseReadyDone, true);
+
+        const afterVisFirst = await listAssetRuleDiff(env, { since: 0, limit: 500 });
+        assert.equal(
+          afterVisFirst.upserts.some((u) => u.repo === "gizlet.io/idy/conc-a"),
+          false,
+          "blocked gizlet must remain excluded after concurrent release status transition",
+        );
+
+        // Case 2: release status update runs first -> concurrent visibility takedown waits cleanly without deadlock.
+        await pool.query("UPDATE gizlets SET visibility = 'listed' WHERE repo = $1", ["gizlet.io/idy/conc-a"]);
+        await pool.query("UPDATE releases SET status = 'mirroring' WHERE repo = $1", ["gizlet.io/idy/conc-a"]);
+
+        await clientB.query("BEGIN");
+        await clientB.query("UPDATE releases SET status = 'ready' WHERE repo = $1", ["gizlet.io/idy/conc-a"]);
+
+        await clientA.query("BEGIN");
+        let visBlockDone = false;
+        const visBlockPromise = clientA
+          .query("UPDATE gizlets SET visibility = 'blocked' WHERE repo = $1", ["gizlet.io/idy/conc-a"])
+          .then(async () => {
+            await clientA.query("COMMIT");
+            visBlockDone = true;
+          });
+
+        await new Promise((r) => setTimeout(r, 150));
+        assert.equal(visBlockDone, false, "visibility takedown must wait on parent gizlet lock held by release trigger");
+
+        await clientB.query("COMMIT");
+        await visBlockPromise;
+        assert.equal(visBlockDone, true);
+
+        const afterRelFirst = await listAssetRuleDiff(env, { since: 0, limit: 500 });
+        assert.equal(
+          afterRelFirst.upserts.some((u) => u.repo === "gizlet.io/idy/conc-a"),
+          false,
+          "blocked gizlet must be tombstoned after concurrent release-first commit",
+        );
       } finally {
         await clientA.query("ROLLBACK").catch(() => {});
         await clientB.query("ROLLBACK").catch(() => {});
@@ -754,6 +818,109 @@ test("asset-rules diff: platform transitions emit scoped removals without corrup
       [{ repo: "gizlet.io/idy/mover", asset: "rom", platform: "nes" }],
     );
     assert.equal(caughtUpGlobal.deletes.length, 0);
+  } finally {
+    await db.close();
+  }
+});
+
+test("asset-rules diff: can_direct_launch evaluates only the selected handheld package's assets", async () => {
+  const db = await createTestPg();
+  try {
+    const env = testEnv(db.pool) as unknown as Env;
+
+    // 1. Handheld `lite` references only local `rom` (download=false), while `full`/desktop references a
+    //    required hosted `hd-pack` (download=true) AND a desktop-only detected asset `desktop-rom`.
+    await seedGizletWithDetect(db.pool, {
+      repo: "gizlet.io/idy/multi-pkg-ok",
+      appId: "io.gizlet.multipkg.ok",
+      name: "Multi-Package Direct OK",
+      platform: "nes",
+      runner: "github.com/gizlet/runtime-rag",
+      entry: "rom/game.nes",
+      mount: "rom/game.nes",
+      assetName: "rom",
+      detect: [{ extensions: [".nes"] }],
+      specOverride: {
+        id: "io.gizlet.multipkg.ok",
+        name: "Multi-Package Direct OK",
+        version: "0.1.0",
+        kind: "app",
+        category: "game",
+        platform: "nes",
+        packages: [
+          {
+            target: "aarch64-unknown-linux-gnu",
+            tier: "lite",
+            runner: "github.com/gizlet/runtime-rag",
+            entry: "rom/game.nes",
+            assets: ["rom"],
+          },
+          {
+            target: "aarch64-unknown-linux-gnu",
+            tier: "full",
+            runner: "github.com/gizlet/runtime-rag",
+            entry: "rom/game.nes",
+            assets: ["rom", "hd-pack"],
+          },
+          {
+            target: "x86_64-pc-windows-msvc",
+            tier: "full",
+            entry: "rom/desktop.nes",
+            assets: ["desktop-rom", "hd-pack"],
+          },
+        ],
+      },
+    });
+    await db.pool.query(
+      `INSERT INTO release_assets (
+         repo, tag, revision, name, file, mount, kind, download, required, detect_json
+       ) VALUES
+         ($1, 'v0.1.0', 1, 'hd-pack', 'hd-pack.gzla', 'hd', 'dir', true, true, NULL),
+         ($1, 'v0.1.0', 1, 'desktop-rom', '', 'rom/desktop.nes', 'file', false, true, '[{"extensions":[".nes"]}]'::jsonb)`,
+      ["gizlet.io/idy/multi-pkg-ok"],
+    );
+
+    // 2. Handheld `lite` ITSELF references a required hosted `.gzla` pack -> can_direct_launch must be false.
+    await seedGizletWithDetect(db.pool, {
+      repo: "gizlet.io/idy/lite-needs-dl",
+      appId: "io.gizlet.lite.needsdl",
+      name: "Lite Needs Download",
+      platform: "nes",
+      runner: "github.com/gizlet/runtime-rag",
+      entry: "rom/game.nes",
+      mount: "rom/game.nes",
+      assetName: "rom",
+      pkgAssets: ["rom", "req-bios"],
+      detect: [{ extensions: [".nes"] }],
+    });
+    await db.pool.query(
+      `INSERT INTO release_assets (
+         repo, tag, revision, name, file, mount, kind, download, required, detect_json
+       ) VALUES ($1, 'v0.1.0', 1, 'req-bios', 'bios.gzla', 'bios', 'dir', true, true, NULL)`,
+      ["gizlet.io/idy/lite-needs-dl"],
+    );
+
+    // 3. Handheld `lite` references NO assets (only desktop references `rom`) -> can_direct_launch must be false.
+    await seedGizletWithDetect(db.pool, {
+      repo: "gizlet.io/idy/lite-no-assets",
+      appId: "io.gizlet.lite.noassets",
+      name: "Lite Without Assets",
+      platform: "nes",
+      runner: "github.com/gizlet/runtime-rag",
+      entry: "rom/game.nes",
+      mount: "rom/game.nes",
+      assetName: "rom",
+      pkgAssets: null,
+      detect: [{ extensions: [".nes"] }],
+    });
+
+    const snap = await listAssetRuleDiff(env, { since: 0, limit: 500 });
+    const byKey = new Map(snap.upserts.map((u) => [`${u.repo}#${u.asset}`, u]));
+
+    assert.equal(byKey.get("gizlet.io/idy/multi-pkg-ok#rom")?.can_direct_launch, true);
+    assert.equal(byKey.get("gizlet.io/idy/multi-pkg-ok#desktop-rom")?.can_direct_launch, false);
+    assert.equal(byKey.get("gizlet.io/idy/lite-needs-dl#rom")?.can_direct_launch, false);
+    assert.equal(byKey.get("gizlet.io/idy/lite-no-assets#rom")?.can_direct_launch, false);
   } finally {
     await db.close();
   }

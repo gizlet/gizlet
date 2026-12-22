@@ -69,6 +69,7 @@ DECLARE
   pkg_runner text := NULL;
   pkg_args jsonb := '[]'::jsonb;
   pkg_entry text := NULL;
+  pkg_assets text[] := '{}'::text[];
   direct_ok boolean := false;
   art_rev text := NULL;
   rec record;
@@ -82,13 +83,18 @@ BEGIN
     RETURN;
   END IF;
 
-  -- Serialize concurrent recomputation for the same repo across gizlets, releases, and
-  -- release_assets so concurrent updates to different tables cannot overwrite each other
-  -- with stale snapshots.
-  PERFORM pg_advisory_xact_lock(hashtextextended('asset_rules:' || p_repo, 0));
-
-  SELECT * INTO g FROM gizlets WHERE repo = p_repo;
+  -- Lock the parent gizlet row FOR NO KEY UPDATE first (matching sync_gizlet_discovery)
+  -- before acquiring the per-repo advisory lock so concurrent gizlets updates (e.g. visibility
+  -- takedowns) and child release/release_assets updates always acquire locks in the same order
+  -- (`gizlets` -> `advisory('asset_rules:' || p_repo)` -> `asset_rule_rev_counter`), avoiding
+  -- AB-BA deadlocks with `releases_sync_discovery`.
+  SELECT * INTO g
+    FROM gizlets
+   WHERE repo = p_repo
+     FOR NO KEY UPDATE;
   has_gizlet := FOUND;
+
+  PERFORM pg_advisory_xact_lock(hashtextextended('asset_rules:' || p_repo, 0));
 
   IF has_gizlet
      AND g.visibility = 'listed'
@@ -130,19 +136,26 @@ BEGIN
       IF jsonb_typeof(pkg -> 'args') = 'array' THEN
         pkg_args := pkg -> 'args';
       END IF;
+      IF jsonb_typeof(pkg -> 'assets') = 'array' THEN
+        SELECT COALESCE(array_agg(elem), '{}'::text[]) INTO pkg_assets
+          FROM jsonb_array_elements_text(pkg -> 'assets') elem;
+      END IF;
     END IF;
 
     -- Zero-code shared-runtime shell: runner is set, entry points directly at a detected
-    -- local asset mount, and no required slot depends on a hosted .gzla pack download.
+    -- local asset mount referenced by the selected handheld package, and none of that
+    -- package's referenced assets require a hosted .gzla pack download.
     direct_ok := (
       pkg_runner IS NOT NULL
       AND pkg_entry IS NOT NULL
+      AND cardinality(pkg_assets) > 0
       AND EXISTS (
         SELECT 1
           FROM release_assets a2
          WHERE a2.repo = r.repo
            AND a2.tag = r.tag
            AND a2.revision = r.revision
+           AND a2.name = ANY(pkg_assets)
            AND a2.detect_json IS NOT NULL
            AND a2.mount = pkg_entry
       )
@@ -152,6 +165,7 @@ BEGIN
          WHERE a3.repo = r.repo
            AND a3.tag = r.tag
            AND a3.revision = r.revision
+           AND a3.name = ANY(pkg_assets)
            AND a3.required
            AND a3.download
       )
@@ -183,7 +197,7 @@ BEGIN
         'runner', pkg_runner,
         'args', pkg_args,
         'entry', pkg_entry,
-        'can_direct_launch', direct_ok,
+        'can_direct_launch', (direct_ok AND rec.asset = ANY(pkg_assets)),
         'asset', rec.asset,
         'kind', rec.kind,
         'mount', rec.mount,
