@@ -136,6 +136,7 @@ import {
   isBlocked,
   isWebHidden,
   launcherSummary,
+  listAssetRuleDiff,
   LIST_SORTS,
   listChannel,
   listGizlets,
@@ -327,6 +328,7 @@ api.get("/api/v1", (c) =>
       "GET /api/v1/gizlets/github.com/{owner}/{repo}/releases/{tag}",
       "GET /api/v1/gizlets/github.com/{owner}/{repo}/install?target=&tier=&channel=&split=",
       "POST /api/v1/updates",
+      "GET /api/v1/asset-rules?since=&limit=&platform=",
       "GET /api/v1/resolve?url=",
       "GET /api/v1/links/{id}",
       "GET /api/v1/handhelds?status=&soc=&q=&page=",
@@ -1002,6 +1004,48 @@ api.post("/api/v1/updates", async (c) => {
     onKnownGizlet: (g, r) => scheduleRefreshIfStale(c.env, g, r, c.executionCtx),
   });
   return c.json({ gizlets }, 200, { "cache-control": "no-store" });
+});
+
+/**
+ * Incremental revision-based local-asset detection rules (`?since=<rev>&limit=500&platform=`).
+ * Clients track `epoch` and monotonic `rev`, applying `upserts` + `deletes` locally so syncing
+ * newly published or removed gizlets transfers only changed entries.
+ */
+api.get("/api/v1/asset-rules", async (c) => {
+  const sinceRaw = c.req.query("since");
+  const limitRaw = c.req.query("limit");
+  const platformRaw = c.req.query("platform")?.trim().toLowerCase() || null;
+
+  let since = 0;
+  if (sinceRaw !== undefined && sinceRaw !== "") {
+    if (!/^\d+$/.test(sinceRaw)) return apiError(c, 400, "bad_request", "since must be a non-negative integer");
+    since = Number(sinceRaw);
+    if (!Number.isSafeInteger(since) || since < 0) return apiError(c, 400, "bad_request", "since out of range");
+  }
+
+  let limit = 500;
+  if (limitRaw !== undefined && limitRaw !== "") {
+    if (!/^\d+$/.test(limitRaw)) return apiError(c, 400, "bad_request", "limit must be a positive integer");
+    limit = Number(limitRaw);
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 1000) {
+      return apiError(c, 400, "bad_request", "limit must be between 1 and 1000");
+    }
+  }
+
+  if (platformRaw && !GAME_PLATFORMS.includes(platformRaw as GamePlatform)) {
+    return apiError(c, 400, "bad_request", `platform must be one of ${GAME_PLATFORMS.join(", ")}`);
+  }
+
+  const page = await listAssetRuleDiff(c.env, { since, limit, platform: platformRaw });
+  const body = JSON.stringify(page);
+  const etag = `W/"${createHash("sha256").update(body).digest("base64url")}"`;
+  const cacheControl = "public, max-age=30";
+  c.header("etag", etag);
+  c.header("cache-control", cacheControl);
+  if (c.req.header("if-none-match")?.split(",").some((value) => [etag, etag.slice(2), "*"].includes(value.trim()))) {
+    return c.body(null, 304);
+  }
+  return c.body(body, 200, { "content-type": "application/json; charset=UTF-8" });
 });
 
 /** The hosts short links are on: the site's, and its mirrors' (SITE_DOMAINS). */
