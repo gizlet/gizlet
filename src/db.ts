@@ -1727,3 +1727,172 @@ export async function listRuntimes(
   }
   return out;
 }
+
+export const ASSET_RULES_EPOCH = 1;
+
+export interface AssetRuleDiffEntry {
+  repo: string;
+  id: string;
+  platform: string;
+  name: string;
+  names: Record<string, string>;
+  color: string | null;
+  device_icon_url: string | null;
+  runner: string | null;
+  args: string[];
+  entry: string | null;
+  can_direct_launch: boolean;
+  asset: string;
+  kind: AssetKind;
+  mount: string;
+  required: boolean;
+  download: boolean;
+  detect: DetectRule[];
+}
+
+export interface AssetRuleDelete {
+  repo: string;
+  asset: string;
+}
+
+export interface AssetRuleDiffPage {
+  epoch: number;
+  rev: number;
+  latest_rev: number;
+  has_more: boolean;
+  upserts: AssetRuleDiffEntry[];
+  deletes: AssetRuleDelete[];
+}
+
+interface StoredAssetRulePayload {
+  repo: string;
+  id: string;
+  platform: string;
+  name: string;
+  names: Record<string, string>;
+  color: string | null;
+  tag: string;
+  has_icon: boolean;
+  art_revision: string | null;
+  runner: string | null;
+  args: string[];
+  entry: string | null;
+  can_direct_launch: boolean;
+  asset: string;
+  kind: AssetKind;
+  mount: string;
+  required: boolean;
+  download: boolean;
+  detect: DetectRule[];
+}
+
+/**
+ * Incremental watermark diff of declarative local-asset detection rules from `asset_rule_revisions`.
+ * Clients remember `rev` (starting at 0) and apply `upserts` + `deletes` idempotently.
+ */
+export async function listAssetRuleDiff(
+  env: Env,
+  { since = 0, limit = 500, platform }: { since?: number; limit?: number; platform?: string | null },
+): Promise<AssetRuleDiffPage> {
+  const safeSince = Number.isSafeInteger(since) && since > 0 ? since : 0;
+  const safeLimit = Math.max(1, Math.min(1000, Math.floor(limit || 500)));
+  const db = pgRead(env);
+
+  const maxRow = await queryOne<{ max_rev: number | string | null }>(
+    db,
+    platform
+      ? "SELECT MAX(rev) AS max_rev FROM asset_rule_revisions WHERE platform = $1"
+      : "SELECT MAX(rev) AS max_rev FROM asset_rule_revisions",
+    platform ? [platform] : [],
+  );
+  const latestRev = Number(maxRow?.max_rev ?? 0) || 0;
+
+  if (safeSince >= latestRev) {
+    return {
+      epoch: ASSET_RULES_EPOCH,
+      rev: safeSince,
+      latest_rev: latestRev,
+      has_more: false,
+      upserts: [],
+      deletes: [],
+    };
+  }
+
+  const rows = await queryAll<{
+    repo: string;
+    asset: string;
+    rev: number | string;
+    deleted: boolean | number;
+    platform: string;
+    entry_json: StoredAssetRulePayload | string | null;
+  }>(
+    db,
+    platform
+      ? `SELECT repo, asset, rev, deleted, platform, entry_json
+           FROM asset_rule_revisions
+          WHERE platform = $1 AND rev > $2
+          ORDER BY rev ASC
+          LIMIT $3`
+      : `SELECT repo, asset, rev, deleted, platform, entry_json
+           FROM asset_rule_revisions
+          WHERE rev > $1
+          ORDER BY rev ASC
+          LIMIT $2`,
+    platform ? [platform, safeSince, safeLimit + 1] : [safeSince, safeLimit + 1],
+  );
+
+  const hasMore = rows.length > safeLimit;
+  const page = hasMore ? rows.slice(0, safeLimit) : rows;
+  const upserts: AssetRuleDiffEntry[] = [];
+  const deletes: AssetRuleDelete[] = [];
+  let rev = safeSince;
+
+  for (const row of page) {
+    const rowRev = Number(row.rev) || 0;
+    if (rowRev > rev) rev = rowRev;
+    if (asBool(row.deleted) || !row.entry_json) {
+      // Initial sync (`since === 0`) doesn't need historical tombstones.
+      if (safeSince > 0) deletes.push({ repo: row.repo, asset: row.asset });
+      continue;
+    }
+    const payload = typeof row.entry_json === "string"
+      ? (JSON.parse(row.entry_json) as StoredAssetRulePayload)
+      : row.entry_json;
+    const deviceIconUrl = payload.has_icon && payload.tag
+      ? storeArtUrl(
+          env,
+          { repo: payload.repo, private: false, publish: true, visibility: "listed", art_revision: payload.art_revision },
+          payload.tag,
+          `${DEVICE_DIR}/icon.png`,
+        )
+      : null;
+    upserts.push({
+      repo: payload.repo,
+      id: payload.id,
+      platform: payload.platform || row.platform || "native",
+      name: payload.name,
+      names: payload.names ?? {},
+      color: payload.color ?? null,
+      device_icon_url: deviceIconUrl,
+      runner: payload.runner ?? null,
+      args: Array.isArray(payload.args) ? payload.args : [],
+      entry: payload.entry ?? null,
+      can_direct_launch: Boolean(payload.can_direct_launch),
+      asset: payload.asset,
+      kind: payload.kind,
+      mount: payload.mount ?? "",
+      required: Boolean(payload.required),
+      download: Boolean(payload.download),
+      detect: Array.isArray(payload.detect) ? payload.detect : [],
+    });
+  }
+
+  return {
+    epoch: ASSET_RULES_EPOCH,
+    rev: hasMore ? rev : Math.max(rev, latestRev),
+    latest_rev: latestRev,
+    has_more: hasMore,
+    upserts,
+    deletes,
+  };
+}
