@@ -1014,7 +1014,7 @@ api.post("/api/v1/updates", async (c) => {
 api.get("/api/v1/asset-rules", async (c) => {
   const sinceRaw = c.req.query("since");
   const limitRaw = c.req.query("limit");
-  const platformRaw = c.req.query("platform")?.trim() || null;
+  const platformRaw = c.req.query("platform")?.trim().toLowerCase() || null;
 
   let since = 0;
   if (sinceRaw !== undefined && sinceRaw !== "") {
@@ -1032,21 +1032,20 @@ api.get("/api/v1/asset-rules", async (c) => {
     }
   }
 
-  const page = await listAssetRuleDiff(c.env, { since, limit, platform: platformRaw });
-  const etag = `"asset-rules-e${page.epoch}-p${platformRaw ?? "all"}-s${since}-l${limit}-r${page.rev}-m${page.has_more ? 1 : 0}"`;
-  const cacheControl = "public, max-age=30";
-  const inm = c.req.header("if-none-match");
-  if (
-    inm &&
-    (inm.trim() === "*" ||
-      inm
-        .split(",")
-        .map((s) => s.trim())
-        .some((tag) => tag === etag || tag === `W/${etag}`))
-  ) {
-    return new Response(null, { status: 304, headers: { etag, "cache-control": cacheControl } });
+  if (platformRaw && !GAME_PLATFORMS.includes(platformRaw as GamePlatform)) {
+    return apiError(c, 400, "bad_request", `platform must be one of ${GAME_PLATFORMS.join(", ")}`);
   }
-  return c.json(page, 200, { etag, "cache-control": cacheControl });
+
+  const page = await listAssetRuleDiff(c.env, { since, limit, platform: platformRaw });
+  const body = JSON.stringify(page);
+  const etag = `W/"${createHash("sha256").update(body).digest("base64url")}"`;
+  const cacheControl = "public, max-age=30";
+  c.header("etag", etag);
+  c.header("cache-control", cacheControl);
+  if (c.req.header("if-none-match")?.split(",").some((value) => [etag, etag.slice(2), "*"].includes(value.trim()))) {
+    return c.body(null, 304);
+  }
+  return c.body(body, 200, { "content-type": "application/json; charset=UTF-8" });
 });
 
 /** The hosts short links are on: the site's, and its mirrors' (SITE_DOMAINS). */

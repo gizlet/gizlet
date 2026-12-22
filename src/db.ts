@@ -1789,60 +1789,112 @@ interface StoredAssetRulePayload {
 /**
  * Incremental watermark diff of declarative local-asset detection rules from `asset_rule_revisions`.
  * Clients remember `rev` (starting at 0) and apply `upserts` + `deletes` idempotently.
+ *
+ * Uses `pgRead(env)` (`HYPERDRIVE_READ`) with ONE single SQL statement (a CTE joining the
+ * watermark and page rows) so Hyperdrive caches the watermark and page rows together from the
+ * exact same Postgres MVCC snapshot — a cached response can be slightly behind head, never torn
+ * across two independently cached queries. As defense-in-depth, returned `rev` never advances
+ * beyond revisions consistent with the delivered page (`since > 0` caps at the highest returned
+ * row revision; `since = 0` advances past trailing historical tombstones only when `has_more` is
+ * false and every active row through `latest_active_rev` was delivered in the same snapshot).
  */
 export async function listAssetRuleDiff(
   env: Env,
   { since = 0, limit = 500, platform }: { since?: number; limit?: number; platform?: string | null },
+  exec?: PgExecutor,
 ): Promise<AssetRuleDiffPage> {
   const safeSince = Number.isSafeInteger(since) && since > 0 ? since : 0;
   const safeLimit = Math.max(1, Math.min(1000, Math.floor(limit || 500)));
-  const db = pgRead(env);
+  const safePlatform = platform?.trim().toLowerCase() || null;
+  const db = exec ?? pgRead(env);
 
-  const maxRow = await queryOne<{ max_rev: number | string | null }>(
-    db,
-    platform
-      ? "SELECT MAX(rev) AS max_rev FROM asset_rule_revisions WHERE platform = $1"
-      : "SELECT MAX(rev) AS max_rev FROM asset_rule_revisions",
-    platform ? [platform] : [],
-  );
-  const latestRev = Number(maxRow?.max_rev ?? 0) || 0;
+  const isInitial = safeSince === 0;
+  const sql = isInitial
+    ? safePlatform
+      ? `WITH watermark AS (
+           SELECT COALESCE((SELECT rev FROM asset_rule_revisions WHERE platform = $1 ORDER BY rev DESC LIMIT 1), 0)::bigint AS latest_rev,
+                  COALESCE((SELECT rev FROM asset_rule_revisions WHERE platform = $1 AND NOT deleted ORDER BY rev DESC LIMIT 1), 0)::bigint AS latest_active_rev
+         ),
+         page AS (
+           SELECT repo, asset, rev, deleted, platform, entry_json
+             FROM asset_rule_revisions
+            WHERE platform = $1 AND NOT deleted AND rev > 0
+            ORDER BY rev ASC
+            LIMIT $2
+         )
+         SELECT w.latest_rev, w.latest_active_rev, p.repo, p.asset, p.rev, p.deleted, p.platform, p.entry_json
+           FROM watermark w
+           LEFT JOIN page p ON TRUE
+          ORDER BY p.rev ASC NULLS LAST`
+      : `WITH watermark AS (
+           SELECT COALESCE((SELECT rev FROM asset_rule_revisions WHERE NOT platform_only ORDER BY rev DESC LIMIT 1), 0)::bigint AS latest_rev,
+                  COALESCE((SELECT rev FROM asset_rule_revisions WHERE NOT platform_only AND NOT deleted ORDER BY rev DESC LIMIT 1), 0)::bigint AS latest_active_rev
+         ),
+         page AS (
+           SELECT repo, asset, rev, deleted, platform, entry_json
+             FROM asset_rule_revisions
+            WHERE NOT platform_only AND NOT deleted AND rev > 0
+            ORDER BY rev ASC
+            LIMIT $1
+         )
+         SELECT w.latest_rev, w.latest_active_rev, p.repo, p.asset, p.rev, p.deleted, p.platform, p.entry_json
+           FROM watermark w
+           LEFT JOIN page p ON TRUE
+          ORDER BY p.rev ASC NULLS LAST`
+    : safePlatform
+      ? `WITH watermark AS (
+           SELECT COALESCE((SELECT rev FROM asset_rule_revisions WHERE platform = $1 ORDER BY rev DESC LIMIT 1), 0)::bigint AS latest_rev
+         ),
+         page AS (
+           SELECT repo, asset, rev, deleted, platform, entry_json
+             FROM asset_rule_revisions
+            WHERE platform = $1 AND rev > $2
+            ORDER BY rev ASC
+            LIMIT $3
+         )
+         SELECT w.latest_rev, p.repo, p.asset, p.rev, p.deleted, p.platform, p.entry_json
+           FROM watermark w
+           LEFT JOIN page p ON TRUE
+          ORDER BY p.rev ASC NULLS LAST`
+      : `WITH watermark AS (
+           SELECT COALESCE((SELECT rev FROM asset_rule_revisions WHERE NOT platform_only ORDER BY rev DESC LIMIT 1), 0)::bigint AS latest_rev
+         ),
+         page AS (
+           SELECT repo, asset, rev, deleted, platform, entry_json
+             FROM asset_rule_revisions
+            WHERE NOT platform_only AND rev > $1
+            ORDER BY rev ASC
+            LIMIT $2
+         )
+         SELECT w.latest_rev, p.repo, p.asset, p.rev, p.deleted, p.platform, p.entry_json
+           FROM watermark w
+           LEFT JOIN page p ON TRUE
+          ORDER BY p.rev ASC NULLS LAST`;
 
-  if (safeSince >= latestRev) {
-    return {
-      epoch: ASSET_RULES_EPOCH,
-      rev: safeSince,
-      latest_rev: latestRev,
-      has_more: false,
-      upserts: [],
-      deletes: [],
-    };
-  }
+  const params = isInitial
+    ? safePlatform
+      ? [safePlatform, safeLimit + 1]
+      : [safeLimit + 1]
+    : safePlatform
+      ? [safePlatform, safeSince, safeLimit + 1]
+      : [safeSince, safeLimit + 1];
 
   const rows = await queryAll<{
-    repo: string;
-    asset: string;
-    rev: number | string;
-    deleted: boolean | number;
-    platform: string;
+    latest_rev: number | string;
+    latest_active_rev?: number | string | null;
+    repo: string | null;
+    asset: string | null;
+    rev: number | string | null;
+    deleted: boolean | number | null;
+    platform: string | null;
     entry_json: StoredAssetRulePayload | string | null;
-  }>(
-    db,
-    platform
-      ? `SELECT repo, asset, rev, deleted, platform, entry_json
-           FROM asset_rule_revisions
-          WHERE platform = $1 AND rev > $2
-          ORDER BY rev ASC
-          LIMIT $3`
-      : `SELECT repo, asset, rev, deleted, platform, entry_json
-           FROM asset_rule_revisions
-          WHERE rev > $1
-          ORDER BY rev ASC
-          LIMIT $2`,
-    platform ? [platform, safeSince, safeLimit + 1] : [safeSince, safeLimit + 1],
-  );
+  }>(db, sql, params);
 
-  const hasMore = rows.length > safeLimit;
-  const page = hasMore ? rows.slice(0, safeLimit) : rows;
+  const latestRev = Number(rows[0]?.latest_rev ?? 0) || 0;
+  const latestActiveRev = isInitial ? Number(rows[0]?.latest_active_rev ?? 0) || 0 : 0;
+  const matched = rows.filter((r) => r.repo !== null && r.asset !== null && r.rev !== null);
+  const hasMore = matched.length > safeLimit;
+  const page = hasMore ? matched.slice(0, safeLimit) : matched;
   const upserts: AssetRuleDiffEntry[] = [];
   const deletes: AssetRuleDelete[] = [];
   let rev = safeSince;
@@ -1851,8 +1903,8 @@ export async function listAssetRuleDiff(
     const rowRev = Number(row.rev) || 0;
     if (rowRev > rev) rev = rowRev;
     if (asBool(row.deleted) || !row.entry_json) {
-      // Initial sync (`since === 0`) doesn't need historical tombstones.
-      if (safeSince > 0) deletes.push({ repo: row.repo, asset: row.asset });
+      // Initial sync (`since === 0`) filters out tombstones in SQL and never emits deletes.
+      if (!isInitial) deletes.push({ repo: row.repo!, asset: row.asset! });
       continue;
     }
     const payload = typeof row.entry_json === "string"
@@ -1887,9 +1939,11 @@ export async function listAssetRuleDiff(
     });
   }
 
+  const nextRev = isInitial && !hasMore && rev >= latestActiveRev ? Math.max(rev, latestRev) : rev;
+
   return {
     epoch: ASSET_RULES_EPOCH,
-    rev: hasMore ? rev : Math.max(rev, latestRev),
+    rev: nextRev,
     latest_rev: latestRev,
     has_more: hasMore,
     upserts,

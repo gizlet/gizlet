@@ -261,3 +261,40 @@ body contains "需本地游戏资源"
 body contains "可选扩展包"
 body contains "中文补丁"
 body not contains "gz-play"
+
+# 7. Incremental /api/v1/asset-rules diff endpoint: validation, scoped snapshot, ETag 304, and incremental catch-up
+GET {{base}}/api/v1/asset-rules?since=-1
+HTTP 400
+[Asserts]
+jsonpath "$.error.code" == "bad_request"
+
+GET {{base}}/api/v1/asset-rules?platform=not-a-platform
+HTTP 400
+[Asserts]
+jsonpath "$.error.code" == "bad_request"
+
+GET {{base}}/api/v1/asset-rules?platform=GBA
+HTTP 200
+[Captures]
+rules_etag: header "etag"
+rules_rev: jsonpath "$.rev"
+[Asserts]
+header "cache-control" == "public, max-age=30"
+jsonpath "$.epoch" == 1
+jsonpath "$.has_more" == false
+jsonpath "$.deletes" count == 0
+jsonpath "$.upserts[?(@.repo == 'github.com/fixture-org/rom-gba-fixture')].can_direct_launch" == true
+
+GET {{base}}/api/v1/asset-rules?platform=GBA
+If-None-Match: {{rules_etag}}
+HTTP 304
+[Asserts]
+header "etag" == "{{rules_etag}}"
+
+GET {{base}}/api/v1/asset-rules?platform=gba&since={{rules_rev}}
+HTTP 200
+[Asserts]
+jsonpath "$.rev" == {{rules_rev}}
+jsonpath "$.has_more" == false
+jsonpath "$.upserts" count == 0
+jsonpath "$.deletes" count == 0

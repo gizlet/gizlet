@@ -1,23 +1,63 @@
+-- Commit-serialized revision counter. Updating this singleton row acquires a row-level
+-- lock held until COMMIT, so concurrent transactions cannot make a higher revision
+-- visible while a lower revision is still uncommitted.
+CREATE TABLE asset_rule_rev_counter (
+  id smallint PRIMARY KEY CHECK (id = 1),
+  rev bigint NOT NULL DEFAULT 0 CHECK (rev >= 0)
+);
+
+INSERT INTO asset_rule_rev_counter (id, rev) VALUES (1, 0)
+ON CONFLICT (id) DO NOTHING;
+
 -- Incremental revision-indexed local asset detection rules for Gizlet OS "My ROMs".
--- Each `(repo, asset)` occupies at most one row whose monotonic `rev` advances only when
--- the rule payload actually changes or the entry is tombstoned (`deleted = true`).
--- Clients sync from any historical revision in one watermark query: `WHERE rev > $since`.
-
-CREATE SEQUENCE IF NOT EXISTS asset_rule_rev_seq AS bigint START WITH 1 INCREMENT BY 1;
-
+-- Keyed by `(repo, asset, platform)` so moving a rule to a new platform preserves a
+-- removal tombstone on the previous platform (`deleted = true, platform_only = true`)
+-- while unscoped global syncs read only the single canonical row per `(repo, asset)`
+-- (`WHERE NOT platform_only`).
 CREATE TABLE asset_rule_revisions (
   repo text NOT NULL,
   asset text NOT NULL,
+  platform text NOT NULL DEFAULT 'native',
   rev bigint NOT NULL,
   deleted boolean NOT NULL DEFAULT false,
-  platform text NOT NULL DEFAULT 'native',
+  platform_only boolean NOT NULL DEFAULT false,
   entry_json jsonb,
   updated_at timestamptz NOT NULL DEFAULT now(),
-  PRIMARY KEY (repo, asset)
+  PRIMARY KEY (repo, asset, platform),
+  CHECK (deleted OR NOT platform_only)
 );
 
-CREATE INDEX asset_rule_revisions_rev_idx ON asset_rule_revisions (rev ASC);
-CREATE INDEX asset_rule_revisions_platform_rev_idx ON asset_rule_revisions (platform, rev ASC);
+-- At most one globally visible row (active rule or global tombstone) per `(repo, asset)`.
+CREATE UNIQUE INDEX asset_rule_revisions_global_uidx
+  ON asset_rule_revisions (repo, asset)
+  WHERE NOT platform_only;
+
+-- Unscoped sync index (`WHERE NOT platform_only AND rev > $since ORDER BY rev ASC`).
+CREATE INDEX asset_rule_revisions_global_rev_idx
+  ON asset_rule_revisions (rev ASC)
+  WHERE NOT platform_only;
+
+-- Scoped sync index (`WHERE platform = $1 AND rev > $2 ORDER BY rev ASC`).
+CREATE INDEX asset_rule_revisions_platform_rev_idx
+  ON asset_rule_revisions (platform, rev ASC);
+
+CREATE OR REPLACE FUNCTION next_asset_rule_rev() RETURNS bigint LANGUAGE plpgsql AS $$
+DECLARE
+  v_rev bigint;
+BEGIN
+  UPDATE asset_rule_rev_counter
+     SET rev = rev + 1
+   WHERE id = 1
+  RETURNING rev INTO v_rev;
+  IF NOT FOUND THEN
+    INSERT INTO asset_rule_rev_counter (id, rev)
+    VALUES (1, 1)
+    ON CONFLICT (id) DO UPDATE SET rev = asset_rule_rev_counter.rev + 1
+    RETURNING rev INTO v_rev;
+  END IF;
+  RETURN v_rev;
+END;
+$$;
 
 CREATE OR REPLACE FUNCTION sync_asset_rule_revisions(p_repo text) RETURNS void LANGUAGE plpgsql AS $$
 DECLARE
@@ -32,6 +72,7 @@ DECLARE
   direct_ok boolean := false;
   art_rev text := NULL;
   rec record;
+  other record;
   desired_assets text[] := '{}'::text[];
   existing record;
   desired_json jsonb;
@@ -40,6 +81,11 @@ BEGIN
   IF p_repo IS NULL OR p_repo = '' THEN
     RETURN;
   END IF;
+
+  -- Serialize concurrent recomputation for the same repo across gizlets, releases, and
+  -- release_assets so concurrent updates to different tables cannot overwrite each other
+  -- with stale snapshots.
+  PERFORM pg_advisory_xact_lock(hashtextextended('asset_rules:' || p_repo, 0));
 
   SELECT * INTO g FROM gizlets WHERE repo = p_repo;
   has_gizlet := FOUND;
@@ -68,7 +114,12 @@ BEGIN
   IF has_release THEN
     -- Prefer aarch64-unknown-linux-gnu lite package spec for handheld runner/entry metadata.
     SELECT elem INTO pkg
-      FROM jsonb_array_elements(COALESCE(r.spec_json -> 'packages', '[]'::jsonb)) elem
+      FROM jsonb_array_elements(
+        CASE WHEN jsonb_typeof(r.spec_json -> 'packages') = 'array'
+             THEN r.spec_json -> 'packages'
+             ELSE '[]'::jsonb
+        END
+      ) elem
      WHERE elem ->> 'target' = 'aarch64-unknown-linux-gnu'
      ORDER BY CASE WHEN elem ->> 'tier' = 'lite' THEN 0 ELSE 1 END
      LIMIT 1;
@@ -107,7 +158,7 @@ BEGIN
     );
 
     art_rev := r.revision::text || '.' || (EXTRACT(EPOCH FROM r.published_at) * 1000)::bigint::text;
-    desired_platform := COALESCE(NULLIF(g.platform, ''), 'native');
+    desired_platform := COALESCE(NULLIF(lower(btrim(g.platform)), ''), 'native');
 
     FOR rec IN
       SELECT a.name AS asset, a.kind, a.mount, a.required, a.download, a.detect_json
@@ -141,49 +192,101 @@ BEGIN
         'detect', rec.detect_json
       );
 
-      SELECT deleted, platform, entry_json INTO existing
+      -- 1. If this rule was previously active on another platform, emit a platform-scoped
+      --    tombstone so `platform=<old>` clients remove it while unscoped syncs receive only
+      --    the canonical upsert on `desired_platform`.
+      FOR other IN
+        SELECT platform
+          FROM asset_rule_revisions
+         WHERE repo = g.repo
+           AND asset = rec.asset
+           AND platform <> desired_platform
+           AND NOT deleted
+         ORDER BY platform ASC
+      LOOP
+        UPDATE asset_rule_revisions
+           SET rev = next_asset_rule_rev(),
+               deleted = true,
+               platform_only = true,
+               entry_json = NULL,
+               updated_at = now()
+         WHERE repo = g.repo
+           AND asset = rec.asset
+           AND platform = other.platform;
+      END LOOP;
+
+      -- 2. If a prior global tombstone existed on another platform (e.g. blocked on old platform,
+      --    then re-listed on a new platform), demote it to platform-only without changing its rev:
+      --    old-platform clients still observe the deletion while unscoped syncs observe only the
+      --    active upsert on `desired_platform`.
+      UPDATE asset_rule_revisions
+         SET platform_only = true
+       WHERE repo = g.repo
+         AND asset = rec.asset
+         AND platform <> desired_platform
+         AND deleted
+         AND NOT platform_only;
+
+      -- 3. Upsert the rule on `desired_platform` only when it actually changed.
+      SELECT deleted, platform_only, entry_json INTO existing
         FROM asset_rule_revisions
-       WHERE repo = g.repo AND asset = rec.asset;
+       WHERE repo = g.repo
+         AND asset = rec.asset
+         AND platform = desired_platform;
 
       IF NOT FOUND THEN
-        INSERT INTO asset_rule_revisions (repo, asset, rev, deleted, platform, entry_json, updated_at)
-        VALUES (g.repo, rec.asset, nextval('asset_rule_rev_seq'), false, desired_platform, desired_json, now());
+        INSERT INTO asset_rule_revisions (repo, asset, platform, rev, deleted, platform_only, entry_json, updated_at)
+        VALUES (g.repo, rec.asset, desired_platform, next_asset_rule_rev(), false, false, desired_json, now());
       ELSIF existing.deleted
-            OR existing.platform IS DISTINCT FROM desired_platform
+            OR existing.platform_only
             OR existing.entry_json IS DISTINCT FROM desired_json THEN
         UPDATE asset_rule_revisions
-           SET rev = nextval('asset_rule_rev_seq'),
+           SET rev = next_asset_rule_rev(),
                deleted = false,
-               platform = desired_platform,
+               platform_only = false,
                entry_json = desired_json,
                updated_at = now()
-         WHERE repo = g.repo AND asset = rec.asset;
+         WHERE repo = g.repo
+           AND asset = rec.asset
+           AND platform = desired_platform;
       END IF;
     END LOOP;
   END IF;
 
   -- Tombstone any active rule rows for this repo that are no longer present or eligible.
   FOR rec IN
-    SELECT asset
+    SELECT asset, platform
       FROM asset_rule_revisions
      WHERE repo = p_repo
        AND NOT deleted
        AND NOT (asset = ANY(desired_assets))
-     ORDER BY asset ASC
+     ORDER BY asset ASC, platform ASC
   LOOP
     UPDATE asset_rule_revisions
-       SET rev = nextval('asset_rule_rev_seq'),
+       SET rev = next_asset_rule_rev(),
            deleted = true,
+           platform_only = false,
            entry_json = NULL,
            updated_at = now()
-     WHERE repo = p_repo AND asset = rec.asset;
+     WHERE repo = p_repo
+       AND asset = rec.asset
+       AND platform = rec.platform;
   END LOOP;
 END;
 $$;
 
 CREATE OR REPLACE FUNCTION trg_sync_asset_rule_revisions() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-  PERFORM sync_asset_rule_revisions(COALESCE(NEW.repo, OLD.repo));
+  IF TG_OP = 'DELETE' THEN
+    PERFORM sync_asset_rule_revisions(OLD.repo);
+  ELSE
+    IF TG_OP = 'UPDATE' THEN
+      IF OLD.repo IS DISTINCT FROM NEW.repo THEN
+        PERFORM sync_asset_rule_revisions(OLD.repo);
+      END IF;
+    END IF;
+    PERFORM sync_asset_rule_revisions(NEW.repo);
+  END IF;
   RETURN NULL;
 END;
 $$;
@@ -196,12 +299,12 @@ CREATE TRIGGER gizlets_sync_asset_rules
   FOR EACH ROW EXECUTE FUNCTION trg_sync_asset_rule_revisions();
 
 CREATE TRIGGER releases_sync_asset_rules
-  AFTER INSERT OR UPDATE OF status, revision, spec_json, published_at OR DELETE
+  AFTER INSERT OR UPDATE OF tag, status, revision, spec_json, published_at OR DELETE
   ON releases
   FOR EACH ROW EXECUTE FUNCTION trg_sync_asset_rule_revisions();
 
 CREATE TRIGGER release_assets_sync_asset_rules
-  AFTER INSERT OR UPDATE OF mount, kind, download, required, detect_json OR DELETE
+  AFTER INSERT OR UPDATE OF tag, revision, name, mount, kind, download, required, detect_json OR DELETE
   ON release_assets
   FOR EACH ROW EXECUTE FUNCTION trg_sync_asset_rule_revisions();
 
