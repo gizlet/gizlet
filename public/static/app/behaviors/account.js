@@ -146,13 +146,36 @@ export function mount(root, signal) {
     );
   }
 
-  for (const button of document.querySelectorAll(".signout-device")) {
+  function dropDevice(sessionId) {
+    for (const [listSel, emptySel] of [["#devices", "#no-devices"], ["#handheld-devices", "#no-handheld-devices"]]) {
+      const list = root.querySelector(listSel);
+      if (!list) continue;
+      for (const btn of list.querySelectorAll("button[data-session]")) {
+        if (btn.dataset.session === sessionId) drop(btn.closest("li"), list, emptySel);
+      }
+    }
+  }
+
+  for (const button of root.querySelectorAll(".remove-handheld")) {
     button.addEventListener("click", () =>
       busy(button, async () => {
-        await api("DELETE", `/api/v1/me/devices/${encodeURIComponent(button.dataset.session)}`);
-        drop(button.closest("li"), document.querySelector("#devices"), "#no-devices");
+        if (!window.confirm(fmt(t.deviceRemoveConfirm, { name: button.dataset.name }))) return;
+        const id = button.dataset.session;
+        await api("DELETE", `/api/v1/me/devices/${encodeURIComponent(id)}`);
+        dropDevice(id);
         say(fmt(t.deviceSignedOut, { name: button.dataset.name }));
-      }),
+      }), { signal },
+    );
+  }
+
+  for (const button of root.querySelectorAll(".signout-device")) {
+    button.addEventListener("click", () =>
+      busy(button, async () => {
+        const id = button.dataset.session;
+        await api("DELETE", `/api/v1/me/devices/${encodeURIComponent(id)}`);
+        dropDevice(id);
+        say(fmt(t.deviceSignedOut, { name: button.dataset.name }));
+      }), { signal },
     );
   }
 
