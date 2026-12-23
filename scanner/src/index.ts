@@ -86,13 +86,18 @@ export class ScannerContainer extends DurableObject<Env> {
     const container = this.ctx.container;
     if (!container) throw new Error("container_binding_missing");
     if (!container.running) {
-      const image = container.images.base ?? Object.values(container.images)[0];
-      if (!image) throw new Error("container_image_missing");
-      container.start({
-        image,
-        enableInternet: false,
-        instance: "standard-1",
-      });
+      const images = container.images ?? {};
+      const image = images.base ?? Object.values(images)[0];
+      if (image) {
+        container.start({
+          image,
+          enableInternet: false,
+          instance: "standard-1",
+        });
+      } else {
+        // Under default scheduling policy, image and instance_type are owned by the app config.
+        container.start({ enableInternet: false });
+      }
     }
     await container.setInactivityTimeout(INACTIVITY_MS);
     const port = container.getTcpPort(8080);
@@ -169,7 +174,11 @@ export class ScannerContainer extends DurableObject<Env> {
       if (!putManifest.ok) throw new Error("defs_sync_failed_manifest");
     }
     const reloadRes = await this.fetch(new Request("http://container/defs/reload", { method: "POST" }));
-    if (!reloadRes.ok) throw new Error("defs_reload_failed");
+    if (!reloadRes.ok) {
+      const detail = await reloadRes.text().catch(() => "");
+      console.error("defs_reload_failed", reloadRes.status, detail.slice(0, 300));
+      throw new Error("defs_reload_failed");
+    }
     return target.defs_version;
   }
 
@@ -367,6 +376,13 @@ export default {
         msg.ack();
       } catch (err) {
         const code = err instanceof Error ? err.message.slice(0, 80) : "scan_failed";
+        console.error("scan_attempt_failed", {
+          job_id: body.id,
+          shard,
+          attempt: msg.attempts,
+          claimed: Boolean(claimed),
+          code,
+        });
         const nonRetryable = /^scan_error_(?:sha256_mismatch|path_traversal|path_escape|forbidden_entry_type|too_many_entries|unpacked_limit_exceeded|unsquashfs_ambiguous_listing|unsquashfs_unsafe_path|squashfs_nesting_limit_exceeded)/.test(code);
         if (claimed) {
           await env.GIZLET.markScanJobRetry(claimed.id, code, !nonRetryable).catch(() => {});
