@@ -112,16 +112,22 @@ export async function getQualityReport(env: Env, repo: string, owner = false): P
         ) t
       ) track_states ON true
       LEFT JOIN LATERAL (
-        SELECT coalesce(jsonb_agg(to_jsonb(records) ORDER BY records.created_at DESC,records.id DESC),'[]'::jsonb) AS reports FROM (
-          SELECT j.id,j.track,j.judger_name,j.judger_version,v.score,v.grade,v.summary,v.created_at,
-            (SELECT coalesce(jsonb_agg(jsonb_build_object('rule',item->>'rule','severity',item->>'severity',
-              'evidence',item->>'evidence','fix',item->>'fix','deduction',item->'deduction') ORDER BY ord),'[]'::jsonb)
-              FROM jsonb_array_elements(v.findings) WITH ORDINALITY AS t(item,ord)) AS findings
-            ${owner ? `, (SELECT coalesce(jsonb_agg(jsonb_build_object('rule',a.rule,'message',a.message,'status',a.status,'resolution',a.resolution)),'[]'::jsonb)
-              FROM gizlet_review_appeals a WHERE a.job_id=j.id) AS appeals` : ''}
-          FROM gizlet_review_jobs j JOIN gizlet_reviews v ON v.job_id=j.id
-          WHERE j.repo=p.repo AND j.tag=p.tag AND j.revision=p.revision AND j.file=p.file AND j.sha256=p.sha256
-            AND j.status='complete' AND NOT j.dry_run ORDER BY j.seq DESC LIMIT 30
+        SELECT coalesce(jsonb_agg(to_jsonb(records) ORDER BY records.created_at DESC, records.id DESC), '[]'::jsonb) AS reports FROM (
+          SELECT id, track, judger_name, judger_version, score, grade, summary, created_at, findings
+            ${owner ? ', appeals' : ''}
+          FROM (
+            SELECT j.id, j.track, j.judger_name, j.judger_version, v.score, v.grade, v.summary, v.created_at,
+              row_number() OVER (PARTITION BY j.track ORDER BY j.seq DESC) AS rn,
+              (SELECT coalesce(jsonb_agg(jsonb_build_object('rule', item->>'rule', 'severity', item->>'severity',
+                'evidence', item->>'evidence', 'fix', item->>'fix', 'deduction', item->'deduction') ORDER BY ord), '[]'::jsonb)
+                FROM jsonb_array_elements(v.findings) WITH ORDINALITY AS t(item, ord)) AS findings
+              ${owner ? `, (SELECT coalesce(jsonb_agg(jsonb_build_object('rule', a.rule, 'message', a.message, 'status', a.status, 'resolution', a.resolution)), '[]'::jsonb)
+                FROM gizlet_review_appeals a WHERE a.job_id = j.id) AS appeals` : ''}
+            FROM gizlet_review_jobs j JOIN gizlet_reviews v ON v.job_id = j.id
+            WHERE j.repo = p.repo AND j.tag = p.tag AND j.revision = p.revision AND j.file = p.file AND j.sha256 = p.sha256
+              AND j.status = 'complete' AND NOT j.dry_run
+          ) ranked_records
+          WHERE ranked_records.rn <= 10
         ) records
       ) results ON true
       WHERE g.repo=$1 AND g.visibility <> 'blocked' AND p.object IS NOT NULL
