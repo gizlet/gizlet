@@ -594,9 +594,20 @@ export async function completeScan(
 
   if (input.verdict === "clean") {
     if (outcome.becameReady) {
-      await deps.settle(env, target, "ready");
+      try {
+        await deps.settle(env, target, "ready");
+      } catch (err) {
+        console.error("clean scan settle failed; enqueueing mirror recovery", target, err);
+        if (env.MIRROR) {
+          await env.MIRROR.send(target);
+        } else {
+          throw err;
+        }
+      }
     }
-    await rescore(env, target.repo);
+    await rescore(env, target.repo).catch((err) => {
+      console.error("clean scan rescore deferred", target, err);
+    });
   }
   return { applied: true };
 }

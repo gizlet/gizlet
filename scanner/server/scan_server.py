@@ -163,8 +163,8 @@ def safe_extract_zip(archive: Path, dest: Path, budget: list[int]) -> int:
     return count
 
 
-def list_unsafe_squashfs_entries(archive: Path) -> list[str]:
-    """List symlink and special-device paths inside a SquashFS image using Bookworm-supported flags."""
+def list_regular_squashfs_entries(archive: Path) -> list[str]:
+    """Allowlist strictly regular file paths inside a SquashFS image using Bookworm-supported flags."""
     res = subprocess.run(
         ["unsquashfs", "-lln", str(archive)],
         stdout=subprocess.PIPE,
@@ -175,27 +175,44 @@ def list_unsafe_squashfs_entries(archive: Path) -> list[str]:
     )
     if res.returncode != 0:
         raise ValueError("unsquashfs_list_failed")
-    excluded: list[str] = []
+    included: list[str] = []
     for line in res.stdout.splitlines():
-        if not line or line[0] not in "lbcps":
+        if not line or line[0] != "-":
             continue
         parts = line.split(None, 5)
         if len(parts) < 6:
             continue
-        raw_path = parts[5].split(" -> ", 1)[0].strip()
+        raw_path = parts[5].strip()
         if raw_path.startswith("squashfs-root/"):
             raw_path = raw_path.removeprefix("squashfs-root/")
-        elif raw_path == "squashfs-root":
+        else:
             continue
-        if raw_path and "\n" not in raw_path:
-            excluded.append(raw_path)
-    return excluded
+        if not raw_path or "\n" in raw_path or raw_path.startswith("/") or ".." in Path(raw_path).parts:
+            continue
+        included.append(raw_path)
+    return included
 
 
-def unpack_squashfs_recursive(root: Path, budget: list[int], depth: int = 0) -> int:
+def unpack_squashfs_recursive(
+    root: Path,
+    sqfs_root: Path,
+    lists_root: Path,
+    budget: list[int],
+    counter: list[int] | None = None,
+    depth: int = 0,
+) -> int:
+    """Extract SquashFS images found under `root` into disjoint dirs under `sqfs_root`.
+
+    Control lists live under `lists_root` (outside the scanned tree) and never touch
+    publisher-controlled directories.
+    """
     if depth >= MAX_NESTING:
         return 0
+    if counter is None:
+        counter = [0]
     unpacked = 0
+    sqfs_root.mkdir(parents=True, exist_ok=True)
+    lists_root.mkdir(parents=True, exist_ok=True)
     for path in list(root.rglob("*")):
         if not path.is_file() or path.is_symlink():
             continue
@@ -206,18 +223,19 @@ def unpack_squashfs_recursive(root: Path, budget: list[int], depth: int = 0) -> 
             continue
         if magic != SQUASHFS_MAGIC:
             continue
-        out_dir = path.parent / f".sqfs_{path.name}_{depth}"
+        idx = counter[0]
+        counter[0] += 1
+        included = list_regular_squashfs_entries(path)
+        unpacked += 1
+        if not included:
+            continue
+        out_dir = sqfs_root / f"sqfs_{depth}_{idx}"
         out_dir.mkdir(parents=True, exist_ok=True)
-        excluded = list_unsafe_squashfs_entries(path)
-        exclude_file = path.parent / f".sqfs_exclude_{depth}.txt"
-        cmd = ["unsquashfs", "-no-xattrs", "-f", "-d", str(out_dir)]
+        include_file = lists_root / f"sqfs_{depth}_{idx}.txt"
         try:
-            if excluded:
-                exclude_file.write_text("\n".join(excluded) + "\n", encoding="utf-8")
-                cmd.extend(["-ef", str(exclude_file)])
-            cmd.append(str(path))
+            include_file.write_text("\n".join(included) + "\n", encoding="utf-8")
             res = subprocess.run(
-                cmd,
+                ["unsquashfs", "-no-xattrs", "-no-wildcards", "-f", "-d", str(out_dir), "-ef", str(include_file), str(path)],
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.PIPE,
                 timeout=180,
@@ -226,8 +244,7 @@ def unpack_squashfs_recursive(root: Path, budget: list[int], depth: int = 0) -> 
             if res.returncode != 0:
                 raise ValueError("unsquashfs_failed")
         finally:
-            exclude_file.unlink(missing_ok=True)
-        unpacked += 1
+            include_file.unlink(missing_ok=True)
         for child in out_dir.rglob("*"):
             st = child.lstat()
             if stat.S_ISLNK(st.st_mode) or not (stat.S_ISREG(st.st_mode) or stat.S_ISDIR(st.st_mode)):
@@ -243,7 +260,7 @@ def unpack_squashfs_recursive(root: Path, budget: list[int], depth: int = 0) -> 
                     raise ValueError("too_many_entries")
                 if budget[1] > MAX_UNPACKED_BYTES:
                     raise ValueError("unpacked_limit_exceeded")
-        unpacked += unpack_squashfs_recursive(out_dir, budget, depth + 1)
+        unpacked += unpack_squashfs_recursive(out_dir, sqfs_root, lists_root, budget, counter, depth + 1)
     return unpacked
 
 
@@ -448,7 +465,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return
             work = Path(meta["work"])
             archive = Path(meta["archive"])
-            extract_dir = work / "extracted"
+            scan_root = work / "scan"
+            extract_dir = scan_root / "pkg"
+            sqfs_root = scan_root / "sqfs"
+            lists_root = work / "lists"
             started = time.monotonic()
             try:
                 if not archive.is_file():
@@ -459,12 +479,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 extract_dir.mkdir(parents=True, exist_ok=True)
                 budget = [0, 0]
                 zip_files = safe_extract_zip(archive, extract_dir, budget)
-                sqfs_count = unpack_squashfs_recursive(extract_dir, budget, 0)
+                sqfs_count = unpack_squashfs_recursive(extract_dir, sqfs_root, lists_root, budget)
                 manifest = current_defs_manifest()
                 findings = []
-                findings.extend(run_clamav(extract_dir, meta["file"], actual_sha, manifest))
-                findings.extend(run_yara(YARA_DIR / "high-confidence.yarx", "yara-high", "high", extract_dir, meta["file"], actual_sha))
-                findings.extend(run_yara(YARA_DIR / "heuristic.yarx", "yara-heuristic", "review", extract_dir, meta["file"], actual_sha))
+                findings.extend(run_clamav(scan_root, meta["file"], actual_sha, manifest))
+                findings.extend(run_yara(YARA_DIR / "high-confidence.yarx", "yara-high", "high", scan_root, meta["file"], actual_sha))
+                findings.extend(run_yara(YARA_DIR / "heuristic.yarx", "yara-heuristic", "review", scan_root, meta["file"], actual_sha))
                 verdict = "clean"
                 if any(f["severity"] == "high" for f in findings):
                     verdict = "infected"

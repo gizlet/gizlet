@@ -43,14 +43,14 @@ COPY server/scan_server.py /opt/scanner/scan_server.py
 # Precompile baseline YARA-X rules and smoke-test unsquashfs + yr flags against synthetic inputs.
 RUN yr compile /opt/scanner/rules/high-confidence.yar -o /defs/yara/high-confidence.yarx \
     && yr compile /opt/scanner/rules/heuristic.yar -o /defs/yara/heuristic.yarx \
-    && mkdir -p /tmp/smk/src && printf 'hello\n' > /tmp/smk/src/ok.txt \
+    && mkdir -p /tmp/smk/src /tmp/smk/pkg /tmp/smk/sqfs /tmp/smk/lists && printf 'hello\n' > /tmp/smk/src/ok.txt \
     && ln -s /etc/passwd /tmp/smk/src/badlink \
-    && mksquashfs /tmp/smk/src /tmp/smk/test.sqfs -noappend -quiet \
-    && python3 -c 'import pathlib, sys; sys.path.insert(0, "/opt/scanner"); import scan_server as s; b=[0,0]; assert s.unpack_squashfs_recursive(pathlib.Path("/tmp/smk"), b) == 1' \
-    && test -f /tmp/smk/.sqfs_test.sqfs_0/ok.txt \
-    && test ! -L /tmp/smk/.sqfs_test.sqfs_0/badlink \
-    && test ! -e /tmp/smk/.sqfs_test.sqfs_0/badlink \
-    && yr scan --compiled-rules --recursive /defs/yara/high-confidence.yarx /tmp/smk/.sqfs_test.sqfs_0 \
+    && mksquashfs /tmp/smk/src /tmp/smk/pkg/test.sqfs -noappend -quiet \
+    && python3 -c 'import pathlib, sys; sys.path.insert(0, "/opt/scanner"); import scan_server as s; b=[0,0]; assert s.unpack_squashfs_recursive(pathlib.Path("/tmp/smk/pkg"), pathlib.Path("/tmp/smk/sqfs"), pathlib.Path("/tmp/smk/lists"), b) == 1' \
+    && test -f /tmp/smk/sqfs/sqfs_0_0/ok.txt \
+    && test ! -L /tmp/smk/sqfs/sqfs_0_0/badlink \
+    && test ! -e /tmp/smk/sqfs/sqfs_0_0/badlink \
+    && yr scan --compiled-rules --recursive /defs/yara/high-confidence.yarx /tmp/smk/sqfs \
     && rm -rf /tmp/smk \
     && printf '{"defs_version":"bootstrap-baseline","clamav":false,"yara":true}\n' > /defs/manifest.json
 
