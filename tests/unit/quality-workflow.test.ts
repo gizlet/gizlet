@@ -118,3 +118,42 @@ test('budget limits delay queue work without calling the model or publishing a d
   assert.equal(row.status,'retry');assert.equal(row.stage,'budget');assert.equal(row.attempts,0);
   assert.equal((await getQualityReport(env,repo))?.packages[0]?.report,null);
 });
+
+test('firefly lane tracks leases, reclaims expired runs, and ignores non-firefly tracks',async t=>{
+  const {env,pool,messages,ready,manual,status}=await setup(t);
+  await ready();
+  const fireflyId=await manual();
+  assert.equal((await status(fireflyId)).track,'firefly');
+  const pullFile='star-mail-pull.gzl';
+  await pool.query(`INSERT INTO packages(repo,tag,file,target,tier,entry,size,object,sha256,revision)
+    VALUES ($1,$2,$3,'aarch64-unknown-linux-gnu','lite','bin/launch',100,'r2/pull',$4,1)`,[repo,tag,pullFile,'b'.repeat(64)]);
+  const pullRow=(await pool.query(
+    `INSERT INTO gizlet_review_jobs(repo,tag,revision,file,target,tier,sha256,source,track,judger_name,judger_version)
+     VALUES ($1,$2,1,$3,'aarch64-unknown-linux-gnu','lite',$4,'manual','deep_ai','DeepAI','1.0.0') RETURNING id`,
+    [repo,tag,pullFile,'b'.repeat(64)],
+  )).rows[0].id as string;
+  await dispatchQuality(env);
+  assert.deepEqual(messages,[fireflyId]);
+  await runQuality(env,pullRow,async()=>{throw new Error('must not claim pull track');});
+  assert.equal((await status(pullRow)).status,'queued');
+  await pool.query(`UPDATE gizlet_review_jobs SET status='running',stage='analyzing',attempts=1,worker_id='cf-queue:gizlet-quality',lease_expires_at=now()-interval '1 minute' WHERE id=$1`,[fireflyId]);
+  await dispatchQuality(env);
+  const reclaimed=await status(fireflyId);
+  assert.equal(reclaimed.status,'retry');
+  assert.equal(reclaimed.stage,'lease_expired');
+  assert.equal(reclaimed.worker_id,null);
+  assert.equal(reclaimed.lease_expires_at,null);
+  let seenLease=false;
+  await runQuality(env,fireflyId,async()=>{
+    const running=await status(fireflyId);
+    assert.equal(running.worker_id,'cf-queue:gizlet-quality');
+    assert.ok(running.lease_expires_at);
+    seenLease=true;
+    return judge();
+  });
+  assert.equal(seenLease,true);
+  const done=await status(fireflyId);
+  assert.equal(done.status,'complete');
+  assert.equal(done.worker_id,'cf-queue:gizlet-quality');
+  assert.equal(done.lease_expires_at,null);
+});
