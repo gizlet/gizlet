@@ -82,7 +82,7 @@ const SCRIPT_NAME = /(?:^|\/)(?:run|start|launch|launcher|install|setup|boot|ini
 const BUILD_ARTIFACT = /(?:^|\/)(?:\.git|node_modules|target\/debug|target\/incremental|__pycache__|\.gradle|dist\/debug)(?:\/|$)|\.(?:o|pdb|ilk|pyc)$/i;
 const CACHE_PATH = /(?:^|\/)(?:cache|caches|\.cache|tmp|temp|__pycache__)(?:\/|$)/i;
 const CLUTTER_PATH = /(?:^|\/)(?:\.DS_Store|Thumbs\.db|__MACOSX)(?:\/|$)/i;
-const CROSS_PLATFORM_BIN = /\.(?:exe|dll|dmg)$/i;
+const CROSS_PLATFORM_BIN = /\.(?:dmg|msi|pkg)$/i;
 const JAVA_PATH = /(?:^|\/)(?:jre|jdk|java(?:8|[-_]?8)?|runtime-java8)(?:\/|$)|(?:^|\/)(?:bin\/)?java(?:\.exe)?$/i;
 const JAVA8_ARCHIVE = /(?:jre|openjdk|temurin|zulu)[-_]?8(?:u|[._-]).*\.(?:zip|tar|gz|xz|sqfs|squashfs)$/i;
 const SHARED_JAVA = /(?:runtime[-_]?java8|java[-_]?8|shared[^\n]{0,32}java\s*8)/i;
@@ -445,7 +445,7 @@ export async function collectQualityEvidence(
       const listed = await readDirectory(env, archiveKey, Math.min(Math.floor(input.size), Number.MAX_SAFE_INTEGER));
       const selected = listed.slice(0, MAX_ENTRIES_FOR_JUDGE);
       for (const entry of selected) {
-        entries.push({ name: safeName(entry.name), size: entry.size, compressed: entry.compressed, method: entry.method, mode: entry.mode });
+        entries.push({ name: entry.name, size: entry.size, compressed: entry.compressed, method: entry.method, mode: entry.mode });
         refs[pathRef(entry.name)] = `ZIP entry ${safeName(entry.name)} size=${entry.size} compressed=${entry.compressed}`;
       }
       if (listed.length > selected.length) archiveError = `archive has ${listed.length} entries, judge inspected ${selected.length}`;

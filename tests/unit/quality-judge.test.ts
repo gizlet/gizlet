@@ -258,3 +258,18 @@ test("saved facts recompute instantly under tuned rules, appeals, and legacy fal
   const neurons = estimateFireflyNeurons({ clefInputTokens: 1150, glmInputTokens: 600, glmOutputTokens: 260 });
   assert.ok(neurons > 15 && neurons < 18, `expected ~16.7 N, got ${neurons}`);
 });
+
+test("Linux managed .dll assemblies and unconfirmed Java versions do not trigger false-positive deductions", async () => {
+  const env = envWithZip({
+    "manifest.json": '{"kind":"app"}',
+    "GameData/Managed/Assembly-CSharp.dll": "managed-il",
+    "runtime/jre/bin/java": "java-version-unknown",
+  });
+  const fullSpec = { kind: "app", description: "Valid description", screenshots: ["shot"], cover: "cover", license: "MIT", about: { en: "README.md" } };
+  const result = await judgePackage(env, { ...baseInput, sharedJava8: true, spec: fullSpec });
+  assert.equal(result.findings.some((f) => f.rule === "Q104"), false);
+  const q101 = result.findings.find((f) => f.rule === "Q101");
+  assert.equal(q101?.severity, "warning");
+  assert.equal(q101?.deduction, 0);
+  assert.equal(result.score, 100);
+});
