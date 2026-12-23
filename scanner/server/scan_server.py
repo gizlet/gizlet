@@ -52,6 +52,7 @@ ALLOWED_DEFS = {
 _lock = threading.Lock()
 _jobs: dict[str, dict[str, Any]] = {}
 _clamd_proc: subprocess.Popen[bytes] | None = None
+_clamd_last_error = ""
 _defs_cond = threading.Condition()
 _defs_readers = 0
 _defs_writer = False
@@ -109,26 +110,54 @@ def has_clamav_db() -> bool:
     return any(CLAM_DIR.glob("*.cvd")) or any(CLAM_DIR.glob("*.cld"))
 
 
+def clamd_diag(rc: int | None = None) -> str:
+    sizes = []
+    for p in sorted(CLAM_DIR.glob("*")):
+        try:
+            st = p.stat()
+            sizes.append(f"{p.name}:{st.st_size}:{oct(st.st_mode & 0o777)}")
+        except OSError:
+            pass
+    log_tail = ""
+    for lp in (Path("/var/log/clamav/clamd.log"), Path("/var/log/clamav/clamd-stderr.log")):
+        try:
+            if lp.is_file():
+                log_tail += f"\n[{lp.name}]\n" + lp.read_text("utf-8", errors="replace")[-600:]
+        except OSError:
+            pass
+    return f"rc={rc} files={','.join(sizes)}{log_tail}"[:1400]
+
+
 def ensure_clamd() -> bool:
-    global _clamd_proc
+    global _clamd_proc, _clamd_last_error
     if not has_clamav_db():
+        _clamd_last_error = "no_clamav_db"
         return False
     if _clamd_proc is not None and _clamd_proc.poll() is None:
         return True
     try:
-        _clamd_proc = subprocess.Popen(
-            ["clamd", "-c", "/etc/clamav/clamd.conf"],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
+        stderr_file = open("/var/log/clamav/clamd-stderr.log", "wb")
+        try:
+            _clamd_proc = subprocess.Popen(
+                ["clamd", "-c", "/etc/clamav/clamd.conf"],
+                stdout=stderr_file,
+                stderr=stderr_file,
+            )
+        finally:
+            stderr_file.close()
         sock = Path("/var/run/clamav/clamd.ctl")
         for _ in range(180):
             if sock.exists():
+                _clamd_last_error = ""
                 return True
-            if _clamd_proc.poll() is not None:
+            rc = _clamd_proc.poll()
+            if rc is not None:
+                _clamd_last_error = clamd_diag(rc)
                 return False
             time.sleep(0.5)
-    except Exception:
+        _clamd_last_error = clamd_diag(None) + " (socket_timeout)"
+    except Exception as exc:
+        _clamd_last_error = f"spawn_exc={exc}"
         return False
     return False
 
@@ -447,6 +476,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     "ok": True,
                     "defs_version": manifest.get("defs_version", "missing"),
                     "clamav_ready": has_clamav_db(),
+                    "clamd_running": _clamd_proc is not None and _clamd_proc.poll() is None,
                     "yara_high": (YARA_DIR / "high-confidence.yarx").is_file(),
                     "yara_heuristic": (YARA_DIR / "heuristic.yarx").is_file(),
                 },
@@ -474,6 +504,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                                 break
                             f.write(chunk)
                             remaining -= len(chunk)
+                    if remaining != 0:
+                        raise ValueError("truncated_upload")
                     os.chmod(tmp_path, 0o644)
                     if target.parent == CLAM_DIR:
                         try:
@@ -516,12 +548,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 ready = reload_clamd()
                 has_db = has_clamav_db()
             if has_db and not ready:
-                tail = ""
-                try:
-                    tail = Path("/var/log/clamav/clamd.log").read_text("utf-8", errors="replace")[-500:]
-                except OSError:
-                    pass
-                self._json(500, {"ok": False, "clamav_ready": False, "error": "clamd_reload_failed", "detail": tail})
+                self._json(500, {"ok": False, "clamav_ready": False, "error": "clamd_reload_failed", "detail": _clamd_last_error or clamd_diag()})
                 return
             self._json(200, {"ok": True, "clamav_ready": ready})
             return
@@ -600,7 +627,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 )
             except Exception as err:
                 code = str(err).split(":", 1)[0][:80]
-                self._json(422, {"error": code})
+                payload: dict[str, Any] = {"error": code}
+                if code == "clamd_unavailable" and _clamd_last_error:
+                    payload["detail"] = _clamd_last_error
+                self._json(422, payload)
             finally:
                 shutil.rmtree(work, ignore_errors=True)
             return

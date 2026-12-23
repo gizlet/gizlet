@@ -126,13 +126,13 @@ export class ScannerContainer extends DurableObject<Env> {
     return container.getTcpPort(8080).fetch(new Request(url, request));
   }
 
-  private async readDefsManifest(): Promise<{ defs_version: string } | null> {
+  private async readDefsManifest(): Promise<{ defs_version: string; clamav?: boolean } | null> {
     const obj = await this.env.SCANNER_DEFS.get("manifest.json");
     if (!obj) return null;
     try {
-      const parsed = (await obj.json()) as { defs_version?: unknown };
+      const parsed = (await obj.json()) as { defs_version?: unknown; clamav?: unknown };
       if (typeof parsed?.defs_version === "string" && parsed.defs_version) {
-        return { defs_version: parsed.defs_version };
+        return { defs_version: parsed.defs_version, clamav: Boolean(parsed.clamav) };
       }
     } catch {
       // Ignore malformed manifest; caller falls back to baseline.
@@ -143,41 +143,56 @@ export class ScannerContainer extends DurableObject<Env> {
   private async performSyncDefs(): Promise<string> {
     const healthRes = await this.fetch(new Request("http://container/health"));
     if (!healthRes.ok) throw new Error("scanner_health_failed");
-    const health = (await healthRes.json()) as { defs_version?: string; clamav_ready?: boolean };
+    const health = (await healthRes.json()) as {
+      defs_version?: string;
+      clamav_ready?: boolean;
+      clamd_running?: boolean;
+    };
     const target = await this.readDefsManifest();
-    if (!target || target.defs_version === health.defs_version) {
+    if (!target) {
       return health.defs_version ?? "bootstrap-baseline";
     }
+    const needReloadOnly =
+      target.defs_version === health.defs_version && Boolean(target.clamav) && !health.clamd_running;
+    if (target.defs_version === health.defs_version && (!target.clamav || health.clamd_running)) {
+      return health.defs_version;
+    }
 
-    for (const name of DEFS_FILES) {
-      if (name === "manifest.json") continue;
-      const obj = await this.env.SCANNER_DEFS.get(name);
-      if (!obj) continue;
-      const putRes = await this.fetch(
-        new Request(`http://container/defs/${name}`, {
-          method: "PUT",
-          headers: { "content-length": String(obj.size) },
-          body: obj.body,
-        }),
-      );
-      if (!putRes.ok) throw new Error(`defs_sync_failed_${name}`);
+    if (!needReloadOnly) {
+      for (const name of DEFS_FILES) {
+        if (name === "manifest.json") continue;
+        const obj = await this.env.SCANNER_DEFS.get(name);
+        if (!obj) continue;
+        const putRes = await this.fetch(
+          new Request(`http://container/defs/${name}`, {
+            method: "PUT",
+            headers: { "content-length": String(obj.size) },
+            body: obj.body,
+          }),
+        );
+        if (!putRes.ok) throw new Error(`defs_sync_failed_${name}`);
+      }
     }
-    const manifestObj = await this.env.SCANNER_DEFS.get("manifest.json");
-    if (manifestObj) {
-      const putManifest = await this.fetch(
-        new Request("http://container/defs/manifest.json", {
-          method: "PUT",
-          headers: { "content-length": String(manifestObj.size) },
-          body: manifestObj.body,
-        }),
-      );
-      if (!putManifest.ok) throw new Error("defs_sync_failed_manifest");
-    }
+
     const reloadRes = await this.fetch(new Request("http://container/defs/reload", { method: "POST" }));
     if (!reloadRes.ok) {
       const detail = await reloadRes.text().catch(() => "");
-      console.error("defs_reload_failed", reloadRes.status, detail.slice(0, 300));
+      console.error("defs_reload_failed", reloadRes.status, detail.slice(0, 1500));
       throw new Error("defs_reload_failed");
+    }
+
+    if (!needReloadOnly) {
+      const manifestObj = await this.env.SCANNER_DEFS.get("manifest.json");
+      if (manifestObj) {
+        const putManifest = await this.fetch(
+          new Request("http://container/defs/manifest.json", {
+            method: "PUT",
+            headers: { "content-length": String(manifestObj.size) },
+            body: manifestObj.body,
+          }),
+        );
+        if (!putManifest.ok) throw new Error("defs_sync_failed_manifest");
+      }
     }
     return target.defs_version;
   }
@@ -246,7 +261,10 @@ async function scanOnePackage(
 
     const scanRes = await stub.fetch(`http://container/jobs/${scanId}/scan`, { method: "POST" });
     if (!scanRes.ok) {
-      const body = (await scanRes.json().catch(() => ({}))) as { error?: string };
+      const body = (await scanRes.json().catch(() => ({}))) as { error?: string; detail?: string };
+      if (body.detail) {
+        console.error("scan_server_detail", scanId, body.error, body.detail.slice(0, 1500));
+      }
       throw new Error(body.error ? `scan_error_${body.error}` : "container_scan_failed");
     }
     const result = (await scanRes.json()) as ScanReport & { verdict: "clean" | "review" | "infected" };
