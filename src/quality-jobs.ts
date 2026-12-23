@@ -1,6 +1,57 @@
+import { DEFAULT_FIREFLY_RULES, isFireflyRuleId, type FireflyRuleConfig } from './firefly-rules.ts';
 import type { Env, MirrorJob } from './env.ts';
 import { pgWrite, queryAll, queryOne, withTransaction } from './pg.ts';
 import { gradeFor, judgePackage, JUDGER_NAME, JUDGER_VERSION } from './quality-judge.ts';
+
+export interface FireflyRuleConfigResponse {
+  version: number;
+  updated_by: string | null;
+  updated_at: string;
+  rules: Array<FireflyRuleConfig & { updated_at: string }>;
+}
+
+export async function getFireflyRules(env: Env): Promise<FireflyRuleConfigResponse> {
+  const db = pgWrite(env);
+  const [cfg, rows] = await Promise.all([
+    queryOne<{ version: number; updated_by: string | null; updated_at: Date | string }>(
+      db,
+      `SELECT version, updated_by, updated_at FROM firefly_scoring_config WHERE id = 1`,
+    ),
+    queryAll<{
+      rule: string;
+      category: FireflyRuleConfig['category'];
+      label: string;
+      description: string;
+      deduction: number;
+      enabled: boolean;
+      params: unknown;
+      sort_order: number;
+      updated_at: Date | string;
+    }>(db, `SELECT rule, category, label, description, deduction, enabled, params, sort_order, updated_at
+              FROM firefly_rule_config ORDER BY sort_order ASC, rule ASC`),
+  ]);
+  const rules: Array<FireflyRuleConfig & { updated_at: string }> = rows.length
+    ? rows
+        .filter((r) => isFireflyRuleId(r.rule))
+        .map((r) => ({
+          rule: r.rule as FireflyRuleConfig['rule'],
+          category: r.category,
+          label: r.label,
+          description: r.description,
+          deduction: Number(r.deduction),
+          enabled: Boolean(r.enabled),
+          params: (r.params && typeof r.params === 'object' && !Array.isArray(r.params) ? r.params : {}) as Record<string, number>,
+          sort_order: Number(r.sort_order),
+          updated_at: new Date(r.updated_at).toISOString(),
+        }))
+    : DEFAULT_FIREFLY_RULES.map((r) => ({ ...r, params: { ...r.params }, updated_at: new Date(0).toISOString() }));
+  return {
+    version: cfg ? Number(cfg.version) : 1,
+    updated_by: cfg?.updated_by ?? 'system',
+    updated_at: cfg?.updated_at ? new Date(cfg.updated_at).toISOString() : new Date(0).toISOString(),
+    rules,
+  };
+}
 
 // Reserve a conservative budget before either inference. An interrupted attempt keeps its
 // reservation so an outage or repeated delivery cannot silently reset the account budget.
@@ -157,7 +208,12 @@ export async function runQuality(env: Env, id: string, judge: typeof judgePackag
   const {job,pkg,attempt,day} = claimed;
   try {
     const {repo,tag,revision,file,target,tier,sha256} = job;
-    const {score,grade,summary,findings,neurons,...meta} = await judge(env,{repo,tag,revision,file,target,tier,sha256,...pkg});
+    const ruleCfg = judge === judgePackage ? await getFireflyRules(env).catch(() => null) : null;
+    const {score,grade,summary,findings,neurons,...meta} = await judge(
+      env,
+      {repo,tag,revision,file,target,tier,sha256,...pkg},
+      ruleCfg ? { rules: ruleCfg.rules, rulesVersion: ruleCfg.version } : undefined,
+    );
     const expected = Math.max(0,100-findings.reduce((sum,f) => sum + f.deduction,0));
     if (score !== expected || grade !== gradeFor(score) || !Number.isFinite(neurons) || neurons < 0 ||
       findings.some(f => !Number.isInteger(f.deduction) || f.deduction < 0 || (f.severity !== 'issue' && f.deduction !== 0))) {

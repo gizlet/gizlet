@@ -186,6 +186,7 @@ import { asJson, fromMs, isGizletDeletedError, isPgCode, pgRead, pgWrite, queryA
 import { getQualityReport, qualityBadge, submitAppeal } from "./quality-report.ts";
 import {
   claimPullQualityJobs,
+  getFireflyRules,
   getQualityFormula,
   heartbeatPullQualityJob,
   isPullTrack,
@@ -740,6 +741,11 @@ async function requireRunnerToken(c: C): Promise<Response | null> {
 api.get("/api/v1/quality/formula", async (c) => {
   const formula = await getQualityFormula(c.env);
   return c.json(formula, 200, noStore);
+});
+
+api.get("/api/v1/quality/firefly-rules", async (c) => {
+  const rules = await getFireflyRules(c.env);
+  return c.json(rules, 200, noStore);
 });
 
 api.post("/api/v1/runner/quality/claim", async (c) => {
