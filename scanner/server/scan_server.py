@@ -260,6 +260,15 @@ def unpack_squashfs_recursive(
     publisher-controlled directories.
     """
     if depth >= MAX_NESTING:
+        for path in root.rglob("*"):
+            if not path.is_file() or path.is_symlink():
+                continue
+            try:
+                with path.open("rb") as f:
+                    if f.read(4) == SQUASHFS_MAGIC:
+                        raise ValueError("squashfs_nesting_limit_exceeded")
+            except OSError:
+                continue
         return 0
     if counter is None:
         counter = [0]

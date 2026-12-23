@@ -164,15 +164,24 @@ export default {
 
 /** Internal Service Binding RPC entrypoint used only by the companion `gizlet-scanner` Worker. */
 export class ScanCallback extends WorkerEntrypoint<Env> {
+  private assertWritable() {
+    if (this.env.READ_ONLY_MAINTENANCE === "1") {
+      throw new Error("maintenance_mode");
+    }
+  }
+
   async claimScanJob(id: string, workerId: string, defsVersion: string | null) {
+    this.assertWritable();
     return withPgScope(this.env, this.ctx, () => claimScanJob(this.env, id, workerId, defsVersion));
   }
 
   async markScanJobRetry(id: string, error: string, retryable: boolean) {
+    this.assertWritable();
     return withPgScope(this.env, this.ctx, () => markScanJobRetry(this.env, id, error, retryable, { settle }));
   }
 
   async completeScan(input: ScanCompletion) {
+    this.assertWritable();
     return withPgScope(this.env, this.ctx, () => completeScan(this.env, input, { reportInfected, settle }));
   }
 }

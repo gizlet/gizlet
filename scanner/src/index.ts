@@ -80,6 +80,7 @@ const DEFS_FILES = [
 export class ScannerContainer extends DurableObject<Env> {
   private starting?: Promise<void>;
   private syncing?: Promise<string>;
+  private activeScan: { id: string; until: number } | null = null;
 
   private async ensureRunning(): Promise<void> {
     const container = this.ctx.container;
@@ -185,6 +186,22 @@ export class ScannerContainer extends DurableObject<Env> {
       if (this.syncing === run) this.syncing = undefined;
     }
   }
+
+  /** Enforce one active package scan per container shard so two jobs never exhaust the 8 GB disk. */
+  async tryAcquireScan(jobId: string, ttlMs = 30 * 60_000): Promise<boolean> {
+    const now = Date.now();
+    if (this.activeScan && this.activeScan.id !== jobId && this.activeScan.until > now) {
+      return false;
+    }
+    this.activeScan = { id: jobId, until: now + ttlMs };
+    return true;
+  }
+
+  async releaseScan(jobId: string): Promise<void> {
+    if (this.activeScan?.id === jobId) {
+      this.activeScan = null;
+    }
+  }
 }
 
 async function scanOnePackage(
@@ -260,7 +277,13 @@ export default {
       const shard = idx % 2 === 0 ? "scanner-0" : "scanner-1";
       const stub = env.SCANNER.get(env.SCANNER.idFromName(shard));
       let claimed: ClaimedScanJob | null = null;
+      let acquired = false;
       try {
+        acquired = await stub.tryAcquireScan(body.id);
+        if (!acquired) {
+          msg.retry({ delaySeconds: 30 });
+          continue;
+        }
         const defsVersion = await stub.syncDefs();
         claimed = await env.GIZLET.claimScanJob(body.id, `cf-container:${shard}`, defsVersion);
         if (!claimed) {
@@ -343,12 +366,16 @@ export default {
         msg.ack();
       } catch (err) {
         const code = err instanceof Error ? err.message.slice(0, 80) : "scan_failed";
-        const nonRetryable = /^scan_error_(?:sha256_mismatch|path_traversal|path_escape|forbidden_entry_type|too_many_entries|unpacked_limit_exceeded|unsquashfs_ambiguous_listing|unsquashfs_unsafe_path)/.test(code);
+        const nonRetryable = /^scan_error_(?:sha256_mismatch|path_traversal|path_escape|forbidden_entry_type|too_many_entries|unpacked_limit_exceeded|unsquashfs_ambiguous_listing|unsquashfs_unsafe_path|squashfs_nesting_limit_exceeded)/.test(code);
         if (claimed) {
           await env.GIZLET.markScanJobRetry(claimed.id, code, !nonRetryable).catch(() => {});
         }
         if (nonRetryable) msg.ack();
         else msg.retry({ delaySeconds: Math.min(60 * msg.attempts, 600) });
+      } finally {
+        if (acquired) {
+          await stub.releaseScan(body.id).catch(() => {});
+        }
       }
     }
   },
