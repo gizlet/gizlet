@@ -23,6 +23,7 @@ import { fromMs, pgWrite, queryAll, queryExec, queryOne, toMs, withTransaction, 
 import { artKey, deletePrefix, githubAssetKey, githubAssetTempPrefix, newGithubAssetTempKey, newPackageKey, packagesPrefix, pruneRevisions, TAINTED_LINEAGE_CTE } from "./r2";
 import { appPackageLimitForRelease } from "./package-limit";
 import { refreshLatest } from "./registry";
+import { handlePostCheckScan } from "./scan-jobs";
 import { channelOf, compareVersions, MAX_PACKAGE_BYTES, storedSpec, totalPackageBytes, type GizletToml } from "./schema";
 
 export const MAX_ART_BYTES = 10 * 1024 * 1024;
@@ -137,7 +138,7 @@ async function lockInfectedExclusive(exec: PgExecutor): Promise<void> {
   await exec.query("SELECT pg_advisory_xact_lock(hashtextextended('infected:global', 0))");
 }
 
-async function setStatus(env: Env, job: MirrorJob, status: ReleaseRow["status"], error: string | null, warnings: string[] = [], mirrored = false): Promise<boolean> {
+export async function setStatus(env: Env, job: MirrorJob, status: ReleaseRow["status"], error: string | null, warnings: string[] = [], mirrored = false): Promise<boolean> {
   return withTransaction(env, async (client) => {
     // Global lock order: infected:global -> release:ptr:<repo> -> gizlets (parent) -> releases (deadlock-free).
     if (status === "ready") await lockInfectedShared(client);
@@ -155,7 +156,7 @@ async function setStatus(env: Env, job: MirrorJob, status: ReleaseRow["status"],
 }
 
 /** Why a revision may not be served: the report on one of its packages/assets (or legacy lineage), or null. */
-async function infectedError(env: Env, job: MirrorJob): Promise<string | null> {
+export async function infectedError(env: Env, job: MirrorJob): Promise<string | null> {
   const row = await queryOne<{ error: string }>(
     pgWrite(env),
     `SELECT error FROM (
@@ -573,34 +574,63 @@ export async function mirrorRelease(env: Env, job: MirrorJob, attempt: number): 
   }
   if (!spec.icon) warnings.push("gizlet.toml names no icon");
   if (!spec.description) warnings.push("gizlet.toml has no description");
-  if (!(await setStatus(env, job, "ready", null, warnings, true))) {
+  const outcome = await handlePostCheckScan(env, job, warnings, { reportInfected, settle, setStatus });
+  if (outcome === "failed") {
     const infected = await infectedError(env, job);
     if (infected && (await setStatus(env, job, "failed", infected))) await settle(env, job, "failed");
     return;
   }
-  await settle(env, job, "ready");
 }
 
 /**
- * Quarantine a release whose packages were reported infected. Propagates across both direct
- * `packages.sha256` matches and pre-migration `package_lineage` closures so legacy server-rewritten
- * copies are quarantined too. If a quarantined tag was `stable_tag`, fall back to
- * `previous_stable_tag` (when ready) or clear `stable_tag`.
+ * Quarantine a release whose packages were reported infected. When `onlySha256s` is supplied
+ * (automated per-artifact scanner verdicts), only those confirmed infected hashes and their
+ * lineage are blacklisted and propagated; clean shared `.gzla` assets stay intact.
+ * If a quarantined tag was `stable_tag`, fall back to `previous_stable_tag` (when ready) or clear `stable_tag`.
  */
-export async function reportInfected(env: Env, job: MirrorJob, report: string, error: string): Promise<boolean> {
+export async function reportInfected(
+  env: Env,
+  job: MirrorJob,
+  report: string,
+  error: string,
+  onlySha256s?: readonly string[],
+): Promise<boolean> {
+  const scoped = onlySha256s ? [...new Set(onlySha256s.map((s) => s.toLowerCase()).filter((s) => /^[0-9a-f]{64}$/.test(s)))] : null;
   const nowDate = new Date();
   const changed = await withTransaction(env, async (client) => {
     // Acquire exclusive infection lock before reading/inserting infected hashes so no concurrent
     // mirror transition to `ready` or `setStableTag` can commit while propagation is in flight.
     await lockInfectedExclusive(client);
-    await client.query(
-      `${TAINTED_LINEAGE_CTE}
-       INSERT INTO infected (sha256, repo, tag, error, created_at)
-       SELECT sha256, $1, $2, $4, $5 FROM tainted
-        WHERE EXISTS (SELECT 1 FROM releases WHERE repo = $1 AND tag = $2 AND revision = $3)
-       ON CONFLICT (sha256) DO NOTHING`,
-      [job.repo, job.tag, job.revision, error, nowDate],
-    );
+    const seedCte = scoped
+      ? `WITH RECURSIVE
+           edges(a, b) AS (
+             SELECT p.sha256, l.source_sha256 FROM packages p
+               JOIN releases r ON r.repo = p.repo AND r.tag = p.tag AND r.revision = p.revision
+               JOIN package_lineage l ON l.repo = r.repo AND l.tag = r.tag
+              WHERE p.sha256 IS NOT NULL
+             UNION
+             SELECT l.source_sha256, p.sha256 FROM packages p
+               JOIN releases r ON r.repo = p.repo AND r.tag = p.tag AND r.revision = p.revision
+               JOIN package_lineage l ON l.repo = r.repo AND l.tag = r.tag
+              WHERE p.sha256 IS NOT NULL
+           ),
+           tainted(sha256) AS (
+             SELECT unnest($6::text[])
+             UNION
+             SELECT e.b FROM tainted t JOIN edges e ON e.a = t.sha256
+           )`
+      : TAINTED_LINEAGE_CTE;
+    const seedParams = scoped ? [job.repo, job.tag, job.revision, error, nowDate, scoped] : [job.repo, job.tag, job.revision, error, nowDate];
+    if (!scoped || scoped.length > 0) {
+      await client.query(
+        `${seedCte}
+         INSERT INTO infected (sha256, repo, tag, error, created_at)
+         SELECT sha256, $1, $2, $4, $5 FROM tainted
+          WHERE EXISTS (SELECT 1 FROM releases WHERE repo = $1 AND tag = $2 AND revision = $3)
+         ON CONFLICT (sha256) DO NOTHING`,
+        seedParams,
+      );
+    }
     // Pre-lock every affected parent gizlet row in deterministic repo order BEFORE updating any
     // release so asset-rule triggers never acquire a second gizlet row lock while already holding
     // `asset_rule_rev_counter` (which would deadlock with concurrent single-repo gizlets updates).
@@ -641,12 +671,34 @@ export async function reportInfected(env: Env, job: MirrorJob, report: string, e
   if (!changed) return false;
 
   const db = pgWrite(env);
-  const taintedRows = await queryAll<{ sha256: string }>(
-    db,
-    `${TAINTED_LINEAGE_CTE} SELECT sha256 FROM tainted`,
-    [job.repo, job.tag, job.revision],
-  );
-  const tainted = taintedRows.map((r) => r.sha256);
+  const tainted = scoped
+    ? (
+        await queryAll<{ sha256: string }>(
+          db,
+          `WITH RECURSIVE
+             edges(a, b) AS (
+               SELECT p.sha256, l.source_sha256 FROM packages p
+                 JOIN releases r ON r.repo = p.repo AND r.tag = p.tag AND r.revision = p.revision
+                 JOIN package_lineage l ON l.repo = r.repo AND l.tag = r.tag
+                WHERE p.sha256 IS NOT NULL
+               UNION
+               SELECT l.source_sha256, p.sha256 FROM packages p
+                 JOIN releases r ON r.repo = p.repo AND r.tag = p.tag AND r.revision = p.revision
+                 JOIN package_lineage l ON l.repo = r.repo AND l.tag = r.tag
+                WHERE p.sha256 IS NOT NULL
+             ),
+             tainted(sha256) AS (
+               SELECT unnest($1::text[])
+               UNION
+               SELECT e.b FROM tainted t JOIN edges e ON e.a = t.sha256
+             )
+           SELECT sha256 FROM tainted`,
+          [scoped],
+        )
+      ).map((r) => r.sha256)
+    : (await queryAll<{ sha256: string }>(db, `${TAINTED_LINEAGE_CTE} SELECT sha256 FROM tainted`, [job.repo, job.tag, job.revision])).map(
+        (r) => r.sha256,
+      );
 
   const affected = await queryAll<MirrorJob>(
     db,
@@ -951,7 +1003,7 @@ export async function enforceSingleVersionAssets(env: Env, repo: string): Promis
   }
 }
 
-async function settle(env: Env, job: MirrorJob, status: "ready" | "failed"): Promise<void> {
+export async function settle(env: Env, job: MirrorJob, status: "ready" | "failed"): Promise<void> {
   const db = pgWrite(env);
   if (status === "failed") {
     // Only deletes GitHub-mirrored package/temp copies under <repo>/<tag>/; never touches hosted/<repo>/blobs/.

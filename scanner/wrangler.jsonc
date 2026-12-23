@@ -1,0 +1,45 @@
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "gizlet-scanner",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-20",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": false,
+  "preview_urls": false,
+  "containers": [
+    {
+      "class_name": "ScannerContainer",
+      "image": "./Dockerfile",
+      "instance_type": "standard-1",
+      "max_instances": 2
+    }
+  ],
+  "durable_objects": {
+    "bindings": [
+      { "name": "SCANNER", "class_name": "ScannerContainer" }
+    ]
+  },
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["ScannerContainer"] }
+  ],
+  "queues": {
+    "consumers": [
+      {
+        "queue": "gizlet-scan",
+        "max_batch_size": 1,
+        "max_concurrency": 2,
+        "max_retries": 5,
+        "retry_delay": 60,
+        "dead_letter_queue": "gizlet-scan-dlq"
+      }
+    ]
+  },
+  "r2_buckets": [
+    { "binding": "BUCKET", "bucket_name": "gizlet-assets" },
+    { "binding": "SCANNER_DEFS", "bucket_name": "gizlet-scanner-defs" }
+  ],
+  "services": [
+    { "binding": "GIZLET", "service": "gizlet", "entrypoint": "ScanCallback" }
+  ],
+  "observability": { "enabled": true }
+}

@@ -42,6 +42,7 @@
   "queues": {
     "producers": [
       { "binding": "MIRROR", "queue": "gizlet-mirror" },
+      { "binding": "SCAN", "queue": "gizlet-scan" },
       { "binding": "QUALITY", "queue": "gizlet-quality" }
     ],
     "consumers": [
@@ -71,6 +72,7 @@
     "REFRESH_AFTER_SECONDS": "120",
     "QUALITY_DAILY_NEURONS": "200000",
     "QUALITY_RANK": "1",
+    "SCAN_MODE": "shadow",
     "OIDC_ISSUER": "https://token.actions.githubusercontent.com",
     "OIDC_AUDIENCE": "https://gizlet.io/api",
     "KEEP_MIRRORED_RELEASES": "2",
