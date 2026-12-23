@@ -266,6 +266,11 @@ export default {
           engine = out.report.engine;
           if (out.verdict === "infected") {
             // Commit confirmed malware immediately so a subsequent corrupt artifact cannot discard it.
+            // Never cache clean/review siblings scanned without ClamAV defs.
+            const verdictsToCache =
+              defsVersion === "bootstrap-baseline"
+                ? packageVerdicts.filter((v) => v.verdict === "infected")
+                : packageVerdicts;
             await env.GIZLET.completeScan({
               job_id: claimed.id,
               repo: claimed.repo,
@@ -281,7 +286,7 @@ export default {
                 findings: allFindings.slice(0, 100),
                 scanned_at: new Date().toISOString(),
               },
-              package_verdicts: packageVerdicts,
+              package_verdicts: verdictsToCache,
             });
             msg.ack();
             claimed = null;
@@ -291,9 +296,9 @@ export default {
         }
         if (!claimed) continue;
 
-        // If full ClamAV defs are not synced yet, keep verdict non-authoritative by retrying once synced
-        // unless high-confidence YARA actually caught malware.
-        if (defsVersion === "bootstrap-baseline" && worst === "clean") {
+        // If full ClamAV defs are not synced yet, keep all non-infected results out of the cache
+        // and retry once synced (confirmed infected verdicts above already exited immediately).
+        if (defsVersion === "bootstrap-baseline") {
           await env.GIZLET.markScanJobRetry(claimed.id, "defs_not_synced", true);
           msg.retry({ delaySeconds: 300 });
           continue;

@@ -34,6 +34,7 @@ SQUASHFS_MAGIC = b"hsqs"
 
 MAX_ENTRIES = 20_000
 MAX_UNPACKED_BYTES = 3 * 1024 * 1024 * 1024  # 3 GiB safety cap inside 8 GB container disk
+CLAM_MAX_FILE_BYTES = 2 * 1024 * 1024 * 1024  # Matches clamd.conf MaxFileSize 2048M
 MAX_NESTING = 2
 CHUNK_READ_BUF = 1024 * 1024
 
@@ -283,6 +284,9 @@ def run_clamav(scan_dir: Path, pkg_file: str, pkg_sha: str, manifest: dict[str, 
         return []
     if not ensure_clamd():
         raise ValueError("clamd_unavailable")
+    for p in scan_dir.rglob("*"):
+        if p.is_file() and not p.is_symlink() and p.stat().st_size > CLAM_MAX_FILE_BYTES:
+            raise ValueError("clamav_size_limit_exceeded")
     res = subprocess.run(
         ["clamdscan", "--multiscan", "--fdpass", "--no-summary", "--infected", str(scan_dir)],
         stdout=subprocess.PIPE,
@@ -302,6 +306,8 @@ def run_clamav(scan_dir: Path, pkg_file: str, pkg_sha: str, manifest: dict[str, 
             continue
         hit_path = Path(parts[0])
         rule = parts[1].removesuffix(" FOUND").strip()[:160]
+        if rule.startswith("Heuristics.Limits.Exceeded"):
+            raise ValueError("clamav_limit_exceeded")
         rel = str(hit_path.relative_to(scan_dir)) if scan_dir in hit_path.parents else hit_path.name
         inner_sha = sha256_file(hit_path) if hit_path.is_file() else ""
         findings.append(

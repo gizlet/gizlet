@@ -28,8 +28,9 @@ RUN printf '%s\n' \
       'FixStaleSocket true' \
       'DatabaseDirectory /defs/clamav' \
       'ConcurrentDatabaseReload no' \
-      'MaxFileSize 512M' \
-      'MaxScanSize 2048M' \
+      'MaxFileSize 2048M' \
+      'MaxScanSize 4096M' \
+      'AlertExceedsMax yes' \
       'MaxRecursion 16' \
       'MaxFiles 20000' \
       'LogFile /var/log/clamav/clamd.log' \

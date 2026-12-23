@@ -495,6 +495,12 @@ export async function completeScan(
   }
 
   const outcome = await withTransaction(env, async (tx) => {
+    // Global lock order: infected:global -> release:ptr:<repo> -> gizlets (parent) -> releases -> scan_jobs.
+    if (input.verdict === "clean") {
+      await tx.query("SELECT pg_advisory_xact_lock_shared(hashtextextended('infected:global', 0))");
+    }
+    await tx.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`release:ptr:${input.repo}`]);
+    await tx.query("SELECT 1 FROM gizlets WHERE repo = $1 FOR NO KEY UPDATE", [input.repo]);
     const rel = await queryOne<{ status: string; warnings: unknown }>(
       tx,
       "SELECT status, warnings FROM releases WHERE repo = $1 AND tag = $2 AND revision = $3 FOR UPDATE",
