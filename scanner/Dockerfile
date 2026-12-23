@@ -1,0 +1,49 @@
+FROM --platform=linux/amd64 debian:bookworm-slim
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    YARA_X_VERSION=v1.25.0 \
+    YARA_X_SHA256=d41f47bf8f22fd68c70ca4d72c1d26276a81b247b23afb48acc19944ac2a3cd8
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      ca-certificates \
+      clamav \
+      clamav-daemon \
+      curl \
+      python3 \
+      squashfs-tools \
+    && rm -rf /var/lib/apt/lists/* \
+    && mkdir -p /defs/clamav /defs/yara /tmp/scan /var/run/clamav /var/log/clamav \
+    && chown -R clamav:clamav /defs/clamav /var/run/clamav /var/log/clamav
+
+# Install pinned YARA-X CLI binary verified by GitHub release SHA-256.
+RUN curl -fsSL "https://github.com/VirusTotal/yara-x/releases/download/${YARA_X_VERSION}/yara-x-${YARA_X_VERSION}-x86_64-unknown-linux-gnu.tar.gz" -o /tmp/yr.tar.gz \
+    && echo "${YARA_X_SHA256}  /tmp/yr.tar.gz" | sha256sum -c - \
+    && tar -xzf /tmp/yr.tar.gz -C /usr/local/bin yr \
+    && chmod 0755 /usr/local/bin/yr \
+    && rm -f /tmp/yr.tar.gz
+
+# Configure clamd for single-copy reload to stay inside the 4 GiB container budget.
+RUN printf '%s\n' \
+      'LocalSocket /var/run/clamav/clamd.ctl' \
+      'FixStaleSocket true' \
+      'DatabaseDirectory /defs/clamav' \
+      'ConcurrentDatabaseReload no' \
+      'MaxFileSize 512M' \
+      'MaxScanSize 2048M' \
+      'MaxRecursion 16' \
+      'MaxFiles 20000' \
+      'LogFile /var/log/clamav/clamd.log' \
+      'Foreground true' \
+      'User clamav' \
+      > /etc/clamav/clamd.conf
+
+COPY rules/ /opt/scanner/rules/
+COPY server/scan_server.py /opt/scanner/scan_server.py
+
+# Precompile baseline YARA-X rules so container starts cleanly even before first R2 defs sync.
+RUN yr compile /opt/scanner/rules/high-confidence.yar -o /defs/yara/high-confidence.yarx \
+    && yr compile /opt/scanner/rules/heuristic.yar -o /defs/yara/heuristic.yarx \
+    && printf '{"defs_version":"bootstrap-baseline","clamav":false,"yara":true}\n' > /defs/manifest.json
+
+EXPOSE 8080
+CMD ["python3", "/opt/scanner/scan_server.py"]

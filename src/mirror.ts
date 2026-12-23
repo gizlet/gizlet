@@ -23,6 +23,7 @@ import { fromMs, pgWrite, queryAll, queryExec, queryOne, toMs, withTransaction, 
 import { artKey, deletePrefix, githubAssetKey, githubAssetTempPrefix, newGithubAssetTempKey, newPackageKey, packagesPrefix, pruneRevisions, TAINTED_LINEAGE_CTE } from "./r2";
 import { appPackageLimitForRelease } from "./package-limit";
 import { refreshLatest } from "./registry";
+import { handlePostCheckScan } from "./scan-jobs";
 import { channelOf, compareVersions, MAX_PACKAGE_BYTES, storedSpec, totalPackageBytes, type GizletToml } from "./schema";
 
 export const MAX_ART_BYTES = 10 * 1024 * 1024;
@@ -137,7 +138,7 @@ async function lockInfectedExclusive(exec: PgExecutor): Promise<void> {
   await exec.query("SELECT pg_advisory_xact_lock(hashtextextended('infected:global', 0))");
 }
 
-async function setStatus(env: Env, job: MirrorJob, status: ReleaseRow["status"], error: string | null, warnings: string[] = [], mirrored = false): Promise<boolean> {
+export async function setStatus(env: Env, job: MirrorJob, status: ReleaseRow["status"], error: string | null, warnings: string[] = [], mirrored = false): Promise<boolean> {
   return withTransaction(env, async (client) => {
     // Global lock order: infected:global -> release:ptr:<repo> -> gizlets (parent) -> releases (deadlock-free).
     if (status === "ready") await lockInfectedShared(client);
@@ -155,7 +156,7 @@ async function setStatus(env: Env, job: MirrorJob, status: ReleaseRow["status"],
 }
 
 /** Why a revision may not be served: the report on one of its packages/assets (or legacy lineage), or null. */
-async function infectedError(env: Env, job: MirrorJob): Promise<string | null> {
+export async function infectedError(env: Env, job: MirrorJob): Promise<string | null> {
   const row = await queryOne<{ error: string }>(
     pgWrite(env),
     `SELECT error FROM (
@@ -573,12 +574,12 @@ export async function mirrorRelease(env: Env, job: MirrorJob, attempt: number): 
   }
   if (!spec.icon) warnings.push("gizlet.toml names no icon");
   if (!spec.description) warnings.push("gizlet.toml has no description");
-  if (!(await setStatus(env, job, "ready", null, warnings, true))) {
+  const outcome = await handlePostCheckScan(env, job, warnings, { reportInfected, settle, setStatus });
+  if (outcome === "failed") {
     const infected = await infectedError(env, job);
     if (infected && (await setStatus(env, job, "failed", infected))) await settle(env, job, "failed");
     return;
   }
-  await settle(env, job, "ready");
 }
 
 /**
@@ -951,7 +952,7 @@ export async function enforceSingleVersionAssets(env: Env, repo: string): Promis
   }
 }
 
-async function settle(env: Env, job: MirrorJob, status: "ready" | "failed"): Promise<void> {
+export async function settle(env: Env, job: MirrorJob, status: "ready" | "failed"): Promise<void> {
   const db = pgWrite(env);
   if (status === "failed") {
     // Only deletes GitHub-mirrored package/temp copies under <repo>/<tag>/; never touches hosted/<repo>/blobs/.

@@ -533,7 +533,15 @@ export async function listHosted(env: Env, userId: string) {
 
 // --- The state the publish consoles show -----------------------------------------------------------
 
-const RELEASE_STATUS = { pending: "checking", mirroring: "checking", checking: "checking", ready: "ready", failed: "failed" } as const;
+const RELEASE_STATUS = {
+  pending: "checking",
+  mirroring: "checking",
+  checking: "checking",
+  scanning: "checking",
+  quarantined: "failed",
+  ready: "ready",
+  failed: "failed",
+} as const;
 
 /** Store art paths available to reuse from the latest ready release, with preview URLs. */
 async function latestReusableArt(

@@ -4,6 +4,8 @@ export interface Env {
   /** Cloudflare Images: scales store art into the PNGs handhelds draw (src/device-art.ts). */
   IMAGES: ImagesBinding;
   MIRROR: Queue<MirrorJob>;
+  SCAN?: Queue<ScanJobMessage>;
+  SCAN_MODE?: string;
   QUALITY?: Queue<{ id: string }>;
   AI?: Ai;
   QUALITY_RANK?: string;
@@ -95,6 +97,13 @@ export interface MirrorJob {
   repo: string;
   tag: string;
   /** The release revision the job was queued for; jobs for older revisions do nothing. */
+  revision: number;
+}
+
+export interface ScanJobMessage {
+  id: string;
+  repo: string;
+  tag: string;
   revision: number;
 }
 

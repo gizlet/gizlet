@@ -1,0 +1,245 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { Env, MirrorJob } from "../../src/env.ts";
+import {
+  claimScanJob,
+  completeScan,
+  enqueueScanJob,
+  handlePostCheckScan,
+  markScanJobRetry,
+  requeueStuckScans,
+  type ScanDeps,
+  type ScanReport,
+} from "../../src/scan-jobs.ts";
+import { createTestPg, testEnv } from "./pg-test.ts";
+
+function fakeDeps(pool: import("pg").Pool): ScanDeps {
+  return {
+    async setStatus(_env, job, status, error, warnings = [], mirrored = false) {
+      const r = await pool.query(
+        `UPDATE releases SET status = $1, error = $2, warnings = $3::jsonb, mirrored = $4, updated_at = now()
+          WHERE repo = $5 AND tag = $6 AND revision = $7 AND status <> 'failed'`,
+        [status, error, JSON.stringify(warnings), mirrored, job.repo, job.tag, job.revision],
+      );
+      return (r.rowCount ?? 0) > 0;
+    },
+    async settle() {},
+    async reportInfected(_env, job, report, error) {
+      await pool.query(
+        `INSERT INTO infected (sha256, repo, tag, error, created_at)
+         SELECT sha256, $1, $2, $4, now() FROM packages WHERE repo = $1 AND tag = $2 AND revision = $3 AND sha256 IS NOT NULL
+         ON CONFLICT (sha256) DO NOTHING`,
+        [job.repo, job.tag, job.revision, error],
+      );
+      const r = await pool.query(
+        `UPDATE releases SET scan = 'infected', scan_report = $1::jsonb, status = 'failed', error = $2, updated_at = now()
+          WHERE repo = $3 AND tag = $4 AND revision = $5`,
+        [report, error, job.repo, job.tag, job.revision],
+      );
+      return (r.rowCount ?? 0) > 0;
+    },
+  };
+}
+
+const repo = "github.com/demo/game";
+const tag = "v1.0.0";
+const file = "game-arm64.gzl";
+const digest = "a".repeat(64);
+
+const cleanReport = (overrides: Partial<ScanReport> = {}): ScanReport => ({
+  engine: "clamav+yara-x",
+  defs_version: "20261223T0200Z-deadbeef",
+  duration_ms: 1200,
+  files_scanned: 10,
+  squashfs_unpacked: 1,
+  findings: [],
+  scanned_at: new Date().toISOString(),
+  ...overrides,
+});
+
+async function setup(t: import("node:test").TestContext, scanMode: "shadow" | "enforce" = "shadow") {
+  const db = await createTestPg();
+  t.after(() => db.close());
+  const { pool } = db;
+  const queued: Array<{ id: string; repo: string; tag: string; revision: number }> = [];
+  const env = testEnv(pool, {
+    SCAN_MODE: scanMode,
+    SCAN: {
+      send: async (msg: { id: string; repo: string; tag: string; revision: number }) => {
+        queued.push(msg);
+      },
+    },
+  }) as unknown as Env;
+
+  await pool.query(
+    `INSERT INTO gizlets(repo,owner,name_repo,app_id,name,created_at,updated_at,checked_at,latest_tag,stable_tag)
+     VALUES ($1,'demo','game','io.test.game','Game',now(),now(),now(),$2,$2)`,
+    [repo, tag],
+  );
+  await pool.query(
+    `INSERT INTO releases(repo,tag,version,status,spec_json,published_at,updated_at)
+     VALUES ($1,$2,'1.0.0','checking','{}'::jsonb,now(),now())`,
+    [repo, tag],
+  );
+  await pool.query(
+    `INSERT INTO packages(repo,tag,file,target,tier,entry,size,object,sha256,revision)
+     VALUES ($1,$2,$3,'aarch64-unknown-linux-gnu','lite','bin/launch',2048,'r2/game',$4,1)`,
+    [repo, tag, file, digest],
+  );
+  const job: MirrorJob = { repo, tag, revision: 1 };
+  return { env, pool, queued, job };
+}
+
+test("shadow mode publishes ready immediately, queues scan, and applies clean verdict + score", async (t) => {
+  const { env, pool, queued, job } = await setup(t, "shadow");
+  const outcome = await handlePostCheckScan(env, job, [], fakeDeps(pool));
+  assert.equal(outcome, "ready");
+  assert.equal(queued.length, 1);
+
+  const relBefore = (await pool.query("SELECT status, scan FROM releases WHERE repo = $1", [repo])).rows[0]!;
+  assert.equal(relBefore.status, "ready");
+  assert.equal(relBefore.scan, null);
+
+  const claimed = await claimScanJob(env, queued[0]!.id, "cf-container:scanner-0", "20261223T0200Z-deadbeef");
+  assert.ok(claimed);
+  assert.equal(claimed.packages.length, 1);
+  assert.equal(claimed.packages[0]!.sha256, digest);
+
+  const done = await completeScan(env, {
+    job_id: claimed.id,
+    repo,
+    tag,
+    revision: 1,
+    verdict: "clean",
+    report: cleanReport(),
+    package_verdicts: [{ sha256: digest, verdict: "clean", report: cleanReport() }],
+  }, fakeDeps(pool));
+  assert.equal(done.applied, true);
+
+  const relAfter = (await pool.query("SELECT status, scan FROM releases WHERE repo = $1", [repo])).rows[0]!;
+  assert.equal(relAfter.status, "ready");
+  assert.equal(relAfter.scan, "clean");
+  const gizlet = (await pool.query("SELECT marks FROM gizlets WHERE repo = $1", [repo])).rows[0]!;
+  assert.deepEqual(gizlet.marks, ["scanned"]);
+  const cached = (await pool.query("SELECT verdict FROM package_scans WHERE sha256 = $1", [digest])).rows[0]!;
+  assert.equal(cached.verdict, "clean");
+});
+
+test("enforce mode blocks in scanning until clean, and quarantines heuristic review without poisoning infected table", async (t) => {
+  const { env, pool, queued, job } = await setup(t, "enforce");
+  const outcome = await handlePostCheckScan(env, job, [], fakeDeps(pool));
+  assert.equal(outcome, "scanning");
+  assert.equal(queued.length, 1);
+
+  const rel = (await pool.query("SELECT status FROM releases WHERE repo = $1", [repo])).rows[0]!;
+  assert.equal(rel.status, "scanning");
+
+  const reviewReport = cleanReport({
+    findings: [
+      {
+        package_file: file,
+        package_sha256: digest,
+        engine: "yara-heuristic",
+        rule: "Gizlet_Linux_ReverseShell_DevTcp",
+        severity: "review",
+        inner_path: "bin/launch.sh",
+        inner_sha256: "b".repeat(64),
+      },
+    ],
+  });
+  await completeScan(env, {
+    job_id: queued[0]!.id,
+    repo,
+    tag,
+    revision: 1,
+    verdict: "review",
+    report: reviewReport,
+    package_verdicts: [{ sha256: digest, verdict: "review", report: reviewReport }],
+  }, fakeDeps(pool));
+
+  const relAfter = (await pool.query("SELECT status, scan FROM releases WHERE repo = $1", [repo])).rows[0]!;
+  assert.equal(relAfter.status, "quarantined");
+  assert.equal(relAfter.scan, "review");
+  const infectedCount = Number((await pool.query("SELECT count(*) AS n FROM infected")).rows[0]!.n);
+  assert.equal(infectedCount, 0);
+});
+
+test("infected verdict fails release and populates global infected table even in shadow mode", async (t) => {
+  const { env, pool, queued, job } = await setup(t, "shadow");
+  await handlePostCheckScan(env, job, [], fakeDeps(pool));
+  const infectedReport = cleanReport({
+    findings: [
+      {
+        package_file: file,
+        package_sha256: digest,
+        engine: "clamav",
+        rule: "Eicar-Signature",
+        severity: "high",
+        inner_path: "bin/eicar",
+        inner_sha256: "c".repeat(64),
+      },
+    ],
+  });
+  await completeScan(env, {
+    job_id: queued[0]!.id,
+    repo,
+    tag,
+    revision: 1,
+    verdict: "infected",
+    report: infectedReport,
+    package_verdicts: [{ sha256: digest, verdict: "infected", report: infectedReport }],
+  }, fakeDeps(pool));
+
+  const rel = (await pool.query("SELECT status, scan FROM releases WHERE repo = $1", [repo])).rows[0]!;
+  assert.equal(rel.status, "failed");
+  assert.equal(rel.scan, "infected");
+  const infected = (await pool.query("SELECT sha256 FROM infected WHERE sha256 = $1", [digest])).rows;
+  assert.equal(infected.length, 1);
+});
+
+test("SHA-256 cache hit settles enforce mode immediately without enqueueing container work", async (t) => {
+  const { env, pool, queued, job } = await setup(t, "enforce");
+  await pool.query(
+    `INSERT INTO package_scans(sha256, verdict, defs_version, engine, report_json, scanned_at)
+     VALUES ($1, 'clean', '20261223T0200Z', 'clamav+yara-x', $2::jsonb, now())`,
+    [digest, JSON.stringify(cleanReport())],
+  );
+  const outcome = await handlePostCheckScan(env, job, [], fakeDeps(pool));
+  assert.equal(outcome, "ready");
+  assert.equal(queued.length, 0);
+  const rel = (await pool.query("SELECT status, scan FROM releases WHERE repo = $1", [repo])).rows[0]!;
+  assert.equal(rel.status, "ready");
+  assert.equal(rel.scan, "clean");
+});
+
+test("stale revision completion is rejected and expired leases are reclaimed", async (t) => {
+  const { env, pool, queued, job } = await setup(t, "enforce");
+  const id = await enqueueScanJob(env, job, "enforce");
+  assert.ok(id);
+  const claimed = await claimScanJob(env, id, "cf-container:scanner-0", "defs-1");
+  assert.ok(claimed);
+
+  await pool.query("UPDATE scan_jobs SET lease_expires_at = now() - interval '1 minute' WHERE id = $1", [id]);
+  const redispatched = await requeueStuckScans(env);
+  assert.equal(redispatched, 1);
+  assert.equal(queued.length, 2);
+
+  await markScanJobRetry(env, id, "temporary_error", true);
+  const retryRow = (await pool.query("SELECT status, worker_id, lease_expires_at FROM scan_jobs WHERE id = $1", [id])).rows[0]!;
+  assert.equal(retryRow.status, "retry");
+  assert.equal(retryRow.worker_id, null);
+  assert.equal(retryRow.lease_expires_at, null);
+
+  await pool.query("UPDATE releases SET revision = 2 WHERE repo = $1", [repo]);
+  const stale = await completeScan(env, {
+    job_id: id,
+    repo,
+    tag,
+    revision: 1,
+    verdict: "clean",
+    report: cleanReport(),
+  }, fakeDeps(pool));
+  assert.equal(stale.applied, false);
+  assert.equal(stale.reason, "stale");
+  assert.equal((await pool.query("SELECT status FROM scan_jobs WHERE id = $1", [id])).rows[0]!.status, "stale");
+});

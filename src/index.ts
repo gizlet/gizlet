@@ -1,3 +1,4 @@
+import { WorkerEntrypoint } from "cloudflare:workers";
 import { recordHttpRequest } from "./analytics.ts";
 import { api } from "./api";
 import { blogFrame, isBlogFrame } from "./blog-frame";
@@ -7,9 +8,10 @@ import { dl } from "./dl";
 import type { Env, MirrorJob } from "./env";
 import { sweepHosted } from "./hosted";
 import { authorCheck } from "./fame-authors";
-import { mirrorRelease, requeueStuck } from "./mirror";
+import { mirrorRelease, reportInfected, requeueStuck, settle } from "./mirror";
 import { withPgScope } from "./pg.ts";
 import { dispatchQuality, runQuality } from "./quality-jobs.ts";
+import { claimScanJob, completeScan, markScanJobRetry, requeueStuckScans, type ScanCompletion } from "./scan-jobs.ts";
 import { isPlayFile, playFile } from "./play";
 import { sdkAsset } from "./sdk";
 import { refreshStale, retryDeletedFiles } from "./registry";
@@ -145,6 +147,7 @@ export default {
     if (env.READ_ONLY_MAINTENANCE === "1") return;
     await withPgScope(env, ctx, async (trackedCtx) => {
       trackedCtx.waitUntil(requeueStuck(env));
+      trackedCtx.waitUntil(requeueStuckScans(env).catch((e: unknown) => console.error("scan requeue failed", e)));
       trackedCtx.waitUntil(dispatchQuality(env));
       trackedCtx.waitUntil(sweepHosted(env).catch((e: unknown) => console.error("hosted sweep failed", e)));
       trackedCtx.waitUntil(retryDeletedFiles(env));
@@ -158,3 +161,18 @@ export default {
     });
   },
 } satisfies ExportedHandler<Env & { ASSETS: Fetcher }, MirrorJob | { id: string }>;
+
+/** Internal Service Binding RPC entrypoint used only by the companion `gizlet-scanner` Worker. */
+export class ScanCallback extends WorkerEntrypoint<Env> {
+  async claimScanJob(id: string, workerId: string, defsVersion: string | null) {
+    return withPgScope(this.env, this.ctx, () => claimScanJob(this.env, id, workerId, defsVersion));
+  }
+
+  async markScanJobRetry(id: string, error: string, retryable: boolean) {
+    return withPgScope(this.env, this.ctx, () => markScanJobRetry(this.env, id, error, retryable));
+  }
+
+  async completeScan(input: ScanCompletion) {
+    return withPgScope(this.env, this.ctx, () => completeScan(this.env, input, { reportInfected, settle }));
+  }
+}

@@ -1,0 +1,89 @@
+name: Scanner Defs Sync
+
+on:
+  schedule:
+    - cron: '0 2 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: scanner-defs-sync
+  cancel-in-progress: false
+
+env:
+  SOPS_VERSION: v3.13.3
+  YARA_X_VERSION: v1.25.0
+  YARA_X_SHA256: d41f47bf8f22fd68c70ca4d72c1d26276a81b247b23afb48acc19944ac2a3cd8
+
+jobs:
+  sync:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12'
+      - name: Restore ClamAV state cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.cvdupdate
+          key: cvdupdate-v1-${{ github.run_id }}
+          restore-keys: cvdupdate-v1-
+      - name: Update ClamAV CVDs via cvdupdate
+        run: |
+          pip install --quiet cvdupdate
+          cvdupdate update
+      - name: Install YARA-X CLI
+        run: |
+          curl -fsSL "https://github.com/VirusTotal/yara-x/releases/download/${YARA_X_VERSION}/yara-x-${YARA_X_VERSION}-x86_64-unknown-linux-gnu.tar.gz" -o "$RUNNER_TEMP/yr.tar.gz"
+          echo "${YARA_X_SHA256}  $RUNNER_TEMP/yr.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/yr.tar.gz" -C /usr/local/bin yr
+          chmod 0755 /usr/local/bin/yr
+      - name: Compile and smoke-test YARA-X rules
+        run: |
+          mkdir -p "$RUNNER_TEMP/defs"
+          yr compile scanner/rules/high-confidence.yar -o "$RUNNER_TEMP/defs/high-confidence.yarx"
+          yr compile scanner/rules/heuristic.yar -o "$RUNNER_TEMP/defs/heuristic.yarx"
+          printf 'X5O!P%%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*' > "$RUNNER_TEMP/eicar.txt"
+          yr scan --compiled-rules "$RUNNER_TEMP/defs/high-confidence.yarx" "$RUNNER_TEMP/eicar.txt" | grep -q EICAR_Standard_Antivirus_Test_File
+          printf 'hello gizlet\n' > "$RUNNER_TEMP/clean.txt"
+          test -z "$(yr scan --compiled-rules "$RUNNER_TEMP/defs/high-confidence.yarx" "$RUNNER_TEMP/clean.txt")"
+          test -z "$(yr scan --compiled-rules "$RUNNER_TEMP/defs/heuristic.yarx" "$RUNNER_TEMP/clean.txt")"
+          rm -f "$RUNNER_TEMP/eicar.txt" "$RUNNER_TEMP/clean.txt"
+          cp ~/.cvdupdate/database/main.cvd ~/.cvdupdate/database/daily.cvd ~/.cvdupdate/database/bytecode.cvd "$RUNNER_TEMP/defs/"
+          version="$(date -u +%Y%m%dT%H%MZ)-$(sha256sum "$RUNNER_TEMP/defs/daily.cvd" "$RUNNER_TEMP/defs/high-confidence.yarx" "$RUNNER_TEMP/defs/heuristic.yarx" | sha256sum | cut -c1-8)"
+          printf '{"defs_version":"%s","clamav":true,"yara":true,"updated_at":"%s"}\n' "$version" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$RUNNER_TEMP/defs/manifest.json"
+          cat "$RUNNER_TEMP/defs/manifest.json"
+      - name: Install sops
+        run: |
+          base="https://github.com/getsops/sops/releases/download/${SOPS_VERSION}"
+          binary="sops-${SOPS_VERSION}.linux.amd64"
+          curl -fsSLO "$base/$binary"
+          curl -fsSLO "$base/sops-${SOPS_VERSION}.checksums.txt"
+          awk -v binary="$binary" '$2 == binary' "sops-${SOPS_VERSION}.checksums.txt" | sha256sum -c
+          sudo install -m 0755 "$binary" /usr/local/bin/sops
+      - name: Install pnpm deps for wrangler
+        run: pnpm install --frozen-lockfile
+      - name: Decrypt deploy credentials
+        env:
+          SOPS_AGE_KEY: ${{ secrets.SOPS_AGE_KEY }}
+        run: |
+          sops decrypt --output-type dotenv secrets/deploy.enc.yaml | while IFS='=' read -r key value; do
+            echo "::add-mask::$value"
+            echo "$key=$value" >> "$GITHUB_ENV"
+          done
+      - name: Upload defs to private R2 bucket gizlet-scanner-defs
+        run: |
+          for name in main.cvd daily.cvd bytecode.cvd high-confidence.yarx heuristic.yarx manifest.json; do
+            pnpm exec wrangler r2 object put "gizlet-scanner-defs/${name}" --file "$RUNNER_TEMP/defs/${name}" --remote
+          done

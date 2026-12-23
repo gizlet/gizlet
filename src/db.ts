@@ -350,7 +350,7 @@ export interface ReleaseRow {
   repo: string;
   tag: string;
   version: string;
-  status: "pending" | "mirroring" | "checking" | "ready" | "failed";
+  status: "pending" | "mirroring" | "checking" | "scanning" | "quarantined" | "ready" | "failed";
   source?: ReleaseSource;
   revision: number;
   stable_checked_revision?: number | null;
@@ -360,8 +360,10 @@ export interface ReleaseRow {
   mirrored: boolean | number;
   published_at: number;
   updated_at: number;
-  scan: "clean" | "infected" | null;
+  scan: "clean" | "review" | "infected" | null;
   scan_report: Partial<ScanReport> | string | null;
+  scan_attempts?: number;
+  scan_queued_at?: number | null;
   repository_id: number | null;
   promoted_at?: number | null;
   promoted_by?: string | null;
