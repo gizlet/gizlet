@@ -109,6 +109,27 @@ test("the card turns over, and its PNGs are the page's own drawing", async ({ pa
   // Without a version the PNG is asked for again each time, so a new drawing shows.
   const plain = await page.request.get("/@fixture-maintainer?format=png");
   expect(plain.headers()["cache-control"]).toBe("public, no-cache");
+
+  // Portraits stay in full colour (never desaturated to monochrome) and prism waves never cross them.
+  const portraitCheck = await page.evaluate(async () => {
+    const main = document.querySelector<HTMLScriptElement>('script[src*="/app/main.js"]')!.src;
+    const drawing = await import(new URL("fame-card.js", main).href);
+    const data = JSON.parse(document.getElementById("card-data")!.textContent!);
+    const prism = { ...data, tier: { index: 6, key: "prism", name: "PRISM" } };
+    const avatar = document.createElement("canvas");
+    avatar.width = avatar.height = 160;
+    const actx = avatar.getContext("2d")!;
+    actx.fillStyle = "rgb(130, 195, 55)";
+    actx.fillRect(0, 0, 160, 160);
+    const face = drawing.stillFace("front", prism, { avatar }, drawing.WIDTH, drawing.HEIGHT);
+    const [r, g, b] = face.getContext("2d")!.getImageData(752, 322, 1, 1).data;
+    const mask = drawing.maskFace("front", prism, { avatar }, drawing.WIDTH, drawing.HEIGHT);
+    const maskAlpha = mask.getContext("2d")!.getImageData(752, 322, 1, 1).data[3]!;
+    return { r: r!, g: g!, b: b!, maskAlpha };
+  });
+  expect(portraitCheck.g - portraitCheck.r).toBeGreaterThan(40);
+  expect(portraitCheck.g - portraitCheck.b).toBeGreaterThan(80);
+  expect(portraitCheck.maskAlpha).toBe(0);
 });
 
 test("a handle changes from the Fame tab, and the old one leads to the new page", async ({ page, problems }) => {
