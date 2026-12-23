@@ -24,13 +24,24 @@ function fakeDeps(pool: import("pg").Pool): ScanDeps {
       return (r.rowCount ?? 0) > 0;
     },
     async settle() {},
-    async reportInfected(_env, job, report, error) {
-      await pool.query(
-        `INSERT INTO infected (sha256, repo, tag, error, created_at)
-         SELECT sha256, $1, $2, $4, now() FROM packages WHERE repo = $1 AND tag = $2 AND revision = $3 AND sha256 IS NOT NULL
-         ON CONFLICT (sha256) DO NOTHING`,
-        [job.repo, job.tag, job.revision, error],
-      );
+    async reportInfected(_env, job, report, error, onlySha256s) {
+      if (onlySha256s) {
+        if (onlySha256s.length > 0) {
+          await pool.query(
+            `INSERT INTO infected (sha256, repo, tag, error, created_at)
+             SELECT unnest($1::text[]), $2, $3, $4, now()
+             ON CONFLICT (sha256) DO NOTHING`,
+            [onlySha256s, job.repo, job.tag, error],
+          );
+        }
+      } else {
+        await pool.query(
+          `INSERT INTO infected (sha256, repo, tag, error, created_at)
+           SELECT sha256, $1, $2, $4, now() FROM packages WHERE repo = $1 AND tag = $2 AND revision = $3 AND sha256 IS NOT NULL
+           ON CONFLICT (sha256) DO NOTHING`,
+          [job.repo, job.tag, job.revision, error],
+        );
+      }
       const r = await pool.query(
         `UPDATE releases SET scan = 'infected', scan_report = $1::jsonb, status = 'failed', error = $2, updated_at = now()
           WHERE repo = $3 AND tag = $4 AND revision = $5`,
@@ -242,4 +253,86 @@ test("stale revision completion is rejected and expired leases are reclaimed", a
   assert.equal(stale.applied, false);
   assert.equal(stale.reason, "stale");
   assert.equal((await pool.query("SELECT status FROM scan_jobs WHERE id = $1", [id])).rows[0]!.status, "stale");
+});
+
+test("infected completion only blacklists infected artifacts, stays retryable on quarantine failure, and resolves terminal scan errors", async (t) => {
+  const { env, pool, queued, job } = await setup(t, "shadow");
+  const cleanAssetSha = "d".repeat(64);
+  await pool.query(
+    `INSERT INTO release_assets(repo,tag,revision,name,file,size,sha256,object,download)
+     VALUES ($1,$2,1,'shared','shared.gzla',512,$3,'r2/shared',true)`,
+    [repo, tag, cleanAssetSha],
+  );
+  await handlePostCheckScan(env, job, [], fakeDeps(pool));
+  await claimScanJob(env, queued[0]!.id, "cf-container:scanner-0", "defs-1");
+  const infReport = cleanReport({
+    findings: [
+      {
+        package_file: file,
+        package_sha256: digest,
+        engine: "clamav",
+        rule: "Eicar-Test",
+        severity: "high",
+        inner_path: "bin/launch",
+        inner_sha256: "e".repeat(64),
+      },
+    ],
+  });
+
+  // Quarantine failure keeps scan_jobs running/retryable rather than terminal infected.
+  await assert.rejects(
+    completeScan(
+      env,
+      {
+        job_id: queued[0]!.id,
+        repo,
+        tag,
+        revision: 1,
+        verdict: "infected",
+        report: infReport,
+        package_verdicts: [
+          { sha256: digest, verdict: "infected", report: infReport },
+          { sha256: cleanAssetSha, verdict: "clean", report: cleanReport() },
+        ],
+      },
+      {
+        ...fakeDeps(pool),
+        async reportInfected() {
+          throw new Error("db_down");
+        },
+      },
+    ),
+    /db_down/,
+  );
+  assert.equal((await pool.query("SELECT status FROM scan_jobs WHERE id = $1", [queued[0]!.id])).rows[0]!.status, "running");
+
+  // Successful retry blacklists only the infected package hash, leaving the clean shared asset untouched.
+  await completeScan(
+    env,
+    {
+      job_id: queued[0]!.id,
+      repo,
+      tag,
+      revision: 1,
+      verdict: "infected",
+      report: infReport,
+      package_verdicts: [
+        { sha256: digest, verdict: "infected", report: infReport },
+        { sha256: cleanAssetSha, verdict: "clean", report: cleanReport() },
+      ],
+    },
+    fakeDeps(pool),
+  );
+  assert.equal((await pool.query("SELECT status FROM scan_jobs WHERE id = $1", [queued[0]!.id])).rows[0]!.status, "infected");
+  assert.equal((await pool.query("SELECT sha256 FROM infected WHERE sha256 = $1", [digest])).rows.length, 1);
+  assert.equal((await pool.query("SELECT sha256 FROM infected WHERE sha256 = $1", [cleanAssetSha])).rows.length, 0);
+
+  // Permanent failure transitions an enforce-mode scanning release out of scanning to failed.
+  await pool.query("UPDATE releases SET revision = 2, status = 'scanning', scan = NULL WHERE repo = $1", [repo]);
+  const j2 = await enqueueScanJob(env, { repo, tag, revision: 2 }, "enforce");
+  assert.ok(j2);
+  await markScanJobRetry(env, j2, "sha256_mismatch", false);
+  const rel2 = (await pool.query("SELECT status, error FROM releases WHERE repo = $1", [repo])).rows[0]!;
+  assert.equal(rel2.status, "failed");
+  assert.match(String(rel2.error), /scan_failed: sha256_mismatch/);
 });

@@ -163,6 +163,35 @@ def safe_extract_zip(archive: Path, dest: Path, budget: list[int]) -> int:
     return count
 
 
+def list_unsafe_squashfs_entries(archive: Path) -> list[str]:
+    """List symlink and special-device paths inside a SquashFS image using Bookworm-supported flags."""
+    res = subprocess.run(
+        ["unsquashfs", "-lln", str(archive)],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    if res.returncode != 0:
+        raise ValueError("unsquashfs_list_failed")
+    excluded: list[str] = []
+    for line in res.stdout.splitlines():
+        if not line or line[0] not in "lbcps":
+            continue
+        parts = line.split(None, 5)
+        if len(parts) < 6:
+            continue
+        raw_path = parts[5].split(" -> ", 1)[0].strip()
+        if raw_path.startswith("squashfs-root/"):
+            raw_path = raw_path.removeprefix("squashfs-root/")
+        elif raw_path == "squashfs-root":
+            continue
+        if raw_path and "\n" not in raw_path:
+            excluded.append(raw_path)
+    return excluded
+
+
 def unpack_squashfs_recursive(root: Path, budget: list[int], depth: int = 0) -> int:
     if depth >= MAX_NESTING:
         return 0
@@ -179,26 +208,37 @@ def unpack_squashfs_recursive(root: Path, budget: list[int], depth: int = 0) -> 
             continue
         out_dir = path.parent / f".sqfs_{path.name}_{depth}"
         out_dir.mkdir(parents=True, exist_ok=True)
-        res = subprocess.run(
-            ["unsquashfs", "-no-xattrs", "-no-specials", "-no-symlinks", "-f", "-d", str(out_dir), str(path)],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.PIPE,
-            timeout=180,
-            check=False,
-        )
-        if res.returncode != 0:
-            raise ValueError("unsquashfs_failed")
+        excluded = list_unsafe_squashfs_entries(path)
+        exclude_file = path.parent / f".sqfs_exclude_{depth}.txt"
+        cmd = ["unsquashfs", "-no-xattrs", "-f", "-d", str(out_dir)]
+        try:
+            if excluded:
+                exclude_file.write_text("\n".join(excluded) + "\n", encoding="utf-8")
+                cmd.extend(["-ef", str(exclude_file)])
+            cmd.append(str(path))
+            res = subprocess.run(
+                cmd,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+                timeout=180,
+                check=False,
+            )
+            if res.returncode != 0:
+                raise ValueError("unsquashfs_failed")
+        finally:
+            exclude_file.unlink(missing_ok=True)
         unpacked += 1
         for child in out_dir.rglob("*"):
-            if child.is_symlink() or (child.exists() and not (child.is_file() or child.is_dir())):
+            st = child.lstat()
+            if stat.S_ISLNK(st.st_mode) or not (stat.S_ISREG(st.st_mode) or stat.S_ISDIR(st.st_mode)):
                 try:
                     child.unlink()
                 except OSError:
-                    pass
+                    raise ValueError("unsafe_squashfs_entry")
                 continue
-            if child.is_file():
+            if stat.S_ISREG(st.st_mode):
                 budget[0] += 1
-                budget[1] += child.stat().st_size
+                budget[1] += st.st_size
                 if budget[0] > MAX_ENTRIES:
                     raise ValueError("too_many_entries")
                 if budget[1] > MAX_UNPACKED_BYTES:
@@ -207,17 +247,23 @@ def unpack_squashfs_recursive(root: Path, budget: list[int], depth: int = 0) -> 
     return unpacked
 
 
-def run_clamav(scan_dir: Path, pkg_file: str, pkg_sha: str) -> list[dict[str, str]]:
-    if not ensure_clamd():
+def run_clamav(scan_dir: Path, pkg_file: str, pkg_sha: str, manifest: dict[str, Any]) -> list[dict[str, str]]:
+    if not has_clamav_db():
+        if manifest.get("clamav"):
+            raise ValueError("clamav_db_missing")
         return []
+    if not ensure_clamd():
+        raise ValueError("clamd_unavailable")
     res = subprocess.run(
         ["clamdscan", "--multiscan", "--fdpass", "--no-summary", "--infected", str(scan_dir)],
         stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
         text=True,
         timeout=300,
         check=False,
     )
+    if res.returncode not in (0, 1):
+        raise ValueError(f"clamd_exit_{res.returncode}")
     findings: list[dict[str, str]] = []
     for line in res.stdout.splitlines():
         if not line.endswith(" FOUND"):
@@ -240,20 +286,24 @@ def run_clamav(scan_dir: Path, pkg_file: str, pkg_sha: str) -> list[dict[str, st
                 "inner_sha256": inner_sha,
             }
         )
+    if res.returncode == 1 and not findings:
+        raise ValueError("clamd_scan_error")
     return findings
 
 
 def run_yara(compiled: Path, engine: str, severity: str, scan_dir: Path, pkg_file: str, pkg_sha: str) -> list[dict[str, str]]:
     if not compiled.is_file():
-        return []
+        raise ValueError(f"yara_rules_missing_{engine}")
     res = subprocess.run(
         ["yr", "scan", "--compiled-rules", "--recursive", str(compiled), str(scan_dir)],
         stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
         text=True,
         timeout=180,
         check=False,
     )
+    if res.returncode not in (0, 1):
+        raise ValueError(f"yara_exit_{res.returncode}")
     findings: list[dict[str, str]] = []
     for line in res.stdout.splitlines():
         line = line.strip()
@@ -277,6 +327,8 @@ def run_yara(compiled: Path, engine: str, severity: str, scan_dir: Path, pkg_fil
                 "inner_sha256": inner_sha,
             }
         )
+    if res.returncode == 1 and not findings:
+        raise ValueError(f"yara_scan_error_{engine}")
     return findings
 
 
@@ -408,8 +460,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 budget = [0, 0]
                 zip_files = safe_extract_zip(archive, extract_dir, budget)
                 sqfs_count = unpack_squashfs_recursive(extract_dir, budget, 0)
+                manifest = current_defs_manifest()
                 findings = []
-                findings.extend(run_clamav(extract_dir, meta["file"], actual_sha))
+                findings.extend(run_clamav(extract_dir, meta["file"], actual_sha, manifest))
                 findings.extend(run_yara(YARA_DIR / "high-confidence.yarx", "yara-high", "high", extract_dir, meta["file"], actual_sha))
                 findings.extend(run_yara(YARA_DIR / "heuristic.yarx", "yara-heuristic", "review", extract_dir, meta["file"], actual_sha))
                 verdict = "clean"
@@ -417,7 +470,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     verdict = "infected"
                 elif findings:
                     verdict = "review"
-                manifest = current_defs_manifest()
                 clam_tag = "clamav+yara-x" if has_clamav_db() else "yara-x"
                 self._json(
                     200,

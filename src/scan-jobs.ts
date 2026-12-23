@@ -9,7 +9,13 @@ import { pgWrite, queryAll, queryOne, withTransaction } from "./pg.ts";
 import { rescore } from "./score.ts";
 
 export interface ScanDeps {
-  reportInfected(env: Env, job: MirrorJob, report: string, error: string): Promise<boolean>;
+  reportInfected(
+    env: Env,
+    job: MirrorJob,
+    report: string,
+    error: string,
+    onlySha256s?: readonly string[],
+  ): Promise<boolean>;
   settle(env: Env, job: MirrorJob, status: "ready" | "failed"): Promise<void>;
   setStatus(
     env: Env,
@@ -129,7 +135,7 @@ async function listRevisionArtifacts(env: Env, job: MirrorJob): Promise<ClaimedS
 async function cachedVerdict(
   env: Env,
   artifacts: ClaimedScanPackage[],
-): Promise<{ verdict: ScanVerdict; report: ScanReport } | null> {
+): Promise<{ verdict: ScanVerdict; report: ScanReport; infectedShas: string[] } | null> {
   if (!artifacts.length) return null;
   const shas = [...new Set(artifacts.map((a) => a.sha256))];
   const rows = await queryAll<{
@@ -151,13 +157,16 @@ async function cachedVerdict(
 
   let worst: ScanVerdict = "clean";
   const findings: ScanFinding[] = [];
+  const infectedShas: string[] = [];
   let filesScanned = 0;
   let squashfsUnpacked = 0;
   let defsVersion = rows[0]!.defs_version;
   let engine = rows[0]!.engine;
   for (const row of rows) {
-    if (row.verdict === "infected") worst = "infected";
-    else if (row.verdict === "review" && worst === "clean") worst = "review";
+    if (row.verdict === "infected") {
+      worst = "infected";
+      infectedShas.push(row.sha256.toLowerCase());
+    } else if (row.verdict === "review" && worst === "clean") worst = "review";
     const parsed = typeof row.report_json === "string" ? (JSON.parse(row.report_json) as Partial<ScanReport>) : row.report_json;
     if (Array.isArray(parsed?.findings)) findings.push(...parsed.findings);
     filesScanned += Number(parsed?.files_scanned ?? 0);
@@ -167,6 +176,7 @@ async function cachedVerdict(
   }
   return {
     verdict: worst,
+    infectedShas,
     report: {
       engine,
       defs_version: defsVersion,
@@ -240,7 +250,7 @@ export async function handlePostCheckScan(
   if (hit) {
     if (hit.verdict === "infected") {
       const reportJson = JSON.stringify(hit.report);
-      await deps.reportInfected(env, job, reportJson, `malware scan failed (${hit.report.engine})`);
+      await deps.reportInfected(env, job, reportJson, `malware scan failed (${hit.report.engine})`, hit.infectedShas);
       return "failed";
     }
     if (hit.verdict === "clean") {
@@ -383,6 +393,14 @@ export async function markScanJobRetry(
         WHERE id = $1`,
       [id, retry ? "retry" : "failed", code, retry ? delaySec : 0],
     );
+    if (!retry) {
+      await tx.query(
+        `UPDATE releases
+            SET status = 'failed', error = $4, updated_at = now()
+          WHERE repo = $1 AND tag = $2 AND revision = $3 AND status = 'scanning'`,
+        [job.repo, job.tag, job.revision, `scan_failed: ${code}`],
+      );
+    }
     return retry;
   });
   return updated;
@@ -403,6 +421,78 @@ export async function completeScan(
   const reportJson = JSON.stringify(input.report);
   const nextJobStatus =
     input.verdict === "clean" ? "complete" : input.verdict === "review" ? "quarantined" : "infected";
+
+  // For infected verdicts, persist confirmed quarantine FIRST before transitioning `scan_jobs`
+  // to terminal `'infected'`, so a transient DB/R2 error leaves the job retryable.
+  if (input.verdict === "infected") {
+    const check = await queryOne<{ status: string }>(
+      pgWrite(env),
+      "SELECT status FROM releases WHERE repo = $1 AND tag = $2 AND revision = $3",
+      [input.repo, input.tag, input.revision],
+    );
+    if (!check || check.status === "failed") {
+      await pgWrite(env).query(
+        `UPDATE scan_jobs
+            SET status = 'stale', stage = 'stale', error = 'release_changed',
+                lease_expires_at = NULL, finished_at = now(), updated_at = now()
+          WHERE id = $1 AND status IN ('queued', 'running', 'retry')`,
+        [input.job_id],
+      );
+      return { applied: false, reason: "stale" };
+    }
+    const infectedShas = [
+      ...new Set(
+        (input.package_verdicts ?? [])
+          .filter((entry) => entry.verdict === "infected" && /^[0-9a-f]{64}$/i.test(entry.sha256))
+          .map((entry) => entry.sha256.toLowerCase()),
+      ),
+    ];
+    const fallbackShas =
+      infectedShas.length > 0
+        ? infectedShas
+        : [
+            ...new Set(
+              input.report.findings
+                .filter((f) => f.severity === "high" && /^[0-9a-f]{64}$/i.test(f.package_sha256))
+                .map((f) => f.package_sha256.toLowerCase()),
+            ),
+          ];
+    const firstRule = input.report.findings[0]?.rule;
+    const errText = `malware scan failed (${input.report.engine})${firstRule ? `: ${firstRule}` : ""}`;
+    // If reportInfected throws, scan_jobs stays running/retryable and the queue retries delivery.
+    await deps.reportInfected(env, target, reportJson, errText, fallbackShas);
+
+    await withTransaction(env, async (tx) => {
+      for (const entry of input.package_verdicts ?? []) {
+        if (!/^[0-9a-f]{64}$/i.test(entry.sha256)) continue;
+        await tx.query(
+          `INSERT INTO package_scans (sha256, verdict, defs_version, engine, report_json, scanned_at)
+           VALUES ($1, $2, $3, $4, $5::jsonb, now())
+           ON CONFLICT (sha256) DO UPDATE SET
+             verdict = EXCLUDED.verdict,
+             defs_version = EXCLUDED.defs_version,
+             engine = EXCLUDED.engine,
+             report_json = EXCLUDED.report_json,
+             scanned_at = now()`,
+          [
+            entry.sha256.toLowerCase(),
+            entry.verdict,
+            input.report.defs_version.slice(0, 120),
+            input.report.engine.slice(0, 100),
+            JSON.stringify(entry.report),
+          ],
+        );
+      }
+      await tx.query(
+        `UPDATE scan_jobs
+            SET status = 'infected', stage = 'infected', defs_version = $2, report_json = $3::jsonb,
+                error = NULL, lease_expires_at = NULL, finished_at = now(), updated_at = now()
+          WHERE id = $1`,
+        [input.job_id, input.report.defs_version.slice(0, 120), reportJson],
+      );
+    });
+    return { applied: true };
+  }
 
   const outcome = await withTransaction(env, async (tx) => {
     const rel = await queryOne<{ status: string; warnings: unknown }>(
@@ -463,7 +553,6 @@ export async function completeScan(
     const mode: ScanMode = job?.mode ?? scanModeOf(env);
     let becameReady = false;
     if (input.verdict === "clean") {
-      // Never promote a scanning release to ready if any of its artifacts was marked infected concurrently.
       const cleanUpd = await tx.query(
         `UPDATE releases
             SET scan = 'clean', scan_report = $1::jsonb,
@@ -503,11 +592,7 @@ export async function completeScan(
 
   if (!outcome.applied) return outcome;
 
-  if (input.verdict === "infected") {
-    const firstRule = input.report.findings[0]?.rule;
-    const errText = `malware scan failed (${input.report.engine})${firstRule ? `: ${firstRule}` : ""}`;
-    await deps.reportInfected(env, target, reportJson, errText);
-  } else if (input.verdict === "clean") {
+  if (input.verdict === "clean") {
     if (outcome.becameReady) {
       await deps.settle(env, target, "ready");
     }
@@ -516,10 +601,11 @@ export async function completeScan(
   return { applied: true };
 }
 
-/** Reclaim expired `scan_jobs` leases and re-dispatch queued/retry jobs from the scheduled cron. */
+/** Reclaim expired `scan_jobs` leases, fail exhausted enforce-mode releases, and re-dispatch pending jobs. */
 export async function requeueStuckScans(env: Env): Promise<number> {
   const db = pgWrite(env);
-  await db.query(
+  const exhausted = await queryAll<{ repo: string; tag: string; revision: number }>(
+    db,
     `UPDATE scan_jobs
         SET status = CASE WHEN attempts >= $1 THEN 'failed' ELSE 'retry' END,
             stage = 'lease_expired',
@@ -530,9 +616,28 @@ export async function requeueStuckScans(env: Env): Promise<number> {
             available_at = now(),
             finished_at = CASE WHEN attempts >= $1 THEN now() END
       WHERE status = 'running'
-        AND COALESCE(lease_expires_at, updated_at + interval '${SCAN_LEASE_INTERVAL}') < now()`,
+        AND COALESCE(lease_expires_at, updated_at + interval '${SCAN_LEASE_INTERVAL}') < now()
+      RETURNING repo, tag, revision`,
     [MAX_SCAN_ATTEMPTS],
   );
+  for (const row of exhausted) {
+    await db.query(
+      `UPDATE releases r
+          SET status = 'failed', error = 'scan_failed: lease_expired', updated_at = now()
+        WHERE r.repo = $1 AND r.tag = $2 AND r.revision = $3 AND r.status = 'scanning'
+          AND EXISTS (
+            SELECT 1 FROM scan_jobs j
+             WHERE j.repo = r.repo AND j.tag = r.tag AND j.revision = r.revision
+               AND j.status = 'failed' AND j.error = 'lease_expired'
+               AND NOT EXISTS (
+                 SELECT 1 FROM scan_jobs active
+                  WHERE active.repo = r.repo AND active.tag = r.tag AND active.revision = r.revision
+                    AND active.status IN ('queued', 'running', 'retry', 'complete')
+               )
+          )`,
+      [row.repo, row.tag, row.revision],
+    );
+  }
   if (!env.SCAN) return 0;
   const pending = await queryAll<{ id: string; repo: string; tag: string; revision: number }>(
     db,

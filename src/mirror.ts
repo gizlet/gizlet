@@ -583,25 +583,54 @@ export async function mirrorRelease(env: Env, job: MirrorJob, attempt: number): 
 }
 
 /**
- * Quarantine a release whose packages were reported infected. Propagates across both direct
- * `packages.sha256` matches and pre-migration `package_lineage` closures so legacy server-rewritten
- * copies are quarantined too. If a quarantined tag was `stable_tag`, fall back to
- * `previous_stable_tag` (when ready) or clear `stable_tag`.
+ * Quarantine a release whose packages were reported infected. When `onlySha256s` is supplied
+ * (automated per-artifact scanner verdicts), only those confirmed infected hashes and their
+ * lineage are blacklisted and propagated; clean shared `.gzla` assets stay intact.
+ * If a quarantined tag was `stable_tag`, fall back to `previous_stable_tag` (when ready) or clear `stable_tag`.
  */
-export async function reportInfected(env: Env, job: MirrorJob, report: string, error: string): Promise<boolean> {
+export async function reportInfected(
+  env: Env,
+  job: MirrorJob,
+  report: string,
+  error: string,
+  onlySha256s?: readonly string[],
+): Promise<boolean> {
+  const scoped = onlySha256s ? [...new Set(onlySha256s.map((s) => s.toLowerCase()).filter((s) => /^[0-9a-f]{64}$/.test(s)))] : null;
   const nowDate = new Date();
   const changed = await withTransaction(env, async (client) => {
     // Acquire exclusive infection lock before reading/inserting infected hashes so no concurrent
     // mirror transition to `ready` or `setStableTag` can commit while propagation is in flight.
     await lockInfectedExclusive(client);
-    await client.query(
-      `${TAINTED_LINEAGE_CTE}
-       INSERT INTO infected (sha256, repo, tag, error, created_at)
-       SELECT sha256, $1, $2, $4, $5 FROM tainted
-        WHERE EXISTS (SELECT 1 FROM releases WHERE repo = $1 AND tag = $2 AND revision = $3)
-       ON CONFLICT (sha256) DO NOTHING`,
-      [job.repo, job.tag, job.revision, error, nowDate],
-    );
+    const seedCte = scoped
+      ? `WITH RECURSIVE
+           edges(a, b) AS (
+             SELECT p.sha256, l.source_sha256 FROM packages p
+               JOIN releases r ON r.repo = p.repo AND r.tag = p.tag AND r.revision = p.revision
+               JOIN package_lineage l ON l.repo = r.repo AND l.tag = r.tag
+              WHERE p.sha256 IS NOT NULL
+             UNION
+             SELECT l.source_sha256, p.sha256 FROM packages p
+               JOIN releases r ON r.repo = p.repo AND r.tag = p.tag AND r.revision = p.revision
+               JOIN package_lineage l ON l.repo = r.repo AND l.tag = r.tag
+              WHERE p.sha256 IS NOT NULL
+           ),
+           tainted(sha256) AS (
+             SELECT unnest($6::text[])
+             UNION
+             SELECT e.b FROM tainted t JOIN edges e ON e.a = t.sha256
+           )`
+      : TAINTED_LINEAGE_CTE;
+    const seedParams = scoped ? [job.repo, job.tag, job.revision, error, nowDate, scoped] : [job.repo, job.tag, job.revision, error, nowDate];
+    if (!scoped || scoped.length > 0) {
+      await client.query(
+        `${seedCte}
+         INSERT INTO infected (sha256, repo, tag, error, created_at)
+         SELECT sha256, $1, $2, $4, $5 FROM tainted
+          WHERE EXISTS (SELECT 1 FROM releases WHERE repo = $1 AND tag = $2 AND revision = $3)
+         ON CONFLICT (sha256) DO NOTHING`,
+        seedParams,
+      );
+    }
     // Pre-lock every affected parent gizlet row in deterministic repo order BEFORE updating any
     // release so asset-rule triggers never acquire a second gizlet row lock while already holding
     // `asset_rule_rev_counter` (which would deadlock with concurrent single-repo gizlets updates).
@@ -642,12 +671,34 @@ export async function reportInfected(env: Env, job: MirrorJob, report: string, e
   if (!changed) return false;
 
   const db = pgWrite(env);
-  const taintedRows = await queryAll<{ sha256: string }>(
-    db,
-    `${TAINTED_LINEAGE_CTE} SELECT sha256 FROM tainted`,
-    [job.repo, job.tag, job.revision],
-  );
-  const tainted = taintedRows.map((r) => r.sha256);
+  const tainted = scoped
+    ? (
+        await queryAll<{ sha256: string }>(
+          db,
+          `WITH RECURSIVE
+             edges(a, b) AS (
+               SELECT p.sha256, l.source_sha256 FROM packages p
+                 JOIN releases r ON r.repo = p.repo AND r.tag = p.tag AND r.revision = p.revision
+                 JOIN package_lineage l ON l.repo = r.repo AND l.tag = r.tag
+                WHERE p.sha256 IS NOT NULL
+               UNION
+               SELECT l.source_sha256, p.sha256 FROM packages p
+                 JOIN releases r ON r.repo = p.repo AND r.tag = p.tag AND r.revision = p.revision
+                 JOIN package_lineage l ON l.repo = r.repo AND l.tag = r.tag
+                WHERE p.sha256 IS NOT NULL
+             ),
+             tainted(sha256) AS (
+               SELECT unnest($1::text[])
+               UNION
+               SELECT e.b FROM tainted t JOIN edges e ON e.a = t.sha256
+             )
+           SELECT sha256 FROM tainted`,
+          [scoped],
+        )
+      ).map((r) => r.sha256)
+    : (await queryAll<{ sha256: string }>(db, `${TAINTED_LINEAGE_CTE} SELECT sha256 FROM tainted`, [job.repo, job.tag, job.revision])).map(
+        (r) => r.sha256,
+      );
 
   const affected = await queryAll<MirrorJob>(
     db,
