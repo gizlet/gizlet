@@ -198,6 +198,7 @@ export async function enqueueScanJob(
   env: Env,
   job: MirrorJob,
   mode: ScanMode = scanModeOf(env),
+  dispatch = true,
 ): Promise<string | null> {
   const row = await withTransaction(env, async (tx) => {
     const rel = await queryOne<{ status: string }>(
@@ -224,7 +225,7 @@ export async function enqueueScanJob(
     return inserted?.id ?? null;
   });
   if (!row) return null;
-  if (env.SCAN) {
+  if (dispatch && env.SCAN) {
     await env.SCAN.send({ id: row, repo: job.repo, tag: job.tag, revision: job.revision });
   }
   return row;
@@ -282,12 +283,29 @@ export async function handlePostCheckScan(
     return "scanning";
   }
 
-  // Shadow mode (or queue unbound): publish as ready and enqueue scan asynchronously.
-  const ok = await deps.setStatus(env, job, "ready", null, warnings, true);
-  if (!ok) return "failed";
-  await deps.settle(env, job, "ready");
+  // Shadow mode (or queue unbound): persist the scan job before marking the release ready so
+  // DB failures retry mirror handling instead of silently leaving a published release unscanned.
+  let shadowJobId: string | null = null;
   if (env.SCAN && artifacts.length > 0) {
-    await enqueueScanJob(env, job, "shadow").catch(() => console.error("shadow scan enqueue deferred"));
+    shadowJobId = await enqueueScanJob(env, job, "shadow", false);
+  }
+  const ok = await deps.setStatus(env, job, "ready", null, warnings, true);
+  if (!ok) {
+    if (shadowJobId) {
+      await pgWrite(env)
+        .query(
+          "UPDATE scan_jobs SET status = 'stale', stage = 'stale', error = 'release_not_ready', finished_at = now(), updated_at = now() WHERE id = $1 AND status = 'queued'",
+          [shadowJobId],
+        )
+        .catch(() => {});
+    }
+    return "failed";
+  }
+  await deps.settle(env, job, "ready");
+  if (env.SCAN && shadowJobId) {
+    await env.SCAN.send({ id: shadowJobId, repo: job.repo, tag: job.tag, revision: job.revision }).catch(() => {
+      console.error("shadow scan dispatch deferred to requeueStuckScans");
+    });
   }
   return "ready";
 }

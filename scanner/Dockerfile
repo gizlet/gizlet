@@ -55,7 +55,9 @@ RUN yr compile /opt/scanner/rules/high-confidence.yar -o /defs/yara/high-confide
     && test ! -L /tmp/smk/sqfs/sqfs_0_0/badlink \
     && test ! -e /tmp/smk/sqfs/sqfs_0_0/badlink \
     && yr scan --compiled-rules --recursive /defs/yara/high-confidence.yarx /tmp/smk/sqfs \
-    && rm -rf /tmp/smk \
+    && python3 -c 'import os, pathlib, shutil, tempfile; fd, p = tempfile.mkstemp(dir="/defs/clamav", suffix=".tmp"); os.close(fd); os.chmod(p, 0o644); shutil.chown(p, user="clamav", group="clamav"); os.replace(p, "/defs/clamav/.smoke.cvd")' \
+    && su -s /bin/sh clamav -c 'test -r /defs/clamav/.smoke.cvd' \
+    && rm -rf /tmp/smk /defs/clamav/.smoke.cvd \
     && printf '{"defs_version":"bootstrap-baseline","clamav":false,"yara":true}\n' > /defs/manifest.json
 
 EXPOSE 8080

@@ -465,6 +465,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
                                 break
                             f.write(chunk)
                             remaining -= len(chunk)
+                    os.chmod(tmp_path, 0o644)
+                    if target.parent == CLAM_DIR:
+                        try:
+                            shutil.chown(tmp_path, user="clamav", group="clamav")
+                        except LookupError:
+                            pass
                     os.replace(tmp_path, target)
                 except Exception:
                     tmp_path.unlink(missing_ok=True)

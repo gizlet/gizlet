@@ -355,3 +355,20 @@ test("infected completion only blacklists infected artifacts, stays retryable on
   assert.match(String(rel3.error), /scan_failed: lease_expired/);
   assert.deepEqual(settled[1], { job: { repo, tag, revision: 3 }, status: "failed" });
 });
+
+test("shadow mode keeps durable scan job even if queue send fails", async (t) => {
+  const { env, pool, job } = await setup(t, "shadow");
+  (env as unknown as { SCAN: { send: () => Promise<void> } }).SCAN = {
+    send: async () => {
+      throw new Error("queue_unavailable");
+    },
+  };
+  const outcome = await handlePostCheckScan(env, job, [], fakeDeps(pool));
+  assert.equal(outcome, "ready");
+  const rel = (await pool.query("SELECT status FROM releases WHERE repo = $1", [repo])).rows[0]!;
+  assert.equal(rel.status, "ready");
+  const jobs = (await pool.query("SELECT status, mode FROM scan_jobs WHERE repo = $1", [repo])).rows;
+  assert.equal(jobs.length, 1);
+  assert.equal(jobs[0]!.status, "queued");
+  assert.equal(jobs[0]!.mode, "shadow");
+});
