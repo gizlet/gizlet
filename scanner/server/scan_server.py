@@ -136,6 +136,14 @@ def ensure_clamd() -> bool:
     if _clamd_proc is not None and _clamd_proc.poll() is None:
         return True
     try:
+        # Firecracker mounts a fresh tmpfs over /run (symlinked by /var/run) at boot.
+        for runtime_dir in (Path("/var/run/clamav"), Path("/var/log/clamav")):
+            runtime_dir.mkdir(parents=True, exist_ok=True)
+            try:
+                shutil.chown(runtime_dir, user="clamav", group="clamav")
+            except LookupError:
+                pass
+            os.chmod(runtime_dir, 0o755)
         stderr_file = open("/var/log/clamav/clamd-stderr.log", "wb")
         try:
             _clamd_proc = subprocess.Popen(
