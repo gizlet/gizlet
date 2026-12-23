@@ -15,7 +15,7 @@ import { readCapped } from "./github";
 import { pgRead, pgWrite, queryOne, toMs } from "./pg";
 
 /** The card's drawing: bump it when fame-card.js draws differently, so cards are drawn again. */
-export const CARD_DESIGN = "1";
+export const CARD_DESIGN = "2";
 
 
 const hex = (b: ArrayBuffer) => [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, "0")).join("");

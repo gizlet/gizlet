@@ -48,7 +48,6 @@ const DAY_LEVELS = [1, 4, 10, 25, 60, 150];
 const ROLES = { player: "PLAYER", creator: "CREATOR", player_creator: "PLAYER & CREATOR" };
 
 const format = (value) => value.toLocaleString("en-US");
-const rgb = (hex) => [1, 3, 5].map((offset) => parseInt(hex.slice(offset, offset + 2), 16));
 const polar = (radius, angle) => [RING.x + Math.cos(angle) * radius, RING.y + Math.sin(angle) * radius];
 
 function random(seed) {
@@ -288,56 +287,123 @@ function seasonRing(ctx, card, finish, printing, tint) {
   arcText(ctx, caption, 192, Math.PI / 2, font("label", 11, { spread: 0.32 }), printing ? finish.mid : null);
 }
 
-const engravings = new WeakMap();
-/** The picture in the finish's two tones, with fine lines across, as if engraved. */
-function engraved(source, finish) {
-  let made = engravings.get(source);
-  if (!made) engravings.set(source, (made = new Map()));
-  if (made.has(finish.key)) return made.get(finish.key);
-  const size = 360;
-  const canvas = document.createElement("canvas");
-  canvas.width = canvas.height = size;
-  const ctx = canvas.getContext("2d", { willReadFrequently: true });
-  const sourceWidth = source.naturalWidth || source.width;
-  const sourceHeight = source.naturalHeight || source.height;
-  const scale = Math.max(size / sourceWidth, size / sourceHeight);
-  ctx.drawImage(source, (size - sourceWidth * scale) / 2, (size - sourceHeight * scale) / 2, sourceWidth * scale, sourceHeight * scale);
-  try {
-    const image = ctx.getImageData(0, 0, size, size);
-    const pixels = image.data;
-    const [dark, light] = (finish.light ? [finish.ink, finish.body[0]] : [finish.body[2], finish.ink]).map(rgb);
-    for (let index = 0; index < pixels.length; index += 4) {
-      let lum = (0.2126 * pixels[index] + 0.7152 * pixels[index + 1] + 0.0722 * pixels[index + 2]) / 255;
-      lum = lum * lum * (3 - 2 * lum);
-      for (let channel = 0; channel < 3; channel++) pixels[index + channel] = dark[channel] + (light[channel] - dark[channel]) * lum;
-    }
-    ctx.putImageData(image, 0, 0);
-  } catch {
-    // A picture from another site without CORS cannot be read: it stays in its own colours.
-  }
-  ctx.fillStyle = "rgba(0,0,0,.14)";
-  for (let row = 0; row < size; row += 3) ctx.fillRect(0, row, size, 1);
-  made.set(finish.key, canvas);
-  return canvas;
-}
-
-function portrait(ctx, finish, printing, tint, avatar) {
-  if (printing && avatar) {
-    const art = engraved(avatar, finish);
-    const radius = RING.avatar;
+/** The portrait in full colour, set in a recessed medallion with a metallic bezel. */
+function portrait(ctx, card, finish, printing, tint, avatar) {
+  const radius = RING.avatar;
+  const sourceWidth = avatar ? avatar.naturalWidth || avatar.width : 0;
+  const sourceHeight = avatar ? avatar.naturalHeight || avatar.height : 0;
+  const hasAvatar = sourceWidth > 0 && sourceHeight > 0;
+  if (printing) {
     ctx.save();
     ctx.beginPath();
     ctx.arc(RING.x, RING.y, radius, 0, FULL);
     ctx.clip();
-    ctx.drawImage(art, RING.x - radius, RING.y - radius, radius * 2, radius * 2);
-    const rim = ctx.createRadialGradient(RING.x, RING.y, radius * 0.72, RING.x, RING.y, radius);
-    rim.addColorStop(0, "rgba(0,0,0,0)");
-    rim.addColorStop(1, "rgba(0,0,0,.3)");
-    ctx.fillStyle = rim;
+
+    // Recessed medallion well behind transparent avatars or empty portraits.
+    const well = ctx.createRadialGradient(RING.x - radius * 0.25, RING.y - radius * 0.25, 0, RING.x, RING.y, radius * 1.15);
+    if (finish.light) {
+      well.addColorStop(0, "#f7f8fa");
+      well.addColorStop(1, finish.body[1]);
+    } else {
+      well.addColorStop(0, finish.body[1]);
+      well.addColorStop(1, finish.body[2]);
+    }
+    ctx.fillStyle = well;
     ctx.fillRect(RING.x - radius, RING.y - radius, radius * 2, radius * 2);
+
+    if (hasAvatar) {
+      const scale = Math.max((radius * 2) / sourceWidth, (radius * 2) / sourceHeight);
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = "high";
+      ctx.drawImage(avatar, RING.x - (sourceWidth * scale) / 2, RING.y - (sourceHeight * scale) / 2, sourceWidth * scale, sourceHeight * scale);
+    } else {
+      ctx.save();
+      ctx.globalAlpha = 0.3;
+      mark(ctx, RING.x - 28, RING.y - 28, 56, finish.mid, 2.2);
+      ctx.restore();
+    }
+
+    // Whisper-light top-left crystal reflection aligned with the card's bloom, keeping faces crisp.
+    const glaze = ctx.createLinearGradient(RING.x - radius, RING.y - radius, RING.x + radius * 0.25, RING.y + radius * 0.25);
+    glaze.addColorStop(0, "rgba(255,255,255,.08)");
+    glaze.addColorStop(0.45, "rgba(255,255,255,.015)");
+    glaze.addColorStop(0.7, "rgba(255,255,255,0)");
+    ctx.fillStyle = glaze;
+    ctx.fillRect(RING.x - radius, RING.y - radius, radius * 2, radius * 2);
+
+    // Narrow edge depth so bright avatars still seat cleanly into the bezel.
+    const seat = ctx.createRadialGradient(RING.x, RING.y, radius * 0.87, RING.x, RING.y, radius);
+    seat.addColorStop(0, "rgba(0,0,0,0)");
+    seat.addColorStop(1, finish.light ? "rgba(0,0,0,.14)" : "rgba(0,0,0,.2)");
+    ctx.fillStyle = seat;
+    ctx.fillRect(RING.x - radius, RING.y - radius, radius * 2, radius * 2);
+
+    // Fine inner bevel specular along the glass edge.
+    const innerRim = ctx.createLinearGradient(RING.x - radius, RING.y - radius, RING.x + radius, RING.y + radius);
+    innerRim.addColorStop(0, "rgba(255,255,255,.42)");
+    innerRim.addColorStop(0.45, "rgba(255,255,255,.05)");
+    innerRim.addColorStop(1, "rgba(0,0,0,.22)");
+    ctx.strokeStyle = innerRim;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(RING.x, RING.y, radius - 0.75, 0, FULL);
+    ctx.stroke();
     ctx.restore();
+
+    // Recessed groove separating the portrait from the sculpted metallic bezel.
+    circle(ctx, radius + 0.8, "#000", 1.5, finish.light ? 0.14 : 0.5);
+
+    // Sculpted metallic bezel ring echoing the outer season arc's weight.
+    const bezel = ctx.createLinearGradient(RING.x - radius - 4, RING.y - radius - 4, RING.x + radius + 4, RING.y + radius + 4);
+    if (finish.light) {
+      bezel.addColorStop(0, "#ffffff");
+      bezel.addColorStop(0.48, finish.mid);
+      bezel.addColorStop(1, finish.ink);
+    } else {
+      bezel.addColorStop(0, finish.ink);
+      bezel.addColorStop(0.5, finish.mid);
+      bezel.addColorStop(1, finish.ink);
+    }
+    circle(ctx, radius + 3.1, bezel, 2.4, finish.light ? 0.82 : 0.9);
+
+    // Fine outer hairline stepping into the ring's compass ticks.
+    circle(ctx, radius + 6.4, finish.line, 0.7, 0.52);
+  } else {
+    // Keep background foil waves out of the portrait medallion.
+    ctx.save();
+    ctx.globalCompositeOperation = "destination-out";
+    ctx.fillStyle = "#fff";
+    ctx.beginPath();
+    ctx.arc(RING.x, RING.y, radius + 1.4, 0, FULL);
+    ctx.fill();
+    ctx.restore();
+
+    if (!hasAvatar && card.tier.index >= 4) {
+      ctx.save();
+      ctx.globalAlpha = 0.16;
+      mark(ctx, RING.x - 28, RING.y - 28, 56, "#fff", 2.2);
+      ctx.restore();
+    }
+
+    // High tiers get a whisper of prismatic refraction strictly along the crystal rim.
+    if (card.tier.index >= 4) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(RING.x, RING.y, radius, 0, FULL);
+      ctx.clip();
+      const prismEdge = ctx.createRadialGradient(RING.x, RING.y, radius * 0.78, RING.x, RING.y, radius);
+      prismEdge.addColorStop(0, "rgba(255,255,255,0)");
+      prismEdge.addColorStop(0.7, "rgba(255,255,255,.05)");
+      prismEdge.addColorStop(1, `rgba(255,255,255,${card.tier.index >= 6 ? 0.28 : 0.18})`);
+      ctx.fillStyle = prismEdge;
+      ctx.fillRect(RING.x - radius, RING.y - radius, radius * 2, radius * 2);
+      ctx.restore();
+    }
+
+    // Foil-cut primary bezel ring (and fine outer collar on top tiers).
+    circle(ctx, radius + 3.1, tint(1, finish.ink), 2.4, 1);
+    circle(ctx, radius + 6.4, tint(5, finish.ink), 0.7, 0.65);
   }
-  circle(ctx, RING.avatar + 2.5, tint(1, finish.ink), 1.3, printing ? 0.7 : 1);
 }
 
 /** The `g_` before the name, as wide as it draws. */
@@ -453,7 +519,7 @@ function drawFront(ctx, card, assets, printing) {
   if (printing) surface(ctx, finish);
   waves(ctx, tint(6, finish.line), printing ? 0.08 : 0.45);
   seasonRing(ctx, card, finish, printing, tint);
-  portrait(ctx, finish, printing, tint, assets.avatar);
+  portrait(ctx, card, finish, printing, tint, assets.avatar);
   header(ctx, finish, tint);
   const tierName = TIER_NAMES[card.tier.index];
   inscribe(ctx, tierName, RIGHT, 83, { ...fit(ctx, tierName, "figure", 34, 300, { spread: 0.06 }), align: "right", color: tint(2, finish.ink, true) });
