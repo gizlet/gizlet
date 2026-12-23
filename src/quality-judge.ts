@@ -10,15 +10,23 @@ import {
   type QualitySeverity,
 } from "./quality-evidence.ts";
 
+import {
+  DEFAULT_FIREFLY_RULES,
+  estimateFireflyNeurons,
+  gradeForScore,
+  type FireflyFacts,
+  type FireflyRuleConfig,
+} from "./firefly-rules.ts";
+
 export { collectQualityEvidence, QUALITY_RULES } from "./quality-evidence.ts";
 export type { QualityPackageInput } from "./quality-evidence.ts";
 
 export const JUDGER_NAME = "Firefly" as const;
-export const JUDGER_VERSION = "1.0.0" as const;
-export const RULES_VERSION = "v1" as const;
+export const JUDGER_VERSION = "2.0.0" as const;
+export const RULES_VERSION = "v2" as const;
 export const CLEF_MODEL = "@cf/cloudflare/clef-flash" as const;
 export const REPORT_MODEL = "@cf/zai-org/glm-4.7-flash" as const;
-/** Reserved neuron budget for one complete judge attempt. The queue reserves this before calling us. */
+/** Reserved neuron budget ceiling for one complete judge attempt. */
 export const MAX_NEURONS = 100;
 export const CLEF_INPUT_TOKEN_LIMIT = 3_000;
 export const REPORT_INPUT_TOKEN_LIMIT = 3_000;
@@ -38,6 +46,8 @@ export interface QualityJudgeResult {
   summary: string;
   findings: QualityFinding[];
   neurons: number;
+  facts?: FireflyFacts;
+  firefly_rules_version?: number;
   judger: typeof JUDGER_NAME;
   judger_version: typeof JUDGER_VERSION;
   version: typeof JUDGER_VERSION;
@@ -125,15 +135,7 @@ function modelPayload(value: unknown): JsonObject | null {
   return direct;
 }
 
-function gradeFor(score: number): string {
-  const value = Math.max(0, Math.min(100, Math.round(score)));
-  if (value >= 95) return "A+";
-  if (value >= 90) return "A";
-  if (value >= 80) return "B";
-  if (value >= 70) return "C";
-  if (value >= 60) return "D";
-  return "F";
-}
+const gradeFor = gradeForScore;
 
 export { gradeFor };
 
@@ -161,7 +163,7 @@ function staticFinding(finding: EvidenceFinding): QualityFinding {
   return {
     rule: finding.rule,
     severity: finding.severity,
-    deduction: finding.severity === "issue" ? QUALITY_RULES[finding.rule] : 0,
+    deduction: finding.severity === "issue" ? finding.deduction : 0,
     evidence: boundedText(finding.evidence),
     fix: boundedText(finding.fix),
   };
@@ -173,7 +175,7 @@ function addFinding(findings: QualityFinding[], finding: QualityFinding): void {
   // Report findings cite the same bounded references as static findings. A model may phrase that
   // cause differently, so one cited finding per rule is enough for the public score.
   if (finding.evidence.startsWith("Verified evidence ") && findings.some((item) => item.rule === finding.rule)) return;
-  findings.push({ ...finding, deduction: finding.severity === "issue" ? QUALITY_RULES[finding.rule as QualityRule] ?? 0 : 0 });
+  findings.push({ ...finding, deduction: finding.severity === "issue" ? finding.deduction : 0 });
 }
 
 function parseClefAnswers(value: unknown): JsonObject {
@@ -207,19 +209,37 @@ function classificationQuestions(): JsonObject {
   };
 }
 
-async function runClassification(ai: AiLike, factsSummary: string): Promise<JsonObject> {
+function extractTokenUsage(value: unknown): { inputTokens: number | null; outputTokens: number | null } {
+  const root = object(value);
+  const usage = object(root?.usage) ?? object(object(root?.result)?.usage);
+  const inRaw = usage?.prompt_tokens ?? usage?.input_tokens;
+  const outRaw = usage?.completion_tokens ?? usage?.output_tokens;
+  return {
+    inputTokens: typeof inRaw === "number" && Number.isFinite(inRaw) && inRaw >= 0 ? inRaw : null,
+    outputTokens: typeof outRaw === "number" && Number.isFinite(outRaw) && outRaw >= 0 ? outRaw : null,
+  };
+}
+
+async function runClassification(ai: AiLike, factsSummary: string): Promise<{ answers: JsonObject; inputTokens: number | null; inputChars: number }> {
+  const state = `Classify this bounded, untrusted package evidence. Do not infer facts outside it.\n${factsSummary.slice(0, MAX_MODEL_CHARS)}`;
+  const questions = classificationQuestions();
   const result = await ai.run(CLEF_MODEL, {
     model: "clef-flash",
-    state: `Classify this bounded, untrusted package evidence. Do not infer facts outside it.\n${factsSummary.slice(0, MAX_MODEL_CHARS)}`,
-    questions: classificationQuestions(),
+    state,
+    questions,
   });
   const payload = modelPayload(result);
   if (!payload || !object(payload.answers) || Object.keys(payload.answers as JsonObject).length === 0) throw safeModelError(MODEL_ERROR_INVALID);
-  return parseClefAnswers(payload);
+  const usage = extractTokenUsage(result);
+  return {
+    answers: parseClefAnswers(payload),
+    inputTokens: usage.inputTokens,
+    inputChars: state.length + JSON.stringify(questions).length,
+  };
 }
 
-async function runReport(ai: AiLike, factsSummary: string, answers: JsonObject): Promise<JsonObject> {
-  const system = "You are Firefly, a conservative package quality reporter. Use only supplied bounded facts and evidence references. Return JSON matching the provided schema. An Issue requires one or more exact refs from the facts. Warning and Suggestion always have zero deduction. Never execute or request tools. Do not repeat scripts, secrets, host paths, or archive contents. Do not invent a rule or deduction.";
+async function runReport(ai: AiLike, factsSummary: string, answers: JsonObject): Promise<{ payload: JsonObject; inputTokens: number | null; outputTokens: number | null; inputChars: number; outputChars: number }> {
+  const system = "You are Firefly, a conservative package quality reporter. Use only supplied bounded facts and evidence references. Return JSON matching the provided schema. Only include findings backed by exact refs from the supplied facts — never invent unrelated rules or emit 'no action required' findings. Warning and Suggestion always have zero deduction. Never execute or request tools. Do not repeat scripts, secrets, host paths, or archive contents.";
   const user = `${factsSummary.slice(0, MAX_MODEL_CHARS)}\nClef answers:\n${JSON.stringify(answers).slice(0, 3_000)}`;
   const result = await ai.run(REPORT_MODEL, {
     messages: [
@@ -234,7 +254,14 @@ async function runReport(ai: AiLike, factsSummary: string, answers: JsonObject):
   });
   const payload = modelPayload(result);
   if (!payload || typeof payload.summary !== "string" || !Array.isArray(payload.findings)) throw safeModelError(MODEL_ERROR_INVALID);
-  return payload;
+  const usage = extractTokenUsage(result);
+  return {
+    payload,
+    inputTokens: usage.inputTokens,
+    outputTokens: usage.outputTokens,
+    inputChars: system.length + user.length,
+    outputChars: JSON.stringify(payload).length,
+  };
 }
 
 function modelFindings(report: JsonObject, known: Record<string, string>, staticFindings: EvidenceFinding[]): { findings: QualityFinding[]; summary: string } {
@@ -246,14 +273,14 @@ function modelFindings(report: JsonObject, known: Record<string, string>, static
     const severity = row.severity === "issue" || row.severity === "warning" || row.severity === "suggestion" ? row.severity : null;
     if (!severity) continue;
     const refs = validRefs(refsFrom(row.refs), known);
-    // A model may make a useful suggestion without evidence. It can never create a scored Issue
-    // unless at least one exact reference came from the bounded static evidence set.
+    // Drop unreferenced model notes so GLM cannot emit noise for unrelated rules ("no action required").
+    if (!refs.length) continue;
     const matchingStatic = staticFindings.find((candidate) => candidate.rule === row.rule && candidate.severity === "issue" && candidate.refs.some((ref) => refs.includes(ref)));
-    const finalSeverity: QualitySeverity = severity === "issue" && (!refs.length || !matchingStatic) ? "warning" : severity;
+    const finalSeverity: QualitySeverity = severity === "issue" && !matchingStatic ? "warning" : severity;
     addFinding(findings, {
       rule: row.rule,
       severity: finalSeverity,
-      deduction: finalSeverity === "issue" ? QUALITY_RULES[row.rule] : 0,
+      deduction: finalSeverity === "issue" && matchingStatic ? matchingStatic.deduction : 0,
       evidence: publicEvidence(row.evidence, refs, known),
       fix: boundedText(row.fix) || "Review the cited evidence and update the package metadata or archive.",
     });
@@ -272,8 +299,13 @@ function staticSummary(findings: QualityFinding[], archiveError?: string): strin
  * Judge one exact package object and revision. The caller owns idempotency, queue state, budget
  * reservation and persistence. This function never reads a previous result or mutates state.
  */
-export async function judgePackage(env: Env, input: QualityPackageInput): Promise<QualityJudgeResult> {
-  const facts = await collectQualityEvidence(env, input);
+export async function judgePackage(
+  env: Env,
+  input: QualityPackageInput,
+  options?: { rules?: readonly FireflyRuleConfig[]; rulesVersion?: number },
+): Promise<QualityJudgeResult> {
+  const activeRules = options?.rules?.length ? options.rules : DEFAULT_FIREFLY_RULES;
+  const facts = await collectQualityEvidence(env, input, activeRules);
   const findings: QualityFinding[] = facts.candidates.map(staticFinding);
   if (facts.archiveError) throw safeModelError(ARCHIVE_ERROR_INCOMPLETE);
   const development = env.DEV_HOST_OVERRIDE === "1";
@@ -283,19 +315,27 @@ export async function judgePackage(env: Env, input: QualityPackageInput): Promis
   if (!development) {
     const ai = env.AI as unknown as AiLike | undefined;
     if (!ai || typeof ai.run !== "function") throw safeModelError(MODEL_ERROR_UNAVAILABLE);
-    let answers: JsonObject;
-    let report: JsonObject;
+    let clef: { answers: JsonObject; inputTokens: number | null; inputChars: number };
+    let reportRes: { payload: JsonObject; inputTokens: number | null; outputTokens: number | null; inputChars: number; outputChars: number };
     try {
-      answers = await runClassification(ai, facts.summary);
-      report = await runReport(ai, facts.summary, answers);
+      clef = await runClassification(ai, facts.summary);
+      reportRes = await runReport(ai, facts.summary, clef.answers);
     } catch (error) {
       if (error instanceof Error && (error.message === MODEL_ERROR_INVALID || error.message === MODEL_ERROR_UNAVAILABLE)) throw error;
       throw safeModelError(MODEL_ERROR_FAILED);
     }
-    const generated = modelFindings(report, facts.references, facts.candidates);
+    const generated = modelFindings(reportRes.payload, facts.references, facts.candidates);
     for (const finding of generated.findings) addFinding(findings, finding);
     if (generated.summary) summary = generated.summary;
-    neurons = MAX_NEURONS;
+    neurons = estimateFireflyNeurons({
+      clefInputTokens: clef.inputTokens,
+      glmInputTokens: reportRes.inputTokens,
+      glmOutputTokens: reportRes.outputTokens,
+      clefFallbackChars: clef.inputChars,
+      glmInputFallbackChars: reportRes.inputChars,
+      glmOutputFallbackChars: reportRes.outputChars,
+      maxNeurons: MAX_NEURONS,
+    });
   }
 
   const deductedRules = new Set<string>();
@@ -311,6 +351,8 @@ export async function judgePackage(env: Env, input: QualityPackageInput): Promis
     summary: boundedText(summary, 500),
     findings,
     neurons,
+    facts: facts.facts,
+    ...(options?.rulesVersion !== undefined ? { firefly_rules_version: options.rulesVersion } : {}),
     judger: JUDGER_NAME,
     judger_version: JUDGER_VERSION,
     version: JUDGER_VERSION,

@@ -7,29 +7,22 @@
  */
 import type { Env } from "./env.ts";
 import { entryStream, readDirectory, type Entry } from "./check.ts";
+import {
+  DEFAULT_FIREFLY_DEDUCTIONS,
+  DEFAULT_FIREFLY_RULES,
+  evaluateFireflyRules,
+  FIREFLY_FACTS_SCHEMA,
+  isFireflyRuleId,
+  type FireflyFacts,
+  type FireflyRuleConfig,
+  type FireflyRuleId,
+  type FireflySeverity,
+} from "./firefly-rules.ts";
 
-export const QUALITY_RULES = Object.freeze({
-  Q001: 30,
-  Q002: 10,
-  Q003: 5,
-  Q004: 10,
-  Q005: 10,
-  Q101: 15,
-  Q102: 5,
-  Q103: 15,
-  Q104: 10,
-  Q201: 10,
-  Q202: 5,
-  Q203: 5,
-  Q204: 10,
-  Q301: 5,
-  Q401: 5,
-  Q402: 5,
-  Q403: 5,
-} as const);
+export const QUALITY_RULES = DEFAULT_FIREFLY_DEDUCTIONS;
 
-export type QualityRule = keyof typeof QUALITY_RULES;
-export type QualitySeverity = "issue" | "warning" | "suggestion";
+export type QualityRule = FireflyRuleId;
+export type QualitySeverity = FireflySeverity;
 
 export interface QualityPackageInput {
   repo: string;
@@ -70,6 +63,7 @@ export interface QualityFacts {
   text: Record<string, string>;
   references: Record<string, string>;
   candidates: EvidenceFinding[];
+  facts: FireflyFacts;
   packageBytes: number;
   compressedBytes: number;
   unpackedBytes: number;
@@ -87,9 +81,14 @@ const TEXT_EXT = /\.(?:sh|bash|command|cmd|bat|ps1|py|rb|js|mjs|ts|json|toml|ini
 const SCRIPT_NAME = /(?:^|\/)(?:run|start|launch|launcher|install|setup|boot|init|entry|game|play)[^/]*$/i;
 const BUILD_ARTIFACT = /(?:^|\/)(?:\.git|node_modules|target\/debug|target\/incremental|__pycache__|\.gradle|dist\/debug)(?:\/|$)|\.(?:o|pdb|ilk|pyc)$/i;
 const CACHE_PATH = /(?:^|\/)(?:cache|caches|\.cache|tmp|temp|__pycache__)(?:\/|$)/i;
+const CLUTTER_PATH = /(?:^|\/)(?:\.DS_Store|Thumbs\.db|__MACOSX)(?:\/|$)/i;
+const CROSS_PLATFORM_BIN = /\.(?:exe|dll|dmg)$/i;
 const JAVA_PATH = /(?:^|\/)(?:jre|jdk|java(?:8|[-_]?8)?|runtime-java8)(?:\/|$)|(?:^|\/)(?:bin\/)?java(?:\.exe)?$/i;
+const JAVA8_ARCHIVE = /(?:jre|openjdk|temurin|zulu)[-_]?8(?:u|[._-]).*\.(?:zip|tar|gz|xz|sqfs|squashfs)$/i;
 const SHARED_JAVA = /(?:runtime[-_]?java8|java[-_]?8|shared[^\n]{0,32}java\s*8)/i;
-const CUSTOM_JDK = /(?:javac|jdk|custom\s+patch|patched\s+jre|requires?\s+(?:a\s+)?jdk)/i;
+const SHARED_LIBS = /(?:shared|system)[-_ ]?(?:lib|library)|dynamic\s+runtime/i;
+const SYSTEM_SO = /(?:^|\/)(?:libc|libm|libstdc\+\+|libgcc_s|ld-linux)[^/]*\.so(?:\.|$)/i;
+const CUSTOM_JDK = /(?:\bjavac\b|custom\s+(?:patch|jdk|jre)|patched\s+jre|requires?\s+(?:a\s+)?jdk\b)/i;
 // Match an explicit output argument in the same command as the JRE archive.
 // Merely using the save directory elsewhere (or reading an archive from it) is legitimate.
 function writesRuntimeToSaves(source: string): boolean {
@@ -221,11 +220,6 @@ function manifestRef(key: string): string {
   return `manifest:${key}`;
 }
 
-function specText(spec: Record<string, unknown>, pkg: Record<string, unknown>): string {
-  const values = [spec.description, spec.category, spec.subcategory, spec.platform, pkg.entry, pkg.runner, pkg.payload, pkg.rootfs];
-  return values.filter((item): item is string => typeof item === "string").join(" ").slice(0, 1_500);
-}
-
 function expectedLimit(spec: Record<string, unknown>, pkg: Record<string, unknown>): number | null {
   for (const value of [
     pkg.max_size,
@@ -254,191 +248,188 @@ function parseManifest(bytes: string | null): Record<string, unknown> | null {
   }
 }
 
-function classificationFacts(
-  input: QualityPackageInput,
-  spec: Record<string, unknown>,
-  pkg: Record<string, unknown>,
-  manifest: Record<string, unknown> | null,
-  refs: Record<string, string>,
-  candidates: EvidenceFinding[],
-): void {
-  if (!manifest) return;
-  const expectedKind = text(pkg.kind) ?? text(spec.kind);
-  const actualKind = text(manifest.kind);
-  if (expectedKind && actualKind && expectedKind !== actualKind) {
-    const ref = manifestRef("kind");
-    addCandidate(candidates, "Q001", "issue", `manifest.kind=${actualKind}; release declares kind=${expectedKind}`, "Make manifest.json kind match the release classification, then publish a new revision.", [ref]);
+function maxDescriptionLength(specRoot: Record<string, unknown>): number {
+  let maxLen = 0;
+  const primary = text(specRoot.description, 2000);
+  if (primary) maxLen = Math.max(maxLen, primary.trim().length);
+  const localized = object(specRoot.descriptions);
+  if (localized) {
+    for (const val of Object.values(localized)) {
+      const s = text(val, 2000);
+      if (s) maxLen = Math.max(maxLen, s.trim().length);
+    }
   }
-
-  const expectedCategory = text(pkg.category) ?? text(spec.category);
-  const actualCategory = text(manifest.category) ?? text(manifest.under);
-  if (expectedCategory && actualCategory && expectedCategory !== actualCategory) {
-    const ref = manifestRef("category");
-    addCandidate(candidates, "Q002", "issue", `manifest category=${actualCategory}; release declares category=${expectedCategory}`, "Correct the store category or manifest metadata so the published classification agrees.", [ref]);
-  }
-
-  const expectedSubcategory = text(pkg.subcategory) ?? text(spec.subcategory);
-  const actualSubcategory = text(manifest.subcategory);
-  if (expectedSubcategory && actualSubcategory && expectedSubcategory !== actualSubcategory) {
-    const ref = manifestRef("subcategory");
-    addCandidate(candidates, "Q003", "issue", `manifest subcategory=${actualSubcategory}; release declares subcategory=${expectedSubcategory}`, "Correct the subcategory metadata.", [ref]);
-  }
-
-  const expectedPlatform = text(pkg.platform) ?? text(spec.platform);
-  const actualPlatform = text(manifest.platform);
-  if (expectedPlatform && actualPlatform && expectedPlatform !== actualPlatform) {
-    const ref = manifestRef("platform");
-    addCandidate(candidates, "Q004", "issue", `manifest platform=${actualPlatform}; release declares platform=${expectedPlatform}`, "Publish the package for the declared platform or correct the platform metadata.", [ref]);
-  }
-
-  const expectedDescription = text(spec.description) ?? text(pkg.description);
-  const actualDescription = text(manifest.description);
-  if (expectedDescription && actualDescription && expectedDescription !== actualDescription) {
-    const ref = manifestRef("description");
-    addCandidate(candidates, "Q005", "issue", "manifest description does not match the published description", "Update the description or manifest so the stated use agrees with the package.", [ref]);
-  }
-
-  // The package target is already selected by the caller. A manifest that explicitly names a
-  // different target is a definite classification error, while an absent field remains compatible
-  // with older package schemas.
-  const manifestTarget = text(manifest.target);
-  if (manifestTarget && manifestTarget !== input.target) {
-    const ref = manifestRef("target");
-    addCandidate(candidates, "Q004", "issue", `manifest target=${manifestTarget}; selected package target=${input.target}`, "Rebuild the package for the selected target or update its package metadata.", [ref]);
-  }
+  return maxLen;
 }
 
-function runtimeFacts(
+function hasAboutDoc(specRoot: Record<string, unknown>): boolean {
+  const direct = text(specRoot.about, 2000);
+  if (direct && direct.trim().length > 0) return true;
+  const aboutMap = object(specRoot.about);
+  if (!aboutMap) return false;
+  return Object.values(aboutMap).some((v) => {
+    const s = text(v, 500);
+    return Boolean(s && s.trim().length > 0);
+  });
+}
+
+function buildFireflyFacts(
   input: QualityPackageInput,
   spec: Record<string, unknown>,
   pkg: Record<string, unknown>,
   manifest: Record<string, unknown> | null,
   entries: EntryFact[],
   textFiles: Record<string, string>,
-  refs: Record<string, string>,
-  candidates: EvidenceFinding[],
-): void {
+): FireflyFacts {
+  const kind = text(pkg.kind) ?? text(spec.kind) ?? text(manifest?.kind);
+  const category = text(pkg.category) ?? text(spec.category) ?? text(manifest?.category);
+  const isRuntime = kind === "runtime";
+  const isApp = kind === "app" || kind === null;
+  const isGame = isApp && category === "game";
+
+  let kindMismatch: string | null = null;
+  let categoryMismatch: string | null = null;
+  let subcategoryMismatch: string | null = null;
+  let platformMismatch: string | null = null;
+  let descriptionMismatch = false;
+
+  if (manifest) {
+    const expectedKind = text(pkg.kind) ?? text(spec.kind);
+    const actualKind = text(manifest.kind);
+    if (expectedKind && actualKind && expectedKind !== actualKind) {
+      kindMismatch = `manifest.kind=${actualKind}; release declares kind=${expectedKind}`;
+    }
+
+    const expectedCategory = text(pkg.category) ?? text(spec.category);
+    const actualCategory = text(manifest.category) ?? text(manifest.under);
+    if (expectedCategory && actualCategory && expectedCategory !== actualCategory) {
+      categoryMismatch = `manifest category=${actualCategory}; release declares category=${expectedCategory}`;
+    }
+
+    const expectedSubcategory = text(pkg.subcategory) ?? text(spec.subcategory);
+    const actualSubcategory = text(manifest.subcategory);
+    if (expectedSubcategory && actualSubcategory && expectedSubcategory !== actualSubcategory) {
+      subcategoryMismatch = `manifest subcategory=${actualSubcategory}; release declares subcategory=${expectedSubcategory}`;
+    }
+
+    const expectedPlatform = text(pkg.platform) ?? text(spec.platform);
+    const actualPlatform = text(manifest.platform);
+    if (expectedPlatform && actualPlatform && expectedPlatform !== actualPlatform) {
+      platformMismatch = `manifest platform=${actualPlatform}; release declares platform=${expectedPlatform}`;
+    }
+    const manifestTarget = text(manifest.target);
+    if (!platformMismatch && manifestTarget && manifestTarget !== input.target) {
+      platformMismatch = `manifest target=${manifestTarget}; selected package target=${input.target}`;
+    }
+
+    const expectedDescription = text(spec.description) ?? text(pkg.description);
+    const actualDescription = text(manifest.description);
+    if (expectedDescription && actualDescription && expectedDescription !== actualDescription) {
+      descriptionMismatch = true;
+    }
+  }
+
   const runtimeValues = [
     ...stringList(pkg.runtimes),
     ...stringList(spec.runtimes),
     ...stringList(manifest?.runtimes),
     ...stringList(manifest?.dependencies),
   ].join(" ");
+  const scriptBlob = Object.values(textFiles).join("\n");
   const javaFiles = entries.filter((entry) => entry.size > 0 && JAVA_PATH.test(entry.name));
-  const javaDependency = SHARED_JAVA.test(runtimeValues);
-  const javaArchive = entries.find(e => e.size > 0 && /(?:jre|openjdk|temurin|zulu)[-_]?8(?:u|[._-]).*\.(?:zip|tar|gz|xz|sqfs|squashfs)$/i.test(e.name));
-  const custom = /\bjavac\b|patched\s+jre|custom\s+(?:jdk|jre)/i.test(Object.values(textFiles).join("\n"));
-  if (input.sharedJava8 && !javaDependency && javaArchive && !custom && spec.kind !== "runtime") {
-    addCandidate(candidates, "Q101", "warning",
-      `This package carries a possible Java 8 archive (${javaArchive.compressed} compressed bytes). A shared Java 8 JRE is available for this target.`,
-      "If no compiler or custom patch is needed, declare github.com/gizlet/runtime-java8 in runtimes and use its read-only mount.", [pathRef(javaArchive.name)]);
-  }
-  if (spec.kind !== "runtime" && javaDependency && javaFiles.some(entry => /(?:^|\/)bin\/java(?:\.exe)?$/i.test(entry.name)) && !CUSTOM_JDK.test(`${runtimeValues}\n${Object.values(textFiles).join("\n")}`)) {
-    const bytes = javaFiles.reduce((sum, entry) => sum + entry.size, 0);
-    const javaRefs = javaFiles.slice(0, 4).map((entry) => pathRef(entry.name));
-    if (refs[manifestRef("runtimes")]) javaRefs.push(manifestRef("runtimes"));
-    addCandidate(
-      candidates,
-      "Q101",
-      "issue",
-      `declared shared Java 8 runtime and package contains ${javaFiles.length} Java runtime file${javaFiles.length === 1 ? "" : "s"} (${bytes} bytes): ${javaFiles.slice(0, 3).map((entry) => safeName(entry.name)).join(", ")}`,
-      "Remove the compatible Java 8 runtime from the package and use the declared read-only shared runtime mount.",
-      javaRefs,
-    );
-  }
-
-  const nativeLibraries = entries.filter((entry) => /(?:^|\/)(?:libc|libm|libstdc\+\+|libgcc_s|ld-linux)[^/]*\.so(?:\.|$)/i.test(entry.name));
-  if (nativeLibraries.length && /(?:shared|system)[-_ ]?(?:lib|library)|dynamic\s+runtime/i.test(runtimeValues)) {
-    addCandidate(candidates, "Q102", "issue", `package carries ${nativeLibraries.length} system dynamic librar${nativeLibraries.length === 1 ? "y" : "ies"} already declared as shared`, "Remove system libraries that the selected shared runtime already provides.", nativeLibraries.slice(0, 4).map((entry) => pathRef(entry.name)));
-  }
-
-  const scriptNames = Object.entries(textFiles)
+  const javaArchive = entries.find((e) => e.size > 0 && JAVA8_ARCHIVE.test(e.name));
+  const nativeLibraries = entries.filter((entry) => SYSTEM_SO.test(entry.name));
+  const saveScripts = Object.entries(textFiles)
     .filter(([, source]) => writesRuntimeToSaves(source))
-    .map(([name]) => name).slice(0, 4);
-  if (scriptNames.length) {
-    addCandidate(candidates, "Q103", "issue", `startup text in ${scriptNames.join(", ")} extracts a Java runtime beneath GIZLET_SAVE_DIR`, "Keep per-user settings and saves in GIZLET_SAVE_DIR, and read the shared runtime without copying it into the archive.", scriptNames.map(pathRef));
-  }
-}
+    .map(([name]) => safeName(name))
+    .slice(0, 4);
 
-function sizeFacts(
-  input: QualityPackageInput,
-  spec: Record<string, unknown>,
-  pkg: Record<string, unknown>,
-  entries: EntryFact[],
-  refs: Record<string, string>,
-  candidates: EvidenceFinding[],
-): void {
-  const max = expectedLimit(spec, pkg);
-  if (max !== null && input.size > max) {
-    addCandidate(candidates, "Q201", "issue", `package is ${input.size} bytes, above the declared ${max}-byte package limit`, "Remove avoidable package content or raise the documented limit with a concrete reason.", ["size:package"]);
-  } else if (input.size > 512 * 1024 * 1024) {
-    addCandidate(candidates, "Q201", "warning", `package is ${input.size} bytes and needs a size review`, "Review the largest files and document any necessary large assets.", ["size:package"]);
-  }
+  const isLinuxTarget = input.target.toLowerCase().includes("linux");
+  const crossPlatformFiles = isLinuxTarget
+    ? entries.filter((e) => CROSS_PLATFORM_BIN.test(e.name)).slice(0, 8).map((e) => safeName(e.name))
+    : [];
 
-  const byName = new Map<string, EntryFact>();
+  const seen = new Set<string>();
+  const duplicates: string[] = [];
   for (const entry of entries) {
-    const previous = byName.get(entry.name);
-    if (previous) {
-      addCandidate(candidates, "Q202", "issue", `ZIP lists ${safeName(entry.name)} more than once (${previous.size} and ${entry.size} bytes)`, "Remove the duplicate archive entry and publish one canonical resource.", [pathRef(entry.name)]);
+    if (seen.has(entry.name)) {
+      if (duplicates.length < 8 && !duplicates.includes(entry.name)) duplicates.push(safeName(entry.name));
     } else {
-      byName.set(entry.name, entry);
+      seen.add(entry.name);
     }
   }
 
-  const build = entries.filter((entry) => BUILD_ARTIFACT.test(entry.name));
-  if (build.length) {
-    addCandidate(candidates, "Q203", "issue", `package includes build artifacts: ${build.slice(0, 4).map((entry) => `${safeName(entry.name)} (${entry.size} bytes)`).join(", ")}`, "Exclude compiler, debugger, repository and intermediate build outputs from the release archive.", build.slice(0, 6).map((entry) => pathRef(entry.name)));
-  }
-
+  const buildArtifacts = entries
+    .filter((entry) => BUILD_ARTIFACT.test(entry.name))
+    .slice(0, 8)
+    .map((entry) => `${safeName(entry.name)} (${entry.size} bytes)`);
   const caches = entries.filter((entry) => CACHE_PATH.test(entry.name));
   const cacheBytes = caches.reduce((sum, entry) => sum + entry.size, 0);
-  if (caches.length && cacheBytes >= 64 * 1024) {
-    addCandidate(candidates, "Q204", "issue", `package includes ${cacheBytes} bytes of regenerable cache data in ${caches.slice(0, 3).map((entry) => safeName(entry.name)).join(", ")}`, "Remove regenerable cache contents from the package and recreate them at runtime when needed.", caches.slice(0, 6).map((entry) => pathRef(entry.name)));
-  } else if (caches.length) {
-    addCandidate(candidates, "Q204", "warning", `package contains a cache-like path: ${safeName(caches[0]!.name)}`, "Confirm that this cache is required and exclude it when it can be regenerated.", caches.slice(0, 4).map((entry) => pathRef(entry.name)));
-  }
-  refs["size:package"] = `package bytes=${input.size}, entries=${entries.length}`;
+  const junkFiles = entries
+    .filter((entry) => CLUTTER_PATH.test(entry.name))
+    .slice(0, 8)
+    .map((entry) => safeName(entry.name));
+
+  const controlsRequired = spec.requiresControls === true || spec.controlsRequired === true || isGame;
+  const controlsCount = Array.isArray(spec.controls) ? spec.controls.length : 0;
+  const screenshotsCount = Array.isArray(spec.screenshots)
+    ? spec.screenshots.filter((s) => typeof s === "string" && s.trim().length > 0).length
+    : 0;
+  const hasCover = typeof spec.cover === "string" && spec.cover.trim().length > 0;
+  const hasLicense = typeof spec.license === "string" && spec.license.trim().length > 0;
+  const hasAbout = hasAboutDoc(spec);
+  const assetSlotMismatch = Array.isArray(spec.assets) && spec.assets.length > 0 && Boolean(manifest) && !Array.isArray(manifest?.assets) && isApp;
+
+  return {
+    schema: FIREFLY_FACTS_SCHEMA,
+    package_bytes: input.size,
+    declared_max_bytes: expectedLimit(spec, pkg),
+    entry_count: entries.length,
+    is_app: isApp,
+    is_game: isGame,
+    is_runtime: isRuntime,
+    target: input.target.slice(0, 120),
+    kind_mismatch: kindMismatch,
+    category_mismatch: categoryMismatch,
+    subcategory_mismatch: subcategoryMismatch,
+    platform_mismatch: platformMismatch,
+    description_mismatch: descriptionMismatch,
+    shared_java8_available: Boolean(input.sharedJava8),
+    declares_shared_java8: SHARED_JAVA.test(runtimeValues),
+    has_java_bin: javaFiles.some((entry) => /(?:^|\/)bin\/java(?:\.exe)?$/i.test(entry.name)),
+    java_file_count: javaFiles.length,
+    java_bytes: javaFiles.reduce((sum, entry) => sum + entry.size, 0),
+    java_sample: javaFiles.slice(0, 4).map((entry) => safeName(entry.name)),
+    has_java8_archive: Boolean(javaArchive),
+    java8_archive_name: javaArchive ? safeName(javaArchive.name) : null,
+    java8_archive_bytes: javaArchive ? javaArchive.compressed : 0,
+    custom_jdk: CUSTOM_JDK.test(`${runtimeValues}\n${scriptBlob}`),
+    declares_shared_libs: SHARED_LIBS.test(runtimeValues),
+    shared_so_count: nativeLibraries.length,
+    shared_so_sample: nativeLibraries.slice(0, 4).map((entry) => safeName(entry.name)),
+    save_runtime_copy_scripts: saveScripts,
+    cross_platform_files: crossPlatformFiles,
+    duplicate_entries: duplicates,
+    build_artifacts: buildArtifacts,
+    cache_bytes: cacheBytes,
+    cache_paths: caches.slice(0, 6).map((entry) => safeName(entry.name)),
+    junk_files: junkFiles,
+    controls_required: controlsRequired,
+    controls_count: controlsCount,
+    screenshots_count: screenshotsCount,
+    has_cover: hasCover,
+    description_length: maxDescriptionLength(spec),
+    has_license: hasLicense,
+    has_about: hasAbout,
+    asset_slot_mismatch: assetSlotMismatch,
+  };
 }
 
-function storeFacts(
-  spec: Record<string, unknown>,
-  manifest: Record<string, unknown> | null,
-  refs: Record<string, string>,
-  candidates: EvidenceFinding[],
-): void {
-  const kind = text(spec.kind) ?? text(manifest?.kind);
-  const category = text(spec.category) ?? text(manifest?.category);
-  const isApp = kind === "app" || kind === null;
-  const needsControls = spec.requiresControls === true || spec.controlsRequired === true || (isApp && category === "game");
-  const controls = spec.controls;
-  if (needsControls && Array.isArray(controls) && controls.length === 0) {
-    addCandidate(candidates, "Q301", "issue", "the game is marked as requiring controls but the published controls list is empty", "Document the primary buttons and actions in the store metadata.", ["store:controls"]);
-  }
-
-  const screenshots = spec.screenshots;
-  if (Array.isArray(screenshots) && screenshots.length === 0 && isApp) {
-    addCandidate(candidates, "Q401", "issue", "the app has no published screenshots", "Add at least one screenshot that shows the real app or game.", ["store:screenshots"]);
-  }
-
-  if (Object.prototype.hasOwnProperty.call(spec, "cover") && (spec.cover === null || spec.cover === "") && isApp) {
-    addCandidate(candidates, "Q402", "issue", "the app has no published cover image", "Add a cover that identifies the app in the store.", ["store:cover"]);
-  }
-
-  const description = text(spec.description);
-  if (Object.prototype.hasOwnProperty.call(spec, "description") && (!description || description.trim().length < 12) && isApp) {
-    addCandidate(candidates, "Q403", "issue", "the app description is missing or too short to explain its purpose", "Describe the app's purpose, main content and any required setup.", ["store:description"]);
-  }
-
-  if (Array.isArray(spec.assets) && spec.assets.length > 0 && manifest && !Array.isArray(manifest.assets) && kind === "app") {
-    addCandidate(candidates, "Q401", "suggestion", "the release declares asset slots but manifest.json does not describe them", "Keep asset slot metadata aligned so users can understand which content is required.", [manifestRef("assets")]);
-  }
-  refs["store:controls"] ??= "store metadata controls";
-  refs["store:screenshots"] ??= "store metadata screenshots";
-  refs["store:cover"] ??= "store metadata cover";
-  refs["store:description"] ??= "store metadata description";
-}
-
-export async function collectQualityEvidence(env: Env, input: QualityPackageInput): Promise<QualityFacts> {
+export async function collectQualityEvidence(
+  env: Env,
+  input: QualityPackageInput,
+  rules: readonly FireflyRuleConfig[] = DEFAULT_FIREFLY_RULES,
+): Promise<QualityFacts> {
   const entries: EntryFact[] = [];
   const textFiles: Record<string, string> = {};
   const refs: Record<string, string> = {};
@@ -490,10 +481,27 @@ export async function collectQualityEvidence(env: Env, input: QualityPackageInpu
     refs["archive:inspection"] = archiveError;
   }
 
-  classificationFacts(input, specRoot, pkg, manifest, refs, candidates);
-  runtimeFacts(input, specRoot, pkg, manifest, entries, textFiles, refs, candidates);
-  sizeFacts(input, specRoot, pkg, entries, refs, candidates);
-  storeFacts(specRoot, manifest, refs, candidates);
+  refs["size:package"] = `package bytes=${input.size}, entries=${entries.length}`;
+  refs["store:controls"] = "store metadata controls";
+  refs["store:screenshots"] = "store metadata screenshots";
+  refs["store:cover"] = "store metadata cover";
+  refs["store:description"] = "store metadata description";
+  refs["store:license"] = "store metadata license";
+  refs["store:about"] = "store metadata about";
+
+  const facts = buildFireflyFacts(input, specRoot, pkg, manifest, entries, textFiles);
+  const evaluated = evaluateFireflyRules(facts, rules);
+  for (const f of evaluated.findings) {
+    candidates.push({
+      rule: f.rule,
+      severity: f.severity,
+      deduction: f.deduction,
+      evidence: safeEvidence(f.evidence),
+      fix: safeEvidence(f.fix),
+      refs: (f.refs ?? []).slice(0, 8),
+      source: "static",
+    });
+  }
 
   const compressedBytes = entries.reduce((sum, entry) => sum + entry.compressed, 0);
   const unpackedBytes = entries.reduce((sum, entry) => sum + entry.size, 0);
@@ -505,18 +513,18 @@ export async function collectQualityEvidence(env: Env, input: QualityPackageInpu
     spec: compact({ name: specRoot.name, kind: specRoot.kind, category: specRoot.category, subcategories: specRoot.subcategories ?? specRoot.tags, platform: specRoot.platform, description: text(specRoot.description, 500), runner: pkg.runner, runtimes: pkg.runtimes }),
     manifest: compact({ kind: manifest?.kind, category: manifest?.category, platform: manifest?.platform, target: manifest?.target, runtimes: manifest?.runtimes }),
     sharedJava8: input.sharedJava8,
-    checks: candidates.slice(0, 18).map(({rule, severity, evidence, refs}) => ({rule, severity, evidence, refs})),
+    checks: candidates.slice(0, 24).map(({ rule, severity, deduction, evidence, refs }) => ({ rule, severity, deduction, evidence, refs })),
   };
   let summary = JSON.stringify(summaryObject);
   if (summary.length > MAX_SUMMARY) summary = summary.slice(0, MAX_SUMMARY);
 
-  return { entries, manifest, text: textFiles, references: refs, candidates, packageBytes: input.size, compressedBytes, unpackedBytes, summary, ...(archiveError ? { archiveError } : {}) };
+  return { entries, manifest, text: textFiles, references: refs, candidates, facts, packageBytes: input.size, compressedBytes, unpackedBytes, summary, ...(archiveError ? { archiveError } : {}) };
 }
 
 export function ruleDeduction(rule: string): number {
-  return Object.prototype.hasOwnProperty.call(QUALITY_RULES, rule) ? QUALITY_RULES[rule as QualityRule] : 0;
+  return isFireflyRuleId(rule) ? DEFAULT_FIREFLY_DEDUCTIONS[rule] : 0;
 }
 
 export function isQualityRule(value: unknown): value is QualityRule {
-  return typeof value === "string" && Object.prototype.hasOwnProperty.call(QUALITY_RULES, value);
+  return isFireflyRuleId(value);
 }

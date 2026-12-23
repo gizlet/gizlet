@@ -57,7 +57,7 @@ test('a published .gzl is scored once, trials stay private and rejudging keeps h
   const read = async () => (await getQualityReport(env,repo))!.packages[0]!;
   const pkg = await read();
   assert.equal(pkg.report?.judger_name,'Firefly');
-  assert.equal(pkg.report?.judger_version,'1.0.0');
+  assert.equal(pkg.report?.judger_version,'2.0.0');
   assert.equal(pkg.report?.score,70);
   assert.match(qualityBadge(pkg),/C · 70/);
   assert.equal((await pool.query('SELECT score FROM quality_scores')).rows[0]?.score,70);
