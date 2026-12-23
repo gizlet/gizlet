@@ -6,6 +6,7 @@ import {
   dispatchQuality,
   getQualityFormula,
   heartbeatPullQualityJob,
+  QUALITY_RULE_ID_RE,
   runQuality,
   submitPullQualityResult,
 } from '../../src/quality-jobs.ts';
@@ -182,23 +183,43 @@ test('multi-track scoring renormalizes weights, isolates tracks, and serves pull
   assert.equal(composite.score,70);
   assert.equal(composite.grade,'C');
 
-  // Claim Deep AI via pull API (must ignore device_perf and firefly).
+  // Claim Deep AI via pull API (must ignore device_perf and firefly) and expose the public package route.
   const deepClaim=await claimPullQualityJobs(env,'deep_ai','mac-codex-1',2);
   assert.equal(deepClaim.length,1);
   assert.equal(deepClaim[0]!.job_id,deepId);
-  assert.equal((await heartbeatPullQualityJob(env,deepId,'wrong-worker')).ok,false);
-  assert.equal((await heartbeatPullQualityJob(env,deepId,'mac-codex-1')).ok,true);
+  assert.equal(deepClaim[0]!.attempt,1);
+  assert.equal(
+    deepClaim[0]!.download_url,
+    `${env.DL_ORIGIN}/${repo}/${encodeURIComponent(tag)}/${encodeURIComponent(file)}?sha256=${digest}`,
+  );
+  assert.ok(!deepClaim[0]!.download_url.includes('r2/key'));
+  assert.equal((await heartbeatPullQualityJob(env,deepId,'wrong-worker',1)).ok,false);
+  assert.equal((await heartbeatPullQualityJob(env,deepId,'mac-codex-1',1)).ok,true);
+
+  // Stale-attempt fencing: reclaim by the same worker ID rejects heartbeats and submissions from attempt 1.
+  await pool.query(`UPDATE gizlet_review_jobs SET lease_expires_at = now() - interval '1 minute' WHERE id = $1`,[deepId]);
+  const deepReclaim=await claimPullQualityJobs(env,'deep_ai','mac-codex-1',1);
+  assert.equal(deepReclaim.length,1);
+  assert.equal(deepReclaim[0]!.attempt,2);
+  assert.equal((await heartbeatPullQualityJob(env,deepId,'mac-codex-1',1)).ok,false);
+  const staleSubmit=await submitPullQualityResult(env,{
+    job_id:deepId,worker_id:'mac-codex-1',attempt:1,score:90,grade:'A',summary:'stale',findings:[{rule:'D201',severity:'issue',deduction:10,evidence:'x',fix:'y'}],
+  });
+  assert.equal(staleSubmit.applied,false);
+  assert.equal(staleSubmit.reason,'job_not_claimed');
 
   // Bad deduction math for deep_ai must be rejected without completing the job.
   const bad=await submitPullQualityResult(env,{
-    job_id:deepId,worker_id:'mac-codex-1',score:90,grade:'A',summary:'bad math',findings:[],
+    job_id:deepId,worker_id:'mac-codex-1',attempt:2,score:90,grade:'A',summary:'bad math',findings:[],
   });
   assert.equal(bad.applied,false);
   assert.equal(bad.reason,'invalid_review');
 
   // Valid Deep AI (90, weight 0.3): round((70*0.5 + 90*0.3) / 0.8) = 78 ('C').
+  assert.ok(QUALITY_RULE_ID_RE.test('D201'));
+  assert.ok(!QUALITY_RULE_ID_RE.test('bad rule/id'));
   const okDeep=await submitPullQualityResult(env,{
-    job_id:deepId,worker_id:'mac-codex-1',score:90,grade:'A',summary:'Looks great in Docker',
+    job_id:deepId,worker_id:'mac-codex-1',attempt:2,score:90,grade:'A',summary:'Looks great in Docker',
     findings:[{rule:'D201',severity:'issue',deduction:10,evidence:'Minor UI overlap',fix:'Add 4px padding'}],
     judger_name:'CodexDeep',judger_version:'2.0.0',
   });
@@ -207,17 +228,19 @@ test('multi-track scoring renormalizes weights, isolates tracks, and serves pull
   assert.equal(composite.score,78);
   assert.equal(composite.grade,'C');
 
-  // Appeals on Firefly findings stay valid even after a newer Deep AI job completes.
+  // Appeals on both Firefly (Q101) and Deep AI (D201) findings stay valid after newer tracks complete.
   await seedUser(pool,'bob');
   const appeal=await submitAppeal(env,repo,'bob',fireflyId,'Q101','still appealable');
   assert.ok(appeal);
+  const deepAppeal=await submitAppeal(env,repo,'bob',deepId,'D201','false positive UI overlap');
+  assert.ok(deepAppeal);
 
   // Claim and submit Device Perf (100, weight 0.2): round((35 + 27 + 20) / 1.0) = 82 ('B').
   const perfClaim=await claimPullQualityJobs(env,'device_perf','r36-bench-1',1);
   assert.equal(perfClaim.length,1);
   assert.equal(perfClaim[0]!.job_id,perfId);
   const okPerf=await submitPullQualityResult(env,{
-    job_id:perfId,worker_id:'r36-bench-1',score:100,grade:'A+',summary:'Locked 60 fps on R36',
+    job_id:perfId,worker_id:'r36-bench-1',attempt:perfClaim[0]!.attempt,score:100,grade:'A+',summary:'Locked 60 fps on R36',
     findings:[],meta:{avg_fps:59.8,p99_ms:17.2},
   });
   assert.equal(okPerf.applied,true);
@@ -249,4 +272,10 @@ test('multi-track scoring renormalizes weights, isolates tracks, and serves pull
   assert.equal(rank.score,91);
   assert.equal(rank.grade,'A');
   assert.ok(Math.abs(Number(rank.factor) - (0.6 + 0.4 * 91 / 100)) < 1e-6);
+
+  // Replacing package bytes on the same tag/revision must not inherit the old composite score.
+  await pool.query(`UPDATE packages SET sha256 = $2 WHERE repo = $1`,[repo,'c'.repeat(64)]);
+  const replaced=await getQualityReport(env,repo);
+  assert.equal(replaced?.packages[0]?.composite,null);
+  assert.match(qualityBadge(replaced!.packages[0]!),/unrated/);
 });

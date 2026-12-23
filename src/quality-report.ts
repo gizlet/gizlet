@@ -98,7 +98,7 @@ export async function getQualityReport(env: Env, repo: string, owner = false): P
         r.scan_report
       FROM gizlets g JOIN releases r ON g.repo=r.repo AND r.status='ready' AND r.mirrored
       JOIN packages p ON p.repo=r.repo AND p.tag=r.tag AND p.revision=r.revision
-      LEFT JOIN quality_scores comp ON comp.repo=p.repo AND comp.tag=p.tag AND comp.revision=p.revision AND comp.file=p.file
+      LEFT JOIN quality_scores comp ON comp.repo=p.repo AND comp.tag=p.tag AND comp.revision=p.revision AND comp.file=p.file AND comp.sha256=p.sha256
       LEFT JOIN LATERAL (
         SELECT j.status FROM gizlet_review_jobs j WHERE j.repo=p.repo AND j.tag=p.tag AND j.revision=p.revision
           AND j.file=p.file AND j.sha256=p.sha256 AND NOT j.dry_run ORDER BY j.seq DESC LIMIT 1

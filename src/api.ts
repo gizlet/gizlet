@@ -189,6 +189,7 @@ import {
   getQualityFormula,
   heartbeatPullQualityJob,
   isPullTrack,
+  QUALITY_RULE_ID_RE,
   submitPullQualityResult,
 } from "./quality-jobs.ts";
 
@@ -763,8 +764,11 @@ api.post("/api/v1/runner/quality/heartbeat", async (c) => {
   const body = (await jsonBody(c)) ?? {};
   const jobId = typeof body.job_id === "string" ? body.job_id.trim() : "";
   const workerId = typeof body.worker_id === "string" ? body.worker_id.trim() : "";
-  if (!jobId || !workerId) return apiError(c, 400, "bad_request", "job_id and worker_id are required");
-  const res = await heartbeatPullQualityJob(c.env, jobId, workerId);
+  const attempt = Number(body.attempt);
+  if (!jobId || !workerId || !Number.isInteger(attempt) || attempt < 1) {
+    return apiError(c, 400, "bad_request", "job_id, worker_id, and positive integer attempt are required");
+  }
+  const res = await heartbeatPullQualityJob(c.env, jobId, workerId, attempt);
   return res.ok ? c.json(res, 200, noStore) : apiError(c, 409, "not_claimed", "Job is not actively claimed by this worker");
 });
 
@@ -775,16 +779,18 @@ api.post("/api/v1/runner/quality/submit", async (c) => {
   const body = (await jsonBody(c)) ?? {};
   const jobId = typeof body.job_id === "string" ? body.job_id.trim() : "";
   const workerId = typeof body.worker_id === "string" ? body.worker_id.trim() : "";
+  const attempt = Number(body.attempt);
   const score = Number(body.score);
   const grade = typeof body.grade === "string" ? body.grade.trim() : "";
   const summary = typeof body.summary === "string" ? body.summary : "";
   const findings = Array.isArray(body.findings) ? body.findings : [];
-  if (!jobId || !workerId || !Number.isInteger(score) || !grade) {
-    return apiError(c, 400, "bad_request", "job_id, worker_id, integer score, and grade are required");
+  if (!jobId || !workerId || !Number.isInteger(attempt) || attempt < 1 || !Number.isInteger(score) || !grade) {
+    return apiError(c, 400, "bad_request", "job_id, worker_id, positive integer attempt, integer score, and grade are required");
   }
   const res = await submitPullQualityResult(c.env, {
     job_id: jobId,
     worker_id: workerId,
+    attempt,
     score,
     grade,
     summary,
@@ -1481,7 +1487,7 @@ api.post(`${GIZLET}/manage/review/appeals`, (c) => hostedCall(c, "publish", asyn
   const { repo, author } = await qualityOwner(c, caller);
   const body = await jsonBody(c);
   const { job_id: job, rule, message } = body ?? {};
-  if (typeof job !== "string" || job.length > 80 || typeof rule !== "string" || !/^Q[0-9]{3}$/.test(rule) ||
+  if (typeof job !== "string" || job.length > 80 || typeof rule !== "string" || !QUALITY_RULE_ID_RE.test(rule) ||
       typeof message !== "string" || !message.trim() || message.length > 2000 || message.includes("\0")) {
     return apiError(c, 400, "bad_request", "Provide the review ID, rule and 1–2000 characters of explanation");
   }

@@ -97,6 +97,16 @@ function tracksBlock(pkg, formula, c) {
   </section>`;
 }
 
+function allTrackFindings(pkg, report, c) {
+  const trackEntries = pkg?.tracks
+    ? ["firefly", "deep_ai", "device_perf"]
+        .map((key) => pkg.tracks[key])
+        .filter((tr) => tr?.report && Array.isArray(tr.report.findings) && tr.report.findings.length > 0)
+    : [];
+  if (!trackEntries.length) return findingsBlock(report, c);
+  return trackEntries.map((tr) => html`<div class="quality-track-findings"><h3>${c[tr.track] ?? tr.label ?? tr.track} · ${tr.report.score ?? "—"} (${tr.report.grade || "—"})</h3>${findingsBlock(tr.report, c)}</div>`);
+}
+
 function reportMain(pkg, c, lang, repo, formula) {
   const status = statusKey(pkg);
   const report = pkg.report ?? null;
@@ -109,15 +119,17 @@ function reportMain(pkg, c, lang, repo, formula) {
   </section>`;
   const score = Math.max(0, Math.min(100, Number(composite?.score ?? report?.score) || 0));
   const grade = composite?.grade ?? report?.grade ?? "—";
-  const findings = Array.isArray(report?.findings) ? report.findings : [];
+  const trackFindingCount = pkg?.tracks
+    ? ["firefly", "deep_ai", "device_perf"].reduce((acc, key) => acc + (Array.isArray(pkg.tracks[key]?.report?.findings) ? pkg.tracks[key].report.findings.length : 0), 0)
+    : (Array.isArray(report?.findings) ? report.findings.length : 0);
   return html`<section class="quality-result" aria-labelledby="quality-score-title">
     <div class="quality-result-top">
       <div class="quality-score" data-score="${score}"><span class="quality-score-number">${score}</span><span>${c.outOf}</span></div>
-      <div class="quality-summary"><p class="quality-overline" id="quality-score-title">${c.score} · ${grade}</p><h2>${report?.summary || "—"}</h2><p>${findings.length ? `${findings.length} ${c.breakdown.toLowerCase()}` : c.noDeduction}</p></div>
+      <div class="quality-summary"><p class="quality-overline" id="quality-score-title">${c.score} · ${grade}</p><h2>${report?.summary || "—"}</h2><p>${trackFindingCount ? `${trackFindingCount} ${c.breakdown.toLowerCase()}` : c.noDeduction}</p></div>
     </div>
     ${tracksBlock(pkg, formula, c)}
     <dl class="quality-facts"><div><dt>${c.grade}</dt><dd>${grade}</dd></div><div><dt>${c.judger}</dt><dd>${report?.judger_name || "—"} <code>${report?.judger_version || "—"}</code></dd></div><div><dt>${c.reviewed}</dt><dd>${date(report?.created_at, lang)}</dd></div><div><dt>${c.reportId}</dt><dd><code>${report?.id || "—"}</code></dd></div></dl>
-    <div class="quality-breakdown"><div class="quality-section-title"><h2>${c.breakdown}</h2><a class="quality-badge-link" href="/api/v1/gizlets/${repo ?? ""}/review.svg?file=${escAttr(pkg.file)}&tag=${escAttr(pkg.tag)}&revision=${escAttr(pkg.revision)}">${c.badge}</a></div>${findingsBlock(report, c)}</div>
+    <div class="quality-breakdown"><div class="quality-section-title"><h2>${c.breakdown}</h2><a class="quality-badge-link" href="/api/v1/gizlets/${repo ?? ""}/review.svg?file=${escAttr(pkg.file)}&tag=${escAttr(pkg.tag)}&revision=${escAttr(pkg.revision)}">${c.badge}</a></div>${allTrackFindings(pkg, report, c)}</div>
   </section>`;
 }
 

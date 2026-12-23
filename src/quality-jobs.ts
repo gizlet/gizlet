@@ -10,7 +10,16 @@ const FIREFLY_TRACK = 'firefly';
 const FIREFLY_WORKER_ID = 'cf-queue:gizlet-quality';
 export const PULL_TRACKS = ['deep_ai', 'device_perf'] as const;
 export type PullTrack = (typeof PULL_TRACKS)[number];
+export const QUALITY_RULE_ID_RE = /^[A-Za-z0-9_.:-]{1,64}$/;
 const PULL_LEASE_INTERVAL = '30 minutes';
+
+export function qualityPackageUrl(
+  env: Pick<Env, 'DL_ORIGIN'>,
+  p: { repo: string; tag: string; file: string; sha256: string },
+): string {
+  const dlBase = (env.DL_ORIGIN || 'https://dl.gizlet.io').replace(/\/+$/, '');
+  return `${dlBase}/${p.repo}/${encodeURIComponent(p.tag)}/${p.file.split('/').map(encodeURIComponent).join('/')}?sha256=${encodeURIComponent(p.sha256)}`;
+}
 
 export function isPullTrack(value: unknown): value is PullTrack {
   return value === 'deep_ai' || value === 'device_perf';
@@ -68,6 +77,7 @@ export interface PullFinding {
 export interface PullSubmission {
   job_id: string;
   worker_id: string;
+  attempt: number;
   score: number;
   grade: string;
   summary: string;
@@ -234,7 +244,6 @@ export async function claimPullQualityJobs(
   const safeWorker = workerId.trim().slice(0, 120);
   if (!safeWorker) return [];
   const cap = Math.min(5, Math.max(1, Math.trunc(limit) || 1));
-  const dlBase = (env.DL_ORIGIN || 'https://dl.gizlet.io').replace(/\/$/, '');
   return withTransaction(env, async (tx) => {
     await tx.query(
       `UPDATE gizlet_review_jobs
@@ -297,7 +306,7 @@ export async function claimPullQualityJobs(
         attempt: job.attempts + 1,
         object: pkg.object,
         size: Number(pkg.size),
-        download_url: `${dlBase}/${pkg.object.replace(/^\/+/, '')}`,
+        download_url: qualityPackageUrl(env, job),
         spec: pkg.spec,
         lease_expires_at: updated ? new Date(updated.lease_expires_at).toISOString() : new Date().toISOString(),
       });
@@ -310,17 +319,20 @@ export async function heartbeatPullQualityJob(
   env: Env,
   jobId: string,
   workerId: string,
+  attempt: number,
 ): Promise<{ ok: boolean; lease_expires_at: string | null }> {
   const safeWorker = workerId.trim().slice(0, 120);
-  if (!jobId || !safeWorker) return { ok: false, lease_expires_at: null };
+  if (!jobId || !safeWorker || !Number.isInteger(attempt) || attempt < 1) {
+    return { ok: false, lease_expires_at: null };
+  }
   const row = await queryOne<{ lease_expires_at: Date | string }>(
     pgWrite(env),
     `UPDATE gizlet_review_jobs
         SET lease_expires_at = now() + interval '${PULL_LEASE_INTERVAL}',
             updated_at = now()
-      WHERE id = $1 AND worker_id = $2 AND track IN ('deep_ai', 'device_perf') AND status = 'running'
+      WHERE id = $1 AND worker_id = $2 AND attempts = $3 AND track IN ('deep_ai', 'device_perf') AND status = 'running'
       RETURNING lease_expires_at`,
-    [jobId, safeWorker],
+    [jobId, safeWorker, attempt],
   );
   return row ? { ok: true, lease_expires_at: new Date(row.lease_expires_at).toISOString() } : { ok: false, lease_expires_at: null };
 }
@@ -339,7 +351,7 @@ function validatePullFindings(track: PullTrack, score: number, grade: string, fi
     const deduction = Number(f.deduction ?? 0);
     const evidence = typeof f.evidence === 'string' ? f.evidence.trim().slice(0, 1000) : '';
     const fix = typeof f.fix === 'string' ? f.fix.trim().slice(0, 1000) : '';
-    if (!rule || !/^[A-Za-z0-9_.:-]{1,64}$/.test(rule)) return null;
+    if (!rule || !QUALITY_RULE_ID_RE.test(rule)) return null;
     if (severity !== 'issue' && severity !== 'warning' && severity !== 'suggestion') return null;
     if (!Number.isInteger(deduction) || deduction < 0 || deduction > 100) return null;
     if (severity !== 'issue' && deduction !== 0) return null;
@@ -355,7 +367,9 @@ export async function submitPullQualityResult(
   input: PullSubmission,
 ): Promise<{ applied: boolean; status?: 'complete' | 'stale' | 'rejected'; reason?: string }> {
   const safeWorker = input.worker_id.trim().slice(0, 120);
-  if (!input.job_id || !safeWorker) return { applied: false, status: 'rejected', reason: 'invalid_worker' };
+  if (!input.job_id || !safeWorker || !Number.isInteger(input.attempt) || input.attempt < 1) {
+    return { applied: false, status: 'rejected', reason: 'invalid_worker' };
+  }
   const summary = typeof input.summary === 'string' ? input.summary.trim().slice(0, 1000) : '';
   const judgerName = typeof input.judger_name === 'string' && input.judger_name.trim()
     ? input.judger_name.trim().slice(0, 64)
@@ -373,9 +387,9 @@ export async function submitPullQualityResult(
     const job = await queryOne<Job>(
       tx,
       `SELECT * FROM gizlet_review_jobs
-        WHERE id = $1 AND worker_id = $2 AND track IN ('deep_ai', 'device_perf') AND status = 'running'
+        WHERE id = $1 AND worker_id = $2 AND attempts = $3 AND track IN ('deep_ai', 'device_perf') AND status = 'running'
         FOR UPDATE`,
-      [input.job_id, safeWorker],
+      [input.job_id, safeWorker, input.attempt],
     );
     if (!job) return { applied: false, status: 'rejected', reason: 'job_not_claimed' };
     const track = job.track as PullTrack;

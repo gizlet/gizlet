@@ -63,10 +63,11 @@ test("quality report view renders composite score, scan badge, and track cards",
       composite: { score: 82, grade: "B" },
       scan: { verdict: "clean", engine: "clamav+yara-x", defs_version: "defs-1" },
       tracks: {
-        firefly: { track: "firefly", label: "Firefly", mode: "push", weight: 0.5, status: "complete", report: { score: 70, grade: "C" } },
-        deep_ai: { track: "deep_ai", label: "Deep AI", mode: "pull", weight: 0.3, status: "complete", report: { score: 90, grade: "A" } },
-        device_perf: { track: "device_perf", label: "Device Perf", mode: "pull", weight: 0.2, status: "complete", report: { score: 100, grade: "A+" } },
+        firefly: { track: "firefly", label: "Firefly", mode: "push", weight: 0.5, status: "complete", report: { score: 70, grade: "C", findings: [{ rule: "Q101", severity: "issue", deduction: 15, evidence: "Bundled runtime", fix: "Use shared JRE" }] } },
+        deep_ai: { track: "deep_ai", label: "Deep AI", mode: "pull", weight: 0.3, status: "complete", report: { score: 90, grade: "A", findings: [{ rule: "D201", severity: "issue", deduction: 10, evidence: "Overlap", fix: "Pad 4px" }] } },
+        device_perf: { track: "device_perf", label: "Device Perf", mode: "pull", weight: 0.2, status: "complete", report: { score: 100, grade: "A+", findings: [] } },
       },
+      report: { id: "perf-1", judger_name: "DevicePerf", judger_version: "1.0.0", score: 100, grade: "A+", summary: "Locked 60 fps", findings: [] },
     }],
   }, { lang: "en", search: "" }).toString();
   assert.match(output, /82/);
@@ -74,4 +75,6 @@ test("quality report view renders composite score, scan badge, and track cards",
   assert.match(output, /Deep AI/);
   assert.match(output, /Device Perf/);
   assert.match(output, /Formula v2:/);
+  assert.match(output, /Q101/);
+  assert.match(output, /D201/);
 });

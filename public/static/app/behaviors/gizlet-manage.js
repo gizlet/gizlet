@@ -223,48 +223,67 @@ export function mount(root, signal) {
       for (const pkg of packages) {
         const rawStatus = ["complete", "pending", "failed"].includes(pkg.status) ? pkg.status : "unrated";
         const report = pkg.report ?? null;
-        const status = rawStatus === "complete" && !report ? "unrated" : rawStatus;
+        const composite = pkg.composite ?? null;
+        const trackReports = pkg.tracks
+          ? ["firefly", "deep_ai", "device_perf"]
+              .map((key) => pkg.tracks[key])
+              .filter((tr) => tr?.report)
+              .map((tr) => ({ label: tr.label || tr.track, report: tr.report }))
+          : [];
+        const activeReports = trackReports.length ? trackReports : report ? [{ label: report.judger_name || "", report }] : [];
+        const status = rawStatus === "complete" && !report && !composite ? "unrated" : rawStatus;
         const statusLabel = status === "complete" ? q.complete : status === "pending" ? q.pending : status === "failed" ? q.failedStatus : q.unrated;
-        const score = report ? `${report.score ?? "—"} / 100 · ${report.grade ?? "—"}` : statusLabel;
+        const displayScore = composite ?? report;
+        const score = displayScore ? `${displayScore.score ?? "—"} / 100 · ${displayScore.grade ?? "—"}` : statusLabel;
         const meta = [pkg.tag, pkg.target, pkg.tier, pkg.size ? `${Math.round(pkg.size / 1024 / 1024 * 10) / 10} MB` : ""].filter(Boolean).join(" · ");
         const row = el("div", { class: "gm-quality-package" },
           el("div", {}, el("strong", {}, pkg.file || "—"), el("small", {}, `${meta}${meta ? " · " : ""}${score}`), report ? el("small", {}, `${q.judger}: ${report.judger_name || "—"} ${report.judger_version || ""}`) : null),
           el("span", { class: `quality-status quality-status-${status}` }, statusLabel),
         );
         children.push(row);
-        const findings = Array.isArray(report?.findings) ? report.findings : [];
-        const appealable = findings.filter((finding) => finding?.severity === "issue");
-        if (report && appealable.length) {
-          const appeal = el("div", { class: "gm-quality-appeal" }, el("h3", {}, q.appeal));
-          const form = el("form", {});
-          const select = el("select", { name: "rule", required: "" }, ...appealable.map((finding) => el("option", { value: finding.rule || "" }, `${finding.rule || "—"} · ${finding.evidence || ""}`)));
-          const textarea = el("textarea", { name: "message", required: "", maxlength: "2000", placeholder: q.message });
-          form.append(el("label", {}, q.rule, select), el("label", {}, q.message, textarea), el("button", { type: "submit", class: "btn small" }, q.send));
-          const notice = el("p", { class: "gm-quality-message", role: "status" });
-          form.addEventListener("submit", async (event) => {
-            event.preventDefault();
-            const button = form.querySelector("button");
-            const message = textarea.value.trim();
-            if (!message) return;
-            button.disabled = true;
-            try {
-              await api("POST", `${H}/manage/review/appeals`, { job_id: report.id, rule: select.value, message });
-              textarea.value = "";
-              notice.textContent = q.sent;
-            } catch (error) {
-              notice.textContent = error.message;
-            } finally {
-              button.disabled = false;
-            }
-          }, { signal });
-          appeal.append(form, notice);
-          children.push(appeal);
-        } else if (report) {
+        let anyAppealable = false;
+        const allAppeals = [];
+        for (const entry of activeReports) {
+          const trReport = entry.report;
+          const findings = Array.isArray(trReport?.findings) ? trReport.findings : [];
+          const appealable = findings.filter((finding) => finding?.severity === "issue");
+          if (appealable.length) {
+            anyAppealable = true;
+            const heading = trackReports.length ? `${q.appeal} · ${entry.label}` : q.appeal;
+            const appeal = el("div", { class: "gm-quality-appeal" }, el("h3", {}, heading));
+            const form = el("form", {});
+            const select = el("select", { name: "rule", required: "" }, ...appealable.map((finding) => el("option", { value: finding.rule || "" }, `${finding.rule || "—"} · ${finding.evidence || ""}`)));
+            const textarea = el("textarea", { name: "message", required: "", maxlength: "2000", placeholder: q.message });
+            form.append(el("label", {}, q.rule, select), el("label", {}, q.message, textarea), el("button", { type: "submit", class: "btn small" }, q.send));
+            const notice = el("p", { class: "gm-quality-message", role: "status" });
+            form.addEventListener("submit", async (event) => {
+              event.preventDefault();
+              const button = form.querySelector("button");
+              const message = textarea.value.trim();
+              if (!message) return;
+              button.disabled = true;
+              try {
+                await api("POST", `${H}/manage/review/appeals`, { job_id: trReport.id, rule: select.value, message });
+                textarea.value = "";
+                notice.textContent = q.sent;
+              } catch (error) {
+                notice.textContent = error.message;
+              } finally {
+                button.disabled = false;
+              }
+            }, { signal });
+            appeal.append(form, notice);
+            children.push(appeal);
+          }
+          if (Array.isArray(trReport?.appeals)) {
+            for (const a of trReport.appeals) allAppeals.push(a);
+          }
+        }
+        if (activeReports.length && !anyAppealable) {
           children.push(el("p", { class: "gm-quality-message" }, q.noFindings));
         }
-        const appeals = Array.isArray(report?.appeals) ? report.appeals : [];
-        if (appeals.length) {
-          children.push(el("div", { class: "gm-quality-appeals" }, el("strong", {}, q.appealState), ...appeals.map((appeal) => el("p", { class: "gm-quality-message" }, `${appeal.rule || "—"} · ${appeal.status || "—"}${appeal.resolution ? ` · ${appeal.resolution}` : ""}`))));
+        if (allAppeals.length) {
+          children.push(el("div", { class: "gm-quality-appeals" }, el("strong", {}, q.appealState), ...allAppeals.map((appeal) => el("p", { class: "gm-quality-message" }, `${appeal.rule || "—"} · ${appeal.status || "—"}${appeal.resolution ? ` · ${appeal.resolution}` : ""}`))));
         }
       }
       box.replaceChildren(...children);
