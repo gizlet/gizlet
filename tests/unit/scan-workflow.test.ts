@@ -327,12 +327,31 @@ test("infected completion only blacklists infected artifacts, stays retryable on
   assert.equal((await pool.query("SELECT sha256 FROM infected WHERE sha256 = $1", [digest])).rows.length, 1);
   assert.equal((await pool.query("SELECT sha256 FROM infected WHERE sha256 = $1", [cleanAssetSha])).rows.length, 0);
 
-  // Permanent failure transitions an enforce-mode scanning release out of scanning to failed.
+  // Permanent failure transitions an enforce-mode scanning release out of scanning to failed and settles cleanup.
+  const settled: Array<{ job: MirrorJob; status: string }> = [];
+  const trackingSettle: ScanDeps["settle"] = async (_env, target, status) => {
+    settled.push({ job: target, status });
+  };
   await pool.query("UPDATE releases SET revision = 2, status = 'scanning', scan = NULL WHERE repo = $1", [repo]);
   const j2 = await enqueueScanJob(env, { repo, tag, revision: 2 }, "enforce");
   assert.ok(j2);
-  await markScanJobRetry(env, j2, "sha256_mismatch", false);
+  await markScanJobRetry(env, j2, "sha256_mismatch", false, { settle: trackingSettle });
   const rel2 = (await pool.query("SELECT status, error FROM releases WHERE repo = $1", [repo])).rows[0]!;
   assert.equal(rel2.status, "failed");
   assert.match(String(rel2.error), /scan_failed: sha256_mismatch/);
+  assert.deepEqual(settled, [{ job: { repo, tag, revision: 2 }, status: "failed" }]);
+
+  // Lease exhaustion also transitions scanning releases to failed and settles cleanup.
+  await pool.query("UPDATE releases SET revision = 3, status = 'scanning', scan = NULL WHERE repo = $1", [repo]);
+  const j3 = await enqueueScanJob(env, { repo, tag, revision: 3 }, "enforce");
+  assert.ok(j3);
+  await pool.query(
+    "UPDATE scan_jobs SET status = 'running', attempts = 5, lease_expires_at = now() - interval '1 minute' WHERE id = $1",
+    [j3],
+  );
+  await requeueStuckScans(env, { settle: trackingSettle });
+  const rel3 = (await pool.query("SELECT status, error FROM releases WHERE repo = $1", [repo])).rows[0]!;
+  assert.equal(rel3.status, "failed");
+  assert.match(String(rel3.error), /scan_failed: lease_expired/);
+  assert.deepEqual(settled[1], { job: { repo, tag, revision: 3 }, status: "failed" });
 });

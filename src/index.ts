@@ -147,7 +147,7 @@ export default {
     if (env.READ_ONLY_MAINTENANCE === "1") return;
     await withPgScope(env, ctx, async (trackedCtx) => {
       trackedCtx.waitUntil(requeueStuck(env));
-      trackedCtx.waitUntil(requeueStuckScans(env).catch((e: unknown) => console.error("scan requeue failed", e)));
+      trackedCtx.waitUntil(requeueStuckScans(env, { settle }).catch((e: unknown) => console.error("scan requeue failed", e)));
       trackedCtx.waitUntil(dispatchQuality(env));
       trackedCtx.waitUntil(sweepHosted(env).catch((e: unknown) => console.error("hosted sweep failed", e)));
       trackedCtx.waitUntil(retryDeletedFiles(env));
@@ -169,7 +169,7 @@ export class ScanCallback extends WorkerEntrypoint<Env> {
   }
 
   async markScanJobRetry(id: string, error: string, retryable: boolean) {
-    return withPgScope(this.env, this.ctx, () => markScanJobRetry(this.env, id, error, retryable));
+    return withPgScope(this.env, this.ctx, () => markScanJobRetry(this.env, id, error, retryable, { settle }));
   }
 
   async completeScan(input: ScanCompletion) {

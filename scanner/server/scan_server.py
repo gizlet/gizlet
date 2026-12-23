@@ -20,6 +20,7 @@ import re
 import shutil
 import stat
 import subprocess
+import tempfile
 import threading
 import time
 import zipfile
@@ -51,6 +52,44 @@ ALLOWED_DEFS = {
 _lock = threading.Lock()
 _jobs: dict[str, dict[str, Any]] = {}
 _clamd_proc: subprocess.Popen[bytes] | None = None
+_defs_cond = threading.Condition()
+_defs_readers = 0
+_defs_writer = False
+
+_SQFS_LINE_RE = re.compile(
+    r"^([-dlbcps][rwxstST-]{9})\s+\S+\s+(\d+)\s+\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}\s+(squashfs-root(?:/.*)?)$"
+)
+
+
+class _DefsReadLock:
+    def __enter__(self) -> None:
+        global _defs_readers
+        with _defs_cond:
+            while _defs_writer:
+                _defs_cond.wait()
+            _defs_readers += 1
+
+    def __exit__(self, *_: Any) -> None:
+        global _defs_readers
+        with _defs_cond:
+            _defs_readers -= 1
+            if _defs_readers == 0:
+                _defs_cond.notify_all()
+
+
+class _DefsWriteLock:
+    def __enter__(self) -> None:
+        global _defs_writer
+        with _defs_cond:
+            while _defs_writer or _defs_readers > 0:
+                _defs_cond.wait()
+            _defs_writer = True
+
+    def __exit__(self, *_: Any) -> None:
+        global _defs_writer
+        with _defs_cond:
+            _defs_writer = False
+            _defs_cond.notify_all()
 
 
 def current_defs_manifest() -> dict[str, Any]:
@@ -165,7 +204,11 @@ def safe_extract_zip(archive: Path, dest: Path, budget: list[int]) -> int:
 
 
 def list_regular_squashfs_entries(archive: Path, budget: list[int]) -> list[str]:
-    """Allowlist regular file paths and enforce entry/byte budgets BEFORE extraction."""
+    """Allowlist regular file paths verbatim and enforce entry/byte budgets BEFORE extraction.
+
+    Rejects ambiguous listings (such as filenames containing literal newlines) and preserves
+    trailing spaces so `unsquashfs -ef -no-wildcards` never silently omits files.
+    """
     res = subprocess.run(
         ["unsquashfs", "-lln", str(archive)],
         stdout=subprocess.PIPE,
@@ -180,24 +223,21 @@ def list_regular_squashfs_entries(archive: Path, budget: list[int]) -> list[str]
     est_entries = 0
     est_bytes = 0
     for line in res.stdout.splitlines():
-        if not line or line[0] != "-":
+        if not line:
             continue
-        parts = line.split(None, 5)
-        if len(parts) < 6:
+        m = _SQFS_LINE_RE.match(line)
+        if m is None:
+            raise ValueError("unsquashfs_ambiguous_listing")
+        mode_str, size_str, full_path = m.group(1), m.group(2), m.group(3)
+        if mode_str[0] != "-":
             continue
-        raw_path = parts[5].strip()
-        if raw_path.startswith("squashfs-root/"):
-            raw_path = raw_path.removeprefix("squashfs-root/")
-        else:
+        if not full_path.startswith("squashfs-root/"):
             continue
-        if not raw_path or "\n" in raw_path or raw_path.startswith("/") or ".." in Path(raw_path).parts:
-            continue
-        try:
-            file_size = max(0, int(parts[2]))
-        except ValueError:
-            raise ValueError("unsquashfs_list_invalid")
+        raw_path = full_path.removeprefix("squashfs-root/")
+        if not raw_path or "\n" in raw_path or "\r" in raw_path or raw_path.startswith("/") or ".." in Path(raw_path).parts:
+            raise ValueError("unsquashfs_unsafe_path")
         est_entries += 1
-        est_bytes += file_size
+        est_bytes += max(0, int(size_str))
         if budget[0] + est_entries > MAX_ENTRIES:
             raise ValueError("too_many_entries")
         if budget[1] + est_bytes > MAX_UNPACKED_BYTES:
@@ -258,6 +298,10 @@ def unpack_squashfs_recursive(
                 raise ValueError("unsquashfs_failed")
         finally:
             include_file.unlink(missing_ok=True)
+        for rel in included:
+            expected = out_dir / rel
+            if not expected.exists() or expected.is_symlink() or not stat.S_ISREG(expected.lstat().st_mode):
+                raise ValueError("unsquashfs_missing_file")
         for child in out_dir.rglob("*"):
             st = child.lstat()
             if stat.S_ISLNK(st.st_mode) or not (stat.S_ISREG(st.st_mode) or stat.S_ISDIR(st.st_mode)):
@@ -409,16 +453,22 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self._json(400, {"error": "invalid_def_name"})
                 return
             target.parent.mkdir(parents=True, exist_ok=True)
-            tmp = target.with_suffix(target.suffix + ".tmp")
             remaining = int(self.headers.get("Content-Length") or "0")
-            with tmp.open("wb") as f:
-                while remaining > 0:
-                    chunk = self.rfile.read(min(remaining, CHUNK_READ_BUF))
-                    if not chunk:
-                        break
-                    f.write(chunk)
-                    remaining -= len(chunk)
-            os.replace(tmp, target)
+            with _DefsWriteLock():
+                fd, tmp_name = tempfile.mkstemp(dir=str(target.parent), prefix=f".{name}.", suffix=".tmp")
+                tmp_path = Path(tmp_name)
+                try:
+                    with os.fdopen(fd, "wb") as f:
+                        while remaining > 0:
+                            chunk = self.rfile.read(min(remaining, CHUNK_READ_BUF))
+                            if not chunk:
+                                break
+                            f.write(chunk)
+                            remaining -= len(chunk)
+                    os.replace(tmp_path, target)
+                except Exception:
+                    tmp_path.unlink(missing_ok=True)
+                    raise
             self._json(200, {"ok": True, "name": name})
             return
 
@@ -447,7 +497,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         if self.path == "/defs/reload":
-            ready = reload_clamd()
+            with _DefsWriteLock():
+                ready = reload_clamd()
             self._json(200, {"ok": True, "clamav_ready": ready})
             return
 
@@ -498,17 +549,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 budget = [0, 0]
                 zip_files = safe_extract_zip(archive, extract_dir, budget)
                 sqfs_count = unpack_squashfs_recursive(extract_dir, sqfs_root, lists_root, budget)
-                manifest = current_defs_manifest()
-                findings = []
-                findings.extend(run_clamav(scan_root, meta["file"], actual_sha, manifest))
-                findings.extend(run_yara(YARA_DIR / "high-confidence.yarx", "yara-high", "high", scan_root, meta["file"], actual_sha))
-                findings.extend(run_yara(YARA_DIR / "heuristic.yarx", "yara-heuristic", "review", scan_root, meta["file"], actual_sha))
+                with _DefsReadLock():
+                    manifest = current_defs_manifest()
+                    findings = []
+                    findings.extend(run_clamav(scan_root, meta["file"], actual_sha, manifest))
+                    findings.extend(run_yara(YARA_DIR / "high-confidence.yarx", "yara-high", "high", scan_root, meta["file"], actual_sha))
+                    findings.extend(run_yara(YARA_DIR / "heuristic.yarx", "yara-heuristic", "review", scan_root, meta["file"], actual_sha))
+                    clam_tag = "clamav+yara-x" if has_clamav_db() else "yara-x"
                 verdict = "clean"
                 if any(f["severity"] == "high" for f in findings):
                     verdict = "infected"
                 elif findings:
                     verdict = "review"
-                clam_tag = "clamav+yara-x" if has_clamav_db() else "yara-x"
                 self._json(
                     200,
                     {

@@ -79,6 +79,7 @@ const DEFS_FILES = [
 
 export class ScannerContainer extends DurableObject<Env> {
   private starting?: Promise<void>;
+  private syncing?: Promise<string>;
 
   private async ensureRunning(): Promise<void> {
     const container = this.ctx.container;
@@ -118,54 +119,72 @@ export class ScannerContainer extends DurableObject<Env> {
     url.host = "container";
     return container.getTcpPort(8080).fetch(new Request(url, request));
   }
-}
 
-async function readDefsManifest(env: Env): Promise<{ defs_version: string } | null> {
-  const obj = await env.SCANNER_DEFS.get("manifest.json");
-  if (!obj) return null;
-  try {
-    const parsed = (await obj.json()) as { defs_version?: unknown };
-    if (typeof parsed?.defs_version === "string" && parsed.defs_version) {
-      return { defs_version: parsed.defs_version };
+  private async readDefsManifest(): Promise<{ defs_version: string } | null> {
+    const obj = await this.env.SCANNER_DEFS.get("manifest.json");
+    if (!obj) return null;
+    try {
+      const parsed = (await obj.json()) as { defs_version?: unknown };
+      if (typeof parsed?.defs_version === "string" && parsed.defs_version) {
+        return { defs_version: parsed.defs_version };
+      }
+    } catch {
+      // Ignore malformed manifest; caller falls back to baseline.
     }
-  } catch {
-    // Ignore malformed manifest; caller falls back to baseline.
-  }
-  return null;
-}
-
-async function syncDefsIfNeeded(env: Env, stub: DurableObjectStub<ScannerContainer>): Promise<string> {
-  const healthRes = await stub.fetch("http://container/health");
-  if (!healthRes.ok) throw new Error("scanner_health_failed");
-  const health = (await healthRes.json()) as { defs_version?: string; clamav_ready?: boolean };
-  const target = await readDefsManifest(env);
-  if (!target || target.defs_version === health.defs_version) {
-    return health.defs_version ?? "bootstrap-baseline";
+    return null;
   }
 
-  for (const name of DEFS_FILES) {
-    if (name === "manifest.json") continue;
-    const obj = await env.SCANNER_DEFS.get(name);
-    if (!obj) continue;
-    const putRes = await stub.fetch(`http://container/defs/${name}`, {
-      method: "PUT",
-      headers: { "content-length": String(obj.size) },
-      body: obj.body,
-    });
-    if (!putRes.ok) throw new Error(`defs_sync_failed_${name}`);
+  private async performSyncDefs(): Promise<string> {
+    const healthRes = await this.fetch(new Request("http://container/health"));
+    if (!healthRes.ok) throw new Error("scanner_health_failed");
+    const health = (await healthRes.json()) as { defs_version?: string; clamav_ready?: boolean };
+    const target = await this.readDefsManifest();
+    if (!target || target.defs_version === health.defs_version) {
+      return health.defs_version ?? "bootstrap-baseline";
+    }
+
+    for (const name of DEFS_FILES) {
+      if (name === "manifest.json") continue;
+      const obj = await this.env.SCANNER_DEFS.get(name);
+      if (!obj) continue;
+      const putRes = await this.fetch(
+        new Request(`http://container/defs/${name}`, {
+          method: "PUT",
+          headers: { "content-length": String(obj.size) },
+          body: obj.body,
+        }),
+      );
+      if (!putRes.ok) throw new Error(`defs_sync_failed_${name}`);
+    }
+    const manifestObj = await this.env.SCANNER_DEFS.get("manifest.json");
+    if (manifestObj) {
+      const putManifest = await this.fetch(
+        new Request("http://container/defs/manifest.json", {
+          method: "PUT",
+          headers: { "content-length": String(manifestObj.size) },
+          body: manifestObj.body,
+        }),
+      );
+      if (!putManifest.ok) throw new Error("defs_sync_failed_manifest");
+    }
+    const reloadRes = await this.fetch(new Request("http://container/defs/reload", { method: "POST" }));
+    if (!reloadRes.ok) throw new Error("defs_reload_failed");
+    return target.defs_version;
   }
-  const manifestObj = await env.SCANNER_DEFS.get("manifest.json");
-  if (manifestObj) {
-    const putManifest = await stub.fetch("http://container/defs/manifest.json", {
-      method: "PUT",
-      headers: { "content-length": String(manifestObj.size) },
-      body: manifestObj.body,
-    });
-    if (!putManifest.ok) throw new Error("defs_sync_failed_manifest");
+
+  /** Serialize definition uploads and reload per container shard so concurrent jobs never interleave. */
+  async syncDefs(): Promise<string> {
+    while (this.syncing) {
+      await this.syncing.catch(() => {});
+    }
+    const run = this.performSyncDefs();
+    this.syncing = run;
+    try {
+      return await run;
+    } finally {
+      if (this.syncing === run) this.syncing = undefined;
+    }
   }
-  const reloadRes = await stub.fetch("http://container/defs/reload", { method: "POST" });
-  if (!reloadRes.ok) throw new Error("defs_reload_failed");
-  return target.defs_version;
 }
 
 async function scanOnePackage(
@@ -242,7 +261,7 @@ export default {
       const stub = env.SCANNER.get(env.SCANNER.idFromName(shard));
       let claimed: ClaimedScanJob | null = null;
       try {
-        const defsVersion = await syncDefsIfNeeded(env, stub);
+        const defsVersion = await stub.syncDefs();
         claimed = await env.GIZLET.claimScanJob(body.id, `cf-container:${shard}`, defsVersion);
         if (!claimed) {
           msg.ack();
@@ -324,7 +343,7 @@ export default {
         msg.ack();
       } catch (err) {
         const code = err instanceof Error ? err.message.slice(0, 80) : "scan_failed";
-        const nonRetryable = /^scan_error_(?:sha256_mismatch|path_traversal|path_escape|forbidden_entry_type|too_many_entries|unpacked_limit_exceeded)/.test(code);
+        const nonRetryable = /^scan_error_(?:sha256_mismatch|path_traversal|path_escape|forbidden_entry_type|too_many_entries|unpacked_limit_exceeded|unsquashfs_ambiguous_listing|unsquashfs_unsafe_path)/.test(code);
         if (claimed) {
           await env.GIZLET.markScanJobRetry(claimed.id, code, !nonRetryable).catch(() => {});
         }

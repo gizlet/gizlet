@@ -367,21 +367,22 @@ export async function claimScanJob(
   };
 }
 
-/** Mark a running scan job as retryable or permanently failed, clearing its lease. */
+/** Mark a running scan job as retryable or permanently failed, clearing its lease and settling failed scanning releases. */
 export async function markScanJobRetry(
   env: Env,
   id: string,
   error: string,
   retryable: boolean,
+  deps?: Pick<ScanDeps, "settle">,
 ): Promise<boolean> {
   const code = safeCode(error);
-  const updated = await withTransaction(env, async (tx) => {
+  const res = await withTransaction(env, async (tx) => {
     const job = await queryOne<{ attempts: number; repo: string; tag: string; revision: number }>(
       tx,
       "SELECT attempts, repo, tag, revision FROM scan_jobs WHERE id = $1 AND status IN ('queued', 'running', 'retry') FOR UPDATE",
       [id],
     );
-    if (!job) return false;
+    if (!job) return { retry: false, failedTarget: null as MirrorJob | null };
     const retry = retryable && job.attempts < MAX_SCAN_ATTEMPTS;
     const delaySec = Math.min(60 * Math.max(1, job.attempts), 600);
     await tx.query(
@@ -393,17 +394,26 @@ export async function markScanJobRetry(
         WHERE id = $1`,
       [id, retry ? "retry" : "failed", code, retry ? delaySec : 0],
     );
+    let failedTarget: MirrorJob | null = null;
     if (!retry) {
-      await tx.query(
+      const upd = await tx.query(
         `UPDATE releases
             SET status = 'failed', error = $4, updated_at = now()
           WHERE repo = $1 AND tag = $2 AND revision = $3 AND status = 'scanning'`,
         [job.repo, job.tag, job.revision, `scan_failed: ${code}`],
       );
+      if (upd.rowCount) {
+        failedTarget = { repo: job.repo, tag: job.tag, revision: job.revision };
+      }
     }
-    return retry;
+    return { retry, failedTarget };
   });
-  return updated;
+  if (res.failedTarget && deps) {
+    await deps.settle(env, res.failedTarget, "failed").catch((err) => {
+      console.error("failed scan settle deferred", res.failedTarget, err);
+    });
+  }
+  return res.retry;
 }
 
 /**
@@ -618,8 +628,8 @@ export async function completeScan(
   return { applied: true };
 }
 
-/** Reclaim expired `scan_jobs` leases, fail exhausted enforce-mode releases, and re-dispatch pending jobs. */
-export async function requeueStuckScans(env: Env): Promise<number> {
+/** Reclaim expired `scan_jobs` leases, fail and settle exhausted enforce-mode releases, and re-dispatch pending jobs. */
+export async function requeueStuckScans(env: Env, deps?: Pick<ScanDeps, "settle">): Promise<number> {
   const db = pgWrite(env);
   const exhausted = await queryAll<{ repo: string; tag: string; revision: number }>(
     db,
@@ -638,7 +648,7 @@ export async function requeueStuckScans(env: Env): Promise<number> {
     [MAX_SCAN_ATTEMPTS],
   );
   for (const row of exhausted) {
-    await db.query(
+    const failedRel = await db.query(
       `UPDATE releases r
           SET status = 'failed', error = 'scan_failed: lease_expired', updated_at = now()
         WHERE r.repo = $1 AND r.tag = $2 AND r.revision = $3 AND r.status = 'scanning'
@@ -654,6 +664,11 @@ export async function requeueStuckScans(env: Env): Promise<number> {
           )`,
       [row.repo, row.tag, row.revision],
     );
+    if (failedRel.rowCount && deps) {
+      await deps.settle(env, row, "failed").catch((err) => {
+        console.error("exhausted scan settle deferred", row, err);
+      });
+    }
   }
   if (!env.SCAN) return 0;
   const pending = await queryAll<{ id: string; repo: string; tag: string; revision: number }>(
