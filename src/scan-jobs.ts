@@ -277,9 +277,34 @@ export async function handlePostCheckScan(
   }
 
   if (mode === "enforce" && env.SCAN) {
-    const ok = await deps.setStatus(env, job, "scanning", null, warnings, true);
-    if (!ok) return "failed";
-    await enqueueScanJob(env, job, "enforce");
+    // Transition release -> 'scanning' and persist the durable scan_jobs row atomically
+    // in one transaction (matching global lock order: release:ptr -> gizlets -> releases -> scan_jobs).
+    const jobId = await withTransaction(env, async (tx) => {
+      await tx.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`release:ptr:${job.repo}`]);
+      await tx.query("SELECT 1 FROM gizlets WHERE repo = $1 FOR NO KEY UPDATE", [job.repo]);
+      const upd = await tx.query(
+        `UPDATE releases
+            SET status = 'scanning', error = NULL, warnings = $1::jsonb, mirrored = true,
+                scan_queued_at = now(), updated_at = now()
+          WHERE repo = $2 AND tag = $3 AND revision = $4 AND status <> 'failed'`,
+        [JSON.stringify(warnings), job.repo, job.tag, job.revision],
+      );
+      if (!upd.rowCount) return null;
+      const inserted = await queryOne<{ id: string }>(
+        tx,
+        `INSERT INTO scan_jobs (repo, tag, revision, mode, status, stage)
+         VALUES ($1, $2, $3, 'enforce', 'queued', 'queued')
+         ON CONFLICT (repo, tag, revision) WHERE status IN ('queued', 'running', 'retry')
+         DO UPDATE SET id = scan_jobs.id
+         RETURNING id`,
+        [job.repo, job.tag, job.revision],
+      );
+      return inserted?.id ?? null;
+    });
+    if (!jobId) return "failed";
+    await env.SCAN.send({ id: jobId, repo: job.repo, tag: job.tag, revision: job.revision }).catch(() => {
+      console.error("enforce scan dispatch deferred to requeueStuckScans");
+    });
     return "scanning";
   }
 

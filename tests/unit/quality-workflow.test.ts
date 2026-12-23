@@ -279,3 +279,50 @@ test('multi-track scoring renormalizes weights, isolates tracks, and serves pull
   assert.equal(replaced?.packages[0]?.composite,null);
   assert.match(qualityBadge(replaced!.packages[0]!),/unrated/);
 });
+
+test('device_perf appeal acceptance preserves benchmark score and per-track history never hides older tracks', async t => {
+  const {env,pool,ready}=await setup(t);
+  await ready();
+  await seedUser(pool,'carol');
+
+  // Complete one Firefly review first.
+  const fireflyId=(await pool.query(`SELECT quality_enqueue($1,$2,1,$3,$4,'staff',false,'firefly') AS id`,[repo,tag,file,digest])).rows[0].id as string;
+  await runQuality(env,fireflyId,judge);
+
+  // Add 31 completed deep_ai reruns; Firefly's latest report must still be returned.
+  for (let i=0;i<31;i++) {
+    const jid=(await pool.query(`SELECT quality_enqueue($1,$2,1,$3,$4,'staff',false,'deep_ai') AS id`,[repo,tag,file,digest])).rows[0].id as string;
+    const claimed=await claimPullQualityJobs(env,'deep_ai','mac-1',1);
+    const res=await submitPullQualityResult(env,{
+      job_id:jid,worker_id:'mac-1',attempt:claimed[0]!.attempt,score:100,grade:'A+',summary:`run ${i}`,findings:[],
+    });
+    assert.equal(res.applied,true);
+  }
+
+  // Submit a device_perf benchmark score of 40 with a zero-deduction issue finding, then accept its appeal.
+  const perfId=(await pool.query(`SELECT quality_enqueue($1,$2,1,$3,$4,'staff',false,'device_perf') AS id`,[repo,tag,file,digest])).rows[0].id as string;
+  const perfClaim=await claimPullQualityJobs(env,'device_perf','r36-1',1);
+  const perfSub=await submitPullQualityResult(env,{
+    job_id:perfId,worker_id:'r36-1',attempt:perfClaim[0]!.attempt,score:40,grade:'F',summary:'Thermal throttle 22 fps',
+    findings:[{rule:'P101',severity:'issue',deduction:0,evidence:'Frame pacing drop',fix:'Reduce texture size'}],
+  });
+  assert.equal(perfSub.applied,true);
+  const appeal=await submitAppeal(env,repo,'carol',perfId,'P101','device was in low-power mode');
+  assert.ok(appeal);
+  await pool.query(`SELECT quality_resolve($1,true,'acknowledged','staff')`,[appeal.id]);
+
+  const perfRow=(await pool.query(`SELECT score, grade, summary, findings, meta FROM gizlet_reviews WHERE job_id=$1`,[perfId])).rows[0];
+  assert.equal(perfRow.score,40);
+  assert.equal(perfRow.grade,'F');
+  assert.equal(perfRow.summary,'Thermal throttle 22 fps');
+  assert.deepEqual(perfRow.findings,[]);
+  assert.equal(perfRow.meta.original.score,40);
+
+  const report=await getQualityReport(env,repo);
+  assert.ok(report);
+  const pkg=report.packages[0]!;
+  assert.equal(pkg.tracks?.firefly.report?.id,fireflyId);
+  assert.equal(pkg.tracks?.firefly.report?.score,70);
+  assert.equal(pkg.tracks?.deep_ai.history.length,9);
+  assert.equal(pkg.tracks?.device_perf.report?.score,40);
+});

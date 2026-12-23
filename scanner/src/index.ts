@@ -80,7 +80,7 @@ const DEFS_FILES = [
 export class ScannerContainer extends DurableObject<Env> {
   private starting?: Promise<void>;
   private syncing?: Promise<string>;
-  private activeScan: { id: string; until: number } | null = null;
+  private activeScan: { id: string; token: string; until: number } | null = null;
 
   private async ensureRunning(): Promise<void> {
     const container = this.ctx.container;
@@ -187,18 +187,19 @@ export class ScannerContainer extends DurableObject<Env> {
     }
   }
 
-  /** Enforce one active package scan per container shard so two jobs never exhaust the 8 GB disk. */
-  async tryAcquireScan(jobId: string, ttlMs = 30 * 60_000): Promise<boolean> {
+  /** Enforce one active package scan per container shard using a unique token so duplicate deliveries cannot release another run's slot. */
+  async tryAcquireScan(jobId: string, ttlMs = 30 * 60_000): Promise<string | null> {
     const now = Date.now();
-    if (this.activeScan && this.activeScan.id !== jobId && this.activeScan.until > now) {
-      return false;
+    if (this.activeScan && this.activeScan.until > now) {
+      return null;
     }
-    this.activeScan = { id: jobId, until: now + ttlMs };
-    return true;
+    const token = crypto.randomUUID();
+    this.activeScan = { id: jobId, token, until: now + ttlMs };
+    return token;
   }
 
-  async releaseScan(jobId: string): Promise<void> {
-    if (this.activeScan?.id === jobId) {
+  async releaseScan(jobId: string, token: string): Promise<void> {
+    if (this.activeScan?.id === jobId && this.activeScan.token === token) {
       this.activeScan = null;
     }
   }
@@ -277,10 +278,10 @@ export default {
       const shard = idx % 2 === 0 ? "scanner-0" : "scanner-1";
       const stub = env.SCANNER.get(env.SCANNER.idFromName(shard));
       let claimed: ClaimedScanJob | null = null;
-      let acquired = false;
+      let scanToken: string | null = null;
       try {
-        acquired = await stub.tryAcquireScan(body.id);
-        if (!acquired) {
+        scanToken = await stub.tryAcquireScan(body.id);
+        if (!scanToken) {
           msg.retry({ delaySeconds: 30 });
           continue;
         }
@@ -373,8 +374,8 @@ export default {
         if (nonRetryable) msg.ack();
         else msg.retry({ delaySeconds: Math.min(60 * msg.attempts, 600) });
       } finally {
-        if (acquired) {
-          await stub.releaseScan(body.id).catch(() => {});
+        if (scanToken) {
+          await stub.releaseScan(body.id, scanToken).catch(() => {});
         }
       }
     }

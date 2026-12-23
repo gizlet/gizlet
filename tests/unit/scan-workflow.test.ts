@@ -372,3 +372,21 @@ test("shadow mode keeps durable scan job even if queue send fails", async (t) =>
   assert.equal(jobs[0]!.status, "queued");
   assert.equal(jobs[0]!.mode, "shadow");
 });
+
+test("enforce mode atomically transitions release to scanning and persists durable scan job even if queue send fails", async (t) => {
+  const { env, pool, job } = await setup(t, "enforce");
+  (env as unknown as { SCAN: { send: () => Promise<void> } }).SCAN = {
+    send: async () => {
+      throw new Error("queue_unavailable");
+    },
+  };
+  const outcome = await handlePostCheckScan(env, job, [], fakeDeps(pool));
+  assert.equal(outcome, "scanning");
+  const rel = (await pool.query("SELECT status, scan_queued_at FROM releases WHERE repo = $1", [repo])).rows[0]!;
+  assert.equal(rel.status, "scanning");
+  assert.ok(rel.scan_queued_at);
+  const jobs = (await pool.query("SELECT status, mode FROM scan_jobs WHERE repo = $1", [repo])).rows;
+  assert.equal(jobs.length, 1);
+  assert.equal(jobs[0]!.status, "queued");
+  assert.equal(jobs[0]!.mode, "enforce");
+});
