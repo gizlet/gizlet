@@ -17,7 +17,7 @@ HTTP 200
 [Asserts]
 header "cache-control" contains "no-store"
 jsonpath "$.packages[0].report.judger_name" == "Firefly"
-jsonpath "$.packages[0].report.judger_version" == "1.0.0"
+jsonpath "$.packages[0].report.judger_version" == "2.0.0"
 jsonpath "$.packages[0].report.score" >= 0
 jsonpath "$.packages[0].report.score" <= 100
 jsonpath "$.packages[0].report.meta" not exists

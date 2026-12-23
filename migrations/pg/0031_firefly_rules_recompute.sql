@@ -46,8 +46,11 @@ INSERT INTO firefly_rule_config (rule, category, label, description, deduction, 
   ('Q405', 'store', 'Missing about page', 'Release metadata omits long-form about documentation', 5, true, '{}'::jsonb, 200)
 ON CONFLICT (rule) DO NOTHING;
 
--- Bump default judger_version for new Firefly jobs while leaving pull tracks at 1.0.0.
+-- Bump default judger_version for new Firefly jobs and upgrade unfinished queued/retry rows.
 ALTER TABLE gizlet_review_jobs ALTER COLUMN judger_version SET DEFAULT '2.0.0';
+UPDATE gizlet_review_jobs
+   SET judger_version = '2.0.0'
+ WHERE track = 'firefly' AND status IN ('queued', 'retry') AND judger_version <> '2.0.0';
 
 CREATE OR REPLACE FUNCTION quality_enqueue(
   k text,
