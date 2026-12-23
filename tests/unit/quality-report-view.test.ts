@@ -53,3 +53,25 @@ test("a pending or failed rerun keeps the previous effective result visible", ()
     assert.match(output, status === "pending" ? /In review/ : /Review failed/);
   }
 });
+
+test("quality report view renders composite score, scan badge, and track cards", () => {
+  const output = qualityReport.render({
+    ...data,
+    formula: { version: 2, mode: "weighted_mean_renorm", expression: "round(sum(s*w)/sum(w))" },
+    packages: [{
+      ...data.packages[0],
+      composite: { score: 82, grade: "B" },
+      scan: { verdict: "clean", engine: "clamav+yara-x", defs_version: "defs-1" },
+      tracks: {
+        firefly: { track: "firefly", label: "Firefly", mode: "push", weight: 0.5, status: "complete", report: { score: 70, grade: "C" } },
+        deep_ai: { track: "deep_ai", label: "Deep AI", mode: "pull", weight: 0.3, status: "complete", report: { score: 90, grade: "A" } },
+        device_perf: { track: "device_perf", label: "Device Perf", mode: "pull", weight: 0.2, status: "complete", report: { score: 100, grade: "A+" } },
+      },
+    }],
+  }, { lang: "en", search: "" }).toString();
+  assert.match(output, /82/);
+  assert.match(output, /Malware scan/);
+  assert.match(output, /Deep AI/);
+  assert.match(output, /Device Perf/);
+  assert.match(output, /Formula v2:/);
+});

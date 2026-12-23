@@ -8,6 +8,74 @@ const RESERVATION = 100;
 const ATTEMPTS = 3;
 const FIREFLY_TRACK = 'firefly';
 const FIREFLY_WORKER_ID = 'cf-queue:gizlet-quality';
+export const PULL_TRACKS = ['deep_ai', 'device_perf'] as const;
+export type PullTrack = (typeof PULL_TRACKS)[number];
+const PULL_LEASE_INTERVAL = '30 minutes';
+
+export function isPullTrack(value: unknown): value is PullTrack {
+  return value === 'deep_ai' || value === 'device_perf';
+}
+
+export interface QualityTrackConfig {
+  track: 'firefly' | 'deep_ai' | 'device_perf';
+  label: string;
+  description: string;
+  mode: 'push' | 'pull';
+  weight: number;
+  enabled: boolean;
+  sort_order: number;
+  updated_at: string;
+}
+
+export interface QualityFormulaConfig {
+  version: number;
+  mode: 'weighted_mean_renorm';
+  expression: string;
+  rank_factor_base: number;
+  rank_factor_span: number;
+  updated_by: string | null;
+  updated_at: string;
+  tracks: QualityTrackConfig[];
+}
+
+export interface PullClaimedJob {
+  job_id: string;
+  repo: string;
+  tag: string;
+  revision: number;
+  file: string;
+  target: string;
+  tier: string;
+  sha256: string;
+  track: PullTrack;
+  dry_run: boolean;
+  attempt: number;
+  object: string;
+  size: number;
+  download_url: string;
+  spec: unknown;
+  lease_expires_at: string;
+}
+
+export interface PullFinding {
+  rule: string;
+  severity: 'issue' | 'warning' | 'suggestion';
+  deduction: number;
+  evidence: string;
+  fix: string;
+}
+
+export interface PullSubmission {
+  job_id: string;
+  worker_id: string;
+  score: number;
+  grade: string;
+  summary: string;
+  findings: PullFinding[];
+  meta?: Record<string, unknown>;
+  judger_name?: string;
+  judger_version?: string;
+}
 interface Job {
   id: string; repo: string; tag: string; revision: number; file: string; target: string;
   tier: string; sha256: string; dry_run: boolean; attempts: number; judger_name: string; judger_version: string;
@@ -25,7 +93,7 @@ const currentPackage = `SELECT p.size,p.object,r.spec_json AS spec,
   WHERE j.id=$1 AND p.object IS NOT NULL AND p.size IS NOT NULL AND r.status='ready' AND r.mirrored
     AND g.visibility <> 'blocked' AND NOT EXISTS (
       SELECT 1 FROM gizlet_review_jobs newer WHERE newer.repo=j.repo AND newer.tag=j.tag AND newer.file=j.file
-        AND newer.revision=j.revision AND newer.dry_run=j.dry_run AND newer.seq>j.seq)`;
+        AND newer.revision=j.revision AND newer.track=j.track AND newer.dry_run=j.dry_run AND newer.seq>j.seq)`;
 
 /** Only dispatch persisted publication/manual jobs. Never discover old releases on a cron. */
 export async function dispatchQuality(env: Env, publication?: MirrorJob) {
@@ -108,4 +176,244 @@ export async function runQuality(env: Env, id: string, judge: typeof judgePackag
       WHERE id=$1 AND status='running' AND attempts=$2`,[id,attempt,retry ? 'retry' : 'failed',error,delay]);
     return retry ? delay+1 : null;
   }
+}
+
+export async function getQualityFormula(env: Env): Promise<QualityFormulaConfig> {
+  const db = pgWrite(env);
+  const [cfg, tracks] = await Promise.all([
+    queryOne<{
+      version: number;
+      mode: 'weighted_mean_renorm';
+      expression: string;
+      rank_factor_base: number;
+      rank_factor_span: number;
+      updated_by: string | null;
+      updated_at: Date | string;
+    }>(db, `SELECT version, mode, expression, rank_factor_base, rank_factor_span, updated_by, updated_at
+              FROM quality_formula_config WHERE id = 1`),
+    queryAll<{
+      track: 'firefly' | 'deep_ai' | 'device_perf';
+      label: string;
+      description: string;
+      mode: 'push' | 'pull';
+      weight: number;
+      enabled: boolean;
+      sort_order: number;
+      updated_at: Date | string;
+    }>(db, `SELECT track, label, description, mode, weight, enabled, sort_order, updated_at
+              FROM quality_tracks ORDER BY sort_order ASC, track ASC`),
+  ]);
+  return {
+    version: cfg ? Number(cfg.version) : 1,
+    mode: cfg?.mode ?? 'weighted_mean_renorm',
+    expression: cfg?.expression ?? 'round(sum(track.score * track.weight) / sum(track.weight)) over completed enabled tracks',
+    rank_factor_base: cfg ? Number(cfg.rank_factor_base) : 0.5,
+    rank_factor_span: cfg ? Number(cfg.rank_factor_span) : 0.5,
+    updated_by: cfg?.updated_by ?? 'system',
+    updated_at: cfg?.updated_at ? new Date(cfg.updated_at).toISOString() : new Date(0).toISOString(),
+    tracks: tracks.map((t) => ({
+      track: t.track,
+      label: t.label,
+      description: t.description,
+      mode: t.mode,
+      weight: Number(t.weight),
+      enabled: Boolean(t.enabled),
+      sort_order: Number(t.sort_order),
+      updated_at: new Date(t.updated_at).toISOString(),
+    })),
+  };
+}
+
+/** Claim queued/retryable pull-lane jobs (`deep_ai` or `device_perf`) with a 30-minute lease. */
+export async function claimPullQualityJobs(
+  env: Env,
+  track: PullTrack,
+  workerId: string,
+  limit = 1,
+): Promise<PullClaimedJob[]> {
+  const safeWorker = workerId.trim().slice(0, 120);
+  if (!safeWorker) return [];
+  const cap = Math.min(5, Math.max(1, Math.trunc(limit) || 1));
+  const dlBase = (env.DL_ORIGIN || 'https://dl.gizlet.io').replace(/\/$/, '');
+  return withTransaction(env, async (tx) => {
+    await tx.query(
+      `UPDATE gizlet_review_jobs
+          SET status = CASE WHEN attempts >= $1 THEN 'failed' ELSE 'retry' END,
+              stage = 'lease_expired',
+              error = 'lease_expired',
+              worker_id = NULL,
+              lease_expires_at = NULL,
+              updated_at = now(),
+              available_at = now(),
+              finished_at = CASE WHEN attempts >= $1 THEN now() END
+        WHERE track = $2 AND status = 'running'
+          AND COALESCE(lease_expires_at, updated_at + interval '${PULL_LEASE_INTERVAL}') < now()`,
+      [ATTEMPTS, track],
+    );
+    const out: PullClaimedJob[] = [];
+    for (let i = 0; i < cap; i++) {
+      const job = await queryOne<Job>(
+        tx,
+        `SELECT * FROM gizlet_review_jobs
+          WHERE track = $1 AND status IN ('queued', 'retry') AND available_at <= now()
+          ORDER BY seq ASC
+          LIMIT 1
+          FOR UPDATE SKIP LOCKED`,
+        [track],
+      );
+      if (!job) break;
+      const pkg = await queryOne<Input>(tx, currentPackage, [job.id]);
+      if (!pkg) {
+        await tx.query(
+          `UPDATE gizlet_review_jobs
+              SET status = 'stale', stage = 'stale', worker_id = NULL, lease_expires_at = NULL,
+                  finished_at = now(), updated_at = now(), error = 'package_changed'
+            WHERE id = $1`,
+          [job.id],
+        );
+        continue;
+      }
+      const updated = await queryOne<{ lease_expires_at: Date | string }>(
+        tx,
+        `UPDATE gizlet_review_jobs
+            SET status = 'running', stage = 'claimed', attempts = attempts + 1,
+                worker_id = $2, lease_expires_at = now() + interval '${PULL_LEASE_INTERVAL}',
+                started_at = now(), updated_at = now(), error = NULL
+          WHERE id = $1
+          RETURNING lease_expires_at`,
+        [job.id, safeWorker],
+      );
+      out.push({
+        job_id: job.id,
+        repo: job.repo,
+        tag: job.tag,
+        revision: job.revision,
+        file: job.file,
+        target: job.target,
+        tier: job.tier,
+        sha256: job.sha256,
+        track,
+        dry_run: Boolean(job.dry_run),
+        attempt: job.attempts + 1,
+        object: pkg.object,
+        size: Number(pkg.size),
+        download_url: `${dlBase}/${pkg.object.replace(/^\/+/, '')}`,
+        spec: pkg.spec,
+        lease_expires_at: updated ? new Date(updated.lease_expires_at).toISOString() : new Date().toISOString(),
+      });
+    }
+    return out;
+  });
+}
+
+export async function heartbeatPullQualityJob(
+  env: Env,
+  jobId: string,
+  workerId: string,
+): Promise<{ ok: boolean; lease_expires_at: string | null }> {
+  const safeWorker = workerId.trim().slice(0, 120);
+  if (!jobId || !safeWorker) return { ok: false, lease_expires_at: null };
+  const row = await queryOne<{ lease_expires_at: Date | string }>(
+    pgWrite(env),
+    `UPDATE gizlet_review_jobs
+        SET lease_expires_at = now() + interval '${PULL_LEASE_INTERVAL}',
+            updated_at = now()
+      WHERE id = $1 AND worker_id = $2 AND track IN ('deep_ai', 'device_perf') AND status = 'running'
+      RETURNING lease_expires_at`,
+    [jobId, safeWorker],
+  );
+  return row ? { ok: true, lease_expires_at: new Date(row.lease_expires_at).toISOString() } : { ok: false, lease_expires_at: null };
+}
+
+function validatePullFindings(track: PullTrack, score: number, grade: string, findings: unknown): PullFinding[] | null {
+  if (!Number.isInteger(score) || score < 0 || score > 100) return null;
+  if (grade !== gradeFor(score)) return null;
+  if (!Array.isArray(findings) || findings.length > 100) return null;
+  const cleaned: PullFinding[] = [];
+  let deductions = 0;
+  for (const item of findings) {
+    if (!item || typeof item !== 'object') return null;
+    const f = item as Record<string, unknown>;
+    const rule = typeof f.rule === 'string' ? f.rule.trim().slice(0, 64) : '';
+    const severity = f.severity;
+    const deduction = Number(f.deduction ?? 0);
+    const evidence = typeof f.evidence === 'string' ? f.evidence.trim().slice(0, 1000) : '';
+    const fix = typeof f.fix === 'string' ? f.fix.trim().slice(0, 1000) : '';
+    if (!rule || !/^[A-Za-z0-9_.:-]{1,64}$/.test(rule)) return null;
+    if (severity !== 'issue' && severity !== 'warning' && severity !== 'suggestion') return null;
+    if (!Number.isInteger(deduction) || deduction < 0 || deduction > 100) return null;
+    if (severity !== 'issue' && deduction !== 0) return null;
+    deductions += deduction;
+    cleaned.push({ rule, severity, deduction, evidence, fix });
+  }
+  if (track === 'deep_ai' && score !== Math.max(0, 100 - deductions)) return null;
+  return cleaned;
+}
+
+export async function submitPullQualityResult(
+  env: Env,
+  input: PullSubmission,
+): Promise<{ applied: boolean; status?: 'complete' | 'stale' | 'rejected'; reason?: string }> {
+  const safeWorker = input.worker_id.trim().slice(0, 120);
+  if (!input.job_id || !safeWorker) return { applied: false, status: 'rejected', reason: 'invalid_worker' };
+  const summary = typeof input.summary === 'string' ? input.summary.trim().slice(0, 1000) : '';
+  const judgerName = typeof input.judger_name === 'string' && input.judger_name.trim()
+    ? input.judger_name.trim().slice(0, 64)
+    : null;
+  const judgerVersion = typeof input.judger_version === 'string' && input.judger_version.trim()
+    ? input.judger_version.trim().slice(0, 32)
+    : null;
+  const meta = input.meta && typeof input.meta === 'object' && !Array.isArray(input.meta)
+    ? input.meta
+    : {};
+  const metaJson = JSON.stringify({ ...meta, track: undefined, worker_id: safeWorker });
+  if (metaJson.length > 16_384) return { applied: false, status: 'rejected', reason: 'invalid_review' };
+
+  return withTransaction(env, async (tx) => {
+    const job = await queryOne<Job>(
+      tx,
+      `SELECT * FROM gizlet_review_jobs
+        WHERE id = $1 AND worker_id = $2 AND track IN ('deep_ai', 'device_perf') AND status = 'running'
+        FOR UPDATE`,
+      [input.job_id, safeWorker],
+    );
+    if (!job) return { applied: false, status: 'rejected', reason: 'job_not_claimed' };
+    const track = job.track as PullTrack;
+    const findings = validatePullFindings(track, input.score, input.grade, input.findings);
+    if (!findings) return { applied: false, status: 'rejected', reason: 'invalid_review' };
+
+    const current = await queryOne<Input>(tx, `${currentPackage} FOR SHARE OF p, r, g`, [job.id]);
+    if (!current) {
+      await tx.query(
+        `UPDATE gizlet_review_jobs
+            SET status = 'stale', stage = 'stale', lease_expires_at = NULL,
+                finished_at = now(), updated_at = now(), error = 'package_changed'
+          WHERE id = $1`,
+        [job.id],
+      );
+      return { applied: false, status: 'stale', reason: 'package_changed' };
+    }
+    await tx.query(
+      `INSERT INTO gizlet_reviews (job_id, score, grade, summary, findings, meta)
+       VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb)`,
+      [
+        job.id,
+        input.score,
+        input.grade,
+        summary,
+        JSON.stringify(findings),
+        JSON.stringify({ ...meta, track, worker_id: safeWorker }),
+      ],
+    );
+    await tx.query(
+      `UPDATE gizlet_review_jobs
+          SET status = 'complete', stage = 'complete', lease_expires_at = NULL,
+              finished_at = now(), updated_at = now(),
+              judger_name = COALESCE($2, judger_name),
+              judger_version = COALESCE($3, judger_version)
+        WHERE id = $1`,
+      [job.id, judgerName, judgerVersion],
+    );
+    return { applied: true, status: 'complete' };
+  });
 }

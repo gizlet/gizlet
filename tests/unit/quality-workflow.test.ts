@@ -1,7 +1,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Env } from '../../src/env.ts';
-import { dispatchQuality, runQuality } from '../../src/quality-jobs.ts';
+import {
+  claimPullQualityJobs,
+  dispatchQuality,
+  getQualityFormula,
+  heartbeatPullQualityJob,
+  runQuality,
+  submitPullQualityResult,
+} from '../../src/quality-jobs.ts';
 import { getQualityReport, qualityBadge, submitAppeal } from '../../src/quality-report.ts';
 import { createTestPg, seedUser, testEnv } from './pg-test.ts';
 
@@ -156,4 +163,90 @@ test('firefly lane tracks leases, reclaims expired runs, and ignores non-firefly
   assert.equal(done.status,'complete');
   assert.equal(done.worker_id,'cf-queue:gizlet-quality');
   assert.equal(done.lease_expires_at,null);
+});
+
+test('multi-track scoring renormalizes weights, isolates tracks, and serves pull claim/heartbeat/submit', async t => {
+  const {env,pool,ready,status}=await setup(t);
+  await ready();
+  await pool.query(`UPDATE releases SET scan='clean', scan_report='{"engine":"clamav+yara-x","defs_version":"defs-1","scanned_at":"2026-12-23T08:00:00Z"}'::jsonb WHERE repo=$1`,[repo]);
+
+  const fireflyId=(await pool.query(`SELECT quality_enqueue($1,$2,1,$3,$4,'staff',false,'firefly') AS id`,[repo,tag,file,digest])).rows[0].id as string;
+  const deepId=(await pool.query(`SELECT quality_enqueue($1,$2,1,$3,$4,'staff',false,'deep_ai') AS id`,[repo,tag,file,digest])).rows[0].id as string;
+  const perfId=(await pool.query(`SELECT quality_enqueue($1,$2,1,$3,$4,'staff',false,'device_perf') AS id`,[repo,tag,file,digest])).rows[0].id as string;
+  assert.notEqual(fireflyId,deepId);
+  assert.notEqual(deepId,perfId);
+
+  // Run Firefly (70, weight 0.5) -> composite must remain 70 when only Firefly completed.
+  await runQuality(env,fireflyId,judge);
+  let composite=(await pool.query(`SELECT score, grade FROM quality_scores WHERE repo=$1`,[repo])).rows[0];
+  assert.equal(composite.score,70);
+  assert.equal(composite.grade,'C');
+
+  // Claim Deep AI via pull API (must ignore device_perf and firefly).
+  const deepClaim=await claimPullQualityJobs(env,'deep_ai','mac-codex-1',2);
+  assert.equal(deepClaim.length,1);
+  assert.equal(deepClaim[0]!.job_id,deepId);
+  assert.equal((await heartbeatPullQualityJob(env,deepId,'wrong-worker')).ok,false);
+  assert.equal((await heartbeatPullQualityJob(env,deepId,'mac-codex-1')).ok,true);
+
+  // Bad deduction math for deep_ai must be rejected without completing the job.
+  const bad=await submitPullQualityResult(env,{
+    job_id:deepId,worker_id:'mac-codex-1',score:90,grade:'A',summary:'bad math',findings:[],
+  });
+  assert.equal(bad.applied,false);
+  assert.equal(bad.reason,'invalid_review');
+
+  // Valid Deep AI (90, weight 0.3): round((70*0.5 + 90*0.3) / 0.8) = 78 ('C').
+  const okDeep=await submitPullQualityResult(env,{
+    job_id:deepId,worker_id:'mac-codex-1',score:90,grade:'A',summary:'Looks great in Docker',
+    findings:[{rule:'D201',severity:'issue',deduction:10,evidence:'Minor UI overlap',fix:'Add 4px padding'}],
+    judger_name:'CodexDeep',judger_version:'2.0.0',
+  });
+  assert.equal(okDeep.applied,true);
+  composite=(await pool.query(`SELECT score, grade FROM quality_scores WHERE repo=$1`,[repo])).rows[0];
+  assert.equal(composite.score,78);
+  assert.equal(composite.grade,'C');
+
+  // Appeals on Firefly findings stay valid even after a newer Deep AI job completes.
+  await seedUser(pool,'bob');
+  const appeal=await submitAppeal(env,repo,'bob',fireflyId,'Q101','still appealable');
+  assert.ok(appeal);
+
+  // Claim and submit Device Perf (100, weight 0.2): round((35 + 27 + 20) / 1.0) = 82 ('B').
+  const perfClaim=await claimPullQualityJobs(env,'device_perf','r36-bench-1',1);
+  assert.equal(perfClaim.length,1);
+  assert.equal(perfClaim[0]!.job_id,perfId);
+  const okPerf=await submitPullQualityResult(env,{
+    job_id:perfId,worker_id:'r36-bench-1',score:100,grade:'A+',summary:'Locked 60 fps on R36',
+    findings:[],meta:{avg_fps:59.8,p99_ms:17.2},
+  });
+  assert.equal(okPerf.applied,true);
+  assert.equal((await status(perfId)).status,'complete');
+  composite=(await pool.query(`SELECT score, grade FROM quality_scores WHERE repo=$1`,[repo])).rows[0];
+  assert.equal(composite.score,82);
+  assert.equal(composite.grade,'B');
+
+  // Public report includes composite, formula, scan summary, and all 3 track cards.
+  const report=await getQualityReport(env,repo);
+  assert.ok(report);
+  const pkg=report.packages[0]!;
+  assert.equal(pkg.composite?.score,82);
+  assert.equal(pkg.composite?.grade,'B');
+  assert.equal(pkg.tracks?.firefly.report?.score,70);
+  assert.equal(pkg.tracks?.deep_ai.report?.score,90);
+  assert.equal(pkg.tracks?.device_perf.report?.score,100);
+  assert.equal(pkg.scan?.verdict,'clean');
+  assert.match(qualityBadge(pkg),/B · 82/);
+
+  // Updating formula weights + rank factor curve refreshes composite score and gizlet_quality_rank.
+  await pool.query(`UPDATE quality_tracks SET weight=CASE track WHEN 'firefly' THEN 0.2 WHEN 'deep_ai' THEN 0.3 WHEN 'device_perf' THEN 0.5 END`);
+  await pool.query(`UPDATE quality_formula_config SET version=2, rank_factor_base=0.6, rank_factor_span=0.4 WHERE id=1`);
+  await pool.query(`SELECT refresh_all_gizlet_quality_ranks()`);
+  const formula=await getQualityFormula(env);
+  assert.equal(formula.version,2);
+  // round((70*0.2 + 90*0.3 + 100*0.5)/1.0) = round(14 + 27 + 50) = 91 ('A')
+  const rank=(await pool.query(`SELECT score, grade, factor FROM gizlet_quality_rank WHERE repo=$1 AND mode='web-stable'`,[repo])).rows[0];
+  assert.equal(rank.score,91);
+  assert.equal(rank.grade,'A');
+  assert.ok(Math.abs(Number(rank.factor) - (0.6 + 0.4 * 91 / 100)) < 1e-6);
 });
