@@ -237,7 +237,9 @@ function qualityCatalogSql(
                    AND pending_job.file = p.file AND pending_job.sha256 = p.sha256
                    AND NOT pending_job.dry_run AND pending_job.status IN ('queued', 'running', 'retry')
               ) OR (current_quality.score IS NULL AND previous_quality.score IS NOT NULL)) AS pending,
-             (0.5 + COALESCE(current_quality.score, previous_quality.score)::double precision / 200.0) AS factor
+             (COALESCE((SELECT rank_factor_base FROM quality_formula_config WHERE id = 1), 0.5)
+               + COALESCE((SELECT rank_factor_span FROM quality_formula_config WHERE id = 1), 0.5)
+               * COALESCE(current_quality.score, previous_quality.score)::double precision / 100.0) AS factor
         FROM releases current_release
         JOIN packages p
           ON p.repo = current_release.repo AND p.tag = current_release.tag AND p.revision = current_release.revision

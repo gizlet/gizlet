@@ -184,6 +184,14 @@ import { canonicalCategory, GENRES, INSTALLER, LAUNCHER } from "./categories";
 import { CATEGORIES, CHANNELS, DISCOVERY_KINDS, GAME_PLATFORMS, IndexError, KINDS, parseSplitBody, parseSplitQuery, storedSpec, type Category, type Channel, type GamePlatform, type Kind, type Tier } from "./schema";
 import { asJson, fromMs, isGizletDeletedError, isPgCode, pgRead, pgWrite, queryAll, queryExec, queryOne, toMs, withTransaction } from "./pg";
 import { getQualityReport, qualityBadge, submitAppeal } from "./quality-report.ts";
+import {
+  claimPullQualityJobs,
+  getQualityFormula,
+  heartbeatPullQualityJob,
+  isPullTrack,
+  QUALITY_RULE_ID_RE,
+  submitPullQualityResult,
+} from "./quality-jobs.ts";
 
 export const VERSION = "2.5.0";
 
@@ -704,6 +712,99 @@ async function gizletOr404(c: C): Promise<{ gizlet: GizletRow } | { error: Respo
 }
 
 const GIZLET = `/api/v1/gizlets/${KEY}`;
+
+async function tokensEqual(a: string, b: string): Promise<boolean> {
+  const enc = new TextEncoder();
+  const [da, db] = await Promise.all([
+    crypto.subtle.digest("SHA-256", enc.encode(a)),
+    crypto.subtle.digest("SHA-256", enc.encode(b)),
+  ]);
+  const x = new Uint8Array(da);
+  const y = new Uint8Array(db);
+  if (x.length !== y.length) return false;
+  let diff = 0;
+  for (let i = 0; i < x.length; i++) diff |= x[i]! ^ y[i]!;
+  return diff === 0;
+}
+
+async function requireRunnerToken(c: C): Promise<Response | null> {
+  const expected = c.env.QUALITY_RUNNER_TOKEN;
+  if (!expected) return apiError(c, 404, "not_found", "Quality runner API is not enabled");
+  const supplied = /^Bearer\s+(\S+)$/i.exec(c.req.header("authorization") ?? "")?.[1] ?? "";
+  if (!supplied || !(await tokensEqual(supplied, expected))) {
+    return apiError(c, 401, "unauthorized", "Invalid runner token");
+  }
+  return null;
+}
+
+api.get("/api/v1/quality/formula", async (c) => {
+  const formula = await getQualityFormula(c.env);
+  return c.json(formula, 200, noStore);
+});
+
+api.post("/api/v1/runner/quality/claim", async (c) => {
+  const denied = await requireRunnerToken(c);
+  if (denied) return denied;
+  if (c.env.READ_ONLY_MAINTENANCE === "1") return apiError(c, 503, "maintenance", "Read-only maintenance");
+  const body = (await jsonBody(c)) ?? {};
+  const track = body.track;
+  const workerId = typeof body.worker_id === "string" ? body.worker_id.trim() : "";
+  const limit = Number(body.limit ?? 1);
+  if (!isPullTrack(track) || !workerId || workerId.length > 120) {
+    return apiError(c, 400, "bad_request", "track (deep_ai | device_perf) and worker_id are required");
+  }
+  const jobs = await claimPullQualityJobs(c.env, track, workerId, Number.isFinite(limit) ? limit : 1);
+  return c.json({ jobs }, 200, noStore);
+});
+
+api.post("/api/v1/runner/quality/heartbeat", async (c) => {
+  const denied = await requireRunnerToken(c);
+  if (denied) return denied;
+  if (c.env.READ_ONLY_MAINTENANCE === "1") return apiError(c, 503, "maintenance", "Read-only maintenance");
+  const body = (await jsonBody(c)) ?? {};
+  const jobId = typeof body.job_id === "string" ? body.job_id.trim() : "";
+  const workerId = typeof body.worker_id === "string" ? body.worker_id.trim() : "";
+  const attempt = Number(body.attempt);
+  if (!jobId || !workerId || !Number.isInteger(attempt) || attempt < 1) {
+    return apiError(c, 400, "bad_request", "job_id, worker_id, and positive integer attempt are required");
+  }
+  const res = await heartbeatPullQualityJob(c.env, jobId, workerId, attempt);
+  return res.ok ? c.json(res, 200, noStore) : apiError(c, 409, "not_claimed", "Job is not actively claimed by this worker");
+});
+
+api.post("/api/v1/runner/quality/submit", async (c) => {
+  const denied = await requireRunnerToken(c);
+  if (denied) return denied;
+  if (c.env.READ_ONLY_MAINTENANCE === "1") return apiError(c, 503, "maintenance", "Read-only maintenance");
+  const body = (await jsonBody(c)) ?? {};
+  const jobId = typeof body.job_id === "string" ? body.job_id.trim() : "";
+  const workerId = typeof body.worker_id === "string" ? body.worker_id.trim() : "";
+  const attempt = Number(body.attempt);
+  const score = Number(body.score);
+  const grade = typeof body.grade === "string" ? body.grade.trim() : "";
+  const summary = typeof body.summary === "string" ? body.summary : "";
+  const findings = Array.isArray(body.findings) ? body.findings : [];
+  if (!jobId || !workerId || !Number.isInteger(attempt) || attempt < 1 || !Number.isInteger(score) || !grade) {
+    return apiError(c, 400, "bad_request", "job_id, worker_id, positive integer attempt, integer score, and grade are required");
+  }
+  const res = await submitPullQualityResult(c.env, {
+    job_id: jobId,
+    worker_id: workerId,
+    attempt,
+    score,
+    grade,
+    summary,
+    findings,
+    meta: body.meta && typeof body.meta === "object" && !Array.isArray(body.meta) ? (body.meta as Record<string, unknown>) : {},
+    judger_name: typeof body.judger_name === "string" ? body.judger_name : undefined,
+    judger_version: typeof body.judger_version === "string" ? body.judger_version : undefined,
+  });
+  if (!res.applied) {
+    const status = res.status === "stale" ? 409 : res.reason === "invalid_review" ? 400 : 409;
+    return apiError(c, status, res.reason ?? "rejected", "Review submission rejected");
+  }
+  return c.json(res, 200, noStore);
+});
 
 api.get(`${GIZLET}/review`, async (c) => {
   const r = ref(c);
@@ -1386,7 +1487,7 @@ api.post(`${GIZLET}/manage/review/appeals`, (c) => hostedCall(c, "publish", asyn
   const { repo, author } = await qualityOwner(c, caller);
   const body = await jsonBody(c);
   const { job_id: job, rule, message } = body ?? {};
-  if (typeof job !== "string" || job.length > 80 || typeof rule !== "string" || !/^Q[0-9]{3}$/.test(rule) ||
+  if (typeof job !== "string" || job.length > 80 || typeof rule !== "string" || !QUALITY_RULE_ID_RE.test(rule) ||
       typeof message !== "string" || !message.trim() || message.length > 2000 || message.includes("\0")) {
     return apiError(c, 400, "bad_request", "Provide the review ID, rule and 1–2000 characters of explanation");
   }

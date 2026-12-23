@@ -10,6 +10,8 @@ export interface Env {
   AI?: Ai;
   QUALITY_RANK?: string;
   QUALITY_DAILY_NEURONS?: string;
+  /** Shared bearer token for external pull quality runners (`deep_ai`, `device_perf`). Endpoints return 404 when unset. */
+  QUALITY_RUNNER_TOKEN?: string;
   /** Strong-consistency Neon Postgres via Hyperdrive (caching disabled): auth, writes, transactions, crons. */
   HYPERDRIVE: Hyperdrive;
   /** Short-TTL cached Neon Postgres via Hyperdrive: anonymous public read-only SELECT queries. */
