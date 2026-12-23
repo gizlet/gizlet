@@ -260,13 +260,36 @@ export default {
           const pkg = claimed.packages[i]!;
           const out = await scanOnePackage(env, stub, claimed.id, pkg, i);
           packageVerdicts.push({ sha256: pkg.sha256, verdict: out.verdict, report: out.report });
-          if (out.verdict === "infected") worst = "infected";
-          else if (out.verdict === "review" && worst === "clean") worst = "review";
           allFindings.push(...out.report.findings);
           filesScanned += out.report.files_scanned;
           squashfsUnpacked += out.report.squashfs_unpacked;
           engine = out.report.engine;
+          if (out.verdict === "infected") {
+            // Commit confirmed malware immediately so a subsequent corrupt artifact cannot discard it.
+            await env.GIZLET.completeScan({
+              job_id: claimed.id,
+              repo: claimed.repo,
+              tag: claimed.tag,
+              revision: claimed.revision,
+              verdict: "infected",
+              report: {
+                engine,
+                defs_version: defsVersion,
+                duration_ms: Date.now() - startedAt,
+                files_scanned: filesScanned,
+                squashfs_unpacked: squashfsUnpacked,
+                findings: allFindings.slice(0, 100),
+                scanned_at: new Date().toISOString(),
+              },
+              package_verdicts: packageVerdicts,
+            });
+            msg.ack();
+            claimed = null;
+            break;
+          }
+          if (out.verdict === "review" && worst === "clean") worst = "review";
         }
+        if (!claimed) continue;
 
         // If full ClamAV defs are not synced yet, keep verdict non-authoritative by retrying once synced
         // unless high-confidence YARA actually caught malware.

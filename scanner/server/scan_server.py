@@ -163,8 +163,8 @@ def safe_extract_zip(archive: Path, dest: Path, budget: list[int]) -> int:
     return count
 
 
-def list_regular_squashfs_entries(archive: Path) -> list[str]:
-    """Allowlist strictly regular file paths inside a SquashFS image using Bookworm-supported flags."""
+def list_regular_squashfs_entries(archive: Path, budget: list[int]) -> list[str]:
+    """Allowlist regular file paths and enforce entry/byte budgets BEFORE extraction."""
     res = subprocess.run(
         ["unsquashfs", "-lln", str(archive)],
         stdout=subprocess.PIPE,
@@ -176,6 +176,8 @@ def list_regular_squashfs_entries(archive: Path) -> list[str]:
     if res.returncode != 0:
         raise ValueError("unsquashfs_list_failed")
     included: list[str] = []
+    est_entries = 0
+    est_bytes = 0
     for line in res.stdout.splitlines():
         if not line or line[0] != "-":
             continue
@@ -189,6 +191,16 @@ def list_regular_squashfs_entries(archive: Path) -> list[str]:
             continue
         if not raw_path or "\n" in raw_path or raw_path.startswith("/") or ".." in Path(raw_path).parts:
             continue
+        try:
+            file_size = max(0, int(parts[2]))
+        except ValueError:
+            raise ValueError("unsquashfs_list_invalid")
+        est_entries += 1
+        est_bytes += file_size
+        if budget[0] + est_entries > MAX_ENTRIES:
+            raise ValueError("too_many_entries")
+        if budget[1] + est_bytes > MAX_UNPACKED_BYTES:
+            raise ValueError("unpacked_limit_exceeded")
         included.append(raw_path)
     return included
 
@@ -225,7 +237,7 @@ def unpack_squashfs_recursive(
             continue
         idx = counter[0]
         counter[0] += 1
-        included = list_regular_squashfs_entries(path)
+        included = list_regular_squashfs_entries(path, budget)
         unpacked += 1
         if not included:
             continue
