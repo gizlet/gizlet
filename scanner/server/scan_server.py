@@ -122,7 +122,7 @@ def ensure_clamd() -> bool:
             stderr=subprocess.DEVNULL,
         )
         sock = Path("/var/run/clamav/clamd.ctl")
-        for _ in range(90):
+        for _ in range(180):
             if sock.exists():
                 return True
             if _clamd_proc.poll() is not None:
@@ -514,6 +514,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if self.path == "/defs/reload":
             with _DefsWriteLock():
                 ready = reload_clamd()
+                has_db = has_clamav_db()
+            if has_db and not ready:
+                tail = ""
+                try:
+                    tail = Path("/var/log/clamav/clamd.log").read_text("utf-8", errors="replace")[-500:]
+                except OSError:
+                    pass
+                self._json(500, {"ok": False, "clamav_ready": False, "error": "clamd_reload_failed", "detail": tail})
+                return
             self._json(200, {"ok": True, "clamav_ready": ready})
             return
 
