@@ -254,7 +254,7 @@ test("awesome flag filters without touching marks/score, mark=awesome stays no-o
     const p3 = await listGizlets(env, { channel: "stable", sort: "newest", limit: 2, cursor: cur2 });
     assert.deepEqual(p3, []);
 
-    // featured.platform_awesome_counts includes all 13 GAME_PLATFORMS + service + launcher + installer
+    // featured.platform_awesome_counts includes all 36 GAME_PLATFORMS + service + launcher + installer
     const feat = await featured(env, { target: TARGET, tier: "lite" }, "stable");
     assert.equal(Object.keys(feat.platform_awesome_counts).length, GAME_PLATFORMS.length + 3);
     assert.equal(feat.platform_awesome_counts.launcher, 0);

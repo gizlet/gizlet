@@ -104,8 +104,12 @@ test("Explore Games and Apps platform filter bars work across all 4 locales and 
       const bar = page.locator(".explore-platforms");
       await expect(bar).toBeVisible();
       await expect(bar.getByRole("link", { name: new RegExp(`^${allLabel}`) })).toHaveAttribute("aria-current", "page");
-      await expect(bar.getByRole("link")).toHaveCount(13); // All + 12 platforms (PortMaster hidden)
-      for (const label of [nativeLabel, portLabel, "NES", "SNES", "GB", "GBA", "PCE", "WSwan", "PSP", "DC", "NAOMI", "Atomiswave"]) {
+      await expect(bar.getByRole("link")).toHaveCount(36); // All + 35 platforms (PortMaster hidden)
+      for (const label of [
+        nativeLabel, portLabel, "NES", "SNES", "GB", "GBA", "PCE", "WSwan", "PSP", "DC", "NAOMI", "Atomiswave",
+        "FBNeo", "Neo Geo", "MAME", "MD", "SMS", "GG", "32X", "Sega CD", "Saturn", "PSX", "N64", "NDS",
+        "Atari 2600", "Lynx", "NGP", "MSX", "VB", "G&W", "PICO-8", "DOS", "J2ME", "OpenBOR", "EasyRPG",
+      ]) {
         await expect(bar).toContainText(label);
       }
       await expect(bar).not.toContainText("PortMaster");
@@ -124,7 +128,7 @@ test("Explore Games and Apps platform filter bars work across all 4 locales and 
   await page.getByRole("navigation", { name: "Categories" }).getByRole("link", { name: /^Apps/ }).click();
   await expect(page).toHaveURL(/kind=app&category=app$/);
   await expect(bar).toBeVisible();
-  await expect(bar.getByRole("link")).toHaveCount(13);
+  await expect(bar.getByRole("link")).toHaveCount(36);
   await bar.getByRole("link", { name: /^Native/ }).click();
   await expect(page).toHaveURL(/kind=app&category=app&platform=native$/);
 
@@ -143,7 +147,7 @@ test("Explore Games and Apps platform filter bars work across all 4 locales and 
     const panel = page.getByRole("dialog", { name: "Filters" });
     await expect(panel.getByRole("button", { name: "Port", exact: true })).toBeVisible();
     await expect(panel.getByRole("button", { name: "PortMaster" })).toHaveCount(0);
-    await expect(panel.getByRole("group", { name: "Platforms" }).getByRole("button")).toHaveCount(13);
+    await expect(panel.getByRole("group", { name: "Platforms" }).getByRole("button")).toHaveCount(36);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
     await panel.locator("[data-close]").click();
     await expect(panel).toBeHidden();

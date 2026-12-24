@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import { test } from "node:test";
 import type { Pool } from "pg";
 import { checkPackage, manifestMismatches } from "../../src/check.ts";
@@ -15,7 +16,8 @@ import {
 import { isListed } from "../../src/fame.ts";
 import { LOCALES, MESSAGES } from "../../src/i18n.ts";
 import { resolvePackageRuntimes, validateSpecDependencies } from "../../src/runtimes.ts";
-import { GAME_PLATFORMS, parseGizletToml, sameSpec } from "../../src/schema.ts";
+import { GAME_PLATFORMS, parseGizletToml, platformAlias, sameSpec } from "../../src/schema.ts";
+import { modelFor } from "../../public/static/app/galerie/models.js";
 import { render as renderAccount } from "../../public/static/app/views/account.js";
 import { render as renderExplore } from "../../public/static/app/views/explore.js";
 import { render as renderGizlet } from "../../public/static/app/views/gizlet.js";
@@ -148,6 +150,29 @@ test("schema 3: app platform, runner, runtimes, args, payload rules and backward
     "dc",
     "naomi",
     "atomiswave",
+    "fbneo",
+    "neogeo",
+    "mame",
+    "md",
+    "sms",
+    "gg",
+    "sega32x",
+    "segacd",
+    "saturn",
+    "psx",
+    "n64",
+    "nds",
+    "atari2600",
+    "lynx",
+    "ngp",
+    "msx",
+    "vb",
+    "gw",
+    "pico8",
+    "dos",
+    "j2me",
+    "openbor",
+    "easyrpg",
   ]);
   for (const p of GAME_PLATFORMS) {
     const parsed = parseGizletToml(`
@@ -989,6 +1014,15 @@ test("platform NULL defaults to native on all kind = app, exploreFacets/exploreD
       assert.match(exploreHtml, /platform=dc/, lang);
       assert.match(exploreHtml, /platform=naomi/, lang);
       assert.match(exploreHtml, /platform=atomiswave/, lang);
+      for (const added of [
+        "fbneo", "neogeo", "mame",
+        "md", "sms", "gg", "sega32x", "segacd", "saturn",
+        "psx", "n64", "nds",
+        "atari2600", "lynx", "ngp", "msx", "vb", "gw", "pico8",
+        "dos", "j2me", "openbor", "easyrpg",
+      ]) {
+        assert.match(exploreHtml, new RegExp(`platform=${added}(?:&amp;|")`), `${lang}: ${added}`);
+      }
 
       const exploreAppsHtml = String(
         renderExplore(
@@ -1212,5 +1246,94 @@ test("platform NULL defaults to native on all kind = app, exploreFacets/exploreD
     }
   } finally {
     await db.close();
+  }
+});
+
+test("platformAlias maps common handheld and directory aliases to canonical platform IDs", () => {
+  const cases: Array<[string, string]> = [
+    ["fc", "nes"],
+    ["famicom", "nes"],
+    ["红白机", "nes"],
+    ["紅白機", "nes"],
+    ["sfc", "snes"],
+    ["超任", "snes"],
+    ["gbc", "gb"],
+    ["gameboy", "gb"],
+    ["gameboycolor", "gb"],
+    ["gameboyadvance", "gba"],
+    ["pcengine", "pce"],
+    ["pc-engine", "pce"],
+    ["wonderswan", "wswan"],
+    ["wsc", "wswan"],
+    ["wonderswancolor", "wswan"],
+    ["dreamcast", "dc"],
+    ["playstationportable", "psp"],
+    ["cps1", "fbneo"],
+    ["cps2", "fbneo"],
+    ["cps3", "fbneo"],
+    ["arcade", "fbneo"],
+    ["varcade", "fbneo"],
+    ["fba", "fbneo"],
+    ["fbalpha", "fbneo"],
+    ["neo-geo", "neogeo"],
+    ["megadrive", "md"],
+    ["mega-drive", "md"],
+    ["genesis", "md"],
+    ["sega-genesis", "md"],
+    ["mastersystem", "sms"],
+    ["master-system", "sms"],
+    ["gamegear", "gg"],
+    ["game-gear", "gg"],
+    ["32x", "sega32x"],
+    ["sega-32x", "sega32x"],
+    ["megacd", "segacd"],
+    ["mega-cd", "segacd"],
+    ["sega-cd", "segacd"],
+    ["segasaturn", "saturn"],
+    ["sega-saturn", "saturn"],
+    ["ps1", "psx"],
+    ["ps", "psx"],
+    ["psone", "psx"],
+    ["playstation", "psx"],
+    ["nintendo64", "n64"],
+    ["nintendo-64", "n64"],
+    ["ds", "nds"],
+    ["nintendods", "nds"],
+    ["nintendo-ds", "nds"],
+    ["atari-2600", "atari2600"],
+    ["2600", "atari2600"],
+    ["atarilynx", "lynx"],
+    ["atari-lynx", "lynx"],
+    ["ngpc", "ngp"],
+    ["neogeopocket", "ngp"],
+    ["neogeo-pocket", "ngp"],
+    ["msx1", "msx"],
+    ["msx2", "msx"],
+    ["msx2+", "msx"],
+    ["virtualboy", "vb"],
+    ["virtual-boy", "vb"],
+    ["gameandwatch", "gw"],
+    ["game-and-watch", "gw"],
+    ["pico-8", "pico8"],
+    ["dosbox", "dos"],
+    ["msdos", "dos"],
+    ["ms-dos", "dos"],
+    ["java", "j2me"],
+  ];
+  for (const [alias, canonical] of cases) {
+    assert.equal(platformAlias(alias), canonical, alias);
+    assert.ok((GAME_PLATFORMS as readonly string[]).includes(canonical), canonical);
+  }
+  assert.equal(platformAlias("unknown-plat"), "unknown-plat");
+  assert.equal(platformAlias(undefined), undefined);
+});
+
+test("gallery modelFor registers every platform with a valid spotlight color and existing mesh file", () => {
+  const signal = new AbortController().signal;
+  for (const platform of GAME_PLATFORMS) {
+    const model = modelFor(platform, signal);
+    assert.match(model.color, /^\d+,\d+,\d+$/, platform);
+    const meshUrl = new URL(`../../public/static/museum/platforms/${model.meshId}.mesh`, import.meta.url);
+    assert.ok(existsSync(meshUrl), `${platform} -> ${model.meshId}.mesh`);
   }
 });

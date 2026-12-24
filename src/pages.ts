@@ -39,7 +39,7 @@ import { artKey } from "./mirror";
 import { renderMarkdown } from "./markdown";
 import { AWAITING_APPROVAL } from "./registry";
 import { isHostedKey } from "./repo";
-import { BUTTONS, CATEGORIES, DISCOVERY_KINDS, GAME_PLATFORMS, packageDependencies, platformOf, storedSpec, type Category, type Channel, type Control, type GamePlatform, type Kind, type Tier } from "./schema";
+import { BUTTONS, CATEGORIES, DISCOVERY_KINDS, GAME_PLATFORMS, packageDependencies, platformAlias, platformOf, storedSpec, type Category, type Channel, type Control, type GamePlatform, type Kind, type Tier } from "./schema";
 import { localized } from "../public/static/app/text.js";
 import { SORTS } from "../public/static/app/views/explore.js";
 
@@ -95,21 +95,6 @@ const EXPLORE_PLATFORMS = GAME_PLATFORMS.filter((id) => id !== "portmaster");
 
 /** Explore's orders (views/explore.js), the first the default. */
 type Sort = Extract<ListSort, "default" | "quality" | "likes" | "updated" | "downloads" | "comments">;
-
-/** Aliases used by the handheld. GBC and GB share one catalog. */
-function platformAlias(value?: string) {
-  switch (value) {
-    case "fc": case "famicom": case "红白机": case "紅白機": return "nes";
-    case "sfc": case "超任": return "snes";
-    case "gbc": case "gameboy": case "gameboycolor": return "gb";
-    case "gameboyadvance": return "gba";
-    case "pcengine": case "pc-engine": return "pce";
-    case "wonderswan": return "wswan";
-    case "dreamcast": return "dc";
-    case "playstationportable": return "psp";
-    default: return value;
-  }
-}
 
 /** Explore's filters from its query; anything it does not know is left out. */
 function exploreFilters(query: Record<string, string | undefined>) {
