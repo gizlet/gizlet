@@ -47,6 +47,7 @@ launch_worker() {
   local deadline
   pnpm exec wrangler dev --local --port "$PORT" --inspector-port 0 --ip 127.0.0.1 --local-upstream "localhost:$PORT" --persist-to "$STATE/wrangler" --show-interactive-dev-session=false --log-level info \
     --var DEV_HOST_OVERRIDE:1 \
+    --var SCAN_MODE:shadow \
     --var "SITE_ORIGIN:$SITE" \
     --var "DL_ORIGIN:$SITE/assets" \
     --var "GITHUB_WEB:$FIXTURE" \
