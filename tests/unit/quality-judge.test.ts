@@ -273,3 +273,27 @@ test("Linux managed .dll assemblies and unconfirmed Java versions do not trigger
   assert.equal(q101?.deduction, 0);
   assert.equal(result.score, 100);
 });
+
+test("non-Java packages do not forward sharedJava8 or Java Clef answers to the report model", async () => {
+  const env = envWithZip({ "manifest.json": JSON.stringify({ kind: "app" }) }, false) as Env & { AI: { run: Function } };
+  let glmUserPrompt = "";
+  env.AI = {
+    async run(model: string, input: Record<string, unknown>) {
+      if (model === CLEF_MODEL) {
+        return { answers: { kind: "app", duplicate_java8: 0.91, save_runtime_copy: 0.02 } };
+      }
+      const messages = input.messages as Array<{ role: string; content: string }>;
+      glmUserPrompt = messages.find((m) => m.role === "user")?.content ?? "";
+      return { choices: [{ message: { content: JSON.stringify({ summary: "Clean native app.", findings: [] }) } }] };
+    },
+  };
+  const result = await judgePackage(env, {
+    ...baseInput,
+    sharedJava8: true,
+    spec: { kind: "app", description: "Valid description", screenshots: ["shot"], cover: "cover", license: "MIT", about: { en: "README.md" } },
+  });
+  assert.equal(result.score, 100);
+  assert.equal(glmUserPrompt.includes("sharedJava8"), false);
+  assert.equal(glmUserPrompt.includes("duplicate_java8"), false);
+  assert.equal(glmUserPrompt.includes("save_runtime_copy"), false);
+});

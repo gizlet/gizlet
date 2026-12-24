@@ -505,6 +505,7 @@ export async function collectQualityEvidence(
 
   const compressedBytes = entries.reduce((sum, entry) => sum + entry.compressed, 0);
   const unpackedBytes = entries.reduce((sum, entry) => sum + entry.size, 0);
+  const hasJavaContext = facts.java_file_count > 0 || facts.has_java8_archive || facts.declares_shared_java8;
   const summaryObject = {
     identity: { repo: input.repo.slice(0, 180), tag: input.tag.slice(0, 120), revision: input.revision, file: input.file.slice(0, 180), target: input.target.slice(0, 120), tier: input.tier.slice(0, 32), sha256: input.sha256.slice(0, 80) },
     package: { bytes: input.size, compressedBytes, unpackedBytes, entries: entries.length },
@@ -512,7 +513,7 @@ export async function collectQualityEvidence(
     // arbitrary manifest extensions, or a listing of private archive paths.
     spec: compact({ name: specRoot.name, kind: specRoot.kind, category: specRoot.category, subcategories: specRoot.subcategories ?? specRoot.tags, platform: specRoot.platform, description: text(specRoot.description, 500), runner: pkg.runner, runtimes: pkg.runtimes }),
     manifest: compact({ kind: manifest?.kind, category: manifest?.category, platform: manifest?.platform, target: manifest?.target, runtimes: manifest?.runtimes }),
-    sharedJava8: input.sharedJava8,
+    ...(hasJavaContext && input.sharedJava8 ? { sharedJava8AvailableForTarget: true } : {}),
     checks: candidates.slice(0, 24).map(({ rule, severity, deduction, evidence, refs }) => ({ rule, severity, deduction, evidence, refs })),
   };
   let summary = JSON.stringify(summaryObject);

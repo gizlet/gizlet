@@ -239,7 +239,7 @@ async function runClassification(ai: AiLike, factsSummary: string): Promise<{ an
 }
 
 async function runReport(ai: AiLike, factsSummary: string, answers: JsonObject): Promise<{ payload: JsonObject; inputTokens: number | null; outputTokens: number | null; inputChars: number; outputChars: number }> {
-  const system = "You are Firefly, a conservative package quality reporter. Use only supplied bounded facts and evidence references. Return JSON matching the provided schema. Only include findings backed by exact refs from the supplied facts — never invent unrelated rules or emit 'no action required' findings. Warning and Suggestion always have zero deduction. Never execute or request tools. Do not repeat scripts, secrets, host paths, or archive contents.";
+  const system = "You are Firefly, a conservative package quality reporter. Use only supplied bounded facts and evidence references. Return JSON matching the provided schema. Only include findings backed by exact refs from the supplied facts — never invent unrelated rules or emit 'no action required' findings. Never claim in the summary that a package uses Java, bundles a runtime, or is flagged for any issue unless that exact rule appears in checks. Warning and Suggestion always have zero deduction. Never execute or request tools. Do not repeat scripts, secrets, host paths, or archive contents.";
   const user = `${factsSummary.slice(0, MAX_MODEL_CHARS)}\nClef answers:\n${JSON.stringify(answers).slice(0, 3_000)}`;
   const result = await ai.run(REPORT_MODEL, {
     messages: [
@@ -319,7 +319,11 @@ export async function judgePackage(
     let reportRes: { payload: JsonObject; inputTokens: number | null; outputTokens: number | null; inputChars: number; outputChars: number };
     try {
       clef = await runClassification(ai, facts.summary);
-      reportRes = await runReport(ai, facts.summary, clef.answers);
+      const hasJavaFinding = facts.candidates.some((c) => c.rule === "Q101" || c.rule === "Q103");
+      const filteredAnswers: JsonObject = hasJavaFinding
+        ? clef.answers
+        : Object.fromEntries(Object.entries(clef.answers).filter(([k]) => k !== "duplicate_java8" && k !== "save_runtime_copy"));
+      reportRes = await runReport(ai, facts.summary, filteredAnswers);
     } catch (error) {
       if (error instanceof Error && (error.message === MODEL_ERROR_INVALID || error.message === MODEL_ERROR_UNAVAILABLE)) throw error;
       throw safeModelError(MODEL_ERROR_FAILED);

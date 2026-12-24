@@ -48,7 +48,7 @@ export const DEFAULT_FIREFLY_RULES: readonly FireflyRuleConfig[] = [
   { rule: "Q401", category: "store", label: "Missing screenshots", description: "App or game has no published screenshots", deduction: 20, enabled: true, params: {}, sort_order: 160 },
   { rule: "Q402", category: "store", label: "Missing cover image", description: "App or game has no published cover image", deduction: 15, enabled: true, params: {}, sort_order: 170 },
   { rule: "Q403", category: "store", label: "Short or missing description", description: "App or game description is missing or below minimum length", deduction: 10, enabled: true, params: { min_chars: 12 }, sort_order: 180 },
-  { rule: "Q404", category: "store", label: "Missing license", description: "Release metadata omits license information", deduction: 5, enabled: true, params: {}, sort_order: 190 },
+  { rule: "Q404", category: "store", label: "Missing license", description: "Release metadata omits license information", deduction: 10, enabled: true, params: {}, sort_order: 190 },
   { rule: "Q405", category: "store", label: "Missing about page", description: "Release metadata omits long-form about documentation", deduction: 5, enabled: true, params: {}, sort_order: 200 },
 ] as const;
 

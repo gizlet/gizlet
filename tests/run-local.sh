@@ -39,6 +39,7 @@ pnpm exec wrangler r2 object put gizlet-assets/windows/releases/v0.1.0/GizletSet
 
 pnpm exec wrangler dev --local --port "${DEV_PORT:-0}" --inspector-port 0 --ip 127.0.0.1 --persist-to "$STATE/wrangler" --show-interactive-dev-session=false --log-level info \
   --var DEV_HOST_OVERRIDE:1 \
+  --var SCAN_MODE:shadow \
   --var "SITE_ORIGIN:$SITE" \
   --var "SITE_DOMAINS:mirror.test,gizlet.cc" \
   --var "TRUSTED_MIRROR_IPS:198.51.100.250" \
