@@ -5,7 +5,14 @@ import { launcherMessages } from "./launcher-notice-messages.js";
 
 // The Worker supplies its contact address only on /dmca. The unit test checks this against src/dmca.ts.
 const contactEmail = "dmca@gizlet.io";
-const emulatorPlatforms = new Set(["nes", "snes", "gb", "gbc", "gba", "pce", "wswan", "psp", "dc", "naomi", "atomiswave"]);
+const emulatorPlatforms = new Set([
+  "nes", "snes", "gb", "gbc", "gba", "pce", "wswan", "psp", "dc", "naomi", "atomiswave",
+  "fbneo", "neogeo", "mame",
+  "md", "sms", "gg", "sega32x", "segacd", "saturn",
+  "psx", "n64", "nds",
+  "atari2600", "lynx", "ngp", "msx", "vb", "gw", "pico8",
+  "dos", "j2me", "openbor", "easyrpg",
+]);
 
 /** Shared by the selected platform on Explore, a game's full page and its quick sheet. */
 export function launcherNotice(platform, t, lang) {

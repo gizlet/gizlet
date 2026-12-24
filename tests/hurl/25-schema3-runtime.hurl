@@ -420,3 +420,49 @@ jsonpath "$.gizlets[2].platform" == "nes"
 jsonpath "$.gizlets[2].version" == "1.0.0"
 jsonpath "$.gizlets[2].runtimes" count == 2
 
+# 5. Expanded platform whitelist & Explore directory aliases.
+GET {{base}}/api/v1/gizlets?scope=web&category=game&platform=fbneo
+HTTP 200
+[Asserts]
+jsonpath "$.gizlets" count == 0
+
+GET {{base}}/api/v1/gizlets?scope=web&category=game&platform=easyrpg
+HTTP 200
+[Asserts]
+jsonpath "$.gizlets" count == 0
+
+GET {{base}}/api/v1/asset-rules?platform=saturn
+HTTP 200
+[Asserts]
+jsonpath "$.upserts" isCollection
+
+GET {{base}}/_data/en/explore?platform=genesis
+HTTP 200
+[Asserts]
+jsonpath "$.data.f.platform" == "md"
+
+GET {{base}}/_data/en/explore?platform=ps1
+HTTP 200
+[Asserts]
+jsonpath "$.data.f.platform" == "psx"
+
+GET {{base}}/_data/en/explore?platform=cps2
+HTTP 200
+[Asserts]
+jsonpath "$.data.f.platform" == "fbneo"
+
+GET {{base}}/_data/en/explore?platform=pico-8
+HTTP 200
+[Asserts]
+jsonpath "$.data.f.platform" == "pico8"
+
+GET {{base}}/_data/en/explore?platform=32x
+HTTP 200
+[Asserts]
+jsonpath "$.data.f.platform" == "sega32x"
+
+GET {{base}}/_data/en/explore?platform=java
+HTTP 200
+[Asserts]
+jsonpath "$.data.f.platform" == "j2me"
+

@@ -16,8 +16,51 @@ export const DISCOVERY_KINDS: readonly Kind[] = ["app", "service"];
 export const CATEGORIES = ["game", "app"] as const;
 export type Category = (typeof CATEGORIES)[number];
 /** Top-level runtime platform classifications for `kind = "app"` (games and apps). */
-export const GAME_PLATFORMS = ["native", "port", "portmaster", "nes", "snes", "gb", "gba", "pce", "wswan", "psp", "dc", "naomi", "atomiswave"] as const;
+export const GAME_PLATFORMS = [
+  "native", "port", "portmaster",
+  "nes", "snes", "gb", "gba", "pce", "wswan", "psp", "dc", "naomi", "atomiswave",
+  "fbneo", "neogeo", "mame",
+  "md", "sms", "gg", "sega32x", "segacd", "saturn",
+  "psx", "n64", "nds",
+  "atari2600", "lynx", "ngp", "msx", "vb", "gw", "pico8",
+  "dos", "j2me", "openbor", "easyrpg",
+] as const;
 export type GamePlatform = (typeof GAME_PLATFORMS)[number];
+
+/** Aliases used by the handheld and common ROM directory names. GBC and GB share one catalog. */
+export function platformAlias(value?: string) {
+  switch (value) {
+    case "fc": case "famicom": case "红白机": case "紅白機": return "nes";
+    case "sfc": case "超任": return "snes";
+    case "gbc": case "gameboy": case "gameboycolor": return "gb";
+    case "gameboyadvance": return "gba";
+    case "pcengine": case "pc-engine": return "pce";
+    case "wonderswan": case "wsc": case "wonderswancolor": return "wswan";
+    case "dreamcast": return "dc";
+    case "playstationportable": return "psp";
+    case "cps1": case "cps2": case "cps3": case "arcade": case "varcade": case "fba": case "fbalpha": return "fbneo";
+    case "neo-geo": return "neogeo";
+    case "megadrive": case "mega-drive": case "genesis": case "sega-genesis": return "md";
+    case "mastersystem": case "master-system": return "sms";
+    case "gamegear": case "game-gear": return "gg";
+    case "32x": case "sega-32x": return "sega32x";
+    case "megacd": case "mega-cd": case "sega-cd": return "segacd";
+    case "segasaturn": case "sega-saturn": return "saturn";
+    case "ps1": case "ps": case "psone": case "playstation": return "psx";
+    case "nintendo64": case "nintendo-64": return "n64";
+    case "ds": case "nintendods": case "nintendo-ds": return "nds";
+    case "atari-2600": case "2600": return "atari2600";
+    case "atarilynx": case "atari-lynx": return "lynx";
+    case "ngpc": case "neogeopocket": case "neogeo-pocket": return "ngp";
+    case "msx1": case "msx2": case "msx2+": return "msx";
+    case "virtualboy": case "virtual-boy": return "vb";
+    case "gameandwatch": case "game-and-watch": return "gw";
+    case "pico-8": return "pico8";
+    case "dosbox": case "msdos": case "ms-dos": return "dos";
+    case "java": return "j2me";
+    default: return value;
+  }
+}
 
 export type AssetKind = "dir" | "file";
 export const ASSET_KINDS: readonly AssetKind[] = ["dir", "file"];
