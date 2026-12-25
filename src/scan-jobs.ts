@@ -4,8 +4,9 @@
  * `ScanCallback` Service Binding RPC, streams package bytes directly from R2 in 32 MiB ranges,
  * and reports structured verdicts back here. `gizlet` stays the sole owner of release state.
  */
-import type { Env, MirrorJob } from "./env.ts";
+import type { Env, MirrorJob, ScanJobMessage } from "./env.ts";
 import { pgWrite, queryAll, queryOne, withTransaction } from "./pg.ts";
+import { dispatchQuality } from "./quality-jobs.ts";
 import { rescore } from "./score.ts";
 
 export interface ScanDeps {
@@ -81,7 +82,41 @@ export interface ClaimedScanJob {
 
 const MAX_SCAN_ATTEMPTS = 5;
 const SCAN_LEASE_INTERVAL = "20 minutes";
+const SCAN_REQUEUE_INTERVAL = "45 minutes";
+const SCAN_REQUEUE_LIMIT = 200;
+const SCAN_BATCH_SIZE = 100;
 const CACHE_TTL_INTERVAL = "7 days";
+
+async function markScanDispatched(env: Env, id: string): Promise<void> {
+  await pgWrite(env)
+    .query("UPDATE scan_jobs SET dispatched_at = now() WHERE id = $1 AND status IN ('queued', 'retry')", [id])
+    .catch(() => {});
+}
+
+async function sendScanBatch(env: Env, jobs: ScanJobMessage[]): Promise<number> {
+  if (!jobs.length || !env.SCAN) return 0;
+  let sent = 0;
+  for (let i = 0; i < jobs.length; i += SCAN_BATCH_SIZE) {
+    const chunk = jobs.slice(i, i + SCAN_BATCH_SIZE);
+    try {
+      if (typeof env.SCAN.sendBatch === "function") {
+        await env.SCAN.sendBatch(chunk.map((body) => ({ body })));
+      } else {
+        for (const job of chunk) {
+          await env.SCAN.send(job);
+        }
+      }
+      sent += chunk.length;
+    } catch (err) {
+      const remainingIds = jobs.slice(i).map((job) => job.id);
+      await pgWrite(env)
+        .query("UPDATE scan_jobs SET dispatched_at = NULL WHERE id = ANY($1::text[]) AND status IN ('queued', 'retry')", [remainingIds])
+        .catch(() => {});
+      throw err;
+    }
+  }
+  return sent;
+}
 
 function safeCode(raw: string): string {
   return raw.replace(/[^a-zA-Z0-9_.:-]/g, "_").slice(0, 120) || "scan_failed";
@@ -227,6 +262,7 @@ export async function enqueueScanJob(
   if (!row) return null;
   if (dispatch && env.SCAN) {
     await env.SCAN.send({ id: row, repo: job.repo, tag: job.tag, revision: job.revision });
+    await markScanDispatched(env, row);
   }
   return row;
 }
@@ -302,9 +338,11 @@ export async function handlePostCheckScan(
       return inserted?.id ?? null;
     });
     if (!jobId) return "failed";
-    await env.SCAN.send({ id: jobId, repo: job.repo, tag: job.tag, revision: job.revision }).catch(() => {
-      console.error("enforce scan dispatch deferred to requeueStuckScans");
-    });
+    await env.SCAN.send({ id: jobId, repo: job.repo, tag: job.tag, revision: job.revision })
+      .then(() => markScanDispatched(env, jobId))
+      .catch(() => {
+        console.error("enforce scan dispatch deferred to requeueStuckScans");
+      });
     return "scanning";
   }
 
@@ -328,9 +366,11 @@ export async function handlePostCheckScan(
   }
   await deps.settle(env, job, "ready");
   if (env.SCAN && shadowJobId) {
-    await env.SCAN.send({ id: shadowJobId, repo: job.repo, tag: job.tag, revision: job.revision }).catch(() => {
-      console.error("shadow scan dispatch deferred to requeueStuckScans");
-    });
+    await env.SCAN.send({ id: shadowJobId, repo: job.repo, tag: job.tag, revision: job.revision })
+      .then(() => markScanDispatched(env, shadowJobId!))
+      .catch(() => {
+        console.error("shadow scan dispatch deferred to requeueStuckScans");
+      });
   }
   return "ready";
 }
@@ -383,6 +423,7 @@ export async function claimScanJob(
           SET status = 'running', stage = 'scanning', attempts = $2,
               worker_id = $3, defs_version = $4,
               lease_expires_at = now() + interval '${SCAN_LEASE_INTERVAL}',
+              dispatched_at = NULL,
               started_at = COALESCE(started_at, now()), updated_at = now(), error = NULL
         WHERE id = $1`,
       [id, nextAttempt, workerId.slice(0, 120), defsVersion?.slice(0, 120) ?? null],
@@ -431,7 +472,9 @@ export async function markScanJobRetry(
     await tx.query(
       `UPDATE scan_jobs
           SET status = $2, stage = $2, error = $3,
-              worker_id = NULL, lease_expires_at = NULL, updated_at = now(),
+              worker_id = NULL, lease_expires_at = NULL,
+              dispatched_at = CASE WHEN $2 = 'retry' THEN now() ELSE NULL END,
+              updated_at = now(),
               available_at = now() + ($4 * interval '1 second'),
               finished_at = CASE WHEN $2 = 'failed' THEN now() END
         WHERE id = $1`,
@@ -663,6 +706,11 @@ export async function completeScan(
           throw err;
         }
       }
+      // Enforce-mode releases transition to 'ready' here (triggering quality_ready), so push
+      // Firefly scoring immediately instead of waiting for the 30-minute outbox cron.
+      await dispatchQuality(env, target).catch((err) => {
+        console.error("clean scan quality dispatch deferred", target, err);
+      });
     }
     await rescore(env, target.repo).catch((err) => {
       console.error("clean scan rescore deferred", target, err);
@@ -682,6 +730,7 @@ export async function requeueStuckScans(env: Env, deps?: Pick<ScanDeps, "settle"
             error = 'lease_expired',
             worker_id = NULL,
             lease_expires_at = NULL,
+            dispatched_at = NULL,
             updated_at = now(),
             available_at = now(),
             finished_at = CASE WHEN attempts >= $1 THEN now() END
@@ -714,16 +763,26 @@ export async function requeueStuckScans(env: Env, deps?: Pick<ScanDeps, "settle"
     }
   }
   if (!env.SCAN) return 0;
-  const pending = await queryAll<{ id: string; repo: string; tag: string; revision: number }>(
+  const pending = await queryAll<ScanJobMessage>(
     db,
-    `SELECT id, repo, tag, revision
-       FROM scan_jobs
-      WHERE status IN ('queued', 'retry') AND available_at <= now()
-      ORDER BY seq ASC
-      LIMIT 50`,
+    `WITH picked AS (
+       SELECT id
+         FROM scan_jobs
+        WHERE status IN ('queued', 'retry')
+          AND available_at <= now()
+          AND (
+            (dispatched_at IS NULL AND (stage = 'lease_expired' OR created_at <= now() - interval '1 minute'))
+            OR dispatched_at <= now() - interval '${SCAN_REQUEUE_INTERVAL}'
+          )
+        ORDER BY seq ASC
+        LIMIT ${SCAN_REQUEUE_LIMIT}
+        FOR UPDATE SKIP LOCKED
+     )
+     UPDATE scan_jobs j
+        SET dispatched_at = now()
+       FROM picked
+      WHERE j.id = picked.id
+     RETURNING j.id, j.repo, j.tag, j.revision`,
   );
-  for (const job of pending) {
-    await env.SCAN.send(job);
-  }
-  return pending.length;
+  return sendScanBatch(env, pending);
 }

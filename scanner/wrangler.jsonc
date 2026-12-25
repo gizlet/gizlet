@@ -11,7 +11,7 @@
       "class_name": "ScannerContainer",
       "image": "./Dockerfile",
       "instance_type": "standard-1",
-      "max_instances": 2
+      "max_instances": 4
     }
   ],
   "durable_objects": {
@@ -27,7 +27,7 @@
       {
         "queue": "gizlet-scan",
         "max_batch_size": 1,
-        "max_concurrency": 2,
+        "max_concurrency": 4,
         "max_retries": 5,
         "retry_delay": 60,
         "dead_letter_queue": "gizlet-scan-dlq"

@@ -59,6 +59,10 @@ const RESERVATION = 100;
 const ATTEMPTS = 3;
 const FIREFLY_TRACK = 'firefly';
 const FIREFLY_WORKER_ID = 'cf-queue:gizlet-quality';
+const DISPATCH_BATCH_SIZE = 100;
+const DISPATCH_CRON_MAX_BATCHES = 5;
+const DISPATCH_REQUEUE_INTERVAL = '30 minutes';
+const REFILL_INFLIGHT_TARGET = 50;
 export const PULL_TRACKS = ['deep_ai', 'device_perf'] as const;
 export type PullTrack = (typeof PULL_TRACKS)[number];
 export const QUALITY_RULE_ID_RE = /^[A-Za-z0-9_.:-]{1,64}$/;
@@ -156,21 +160,119 @@ const currentPackage = `SELECT p.size,p.object,r.spec_json AS spec,
       SELECT 1 FROM gizlet_review_jobs newer WHERE newer.repo=j.repo AND newer.tag=j.tag AND newer.file=j.file
         AND newer.revision=j.revision AND newer.track=j.track AND newer.dry_run=j.dry_run AND newer.seq>j.seq)`;
 
+async function sendQualityBatch(env: Env, pool: ReturnType<typeof pgWrite>, ids: string[]): Promise<number> {
+  if (!ids.length || !env.QUALITY) return 0;
+  try {
+    await env.QUALITY.sendBatch(ids.map((id) => ({ body: { id } })));
+    return ids.length;
+  } catch (err) {
+    await pool
+      .query(
+        `UPDATE gizlet_review_jobs
+            SET dispatched_at = NULL
+          WHERE id = ANY($1::text[]) AND status IN ('queued', 'retry')`,
+        [ids],
+      )
+      .catch(() => {});
+    throw err;
+  }
+}
+
 /** Only dispatch persisted publication/manual jobs. Never discover old releases on a cron. */
-export async function dispatchQuality(env: Env, publication?: MirrorJob) {
-  if (!env.QUALITY) return;
+export async function dispatchQuality(env: Env, publication?: MirrorJob): Promise<number> {
+  if (!env.QUALITY) return 0;
   const pool = pgWrite(env);
   if (!publication) {
-    await pool.query(`UPDATE gizlet_review_jobs SET status=CASE WHEN attempts >= $1 THEN 'failed' ELSE 'retry' END,
-      stage='lease_expired',error='lease_expired',worker_id=NULL,lease_expires_at=NULL,updated_at=now(),available_at=now(),
-      finished_at=CASE WHEN attempts >= $1 THEN now() END
-      WHERE track=$2 AND status='running' AND COALESCE(lease_expires_at, updated_at + interval '20 minutes') < now()`, [ATTEMPTS, FIREFLY_TRACK]);
+    await pool.query(
+      `UPDATE gizlet_review_jobs
+          SET status = CASE WHEN attempts >= $1 THEN 'failed' ELSE 'retry' END,
+              stage = 'lease_expired', error = 'lease_expired',
+              worker_id = NULL, lease_expires_at = NULL, dispatched_at = NULL,
+              updated_at = now(), available_at = now(),
+              finished_at = CASE WHEN attempts >= $1 THEN now() END
+        WHERE track = $2 AND status = 'running'
+          AND COALESCE(lease_expires_at, updated_at + interval '20 minutes') < now()`,
+      [ATTEMPTS, FIREFLY_TRACK],
+    );
   }
-  const jobs = await queryAll<{ id: string }>(pool, `SELECT id FROM gizlet_review_jobs
-    WHERE track=$1 AND status IN ('queued','retry') AND available_at<=now()
-    ${publication ? 'AND repo=$2 AND tag=$3 AND revision=$4 AND source=\'auto\'' : ''}
-    ORDER BY seq LIMIT 100`, publication ? [FIREFLY_TRACK, publication.repo, publication.tag, publication.revision] : [FIREFLY_TRACK]);
-  if (jobs.length) await env.QUALITY.sendBatch(jobs.map(({id}) => ({ body: { id } })));
+  const maxBatches = publication ? 1 : DISPATCH_CRON_MAX_BATCHES;
+  let total = 0;
+  for (let batch = 0; batch < maxBatches; batch++) {
+    const picked = await queryAll<{ id: string }>(
+      pool,
+      `WITH picked AS (
+         SELECT id
+           FROM gizlet_review_jobs
+          WHERE track = $1 AND status IN ('queued', 'retry') AND available_at <= now()
+            AND (dispatched_at IS NULL OR dispatched_at <= now() - interval '${DISPATCH_REQUEUE_INTERVAL}')
+            ${publication ? `AND repo = $2 AND tag = $3 AND revision = $4 AND source = 'auto'` : ''}
+          ORDER BY seq ASC
+          LIMIT ${DISPATCH_BATCH_SIZE}
+          FOR UPDATE SKIP LOCKED
+       )
+       UPDATE gizlet_review_jobs j
+          SET dispatched_at = now()
+         FROM picked
+        WHERE j.id = picked.id
+       RETURNING j.id`,
+      publication ? [FIREFLY_TRACK, publication.repo, publication.tag, publication.revision] : [FIREFLY_TRACK],
+    );
+    if (!picked.length) break;
+    total += await sendQualityBatch(env, pool, picked.map((row) => row.id));
+    if (picked.length < DISPATCH_BATCH_SIZE) break;
+  }
+  return total;
+}
+
+/**
+ * Push-driven continuous backlog feeder called after a Firefly queue message finishes.
+ * Keeps a bounded in-flight window buffered in `gizlet-quality` until all ready undispatched
+ * jobs are drained (or daily neuron budget is reached), then becomes a fast 0-row index check.
+ */
+export async function refillQuality(env: Env): Promise<number> {
+  if (!env.QUALITY) return 0;
+  const configured = Number(env.QUALITY_DAILY_NEURONS ?? 9000);
+  const limit = Number.isFinite(configured) && configured >= 0 ? configured : 0;
+  if (limit < RESERVATION) return 0;
+  const pool = pgWrite(env);
+  const picked = await queryAll<{ id: string }>(
+    pool,
+    `WITH budget AS (
+       SELECT COALESCE(
+         (SELECT neurons FROM quality_daily_usage WHERE day = (now() AT TIME ZONE 'UTC')::date),
+         0
+       ) AS used
+     ),
+     inflight AS (
+       SELECT count(*) AS n
+         FROM gizlet_review_jobs
+        WHERE track = $1
+          AND status IN ('queued', 'retry')
+          AND dispatched_at IS NOT NULL
+          AND dispatched_at > now() - interval '${DISPATCH_REQUEUE_INTERVAL}'
+     ),
+     picked AS (
+       SELECT id
+         FROM gizlet_review_jobs
+        WHERE track = $1
+          AND status IN ('queued', 'retry')
+          AND available_at <= now()
+          AND dispatched_at IS NULL
+          AND (SELECT used FROM budget) + $2::float8 <= $3::float8
+          AND (SELECT n FROM inflight) < $4
+        ORDER BY seq ASC
+        LIMIT ${DISPATCH_BATCH_SIZE}
+        FOR UPDATE SKIP LOCKED
+     )
+     UPDATE gizlet_review_jobs j
+        SET dispatched_at = now()
+       FROM picked
+      WHERE j.id = picked.id
+     RETURNING j.id`,
+    [FIREFLY_TRACK, RESERVATION, limit, REFILL_INFLIGHT_TARGET],
+  );
+  if (!picked.length) return 0;
+  return sendQualityBatch(env, pool, picked.map((row) => row.id));
 }
 
 async function claim(env: Env, id: string) {
@@ -180,7 +282,7 @@ async function claim(env: Env, id: string) {
     if (!job) return null;
     const pkg = await queryOne<Input>(tx,currentPackage,[id]);
     if (!pkg || job.judger_name !== JUDGER_NAME || job.judger_version !== JUDGER_VERSION) {
-      await tx.query(`UPDATE gizlet_review_jobs SET status='stale',stage='stale',worker_id=NULL,lease_expires_at=NULL,finished_at=now(),updated_at=now(),error=$2 WHERE id=$1`,
+      await tx.query(`UPDATE gizlet_review_jobs SET status='stale',stage='stale',worker_id=NULL,lease_expires_at=NULL,dispatched_at=NULL,finished_at=now(),updated_at=now(),error=$2 WHERE id=$1`,
         [id,pkg ? 'judger_changed' : 'package_changed']);
       return null;
     }
@@ -191,12 +293,12 @@ async function claim(env: Env, id: string) {
       ON CONFLICT(day) DO UPDATE SET neurons=quality_daily_usage.neurons+EXCLUDED.neurons
       WHERE quality_daily_usage.neurons+EXCLUDED.neurons <= $2::float8 RETURNING day::text`,[RESERVATION,limit]);
     if (!reservation) {
-      await tx.query(`UPDATE gizlet_review_jobs SET status='retry',stage='budget',worker_id=NULL,lease_expires_at=NULL,updated_at=now(),
+      await tx.query(`UPDATE gizlet_review_jobs SET status='retry',stage='budget',worker_id=NULL,lease_expires_at=NULL,dispatched_at=NULL,updated_at=now(),
         available_at=(date_trunc('day', now() AT TIME ZONE 'UTC')+interval '1 day') AT TIME ZONE 'UTC' WHERE id=$1`,[id]);
       return null;
     }
     await tx.query(`UPDATE gizlet_review_jobs SET status='running',stage='analyzing',attempts=attempts+1,
-      worker_id=$2,lease_expires_at=now()+interval '20 minutes',updated_at=now(),started_at=now(),error=NULL WHERE id=$1`,[id, FIREFLY_WORKER_ID]);
+      worker_id=$2,lease_expires_at=now()+interval '20 minutes',dispatched_at=NULL,updated_at=now(),started_at=now(),error=NULL WHERE id=$1`,[id, FIREFLY_WORKER_ID]);
     return {job,pkg,attempt:job.attempts+1,day:reservation.day};
   });
 }
@@ -237,7 +339,8 @@ export async function runQuality(env: Env, id: string, judge: typeof judgePackag
     const delay = retry ? 30 * attempt : 0;
     // Never persist the remote error body, prompt, or untrusted package data.
     const error = err instanceof Error && /^(?:quality_|invalid_review|ai_|clef_|glm_)[a-z_]{0,40}$/.test(err.message) ? err.message : 'assessment_failed';
-    await pgWrite(env).query(`UPDATE gizlet_review_jobs SET status=$3,stage=$3,error=$4,worker_id=NULL,lease_expires_at=NULL,updated_at=now(),
+    await pgWrite(env).query(`UPDATE gizlet_review_jobs SET status=$3,stage=$3,error=$4,worker_id=NULL,lease_expires_at=NULL,
+      dispatched_at=CASE WHEN $3='retry' THEN now() ELSE NULL END,updated_at=now(),
       available_at=now()+$5*interval '1 second',finished_at=CASE WHEN $3='failed' THEN now() END
       WHERE id=$1 AND status='running' AND attempts=$2`,[id,attempt,retry ? 'retry' : 'failed',error,delay]);
     return retry ? delay+1 : null;

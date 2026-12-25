@@ -7,6 +7,7 @@ import {
   getQualityFormula,
   heartbeatPullQualityJob,
   QUALITY_RULE_ID_RE,
+  refillQuality,
   runQuality,
   submitPullQualityResult,
 } from '../../src/quality-jobs.ts';
@@ -325,4 +326,52 @@ test('device_perf appeal acceptance preserves benchmark score and per-track hist
   assert.equal(pkg.tracks?.firefly.report?.score,70);
   assert.equal(pkg.tracks?.deep_ai.history.length,9);
   assert.equal(pkg.tracks?.device_perf.report?.score,40);
+});
+
+test('refillQuality continuously feeds undispatched firefly backlog until empty, respects budget and rolls back on send failure', async t => {
+  const { env, pool, messages, ready } = await setup(t);
+  await ready();
+  // Create 3 undispatched Firefly jobs (no dispatched_at yet).
+  const ids: string[] = [];
+  for (let i = 0; i < 3; i++) {
+    const f = `pkg-${i}.gzl`;
+    const sha = `${i}`.repeat(64);
+    await pool.query(
+      `INSERT INTO packages(repo,tag,file,target,tier,entry,size,object,sha256,revision)
+       VALUES ($1,$2,$3,'aarch64-unknown-linux-gnu','lite','bin/launch',100,$4,$5,1)`,
+      [repo, tag, f, `r2/k${i}`, sha],
+    );
+    const id = (await pool.query(`SELECT quality_enqueue($1,$2,1,$3,$4,'staff',false,'firefly') AS id`, [repo, tag, f, sha])).rows[0].id as string;
+    ids.push(id);
+  }
+  // If sendBatch fails, dispatched_at is rolled back so jobs stay eligible.
+  const origQuality = env.QUALITY;
+  (env as unknown as { QUALITY: { sendBatch: () => Promise<void> } }).QUALITY = {
+    sendBatch: async () => {
+      throw new Error('queue_down');
+    },
+  };
+  await assert.rejects(refillQuality(env), /queue_down/);
+  const stillUndispatched = Number(
+    (await pool.query(`SELECT count(*) AS n FROM gizlet_review_jobs WHERE id = ANY($1::text[]) AND dispatched_at IS NULL`, [ids])).rows[0]!.n,
+  );
+  assert.equal(stillUndispatched, 3);
+
+  // Restore queue; refillQuality dispatches all undispatched rows once, then becomes a no-op.
+  (env as unknown as { QUALITY: typeof origQuality }).QUALITY = origQuality;
+  const pushed = await refillQuality(env);
+  assert.equal(pushed, 4); // 1 auto-created on ready() + 3 manual
+  assert.equal(messages.length, 4);
+  assert.equal(await refillQuality(env), 0);
+
+  // Once budget is exhausted, refillQuality stops feeding new undispatched jobs.
+  await pool.query(
+    `INSERT INTO packages(repo,tag,file,target,tier,entry,size,object,sha256,revision)
+     VALUES ($1,$2,'pkg-budget.gzl','aarch64-unknown-linux-gnu','lite','bin/launch',100,'r2/kb',$3,1)`,
+    [repo, tag, '9'.repeat(64)],
+  );
+  await pool.query(`SELECT quality_enqueue($1,$2,1,'pkg-budget.gzl',$3,'staff',false,'firefly')`, [repo, tag, '9'.repeat(64)]);
+  env.QUALITY_DAILY_NEURONS = '0';
+  assert.equal(await refillQuality(env), 0);
+  assert.equal(messages.length, 4);
 });

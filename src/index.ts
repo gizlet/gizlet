@@ -10,7 +10,7 @@ import { sweepHosted } from "./hosted";
 import { authorCheck } from "./fame-authors";
 import { mirrorRelease, reportInfected, requeueStuck, settle } from "./mirror";
 import { withPgScope } from "./pg.ts";
-import { dispatchQuality, runQuality } from "./quality-jobs.ts";
+import { dispatchQuality, refillQuality, runQuality } from "./quality-jobs.ts";
 import { claimScanJob, completeScan, markScanJobRetry, requeueStuckScans, type ScanCompletion } from "./scan-jobs.ts";
 import { isPlayFile, playFile } from "./play";
 import { sdkAsset } from "./sdk";
@@ -128,6 +128,7 @@ export default {
               msg.retry({ delaySeconds: delay });
               continue;
             }
+            await refillQuality(env).catch(() => console.error("quality refill deferred"));
           } else {
             await mirrorRelease(env, msg.body, msg.attempts);
             // A failed dispatch leaves durable work for the scheduled outbox drain.

@@ -390,3 +390,51 @@ test("enforce mode atomically transitions release to scanning and persists durab
   assert.equal(jobs[0]!.status, "queued");
   assert.equal(jobs[0]!.mode, "enforce");
 });
+
+test("enforce clean scan pushes Firefly quality immediately and requeueStuckScans skips freshly dispatched jobs", async (t) => {
+  const { env, pool, queued, job } = await setup(t, "enforce");
+  const qualityQueued: string[] = [];
+  (env as unknown as { QUALITY: { sendBatch: (batch: { body: { id: string } }[]) => Promise<void> } }).QUALITY = {
+    sendBatch: async (batch) => {
+      qualityQueued.push(...batch.map((m) => m.body.id));
+    },
+  };
+  await pool.query("UPDATE releases SET quality_revision = 1 WHERE repo = $1", [repo]);
+
+  const outcome = await handlePostCheckScan(env, job, [], fakeDeps(pool));
+  assert.equal(outcome, "scanning");
+  assert.equal(queued.length, 1);
+
+  // Freshly dispatched scan job must not be duplicated by requeueStuckScans.
+  const dupes = await requeueStuckScans(env);
+  assert.equal(dupes, 0);
+  assert.equal(queued.length, 1);
+
+  // Overdue dispatched scan job (> 45 min) is rescued.
+  await pool.query("UPDATE scan_jobs SET dispatched_at = now() - interval '50 minutes' WHERE id = $1", [queued[0]!.id]);
+  const rescued = await requeueStuckScans(env);
+  assert.equal(rescued, 1);
+  assert.equal(queued.length, 2);
+
+  // Clean completion transitions scanning -> ready, fires quality_ready trigger, and immediately pushes QUALITY.
+  const claimed = await claimScanJob(env, queued[0]!.id, "cf-container:scanner-0", "20261223T0200Z-deadbeef");
+  assert.ok(claimed);
+  const done = await completeScan(
+    env,
+    {
+      job_id: claimed.id,
+      repo,
+      tag,
+      revision: 1,
+      verdict: "clean",
+      report: cleanReport(),
+      package_verdicts: [{ sha256: digest, verdict: "clean", report: cleanReport() }],
+    },
+    fakeDeps(pool),
+  );
+  assert.equal(done.applied, true);
+  assert.equal(qualityQueued.length, 1);
+
+  const reviewJob = (await pool.query("SELECT id, dispatched_at FROM gizlet_review_jobs WHERE id = $1", [qualityQueued[0]!])).rows[0];
+  assert.ok(reviewJob?.dispatched_at, "pushed quality job should record dispatched_at");
+});

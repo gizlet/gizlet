@@ -45,6 +45,16 @@ interface ScanReport {
   scanned_at: string;
 }
 
+interface ScanJobResult {
+  verdict: "clean" | "review" | "infected";
+  engine: string;
+  durationMs: number;
+  filesScanned: number;
+  squashfsUnpacked: number;
+  findings: ScanFinding[];
+  packageVerdicts: Array<{ sha256: string; verdict: "clean" | "review" | "infected"; report: ScanReport }>;
+}
+
 declare abstract class ScanCallbackRpc extends WorkerEntrypoint {
   abstract claimScanJob(id: string, workerId: string, defsVersion: string | null): Promise<ClaimedScanJob | null>;
   abstract markScanJobRetry(id: string, error: string, retryable: boolean): Promise<boolean>;
@@ -66,8 +76,11 @@ export interface Env {
   GIZLET: Service<ScanCallbackRpc>;
 }
 
+/** Must match `containers[0].max_instances` and `queues.consumers[0].max_concurrency` in scanner/wrangler.jsonc. */
+const SHARD_COUNT = 4;
 const CHUNK_BYTES = 32 * 1024 * 1024;
-const INACTIVITY_MS = 30_000;
+const INACTIVITY_MS = 60_000;
+const DEFS_CHECK_TTL_MS = 5 * 60_000;
 const DEFS_FILES = [
   "main.cvd",
   "daily.cvd",
@@ -80,11 +93,16 @@ const DEFS_FILES = [
 export class ScannerContainer extends DurableObject<Env> {
   private starting?: Promise<void>;
   private syncing?: Promise<string>;
+  private ready = false;
+  private syncedDefs: { version: string; checkedAt: number } | null = null;
   private activeScan: { id: string; token: string; until: number } | null = null;
 
   private async ensureRunning(): Promise<void> {
     const container = this.ctx.container;
     if (!container) throw new Error("container_binding_missing");
+    if (container.running && this.ready) return;
+    this.ready = false;
+    this.syncedDefs = null;
     if (!container.running) {
       const images = container.images ?? {};
       const image = images.base ?? Object.values(images)[0];
@@ -104,7 +122,12 @@ export class ScannerContainer extends DurableObject<Env> {
     for (let i = 0; i < 60; i++) {
       try {
         const res = await port.fetch("http://container/health");
-        if (res.ok) return;
+        if (res.ok) {
+          await res.body?.cancel().catch(() => {});
+          this.ready = true;
+          return;
+        }
+        await res.body?.cancel().catch(() => {});
       } catch {
         // Container server is still starting.
       }
@@ -113,17 +136,34 @@ export class ScannerContainer extends DurableObject<Env> {
     throw new Error("container_health_timeout");
   }
 
-  async fetch(request: Request): Promise<Response> {
-    this.starting ??= this.ensureRunning().finally(() => {
-      this.starting = undefined;
-    });
-    await this.starting;
-    const container = this.ctx.container!;
-    await container.setInactivityTimeout(INACTIVITY_MS);
+  private async ensureReady(): Promise<Container> {
+    const container = this.ctx.container;
+    if (!container) throw new Error("container_binding_missing");
+    if (!container.running || !this.ready) {
+      this.starting ??= this.ensureRunning().finally(() => {
+        this.starting = undefined;
+      });
+      await this.starting;
+    }
+    return container;
+  }
+
+  private async containerFetch(request: Request): Promise<Response> {
+    const container = await this.ensureReady();
     const url = new URL(request.url);
     url.protocol = "http:";
     url.host = "container";
-    return container.getTcpPort(8080).fetch(new Request(url, request));
+    try {
+      return await container.getTcpPort(8080).fetch(new Request(url, request));
+    } catch (err) {
+      this.ready = false;
+      this.syncedDefs = null;
+      throw err;
+    }
+  }
+
+  async fetch(request: Request): Promise<Response> {
+    return this.containerFetch(request);
   }
 
   private async readDefsManifest(): Promise<{ defs_version: string; clamav?: boolean } | null> {
@@ -141,7 +181,7 @@ export class ScannerContainer extends DurableObject<Env> {
   }
 
   private async performSyncDefs(): Promise<string> {
-    const healthRes = await this.fetch(new Request("http://container/health"));
+    const healthRes = await this.containerFetch(new Request("http://container/health"));
     if (!healthRes.ok) throw new Error("scanner_health_failed");
     const health = (await healthRes.json()) as {
       defs_version?: string;
@@ -163,7 +203,7 @@ export class ScannerContainer extends DurableObject<Env> {
         if (name === "manifest.json") continue;
         const obj = await this.env.SCANNER_DEFS.get(name);
         if (!obj) continue;
-        const putRes = await this.fetch(
+        const putRes = await this.containerFetch(
           new Request(`http://container/defs/${name}`, {
             method: "PUT",
             headers: { "content-length": String(obj.size) },
@@ -174,7 +214,7 @@ export class ScannerContainer extends DurableObject<Env> {
       }
     }
 
-    const reloadRes = await this.fetch(new Request("http://container/defs/reload", { method: "POST" }));
+    const reloadRes = await this.containerFetch(new Request("http://container/defs/reload", { method: "POST" }));
     if (!reloadRes.ok) {
       const detail = await reloadRes.text().catch(() => "");
       console.error("defs_reload_failed", reloadRes.status, detail.slice(0, 1500));
@@ -184,7 +224,7 @@ export class ScannerContainer extends DurableObject<Env> {
     if (!needReloadOnly) {
       const manifestObj = await this.env.SCANNER_DEFS.get("manifest.json");
       if (manifestObj) {
-        const putManifest = await this.fetch(
+        const putManifest = await this.containerFetch(
           new Request("http://container/defs/manifest.json", {
             method: "PUT",
             headers: { "content-length": String(manifestObj.size) },
@@ -197,17 +237,51 @@ export class ScannerContainer extends DurableObject<Env> {
     return target.defs_version;
   }
 
+  private cachedDefsVersion(): string | null {
+    if (!this.ctx.container?.running) {
+      this.ready = false;
+      this.syncedDefs = null;
+      return null;
+    }
+    if (
+      this.ready &&
+      this.syncedDefs &&
+      this.syncedDefs.version !== "bootstrap-baseline" &&
+      Date.now() - this.syncedDefs.checkedAt < DEFS_CHECK_TTL_MS
+    ) {
+      return this.syncedDefs.version;
+    }
+    return null;
+  }
+
   /** Serialize definition uploads and reload per container shard so concurrent jobs never interleave. */
   async syncDefs(): Promise<string> {
+    const fresh = this.cachedDefsVersion();
+    if (fresh) return fresh;
     while (this.syncing) {
       await this.syncing.catch(() => {});
     }
-    const run = this.performSyncDefs();
+    const rechecked = this.cachedDefsVersion();
+    if (rechecked) return rechecked;
+    const run = this.performSyncDefs().then((version) => {
+      if (version !== "bootstrap-baseline") {
+        this.syncedDefs = { version, checkedAt: Date.now() };
+      } else {
+        this.syncedDefs = null;
+      }
+      return version;
+    });
     this.syncing = run;
     try {
       return await run;
     } finally {
       if (this.syncing === run) this.syncing = undefined;
+    }
+  }
+
+  private releaseScanLocal(jobId: string, token: string): void {
+    if (this.activeScan?.id === jobId && this.activeScan.token === token) {
+      this.activeScan = null;
     }
   }
 
@@ -222,48 +296,34 @@ export class ScannerContainer extends DurableObject<Env> {
     return token;
   }
 
-  async releaseScan(jobId: string, token: string): Promise<void> {
-    if (this.activeScan?.id === jobId && this.activeScan.token === token) {
-      this.activeScan = null;
+  /** Acquire this shard and ensure definitions are synced in one DO RPC round-trip. */
+  async tryAcquireAndSync(jobId: string, ttlMs = 30 * 60_000): Promise<{ token: string; defsVersion: string } | null> {
+    const token = await this.tryAcquireScan(jobId, ttlMs);
+    if (!token) return null;
+    try {
+      const defsVersion = await this.syncDefs();
+      return { token, defsVersion };
+    } catch (err) {
+      this.releaseScanLocal(jobId, token);
+      throw err;
     }
   }
-}
 
-async function scanOnePackage(
-  env: Env,
-  stub: DurableObjectStub<ScannerContainer>,
-  jobId: string,
-  pkg: ClaimedScanPackage,
-  idx: number,
-): Promise<{ verdict: "clean" | "review" | "infected"; report: ScanReport }> {
-  const scanId = `${jobId.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 48)}_${idx}`;
-  const createRes = await stub.fetch("http://container/jobs", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ job_id: scanId, sha256: pkg.sha256, file: pkg.file }),
-  });
-  if (!createRes.ok) throw new Error("container_job_create_failed");
+  async releaseScan(jobId: string, token: string): Promise<void> {
+    this.releaseScanLocal(jobId, token);
+  }
 
-  try {
-    let offset = 0;
-    while (offset < pkg.size) {
-      const length = Math.min(CHUNK_BYTES, pkg.size - offset);
-      const obj = await env.BUCKET.get(pkg.object, { range: { offset, length } });
-      if (!obj || !obj.body) throw new Error("r2_object_missing");
-      const putRes = await stub.fetch(`http://container/jobs/${scanId}/chunks/${offset}`, {
-        method: "PUT",
-        headers: { "content-length": String(length) },
-        body: obj.body,
-      });
-      if (!putRes.ok) throw new Error("container_chunk_upload_failed");
-      offset += length;
-    }
-
-    const scanRes = await stub.fetch(`http://container/jobs/${scanId}/scan`, { method: "POST" });
+  private async parseScanResponse(
+    scanRes: Response,
+    scanId: string,
+  ): Promise<{ verdict: "clean" | "review" | "infected"; report: ScanReport }> {
     if (!scanRes.ok) {
       const body = (await scanRes.json().catch(() => ({}))) as { error?: string; detail?: string };
       if (body.detail) {
         console.error("scan_server_detail", scanId, body.error, body.detail.slice(0, 1500));
+      }
+      if (body.error === "clamd_unavailable" || body.error === "clamav_db_missing") {
+        this.syncedDefs = null;
       }
       throw new Error(body.error ? `scan_error_${body.error}` : "container_scan_failed");
     }
@@ -280,9 +340,124 @@ async function scanOnePackage(
         scanned_at: result.scanned_at,
       },
     };
-  } catch (err) {
-    await stub.fetch(`http://container/jobs/${scanId}`, { method: "DELETE" }).catch(() => {});
-    throw err;
+  }
+
+  private async scanOnePackageLocal(
+    jobId: string,
+    pkg: ClaimedScanPackage,
+    idx: number,
+  ): Promise<{ verdict: "clean" | "review" | "infected"; report: ScanReport }> {
+    const scanId = `${jobId.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 48)}_${idx}`;
+    await this.ensureReady();
+
+    // Fast path for single-chunk packages (<= 32 MiB): stream R2 directly into POST /scan-direct
+    // so the container completes the scan in 1 HTTP hop instead of 3.
+    if (pkg.size <= CHUNK_BYTES) {
+      const obj = await this.env.BUCKET.get(pkg.object);
+      if (!obj || !obj.body) throw new Error("r2_object_missing");
+      if (obj.size <= CHUNK_BYTES) {
+        const directRes = await this.containerFetch(
+          new Request("http://container/scan-direct", {
+            method: "POST",
+            headers: {
+              "content-length": String(obj.size),
+              "x-scan-job-id": scanId,
+              "x-scan-sha256": pkg.sha256,
+              "x-scan-file": encodeURIComponent(pkg.file),
+            },
+            body: obj.body,
+          }),
+        );
+        if (directRes.status === 404) {
+          const errBody = (await directRes.json().catch(() => ({}))) as { error?: string };
+          if (errBody.error !== "not_found") {
+            throw new Error(errBody.error ? `scan_error_${errBody.error}` : "container_scan_failed");
+          }
+          // Older container still warming out during rolling deploy: fall through to chunked path.
+        } else {
+          return this.parseScanResponse(directRes, scanId);
+        }
+      } else {
+        await obj.body.cancel().catch(() => {});
+      }
+    }
+
+    const createRes = await this.containerFetch(
+      new Request("http://container/jobs", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ job_id: scanId, sha256: pkg.sha256, file: pkg.file }),
+      }),
+    );
+    if (!createRes.ok) throw new Error("container_job_create_failed");
+
+    try {
+      let offset = 0;
+      while (offset < pkg.size) {
+        const length = Math.min(CHUNK_BYTES, pkg.size - offset);
+        const obj = await this.env.BUCKET.get(pkg.object, { range: { offset, length } });
+        if (!obj || !obj.body) throw new Error("r2_object_missing");
+        const putRes = await this.containerFetch(
+          new Request(`http://container/jobs/${scanId}/chunks/${offset}`, {
+            method: "PUT",
+            headers: { "content-length": String(length) },
+            body: obj.body,
+          }),
+        );
+        if (!putRes.ok) throw new Error("container_chunk_upload_failed");
+        offset += length;
+      }
+
+      const scanRes = await this.containerFetch(new Request(`http://container/jobs/${scanId}/scan`, { method: "POST" }));
+      return await this.parseScanResponse(scanRes, scanId);
+    } catch (err) {
+      await this.containerFetch(new Request(`http://container/jobs/${scanId}`, { method: "DELETE" })).catch(() => {});
+      throw err;
+    }
+  }
+
+  /**
+   * Scan every package of a claimed job directly from the container-hosting DO and release
+   * the shard lock before returning so DB settlement never holds the container slot busy.
+   */
+  async scanJob(jobId: string, token: string, packages: ClaimedScanPackage[]): Promise<ScanJobResult> {
+    if (this.activeScan?.id !== jobId || this.activeScan.token !== token) {
+      throw new Error("scan_lock_lost");
+    }
+    const startedAt = Date.now();
+    let worst: "clean" | "review" | "infected" = "clean";
+    const allFindings: ScanFinding[] = [];
+    let filesScanned = 0;
+    let squashfsUnpacked = 0;
+    let engine = "yara-x";
+    const packageVerdicts: Array<{ sha256: string; verdict: "clean" | "review" | "infected"; report: ScanReport }> = [];
+    try {
+      for (let i = 0; i < packages.length; i++) {
+        const pkg = packages[i]!;
+        const out = await this.scanOnePackageLocal(jobId, pkg, i);
+        packageVerdicts.push({ sha256: pkg.sha256, verdict: out.verdict, report: out.report });
+        allFindings.push(...out.report.findings);
+        filesScanned += out.report.files_scanned;
+        squashfsUnpacked += out.report.squashfs_unpacked;
+        engine = out.report.engine;
+        if (out.verdict === "infected") {
+          worst = "infected";
+          break;
+        }
+        if (out.verdict === "review" && worst === "clean") worst = "review";
+      }
+      return {
+        verdict: worst,
+        engine,
+        durationMs: Date.now() - startedAt,
+        filesScanned,
+        squashfsUnpacked,
+        findings: allFindings.slice(0, 100),
+        packageVerdicts,
+      };
+    } finally {
+      this.releaseScanLocal(jobId, token);
+    }
   }
 }
 
@@ -301,70 +476,77 @@ export default {
         msg.ack();
         continue;
       }
-      const idx = [...body.id].reduce((sum, ch) => sum + ch.charCodeAt(0), 0) + msg.attempts;
-      const shard = idx % 2 === 0 ? "scanner-0" : "scanner-1";
-      const stub = env.SCANNER.get(env.SCANNER.idFromName(shard));
+      const start = ([...body.id].reduce((sum, ch) => sum + ch.charCodeAt(0), 0) + msg.attempts) % SHARD_COUNT;
+      let shard = `scanner-${start}`;
+      let stub: DurableObjectStub<ScannerContainer> | null = null;
       let claimed: ClaimedScanJob | null = null;
       let scanToken: string | null = null;
+      let defsVersion = "bootstrap-baseline";
       try {
-        scanToken = await stub.tryAcquireScan(body.id);
-        if (!scanToken) {
-          msg.retry({ delaySeconds: 30 });
+        let acquireError: unknown = null;
+        for (let offset = 0; offset < SHARD_COUNT; offset++) {
+          const candidate = `scanner-${(start + offset) % SHARD_COUNT}`;
+          const candidateStub = env.SCANNER.get(env.SCANNER.idFromName(candidate));
+          try {
+            const acquired = await candidateStub.tryAcquireAndSync(body.id);
+            if (acquired) {
+              shard = candidate;
+              stub = candidateStub;
+              scanToken = acquired.token;
+              defsVersion = acquired.defsVersion;
+              break;
+            }
+          } catch (err) {
+            acquireError = err;
+            console.error("scanner_shard_unavailable", {
+              job_id: body.id,
+              shard: candidate,
+              code: err instanceof Error ? err.message.slice(0, 80) : "acquire_failed",
+            });
+          }
+        }
+        if (!scanToken || !stub) {
+          if (acquireError) throw acquireError;
+          msg.retry({ delaySeconds: 15 });
           continue;
         }
-        const defsVersion = await stub.syncDefs();
         claimed = await env.GIZLET.claimScanJob(body.id, `cf-container:${shard}`, defsVersion);
         if (!claimed) {
           msg.ack();
           continue;
         }
-        const startedAt = Date.now();
-        let worst: "clean" | "review" | "infected" = "clean";
-        const allFindings: ScanFinding[] = [];
-        let filesScanned = 0;
-        let squashfsUnpacked = 0;
-        let engine = "yara-x";
-        const packageVerdicts: Array<{ sha256: string; verdict: "clean" | "review" | "infected"; report: ScanReport }> = [];
 
-        for (let i = 0; i < claimed.packages.length; i++) {
-          const pkg = claimed.packages[i]!;
-          const out = await scanOnePackage(env, stub, claimed.id, pkg, i);
-          packageVerdicts.push({ sha256: pkg.sha256, verdict: out.verdict, report: out.report });
-          allFindings.push(...out.report.findings);
-          filesScanned += out.report.files_scanned;
-          squashfsUnpacked += out.report.squashfs_unpacked;
-          engine = out.report.engine;
-          if (out.verdict === "infected") {
-            // Commit confirmed malware immediately so a subsequent corrupt artifact cannot discard it.
-            // Never cache clean/review siblings scanned without ClamAV defs.
-            const verdictsToCache =
-              defsVersion === "bootstrap-baseline"
-                ? packageVerdicts.filter((v) => v.verdict === "infected")
-                : packageVerdicts;
-            await env.GIZLET.completeScan({
-              job_id: claimed.id,
-              repo: claimed.repo,
-              tag: claimed.tag,
-              revision: claimed.revision,
-              verdict: "infected",
-              report: {
-                engine,
-                defs_version: defsVersion,
-                duration_ms: Date.now() - startedAt,
-                files_scanned: filesScanned,
-                squashfs_unpacked: squashfsUnpacked,
-                findings: allFindings.slice(0, 100),
-                scanned_at: new Date().toISOString(),
-              },
-              package_verdicts: verdictsToCache,
-            });
-            msg.ack();
-            claimed = null;
-            break;
-          }
-          if (out.verdict === "review" && worst === "clean") worst = "review";
+        const scanned = await stub.scanJob(claimed.id, scanToken, claimed.packages);
+        // scanJob released the shard lock before returning, so completeScan never holds the container busy.
+        scanToken = null;
+
+        if (scanned.verdict === "infected") {
+          // Commit confirmed malware immediately so a subsequent corrupt artifact cannot discard it.
+          // Never cache clean/review siblings scanned without ClamAV defs.
+          const verdictsToCache =
+            defsVersion === "bootstrap-baseline"
+              ? scanned.packageVerdicts.filter((v) => v.verdict === "infected")
+              : scanned.packageVerdicts;
+          await env.GIZLET.completeScan({
+            job_id: claimed.id,
+            repo: claimed.repo,
+            tag: claimed.tag,
+            revision: claimed.revision,
+            verdict: "infected",
+            report: {
+              engine: scanned.engine,
+              defs_version: defsVersion,
+              duration_ms: scanned.durationMs,
+              files_scanned: scanned.filesScanned,
+              squashfs_unpacked: scanned.squashfsUnpacked,
+              findings: scanned.findings,
+              scanned_at: new Date().toISOString(),
+            },
+            package_verdicts: verdictsToCache,
+          });
+          msg.ack();
+          continue;
         }
-        if (!claimed) continue;
 
         // If full ClamAV defs are not synced yet, keep all non-infected results out of the cache
         // and retry once synced (confirmed infected verdicts above already exited immediately).
@@ -379,17 +561,17 @@ export default {
           repo: claimed.repo,
           tag: claimed.tag,
           revision: claimed.revision,
-          verdict: worst,
+          verdict: scanned.verdict,
           report: {
-            engine,
+            engine: scanned.engine,
             defs_version: defsVersion,
-            duration_ms: Date.now() - startedAt,
-            files_scanned: filesScanned,
-            squashfs_unpacked: squashfsUnpacked,
-            findings: allFindings.slice(0, 100),
+            duration_ms: scanned.durationMs,
+            files_scanned: scanned.filesScanned,
+            squashfs_unpacked: scanned.squashfsUnpacked,
+            findings: scanned.findings,
             scanned_at: new Date().toISOString(),
           },
-          package_verdicts: packageVerdicts,
+          package_verdicts: scanned.packageVerdicts,
         });
         msg.ack();
       } catch (err) {
@@ -408,7 +590,7 @@ export default {
         if (nonRetryable) msg.ack();
         else msg.retry({ delaySeconds: Math.min(60 * msg.attempts, 600) });
       } finally {
-        if (scanToken) {
+        if (scanToken && stub) {
           await stub.releaseScan(body.id, scanToken).catch(() => {});
         }
       }
