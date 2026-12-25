@@ -258,7 +258,8 @@ test("Schema 3 runtime and PortMaster game render typed manage panels, detail ru
         `payload = "game.squashfs"`,
       ].join("\n"),
     );
-    writeFileSync(gameIcon, validPng256());
+    const gameIconData = validPng256();
+    writeFileSync(gameIcon, gameIconData);
     const gameManifest = Buffer.from(
       JSON.stringify({
         schema: 3,
@@ -271,17 +272,19 @@ test("Schema 3 runtime and PortMaster game render typed manage panels, detail ru
         target: "aarch64-unknown-linux-gnu",
         tier: "lite",
         entry: "launch.sh",
+        icon: "icon.png",
         runner: rtRepo,
         args: ["--fullscreen", "--fps=60"],
         payload: "game.squashfs",
       }),
     );
-    const gameChecksums = Buffer.from(`${sha(gameManifest)}  manifest.json\n${sha(SQUASHFS)}  game.squashfs\n`);
+    const gameChecksums = Buffer.from(`${sha(gameManifest)}  manifest.json\n${sha(SQUASHFS)}  game.squashfs\n${sha(gameIconData)}  icon.png\n`);
     writeFileSync(
       gameGzl,
       storeZip([
         { name: "manifest.json", data: gameManifest },
         { name: "game.squashfs", data: SQUASHFS },
+        { name: "icon.png", data: gameIconData },
         { name: "CHECKSUMS", data: gameChecksums },
       ]),
     );
@@ -407,7 +410,8 @@ test("Schema 3 runtime and PortMaster game render typed manage panels, detail ru
         `payload = "tracker.squashfs"`,
       ].join("\n"),
     );
-    writeFileSync(appIcon, validPng256());
+    const appIconData = validPng256();
+    writeFileSync(appIcon, appIconData);
     const appManifest = Buffer.from(
       JSON.stringify({
         schema: 3,
@@ -421,16 +425,18 @@ test("Schema 3 runtime and PortMaster game render typed manage panels, detail ru
         target: "aarch64-unknown-linux-gnu",
         tier: "lite",
         entry: "tracker.nes",
+        icon: "icon.png",
         runner: rtRepo,
         payload: "tracker.squashfs",
       }),
     );
-    const appChecksums = Buffer.from(`${sha(appManifest)}  manifest.json\n${sha(SQUASHFS)}  tracker.squashfs\n`);
+    const appChecksums = Buffer.from(`${sha(appManifest)}  manifest.json\n${sha(SQUASHFS)}  tracker.squashfs\n${sha(appIconData)}  icon.png\n`);
     writeFileSync(
       appGzl,
       storeZip([
         { name: "manifest.json", data: appManifest },
         { name: "tracker.squashfs", data: SQUASHFS },
+        { name: "icon.png", data: appIconData },
         { name: "CHECKSUMS", data: appChecksums },
       ]),
     );

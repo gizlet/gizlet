@@ -524,6 +524,7 @@ export async function mirrorRelease(env: Env, job: MirrorJob, attempt: number): 
         tier: p.tier,
         entry: declared?.entry ?? (p.entry || null),
         settings: declared?.settings ?? null,
+        icon: Boolean(spec.icon),
         background: spec.background ?? [],
         permissions: spec.permissions ?? [],
         rootfs: declared?.rootfs ?? null,

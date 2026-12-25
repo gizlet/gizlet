@@ -142,6 +142,31 @@ HTTP 200
 jsonpath "$.status" == "failed"
 jsonpath "$.error" contains "manifest.json has tier \"full\", gizlet.toml says \"lite\""
 
+# When gizlet.toml declares an icon, manifest.json must declare one and the file must exist in the archive.
+GET {{base}}/api/v1/gizlets/github.com/fixture-org/missing-manifest-icon
+HTTP 200
+
+GET {{base}}/api/v1/gizlets/github.com/fixture-org/missing-manifest-icon/releases/v0.1.0
+[Options]
+retry: 40
+retry-interval: 250ms
+HTTP 200
+[Asserts]
+jsonpath "$.status" == "failed"
+jsonpath "$.error" contains "manifest.json has no icon, but gizlet.toml declares one"
+
+GET {{base}}/api/v1/gizlets/github.com/fixture-org/missing-icon-file
+HTTP 200
+
+GET {{base}}/api/v1/gizlets/github.com/fixture-org/missing-icon-file/releases/v0.1.0
+[Options]
+retry: 40
+retry-interval: 250ms
+HTTP 200
+[Asserts]
+jsonpath "$.status" == "failed"
+jsonpath "$.error" contains "has no icon file \"art/icon.png\""
+
 GET {{base}}/api/v1/gizlets/github.com/fixture-org/symlink
 HTTP 200
 

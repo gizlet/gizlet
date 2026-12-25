@@ -116,8 +116,9 @@ function writeProjectFiles(dir: string, id: string, slug: string, handle: string
   const tomlPath = join(root, "gizlet.toml");
   const iconPath = join(root, "store", "icon.png");
   const gzlPath = join(root, "dist", `${slug}-os.gzl`);
+  const iconData = validPng256();
   writeFileSync(tomlPath, toml);
-  writeFileSync(iconPath, validPng256());
+  writeFileSync(iconPath, iconData);
 
   const manifest = Buffer.from(JSON.stringify({
     schema: 1,
@@ -127,13 +128,15 @@ function writeProjectFiles(dir: string, id: string, slug: string, handle: string
     target: "aarch64-unknown-linux-gnu",
     tier: "lite",
     entry: "bin/game",
+    icon: "icon.png",
   }, null, 2));
   const bin = aarch64Elf(salt);
   const sha = (b: Buffer) => createHash("sha256").update(b).digest("hex");
-  const checksums = Buffer.from(`${sha(manifest)}  manifest.json\n${sha(bin)}  bin/game\n`);
+  const checksums = Buffer.from(`${sha(manifest)}  manifest.json\n${sha(bin)}  bin/game\n${sha(iconData)}  icon.png\n`);
   const gzl = storeZip([
     { name: "manifest.json", data: manifest },
     { name: "bin/game", data: bin, mode: 0o100755 },
+    { name: "icon.png", data: iconData },
     { name: "CHECKSUMS", data: checksums },
   ]);
   writeFileSync(gzlPath, gzl);

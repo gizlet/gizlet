@@ -450,6 +450,8 @@ addRelease("fixture-org/traversal", "0.1.0", { problem: "traversal", targets: [[
 addRelease("fixture-org/alias", "0.1.0", { problem: "alias", targets: [["aarch64-unknown-linux-gnu", "lite"]] });
 addRelease("fixture-org/unicode-path", "0.1.0", { problem: "unicode-path", targets: [["aarch64-unknown-linux-gnu", "lite"]] });
 addRelease("fixture-org/mismatch", "0.1.0", { problem: "mismatch", targets: [["aarch64-unknown-linux-gnu", "lite"]] });
+addRelease("fixture-org/missing-manifest-icon", "0.1.0", { manifest: { icon: undefined }, targets: [["aarch64-unknown-linux-gnu", "lite"]] });
+addRelease("fixture-org/missing-icon-file", "0.1.0", { manifest: { icon: "art/icon.png" }, targets: [["aarch64-unknown-linux-gnu", "lite"]] });
 // Names a package as its icon; refused at publish.
 addRelease("fixture-org/gzl-icon", "0.1.0", { iconPath: "store/unchecked.gzl", targets: [["aarch64-unknown-linux-gnu", "lite"]] });
 addRelease("fixture-org/case", "0.1.0", { problem: "case", targets: [["aarch64-unknown-linux-gnu", "lite"]] });
