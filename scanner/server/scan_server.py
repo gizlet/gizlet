@@ -26,6 +26,7 @@ import time
 import zipfile
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote
 
 DEFS_DIR = Path("/defs")
 CLAM_DIR = DEFS_DIR / "clamav"
@@ -38,6 +39,7 @@ MAX_UNPACKED_BYTES = 3 * 1024 * 1024 * 1024  # 3 GiB safety cap inside 8 GB cont
 CLAM_MAX_FILE_BYTES = 2 * 1024 * 1024 * 1024  # Matches clamd.conf MaxFileSize 2048M
 MAX_NESTING = 2
 CHUNK_READ_BUF = 1024 * 1024
+DIRECT_MAX_BYTES = 32 * 1024 * 1024
 
 JOB_ID_RE = re.compile(r"^[a-zA-Z0-9_-]{1,80}$")
 ALLOWED_DEFS = {
@@ -550,6 +552,56 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return
         self._json(404, {"error": "not_found"})
 
+    def _execute_scan(self, work: Path, archive: Path, expected_sha: str, pkg_file: str) -> None:
+        scan_root = work / "scan"
+        extract_dir = scan_root / "pkg"
+        sqfs_root = scan_root / "sqfs"
+        lists_root = work / "lists"
+        started = time.monotonic()
+        status_code = 200
+        payload: dict[str, Any]
+        try:
+            if not archive.is_file():
+                raise ValueError("archive_missing")
+            actual_sha = sha256_file(archive)
+            if actual_sha != expected_sha:
+                raise ValueError("sha256_mismatch")
+            extract_dir.mkdir(parents=True, exist_ok=True)
+            budget = [0, 0]
+            zip_files = safe_extract_zip(archive, extract_dir, budget)
+            sqfs_count = unpack_squashfs_recursive(extract_dir, sqfs_root, lists_root, budget)
+            with _DefsReadLock():
+                manifest = current_defs_manifest()
+                findings = []
+                findings.extend(run_clamav(scan_root, pkg_file, actual_sha, manifest))
+                findings.extend(run_yara(YARA_DIR / "high-confidence.yarx", "yara-high", "high", scan_root, pkg_file, actual_sha))
+                findings.extend(run_yara(YARA_DIR / "heuristic.yarx", "yara-heuristic", "review", scan_root, pkg_file, actual_sha))
+                clam_tag = "clamav+yara-x" if has_clamav_db() else "yara-x"
+            verdict = "clean"
+            if any(f["severity"] == "high" for f in findings):
+                verdict = "infected"
+            elif findings:
+                verdict = "review"
+            payload = {
+                "verdict": verdict,
+                "engine": clam_tag,
+                "defs_version": manifest.get("defs_version", "missing"),
+                "duration_ms": int((time.monotonic() - started) * 1000),
+                "files_scanned": budget[0] or zip_files,
+                "squashfs_unpacked": sqfs_count,
+                "findings": findings[:100],
+                "scanned_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            }
+        except Exception as err:
+            status_code = 422
+            code = str(err).split(":", 1)[0][:80]
+            payload = {"error": code}
+            if code == "clamd_unavailable" and _clamd_last_error:
+                payload["detail"] = _clamd_last_error
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
+        self._json(status_code, payload)
+
     def do_POST(self) -> None:
         if self.path == "/defs/reload":
             with _DefsWriteLock():
@@ -559,6 +611,47 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self._json(500, {"ok": False, "clamav_ready": False, "error": "clamd_reload_failed", "detail": _clamd_last_error or clamd_diag()})
                 return
             self._json(200, {"ok": True, "clamav_ready": ready})
+            return
+
+        if self.path == "/scan-direct":
+            job_id = str(self.headers.get("X-Scan-Job-Id") or "")
+            expected_sha = str(self.headers.get("X-Scan-Sha256") or "").lower()
+            pkg_file = re.sub(r"[\x00-\x1f\x7f]", "_", unquote(str(self.headers.get("X-Scan-File") or "")))[:200]
+            if not JOB_ID_RE.match(job_id) or not re.match(r"^[0-9a-f]{64}$", expected_sha):
+                self.close_connection = True
+                self._json(400, {"error": "invalid_job"})
+                return
+            raw_len = self.headers.get("Content-Length")
+            try:
+                remaining = int(raw_len) if raw_len is not None else -1
+            except ValueError:
+                remaining = -1
+            if remaining < 0 or remaining > DIRECT_MAX_BYTES:
+                self.close_connection = True
+                self._json(413 if remaining > DIRECT_MAX_BYTES else 400, {"error": "invalid_content_length"})
+                return
+            work = SCAN_ROOT / job_id
+            if work.exists():
+                shutil.rmtree(work, ignore_errors=True)
+            work.mkdir(parents=True, exist_ok=True)
+            archive = work / "package.gzl"
+            try:
+                with archive.open("wb") as f:
+                    while remaining > 0:
+                        chunk = self.rfile.read(min(remaining, CHUNK_READ_BUF))
+                        if not chunk:
+                            break
+                        f.write(chunk)
+                        remaining -= len(chunk)
+                if remaining != 0:
+                    raise ValueError("truncated_upload")
+            except Exception as err:
+                shutil.rmtree(work, ignore_errors=True)
+                self.close_connection = True
+                code = str(err).split(":", 1)[0][:80]
+                self._json(422, {"error": code})
+                return
+            self._execute_scan(work, archive, expected_sha, pkg_file)
             return
 
         if self.path == "/jobs":
@@ -591,56 +684,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if meta is None:
                 self._json(404, {"error": "job_not_found"})
                 return
-            work = Path(meta["work"])
-            archive = Path(meta["archive"])
-            scan_root = work / "scan"
-            extract_dir = scan_root / "pkg"
-            sqfs_root = scan_root / "sqfs"
-            lists_root = work / "lists"
-            started = time.monotonic()
-            try:
-                if not archive.is_file():
-                    raise ValueError("archive_missing")
-                actual_sha = sha256_file(archive)
-                if actual_sha != meta["sha256"]:
-                    raise ValueError("sha256_mismatch")
-                extract_dir.mkdir(parents=True, exist_ok=True)
-                budget = [0, 0]
-                zip_files = safe_extract_zip(archive, extract_dir, budget)
-                sqfs_count = unpack_squashfs_recursive(extract_dir, sqfs_root, lists_root, budget)
-                with _DefsReadLock():
-                    manifest = current_defs_manifest()
-                    findings = []
-                    findings.extend(run_clamav(scan_root, meta["file"], actual_sha, manifest))
-                    findings.extend(run_yara(YARA_DIR / "high-confidence.yarx", "yara-high", "high", scan_root, meta["file"], actual_sha))
-                    findings.extend(run_yara(YARA_DIR / "heuristic.yarx", "yara-heuristic", "review", scan_root, meta["file"], actual_sha))
-                    clam_tag = "clamav+yara-x" if has_clamav_db() else "yara-x"
-                verdict = "clean"
-                if any(f["severity"] == "high" for f in findings):
-                    verdict = "infected"
-                elif findings:
-                    verdict = "review"
-                self._json(
-                    200,
-                    {
-                        "verdict": verdict,
-                        "engine": clam_tag,
-                        "defs_version": manifest.get("defs_version", "missing"),
-                        "duration_ms": int((time.monotonic() - started) * 1000),
-                        "files_scanned": budget[0] or zip_files,
-                        "squashfs_unpacked": sqfs_count,
-                        "findings": findings[:100],
-                        "scanned_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-                    },
-                )
-            except Exception as err:
-                code = str(err).split(":", 1)[0][:80]
-                payload: dict[str, Any] = {"error": code}
-                if code == "clamd_unavailable" and _clamd_last_error:
-                    payload["detail"] = _clamd_last_error
-                self._json(422, payload)
-            finally:
-                shutil.rmtree(work, ignore_errors=True)
+            self._execute_scan(Path(meta["work"]), Path(meta["archive"]), meta["sha256"], meta["file"])
             return
         self._json(404, {"error": "not_found"})
 
