@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { hostedGameProblem, landingName, manifestKind, manifestMismatches, parseManifest, pathProblem } from "../../src/check.ts";
+import { checkPackage, hostedGameProblem, iconImageProblem, landingName, manifestKind, manifestMismatches, parseManifest, pathProblem, WEB_TARGET } from "../../src/check.ts";
+import { bucketEnv, zip } from "./zip-fixture.ts";
 
 test("hosted game entries must be valid import-free core Wasm", () => {
   const header = [0, 97, 115, 109, 1, 0, 0, 0];
@@ -117,4 +118,108 @@ test("names that extract to the same place collide", () => {
   assert.equal(landingName("assets/"), landingName("assets"));
   assert.equal(landingName("caf\u00e9"), landingName("cafe\u0301"));
   assert.notEqual(landingName("game"), landingName("game2"));
+});
+
+test("manifest.json: icon must be declared when gizlet.toml declares one and use a canonical image path", () => {
+  const withIcon = { ...expected, icon: true };
+  assert.deepEqual(manifestMismatches({ ...expected, icon: "icon.png" }, withIcon), []);
+  assert.deepEqual(manifestMismatches({ ...expected, icon: "assets/icon.webp" }, withIcon), []);
+  assert.deepEqual(manifestMismatches({ ...expected, icon: "icon.jpg" }, withIcon), []);
+  assert.deepEqual(manifestMismatches(expected, withIcon), ["manifest.json has no icon, but gizlet.toml declares one"]);
+  assert.deepEqual(manifestMismatches({ ...expected, icon: null }, withIcon), ["manifest.json has no icon, but gizlet.toml declares one"]);
+  // Services with gizlet.toml icon must also declare icon in manifest.json.
+  const serviceWithIcon = { ...expected, schema: 2, kind: "service" as const, icon: true };
+  assert.deepEqual(manifestMismatches({ ...serviceWithIcon, icon: undefined }, serviceWithIcon), ["manifest.json has no icon, but gizlet.toml declares one"]);
+  // Runtimes and web packages may omit manifest.icon even when gizlet.toml has an icon.
+  const runtimeWithIcon = { ...expected, kind: "runtime" as const, entry: null, rootfs: "rt.sqfs", icon: true };
+  assert.deepEqual(manifestMismatches({ schema: 3, kind: "runtime", id: expected.id, name: expected.name, version: expected.version, target: expected.target, tier: expected.tier, rootfs: "rt.sqfs" }, runtimeWithIcon), []);
+  const webWithIcon = { ...expected, target: WEB_TARGET, entry: "index.html", icon: true };
+  assert.deepEqual(manifestMismatches({ ...expected, target: WEB_TARGET, entry: "index.html" }, webWithIcon), []);
+  // Invalid icon values are rejected even when gizlet.toml declares no icon.
+  for (const bad of ["", "./icon.png", "../icon.png", "/icon.png", "icon.png/", "icon.txt", "icon.svg", 123, ["icon.png"]]) {
+    assert.match(manifestMismatches({ ...expected, icon: bad }, expected).join("; "), /canonical relative \.png, \.jpg or \.webp path/);
+  }
+});
+
+test("manifest.json: optional metadata fields must match device-expected types", () => {
+  assert.deepEqual(
+    manifestMismatches(
+      {
+        ...expected,
+        color: "#7b4dff",
+        description: "A test app.",
+        names: { "zh-CN": "测试" },
+        descriptions: { "zh-CN": "测试简介" },
+        category: "game",
+        tags: ["arcade"],
+        memory_tier: "heavy",
+      },
+      expected,
+    ),
+    [],
+  );
+  assert.deepEqual(manifestMismatches({ ...expected, color: "red" }, expected), ['manifest.json color "red" must be #RRGGBB']);
+  assert.deepEqual(manifestMismatches({ ...expected, color: 123 }, expected), ["manifest.json color 123 must be #RRGGBB"]);
+  assert.deepEqual(manifestMismatches({ ...expected, description: 42 }, expected), ["manifest.json description must be a string"]);
+  assert.deepEqual(manifestMismatches({ ...expected, names: ["Test"] }, expected), ["manifest.json names must be an object mapping language tags to strings"]);
+  assert.deepEqual(manifestMismatches({ ...expected, names: { "zh-CN": 1 } }, expected), ["manifest.json names must be an object mapping language tags to strings"]);
+  assert.deepEqual(manifestMismatches({ ...expected, descriptions: { "": "empty key" } }, expected), ["manifest.json descriptions must be an object mapping language tags to strings"]);
+  assert.deepEqual(manifestMismatches({ ...expected, category: "" }, expected), ["manifest.json category must be a non-empty string"]);
+  assert.deepEqual(manifestMismatches({ ...expected, category: 1 }, expected), ["manifest.json category must be a non-empty string"]);
+  assert.deepEqual(manifestMismatches({ ...expected, tags: "arcade" }, expected), ["manifest.json tags must be a list of strings"]);
+  assert.deepEqual(manifestMismatches({ ...expected, tags: [1] }, expected), ["manifest.json tags must be a list of strings"]);
+  assert.deepEqual(manifestMismatches({ ...expected, memory_tier: true }, expected), ["manifest.json memory_tier must be a string"]);
+});
+
+test("iconImageProblem accepts PNG, JPEG and WebP magic headers and rejects others", () => {
+  assert.equal(iconImageProblem(Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0])), null);
+  assert.equal(iconImageProblem(Uint8Array.from([0xff, 0xd8, 0xff, 0xe0])), null);
+  assert.equal(iconImageProblem(Uint8Array.from([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50])), null);
+  assert.match(iconImageProblem(new TextEncoder().encode("not an image"))!, /PNG, JPEG or WebP/);
+  assert.match(iconImageProblem(new Uint8Array([0x89, 0x50]))!, /PNG, JPEG or WebP/);
+});
+
+test("checkPackage verifies manifest.icon declaration, presence in archive, and image header", async () => {
+  const elf = new Uint8Array(64);
+  elf.set([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1], 0);
+  elf[16] = 2;
+  elf[18] = 183;
+  const png = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]);
+  const withIcon = { ...expected, icon: true };
+
+  // Package bundles icon.png at root, but manifest.json forgot `"icon": "icon.png"` (Topic #73 repro).
+  const omittedZip = zip(
+    { "manifest.json": JSON.stringify(expected), "bin/game": elf, "icon.png": png },
+    false,
+    { "bin/game": 0o100755 },
+  );
+  const omittedRes = await checkPackage(bucketEnv({ "omitted.gzl": omittedZip }), "omitted.gzl", "omitted.gzl", omittedZip.length, withIcon);
+  assert.deepEqual(omittedRes.errors, ["omitted.gzl manifest.json has no icon, but gizlet.toml declares one"]);
+
+  // manifest.json declares `"icon": "icon.png"`, but the archive does not contain it.
+  const missingFileZip = zip(
+    { "manifest.json": JSON.stringify({ ...expected, icon: "icon.png" }), "bin/game": elf },
+    false,
+    { "bin/game": 0o100755 },
+  );
+  const missingFileRes = await checkPackage(bucketEnv({ "missing.gzl": missingFileZip }), "missing.gzl", "missing.gzl", missingFileZip.length, withIcon);
+  assert.deepEqual(missingFileRes.errors, ['missing.gzl has no icon file "icon.png"']);
+
+  // manifest.json declares `"icon": "icon.png"`, but the file is not a valid image.
+  const badBytesZip = zip(
+    { "manifest.json": JSON.stringify({ ...expected, icon: "icon.png" }), "bin/game": elf, "icon.png": "<html>404</html>" },
+    false,
+    { "bin/game": 0o100755 },
+  );
+  const badBytesRes = await checkPackage(bucketEnv({ "bad.gzl": badBytesZip }), "bad.gzl", "bad.gzl", badBytesZip.length, withIcon);
+  assert.deepEqual(badBytesRes.errors, ['bad.gzl icon "icon.png" is not a PNG, JPEG or WebP image']);
+
+  // Valid icon declaration + valid PNG file passes cleanly.
+  const okZip = zip(
+    { "manifest.json": JSON.stringify({ ...expected, icon: "icon.png" }), "bin/game": elf, "icon.png": png },
+    false,
+    { "bin/game": 0o100755 },
+  );
+  const okRes = await checkPackage(bucketEnv({ "ok.gzl": okZip }), "ok.gzl", "ok.gzl", okZip.length, withIcon);
+  assert.deepEqual(okRes, { errors: [], warnings: [] });
 });

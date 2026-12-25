@@ -411,9 +411,9 @@ const PATH_PART = /^[A-Za-z0-9._+-]+$/;
 const ID = /^[a-z0-9_-]+(\.[a-z0-9_-]+)+$/;
 const VERSION = /^[0-9A-Za-z][0-9A-Za-z.+-]{0,63}$/;
 export const TARGET = /^[a-z0-9_]+(-[a-z0-9_.]+){2,3}$/;
-const COLOR = /^#[0-9a-fA-F]{6}$/;
+export const COLOR = /^#[0-9a-fA-F]{6}$/;
 const LANG = /^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$/;
-const IMAGE = /\.(png|jpe?g|webp)$/i;
+export const IMAGE = /\.(png|jpe?g|webp)$/i;
 /** The largest package the registry accepts and mirrors. */
 export const MAX_PACKAGE_BYTES = 2 * 1024 * 1024 * 1024;
 /** The default per-user cap for the combined compressed `.gzl` packages in one app release. */

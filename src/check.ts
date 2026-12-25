@@ -4,7 +4,7 @@
  * served, not even by link. Warnings keep the gizlet out of search and featured lists.
  */
 import type { Env } from "./env";
-import { ASSET_PACK_NAME, assetUsesSchema5, isAssetMount, isLocalMountableAsset, KINDS, mountsOverlap, privilegeProblem, schema3PackageProblem, type AssetKind, type DetectRule, type GamePlatform, type Kind } from "./schema.ts";
+import { ASSET_PACK_NAME, assetUsesSchema5, COLOR, IMAGE, isAssetMount, isLocalMountableAsset, isPackagePath, KINDS, mountsOverlap, privilegeProblem, schema3PackageProblem, type AssetKind, type DetectRule, type GamePlatform, type Kind } from "./schema.ts";
 
 export interface Findings {
   errors: string[];
@@ -54,6 +54,8 @@ export interface Expected {
   entry?: string | null;
   /** A service's settings program, or none. */
   settings?: string | null;
+  /** Whether gizlet.toml declares an icon (required in manifest.json for installable apps and services). */
+  icon?: boolean;
   /** gizlet.toml's `background`; none when left out. */
   background?: readonly string[];
   /** gizlet.toml's `permissions`; none when left out. */
@@ -463,6 +465,47 @@ export function manifestMismatches(manifest: Record<string, unknown>, expected: 
   if ((manifest.settings ?? null) !== (expected.settings ?? null)) {
     out.push(`manifest.json has settings ${JSON.stringify(manifest.settings ?? null)}, gizlet.toml says ${JSON.stringify(expected.settings ?? null)}`);
   }
+  if (manifest.icon !== undefined && manifest.icon !== null) {
+    if (
+      typeof manifest.icon !== "string" ||
+      !isPackagePath(manifest.icon) ||
+      /[\u0000-\u001f\u007f]/.test(manifest.icon) ||
+      !IMAGE.test(manifest.icon)
+    ) {
+      out.push(`manifest.json icon ${JSON.stringify(manifest.icon)} is not a canonical relative .png, .jpg or .webp path`);
+    }
+  } else if (expected.icon && expected.kind !== "runtime" && expected.target !== WEB_TARGET) {
+    out.push("manifest.json has no icon, but gizlet.toml declares one");
+  }
+  if (manifest.color !== undefined && manifest.color !== null) {
+    if (typeof manifest.color !== "string" || !COLOR.test(manifest.color)) {
+      out.push(`manifest.json color ${JSON.stringify(manifest.color)} must be #RRGGBB`);
+    }
+  }
+  if (manifest.description !== undefined && manifest.description !== null && typeof manifest.description !== "string") {
+    out.push("manifest.json description must be a string");
+  }
+  for (const field of ["names", "descriptions"] as const) {
+    const val = manifest[field];
+    if (val !== undefined && val !== null) {
+      if (!isPlainObject(val) || Object.entries(val).some(([k, v]) => !k.trim() || typeof v !== "string")) {
+        out.push(`manifest.json ${field} must be an object mapping language tags to strings`);
+      }
+    }
+  }
+  if (manifest.category !== undefined && manifest.category !== null) {
+    if (typeof manifest.category !== "string" || !manifest.category.trim()) {
+      out.push("manifest.json category must be a non-empty string");
+    }
+  }
+  if (manifest.tags !== undefined && manifest.tags !== null) {
+    if (!Array.isArray(manifest.tags) || manifest.tags.some((t) => typeof t !== "string")) {
+      out.push("manifest.json tags must be a list of strings");
+    }
+  }
+  if (manifest.memory_tier !== undefined && manifest.memory_tier !== null && typeof manifest.memory_tier !== "string") {
+    out.push("manifest.json memory_tier must be a string");
+  }
   // The launcher reads it from manifest.json: the package must declare what its page says.
   const background = manifest.background === undefined ? [] : manifest.background;
   if (JSON.stringify(background) !== JSON.stringify(expected.background ?? [])) {
@@ -655,6 +698,20 @@ export function hostedGameProblem(bytes: Uint8Array): string | null {
     offset = end;
   }
   return null;
+}
+
+const PNG_MAGIC = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+const JPEG_MAGIC = [0xff, 0xd8, 0xff];
+
+/** Why `head` (the first 12+ bytes of an icon file) is not a PNG, JPEG or WebP image, or null. */
+export function iconImageProblem(head: Uint8Array): string | null {
+  const isPng = head.length >= PNG_MAGIC.length && PNG_MAGIC.every((b, i) => head[i] === b);
+  const isJpeg = head.length >= JPEG_MAGIC.length && JPEG_MAGIC.every((b, i) => head[i] === b);
+  const isWebp =
+    head.length >= 12 &&
+    head[0] === 0x52 && head[1] === 0x49 && head[2] === 0x46 && head[3] === 0x46 &&
+    head[8] === 0x57 && head[9] === 0x45 && head[10] === 0x42 && head[11] === 0x50;
+  return isPng || isJpeg || isWebp ? null : "is not a PNG, JPEG or WebP image";
 }
 
 /** Mach-O CPU types per target architecture. */
@@ -1081,6 +1138,22 @@ export async function checkPackage(env: Env, key: string, file: string, size: nu
   if (expected.kind === "runtime" && !expected.rootfs) fail("runtime package has no rootfs");
   if (expected.rootfs) await checkSquashFs(expected.rootfs, "rootfs");
   if (expected.payload) await checkSquashFs(expected.payload, "payload");
+  if (typeof manifest.icon === "string") {
+    const shown = JSON.stringify(manifest.icon.slice(0, 120));
+    const iconEntry = names.get(manifest.icon);
+    const type = iconEntry?.mode == null ? null : iconEntry.mode & S_IFMT;
+    if (!iconEntry) fail(`has no icon file ${shown}`);
+    else if (type !== null && type !== 0 && type !== S_IFREG) fail(`icon ${shown} is not a regular file`);
+    else {
+      try {
+        const problem = iconImageProblem(await readHead(env, key, iconEntry, 12));
+        if (problem) fail(`icon ${shown} ${problem}`);
+      } catch (e) {
+        if (e instanceof Bad) fail(e.message);
+        else throw e;
+      }
+    }
+  }
 
   const entry = expected.entry ?? null;
   if (expected.target === WEB_TARGET) {
