@@ -3,10 +3,11 @@ rule Gizlet_Linux_ReverseShell_DevTcp {
     description = "Shell redirection to /dev/tcp or /dev/udp"
     severity = "review"
   strings:
-    $tcp = "/dev/tcp/" ascii
-    $udp = "/dev/udp/" ascii
+    // Require concrete host/port segments so GNU Bash's built-in `/dev/tcp/*/*` and `/dev/udp/*/*`
+    // fnmatch literals inside /usr/bin/bash do not false-positive.
+    $net = /\/dev\/(tcp|udp)\/[\x21-\x29\x2b-\x2e\x30-\x7e]{1,128}\/[\x21-\x29\x2b-\x2e\x30-\x7e]{1,32}/ ascii
   condition:
-    $tcp or $udp
+    $net
 }
 
 rule Gizlet_Linux_Netcat_Exec {

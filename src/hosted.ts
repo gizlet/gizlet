@@ -17,7 +17,7 @@ import type { Env } from "./env";
 import { canManage, githubUser, appCanManage, repoDetails, userRepoList, UpstreamError, UserTokenRejected } from "./github";
 import { KEEP_HOSTED } from "./hosted-keep";
 import { enforceSingleVersionAssets } from "./mirror";
-import { appPackageLimitForUser } from "./package-limit";
+import { appPackageLimitForBuild } from "./package-limit";
 import { deleteGizlet, indexRelease, refreshLatest } from "./registry";
 import { artKey, deletePrefix } from "./r2";
 import { hostedRef, isHostedKey, pagePath, repoRef, slugOk, type RepoRef } from "./repo";
@@ -1451,9 +1451,9 @@ export async function registerBuildPackages(env: Env, build: BuildRow, body: Rec
   }
   const packageBytes = totalPackageBytes(packages.map((p) => p.size));
   if (spec.kind === "app") {
-    const limit = await appPackageLimitForUser(env, build.created_by);
+    const limit = await appPackageLimitForBuild(env, build.repo, build.created_by);
     if (packageBytes > limit) {
-      throw new HostedProblem(422, "bad_file", `all app packages total ${packageBytes} bytes, over the ${limit}-byte user limit`);
+      throw new HostedProblem(422, "bad_file", `all app packages total ${packageBytes} bytes, over the ${limit}-byte app package limit`);
     }
   }
 
