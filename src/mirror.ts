@@ -435,7 +435,7 @@ export async function mirrorRelease(env: Env, job: MirrorJob, attempt: number): 
       const packageBytes = totalPackageBytes(packageSizes.filter((size): size is number => size !== null));
       const limit = await appPackageLimitForRelease(env, job.repo, job.tag);
       if (packageBytes > limit) {
-        throw new Rejected(`all app packages total ${packageBytes} bytes, over the ${limit}-byte user limit`);
+        throw new Rejected(`all app packages total ${packageBytes} bytes, over the ${limit}-byte app package limit`);
       }
     }
 

@@ -115,6 +115,7 @@ export interface GizletRow {
   background: string[] | string;
   permissions: string[] | string;
   private: boolean | number;
+  app_package_limit_bytes?: number | string | null;
   awesome?: boolean | number;
   hero?: boolean | number;
   marks: string[] | string;
