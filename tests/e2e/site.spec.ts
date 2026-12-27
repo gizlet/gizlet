@@ -1716,21 +1716,21 @@ test.describe("offline", () => {
     await page.goto("/");
     await ready(page, "home");
     const header = page.locator("header");
-    const qqLink = header.getByRole("button", { name: "Join the Gizlet QQ group" });
+    const qqLink = header.getByRole("button", { name: "Join Gizlet QQ Group 2" });
     await header.locator(".site-toggle").click();
     await expect(qqLink).toBeVisible();
     await header.getByRole("link", { name: "Join the Gizlet Discord" }).click();
     const discord = page.getByRole("dialog", { name: "Join Gizlet on Discord" });
     await expect(discord).toHaveCSS("overflow-y", "auto");
-    await discord.getByRole("button", { name: "Join our QQ group" }).click();
-    const qq = page.getByRole("dialog", { name: "Join the Gizlet QQ group" });
-    await expect(qq.getByText("1101220160", { exact: true })).toBeVisible();
+    await discord.getByRole("button", { name: "Join our QQ Group 2" }).click();
+    const qq = page.getByRole("dialog", { name: "Join Gizlet QQ Group 2" });
+    await expect(qq.getByText("1139381995", { exact: true })).toBeVisible();
     expect(await qq.evaluate((dialog) => dialog.scrollWidth <= dialog.clientWidth + 1)).toBe(true);
     await qq.getByRole("button", { name: "Close" }).click();
     await expect(qq).toBeHidden();
     await header.locator(".site-toggle").click();
     await qqLink.click();
-    await expect(qq.getByText("1101220160", { exact: true })).toBeVisible();
+    await expect(qq.getByText("1139381995", { exact: true })).toBeVisible();
   });
 
   test("signing up and in opens the account page in place, which is never kept", async ({ page, context }) => {

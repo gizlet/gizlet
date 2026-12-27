@@ -17,8 +17,8 @@ export const GIZLET_PAGE = "/github.com/gizlet";
 /** A gizlet's page on the site: /github.com/<owner>/<repo>, or a hosted gizlet's key's path, /<owner>/<slug>. */
 export const pageOf = (repo) => (repo.startsWith("gizlet.io/") ? `/${repo.slice("gizlet.io/".length)}` : `/${repo}`);
 
-/** The Gizlet QQ group, for people in mainland China. */
-export const QQ_GROUP = "1101220160";
+/** The Gizlet QQ group (Group 2), for people in mainland China. */
+export const QQ_GROUP = "1139381995";
 
 /** A Phosphor icon from the site's icon fonts (public/static/fonts). */
 export const icon = (name) => html`<span class="ph-icon ph-${name}" aria-hidden="true"></span>`;
