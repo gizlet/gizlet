@@ -708,6 +708,18 @@ test("home rotates each curated cartridge with its own screen, caption and link"
   await ready(page, "home");
   const rig = page.locator(".stage .rig");
   await expect(rig.getByRole("button", { name: "Play slideshow" })).toBeVisible();
+  for (const button of await rig.locator(".hero-pager button").all()) {
+    await expect(button).toHaveCSS("padding", "0px");
+    const box = (await button.boundingBox())!;
+    expect(Math.round(box.width)).toBe(34);
+    expect(Math.round(box.height)).toBe(34);
+    const icon = button.locator(".ph-icon");
+    if (await icon.count()) {
+      const iconBox = (await icon.boundingBox())!;
+      expect(Math.abs((iconBox.x + iconBox.width / 2) - (box.x + box.width / 2))).toBeLessThanOrEqual(1);
+      expect(Math.abs((iconBox.y + iconBox.height / 2) - (box.y + box.height / 2))).toBeLessThanOrEqual(1);
+    }
+  }
   for (const n of [1, 2, 3, 4, 1]) {
     await expect(rig.locator(".now b")).toHaveText(`Pick ${n}`);
     await expect(rig.locator(".caption")).toHaveAttribute("href", `/github.com/acme/hero-${n}`);
