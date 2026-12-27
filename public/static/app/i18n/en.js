@@ -69,13 +69,13 @@ export default {
       invite: "Invite link",
       open: "Open the invite",
       qqLead: "In mainland China?",
-      qq: "Join our QQ group",
+      qq: "Join our QQ Group 2",
     },
     qq: {
-      label: "QQ group",
-      title: "Join the Gizlet QQ group",
-      what: "QQ is a social network that is hugely popular with young people in mainland China, so Gizlet has a QQ group too.",
-      number: "Group number",
+      label: "QQ Group 2",
+      title: "Join Gizlet QQ Group 2",
+      what: "QQ is a social network that is hugely popular with young people in mainland China, so Gizlet has QQ groups too. Join our Group 2 below.",
+      number: "Group 2 number",
       steps: [
         "Open QQ on your phone or computer.",
         "Press *+*, choose *Add Contacts/Groups*, and search for the group number in *Groups*.",

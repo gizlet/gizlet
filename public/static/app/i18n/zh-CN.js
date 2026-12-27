@@ -69,13 +69,13 @@ export default {
       invite: "邀请链接",
       open: "打开邀请链接",
       qqLead: "在中国大陆？",
-      qq: "加我们的 QQ 群",
+      qq: "加我们的 QQ 二群",
     },
     qq: {
-      label: "QQ 群",
-      title: "加入 Gizlet QQ 群",
-      what: "QQ 是在中国大陆年轻群体中非常盛行的社交媒体，因此我们也有一个 QQ 群。",
-      number: "群号",
+      label: "QQ 二群",
+      title: "加入 Gizlet QQ 二群",
+      what: "QQ 是在中国大陆年轻群体中非常盛行的社交媒体，因此我们也有 QQ 群。欢迎加入我们的二群。",
+      number: "二群群号",
       steps: [
         "打开手机或电脑上的 QQ。",
         "点 *+*，选 *加好友/群*，在 *找群* 里搜索群号。",
