@@ -347,9 +347,9 @@ header "cache-control" == "public, max-age=30"
 jsonpath "$.schema" == 1
 jsonpath "$.epoch" == 1
 jsonpath "$.latest_rev" >= {{rules_rev}}
-jsonpath "$.platforms[?(@.platform == 'gba')].rule_count" nth 0 >= 1
-jsonpath "$.platforms[?(@.platform == 'gba')].generic_count" nth 0 == 0
-jsonpath "$.platforms[?(@.platform == 'gba')].latest_rev" nth 0 == {{rules_rev}}
+jsonpath "$.platforms[?(@.platform == 'gba')].rule_count" >= 1
+jsonpath "$.platforms[?(@.platform == 'gba')].generic_count" == 0
+jsonpath "$.platforms[?(@.platform == 'gba')].latest_rev" == {{rules_rev}}
 
 GET {{base}}/api/v1/asset-rules/summary
 If-None-Match: {{summary_etag}}

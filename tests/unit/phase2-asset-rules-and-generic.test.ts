@@ -415,6 +415,40 @@ test("asset-rules summary & generic=1 gating: backwards compat, single-query CTE
     await db.pool.query("SELECT sync_asset_rule_revisions('gizlet.io/idy/nes-contra')");
     const counterAfter = (await db.pool.query<{ rev: number }>("SELECT rev FROM asset_rule_rev_counter WHERE id = 1")).rows[0]!.rev;
     assert.equal(counterAfter, counterBefore);
+
+    // Converting an existing exact rule to generic = true emits a legacy tombstone for exact-only
+    // clients (even if subsequently blocked) while ?generic=1 clients receive the generic upsert.
+    const legacyBeforeConvert = await listAssetRuleDiff(env, { since: 0, limit: 500, platform: "nes" });
+    assert.deepEqual(legacyBeforeConvert.upserts.map((u) => u.repo), ["gizlet.io/idy/nes-contra"]);
+    const newBeforeConvert = await listAssetRuleDiff(env, { since: 0, limit: 500, platform: "nes", includeGeneric: true });
+
+    await db.pool.query(
+      "UPDATE release_assets SET generic = true, detect_json = '[{\"extensions\":[\".nes\"]}]'::jsonb WHERE repo = $1 AND name = 'rom'",
+      ["gizlet.io/idy/nes-contra"],
+    );
+
+    const legacyAfterConvert = await listAssetRuleDiff(env, { since: legacyBeforeConvert.rev, limit: 500, platform: "nes" });
+    assert.deepEqual(legacyAfterConvert.deletes, [{ repo: "gizlet.io/idy/nes-contra", asset: "rom" }]);
+    assert.equal(legacyAfterConvert.upserts.length, 0);
+    assert.ok(legacyAfterConvert.rev > legacyBeforeConvert.rev);
+
+    const legacyGlobalConvert = await listAssetRuleDiff(env, { since: legacyBeforeConvert.rev, limit: 500 });
+    assert.deepEqual(legacyGlobalConvert.deletes, [{ repo: "gizlet.io/idy/nes-contra", asset: "rom" }]);
+
+    const newAfterConvert = await listAssetRuleDiff(env, { since: newBeforeConvert.rev, limit: 500, platform: "nes", includeGeneric: true });
+    assert.equal(newAfterConvert.deletes.length, 0);
+    assert.equal(newAfterConvert.upserts.length, 1);
+    assert.equal(newAfterConvert.upserts[0]!.repo, "gizlet.io/idy/nes-contra");
+    assert.equal(newAfterConvert.upserts[0]!.generic, true);
+
+    // Even if the converted generic rule is later blocked, a legacy client still catching up from
+    // before the conversion still receives its deletion tombstone.
+    await db.pool.query("UPDATE gizlets SET visibility = 'blocked' WHERE repo = $1", ["gizlet.io/idy/nes-contra"]);
+    const legacyCatchUpAfterBlock = await listAssetRuleDiff(env, { since: legacyBeforeConvert.rev, limit: 500, platform: "nes" });
+    assert.deepEqual(legacyCatchUpAfterBlock.deletes, [{ repo: "gizlet.io/idy/nes-contra", asset: "rom" }]);
+    // And a legacy client already caught up past the conversion receives no duplicate delete.
+    const legacyNoDup = await listAssetRuleDiff(env, { since: legacyAfterConvert.rev, limit: 500, platform: "nes" });
+    assert.equal(legacyNoDup.deletes.length, 0);
   } finally {
     await db.close();
   }

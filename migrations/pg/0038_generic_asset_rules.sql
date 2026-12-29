@@ -6,7 +6,8 @@ ALTER TABLE release_assets
   ADD COLUMN IF NOT EXISTS generic boolean NOT NULL DEFAULT false;
 
 ALTER TABLE asset_rule_revisions
-  ADD COLUMN IF NOT EXISTS is_generic boolean NOT NULL DEFAULT false;
+  ADD COLUMN IF NOT EXISTS is_generic boolean NOT NULL DEFAULT false,
+  ADD COLUMN IF NOT EXISTS legacy_tombstone_rev bigint;
 
 -- Partial indexes for legacy exact-only syncs (`?generic` omitted or 0).
 CREATE INDEX IF NOT EXISTS asset_rule_revisions_exact_global_rev_idx
@@ -16,6 +17,10 @@ CREATE INDEX IF NOT EXISTS asset_rule_revisions_exact_global_rev_idx
 CREATE INDEX IF NOT EXISTS asset_rule_revisions_exact_platform_rev_idx
   ON asset_rule_revisions (platform, rev ASC)
   WHERE NOT is_generic;
+
+CREATE INDEX IF NOT EXISTS asset_rule_revisions_legacy_tombstone_idx
+  ON asset_rule_revisions (legacy_tombstone_rev ASC)
+  WHERE legacy_tombstone_rev IS NOT NULL;
 
 CREATE OR REPLACE FUNCTION sync_asset_rule_revisions(p_repo text) RETURNS void LANGUAGE plpgsql AS $$
 DECLARE
@@ -39,6 +44,7 @@ DECLARE
   existing record;
   desired_json jsonb;
   desired_platform text;
+  next_rev bigint;
 BEGIN
   IF p_repo IS NULL OR p_repo = '' THEN
     RETURN;
@@ -230,7 +236,7 @@ BEGIN
          AND NOT platform_only;
 
       -- 3. Upsert the rule on `desired_platform` only when it actually changed.
-      SELECT deleted, platform_only, is_generic, entry_json INTO existing
+      SELECT deleted, platform_only, is_generic, legacy_tombstone_rev, entry_json INTO existing
         FROM asset_rule_revisions
        WHERE repo = g.repo
          AND asset = rec.asset
@@ -238,20 +244,26 @@ BEGIN
 
       IF NOT FOUND THEN
         INSERT INTO asset_rule_revisions (
-          repo, asset, platform, rev, deleted, platform_only, is_generic, entry_json, updated_at
+          repo, asset, platform, rev, deleted, platform_only, is_generic, legacy_tombstone_rev, entry_json, updated_at
         )
         VALUES (
-          g.repo, rec.asset, desired_platform, next_asset_rule_rev(), false, false, rec.generic, desired_json, now()
+          g.repo, rec.asset, desired_platform, next_asset_rule_rev(), false, false, rec.generic, NULL, desired_json, now()
         );
       ELSIF existing.deleted
             OR existing.platform_only
             OR existing.is_generic IS DISTINCT FROM rec.generic
             OR existing.entry_json IS DISTINCT FROM desired_json THEN
+        next_rev := next_asset_rule_rev();
         UPDATE asset_rule_revisions
-           SET rev = next_asset_rule_rev(),
+           SET rev = next_rev,
                deleted = false,
                platform_only = false,
                is_generic = rec.generic,
+               legacy_tombstone_rev = CASE
+                 WHEN NOT rec.generic THEN NULL
+                 WHEN NOT existing.is_generic AND NOT existing.deleted THEN next_rev
+                 ELSE existing.legacy_tombstone_rev
+               END,
                entry_json = desired_json,
                updated_at = now()
          WHERE repo = g.repo

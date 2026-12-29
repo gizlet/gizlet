@@ -1920,7 +1920,14 @@ export async function listAssetRuleDiff(
   const sql = isInitial
     ? safePlatform
       ? `WITH watermark AS (
-           SELECT COALESCE((SELECT rev FROM asset_rule_revisions WHERE platform = $1${exactOnly} ORDER BY rev DESC LIMIT 1), 0)::bigint AS latest_rev,
+           SELECT ${
+             includeGeneric
+               ? `COALESCE((SELECT rev FROM asset_rule_revisions WHERE platform = $1 ORDER BY rev DESC LIMIT 1), 0)::bigint`
+               : `GREATEST(
+                    COALESCE((SELECT rev FROM asset_rule_revisions WHERE platform = $1 AND NOT is_generic ORDER BY rev DESC LIMIT 1), 0),
+                    COALESCE((SELECT legacy_tombstone_rev FROM asset_rule_revisions WHERE platform = $1 AND legacy_tombstone_rev IS NOT NULL ORDER BY legacy_tombstone_rev DESC LIMIT 1), 0)
+                  )::bigint`
+           } AS latest_rev,
                   COALESCE((SELECT rev FROM asset_rule_revisions WHERE platform = $1 AND NOT deleted${exactOnly} ORDER BY rev DESC LIMIT 1), 0)::bigint AS latest_active_rev
          ),
          page AS (
@@ -1937,7 +1944,14 @@ export async function listAssetRuleDiff(
            LEFT JOIN page p ON TRUE
           ORDER BY p.rev ASC NULLS LAST`
       : `WITH watermark AS (
-           SELECT COALESCE((SELECT rev FROM asset_rule_revisions WHERE NOT platform_only${exactOnly} ORDER BY rev DESC LIMIT 1), 0)::bigint AS latest_rev,
+           SELECT ${
+             includeGeneric
+               ? `COALESCE((SELECT rev FROM asset_rule_revisions WHERE NOT platform_only ORDER BY rev DESC LIMIT 1), 0)::bigint`
+               : `GREATEST(
+                    COALESCE((SELECT rev FROM asset_rule_revisions WHERE NOT platform_only AND NOT is_generic ORDER BY rev DESC LIMIT 1), 0),
+                    COALESCE((SELECT legacy_tombstone_rev FROM asset_rule_revisions WHERE NOT platform_only AND legacy_tombstone_rev IS NOT NULL ORDER BY legacy_tombstone_rev DESC LIMIT 1), 0)
+                  )::bigint`
+           } AS latest_rev,
                   COALESCE((SELECT rev FROM asset_rule_revisions WHERE NOT platform_only AND NOT deleted${exactOnly} ORDER BY rev DESC LIMIT 1), 0)::bigint AS latest_active_rev
          ),
          page AS (
@@ -1954,38 +1968,98 @@ export async function listAssetRuleDiff(
            LEFT JOIN page p ON TRUE
           ORDER BY p.rev ASC NULLS LAST`
     : safePlatform
-      ? `WITH watermark AS (
-           SELECT COALESCE((SELECT rev FROM asset_rule_revisions WHERE platform = $1${exactOnly} ORDER BY rev DESC LIMIT 1), 0)::bigint AS latest_rev
-         ),
-         page AS (
-           SELECT r.repo, r.asset, r.rev, r.deleted, r.platform, r.is_generic, r.entry_json,
-                  g.downloads, g.flame
-             FROM asset_rule_revisions r
-             LEFT JOIN gizlets g ON r.is_generic AND NOT r.deleted AND g.repo = r.repo
-            WHERE r.platform = $1${exactOnlyR} AND r.rev > $2
-            ORDER BY r.rev ASC
-            LIMIT $3
-         )
-         SELECT w.latest_rev, p.repo, p.asset, p.rev, p.deleted, p.platform, p.is_generic, p.entry_json, p.downloads, p.flame
-           FROM watermark w
-           LEFT JOIN page p ON TRUE
-          ORDER BY p.rev ASC NULLS LAST`
-      : `WITH watermark AS (
-           SELECT COALESCE((SELECT rev FROM asset_rule_revisions WHERE NOT platform_only${exactOnly} ORDER BY rev DESC LIMIT 1), 0)::bigint AS latest_rev
-         ),
-         page AS (
-           SELECT r.repo, r.asset, r.rev, r.deleted, r.platform, r.is_generic, r.entry_json,
-                  g.downloads, g.flame
-             FROM asset_rule_revisions r
-             LEFT JOIN gizlets g ON r.is_generic AND NOT r.deleted AND g.repo = r.repo
-            WHERE NOT r.platform_only${exactOnlyR} AND r.rev > $1
-            ORDER BY r.rev ASC
-            LIMIT $2
-         )
-         SELECT w.latest_rev, p.repo, p.asset, p.rev, p.deleted, p.platform, p.is_generic, p.entry_json, p.downloads, p.flame
-           FROM watermark w
-           LEFT JOIN page p ON TRUE
-          ORDER BY p.rev ASC NULLS LAST`;
+      ? includeGeneric
+        ? `WITH watermark AS (
+             SELECT COALESCE((SELECT rev FROM asset_rule_revisions WHERE platform = $1 ORDER BY rev DESC LIMIT 1), 0)::bigint AS latest_rev
+           ),
+           page AS (
+             SELECT r.repo, r.asset, r.rev, r.deleted, r.platform, r.is_generic, r.entry_json,
+                    g.downloads, g.flame
+               FROM asset_rule_revisions r
+               LEFT JOIN gizlets g ON r.is_generic AND NOT r.deleted AND g.repo = r.repo
+              WHERE r.platform = $1 AND r.rev > $2
+              ORDER BY r.rev ASC
+              LIMIT $3
+           )
+           SELECT w.latest_rev, p.repo, p.asset, p.rev, p.deleted, p.platform, p.is_generic, p.entry_json, p.downloads, p.flame
+             FROM watermark w
+             LEFT JOIN page p ON TRUE
+            ORDER BY p.rev ASC NULLS LAST`
+        : `WITH watermark AS (
+             SELECT GREATEST(
+                      COALESCE((SELECT rev FROM asset_rule_revisions WHERE platform = $1 AND NOT is_generic ORDER BY rev DESC LIMIT 1), 0),
+                      COALESCE((SELECT legacy_tombstone_rev FROM asset_rule_revisions WHERE platform = $1 AND legacy_tombstone_rev IS NOT NULL ORDER BY legacy_tombstone_rev DESC LIMIT 1), 0)
+                    )::bigint AS latest_rev
+           ),
+           page AS (
+             SELECT r.repo,
+                    r.asset,
+                    CASE WHEN r.is_generic THEN r.legacy_tombstone_rev ELSE r.rev END AS rev,
+                    (r.deleted OR r.is_generic) AS deleted,
+                    r.platform,
+                    false AS is_generic,
+                    CASE WHEN r.is_generic THEN NULL ELSE r.entry_json END AS entry_json,
+                    NULL::bigint AS downloads,
+                    NULL::bigint AS flame
+               FROM asset_rule_revisions r
+              WHERE r.platform = $1
+                AND (
+                  (NOT r.is_generic AND r.rev > $2)
+                  OR (r.is_generic AND r.legacy_tombstone_rev > $2)
+                )
+              ORDER BY CASE WHEN r.is_generic THEN r.legacy_tombstone_rev ELSE r.rev END ASC
+              LIMIT $3
+           )
+           SELECT w.latest_rev, p.repo, p.asset, p.rev, p.deleted, p.platform, p.is_generic, p.entry_json, p.downloads, p.flame
+             FROM watermark w
+             LEFT JOIN page p ON TRUE
+            ORDER BY p.rev ASC NULLS LAST`
+      : includeGeneric
+        ? `WITH watermark AS (
+             SELECT COALESCE((SELECT rev FROM asset_rule_revisions WHERE NOT platform_only ORDER BY rev DESC LIMIT 1), 0)::bigint AS latest_rev
+           ),
+           page AS (
+             SELECT r.repo, r.asset, r.rev, r.deleted, r.platform, r.is_generic, r.entry_json,
+                    g.downloads, g.flame
+               FROM asset_rule_revisions r
+               LEFT JOIN gizlets g ON r.is_generic AND NOT r.deleted AND g.repo = r.repo
+              WHERE NOT r.platform_only AND r.rev > $1
+              ORDER BY r.rev ASC
+              LIMIT $2
+           )
+           SELECT w.latest_rev, p.repo, p.asset, p.rev, p.deleted, p.platform, p.is_generic, p.entry_json, p.downloads, p.flame
+             FROM watermark w
+             LEFT JOIN page p ON TRUE
+            ORDER BY p.rev ASC NULLS LAST`
+        : `WITH watermark AS (
+             SELECT GREATEST(
+                      COALESCE((SELECT rev FROM asset_rule_revisions WHERE NOT platform_only AND NOT is_generic ORDER BY rev DESC LIMIT 1), 0),
+                      COALESCE((SELECT legacy_tombstone_rev FROM asset_rule_revisions WHERE NOT platform_only AND legacy_tombstone_rev IS NOT NULL ORDER BY legacy_tombstone_rev DESC LIMIT 1), 0)
+                    )::bigint AS latest_rev
+           ),
+           page AS (
+             SELECT r.repo,
+                    r.asset,
+                    CASE WHEN r.is_generic THEN r.legacy_tombstone_rev ELSE r.rev END AS rev,
+                    (r.deleted OR r.is_generic) AS deleted,
+                    r.platform,
+                    false AS is_generic,
+                    CASE WHEN r.is_generic THEN NULL ELSE r.entry_json END AS entry_json,
+                    NULL::bigint AS downloads,
+                    NULL::bigint AS flame
+               FROM asset_rule_revisions r
+              WHERE NOT r.platform_only
+                AND (
+                  (NOT r.is_generic AND r.rev > $1)
+                  OR (r.is_generic AND r.legacy_tombstone_rev > $1)
+                )
+              ORDER BY CASE WHEN r.is_generic THEN r.legacy_tombstone_rev ELSE r.rev END ASC
+              LIMIT $2
+           )
+           SELECT w.latest_rev, p.repo, p.asset, p.rev, p.deleted, p.platform, p.is_generic, p.entry_json, p.downloads, p.flame
+             FROM watermark w
+             LEFT JOIN page p ON TRUE
+            ORDER BY p.rev ASC NULLS LAST`;
 
   const params = isInitial
     ? safePlatform
