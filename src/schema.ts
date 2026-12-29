@@ -117,6 +117,8 @@ export interface AssetSpec {
   download?: boolean;
   /** Whether required to launch (`true` default) or optional DLC (`false`). Omitted when `true`. */
   required?: boolean;
+  /** Whether this local file slot defines a generic platform-wide ROM auto-discovery descriptor (`false` default). */
+  generic?: boolean;
   /** Display title in Launcher asset slot lists (max 80 chars). */
   title?: string;
   /** Localized display titles keyed by language tag (max 80 chars each). */
@@ -135,12 +137,13 @@ export type SplitLevel = 0 | 1 | 2;
 
 /** Whether an `[[assets]]` slot uses any Schema 5 feature beyond Schema 4 defaults. */
 export function assetUsesSchema5(
-  a: Pick<AssetSpec, "kind" | "download" | "required" | "title" | "titles" | "detect">,
+  a: Pick<AssetSpec, "kind" | "download" | "required" | "generic" | "title" | "titles" | "detect">,
 ): boolean {
   return (
     (a.kind ?? "dir") !== "dir" ||
     (a.download ?? true) !== true ||
     (a.required ?? true) !== true ||
+    Boolean(a.generic) ||
     Boolean(a.title) ||
     Boolean(a.titles && Object.keys(a.titles).length > 0) ||
     Boolean(a.detect && a.detect.length > 0)
@@ -632,7 +635,7 @@ function parseDetectCheck(raw: unknown, field: string, kind: AssetKind, ruleFile
   return out;
 }
 
-function parseDetectRules(raw: unknown, field: string, kind: AssetKind): DetectRule[] {
+function parseDetectRules(raw: unknown, field: string, kind: AssetKind, generic = false): DetectRule[] {
   const items = list(raw, field, MAX_DETECT_RULES);
   return items.map((entry, i): DetectRule => {
     const rf = `${field}[${i}]`;
@@ -704,10 +707,23 @@ function parseDetectRules(raw: unknown, field: string, kind: AssetKind): DetectR
       return rule;
     }
 
-    for (const bad of ["steam_app_id", "dirs", "files", "exclude", "root"] as const) {
-      if (entry[bad] !== undefined) throw new IndexError(`${rf}.${bad} is only allowed when kind = "dir"`);
+    if (generic) {
+      for (const bad of ["steam_app_id", "files", "root", "sha256"] as const) {
+        if (entry[bad] !== undefined) {
+          throw new IndexError(
+            bad === "sha256"
+              ? `${rf}.sha256 is not allowed when generic = true`
+              : `${rf}.${bad} is only allowed when kind = "dir"`,
+          );
+        }
+      }
+      only(entry, rf, ["extensions", "dirs", "exclude", "checks"]);
+    } else {
+      for (const bad of ["steam_app_id", "dirs", "files", "exclude", "root"] as const) {
+        if (entry[bad] !== undefined) throw new IndexError(`${rf}.${bad} is only allowed when kind = "dir"`);
+      }
+      only(entry, rf, ["extensions", "sha256", "checks"]);
     }
-    only(entry, rf, ["extensions", "sha256", "checks"]);
 
     if (!Array.isArray(entry.extensions) || entry.extensions.length < 1 || entry.extensions.length > MAX_DETECT_EXTENSIONS) {
       throw new IndexError(`${rf}.extensions must be a list of 1 to ${MAX_DETECT_EXTENSIONS} lowercase dot-prefixed extensions`);
@@ -723,6 +739,30 @@ function parseDetectRules(raw: unknown, field: string, kind: AssetKind): DetectR
     });
 
     const rule: DetectRule = { extensions };
+
+    if (generic && entry.dirs !== undefined) {
+      const rawDirs = list(entry.dirs, `${rf}.dirs`, MAX_DETECT_DIRS);
+      const seenDirs = new Set<string>();
+      const dirs = rawDirs.map((item, j) => {
+        if (!isDetectDirName(item)) throw new IndexError(`${rf}.dirs[${j}] ${JSON.stringify(item)} must be a single-segment directory name`);
+        if (seenDirs.has(item)) throw new IndexError(`${rf}.dirs lists ${JSON.stringify(item)} twice`);
+        seenDirs.add(item);
+        return item;
+      });
+      if (dirs.length) rule.dirs = dirs;
+    }
+
+    if (generic && entry.exclude !== undefined) {
+      const rawExclude = list(entry.exclude, `${rf}.exclude`, MAX_DETECT_EXCLUDE);
+      const seenExclude = new Set<string>();
+      const exclude = rawExclude.map((item, j) => {
+        if (!isDetectPath(item)) throw new IndexError(`${rf}.exclude[${j}] ${JSON.stringify(item)} is not a canonical relative path`);
+        if (seenExclude.has(item)) throw new IndexError(`${rf}.exclude lists ${JSON.stringify(item)} twice`);
+        seenExclude.add(item);
+        return item;
+      });
+      if (exclude.length) rule.exclude = exclude;
+    }
 
     if (entry.sha256 !== undefined) {
       const rawSha = list(entry.sha256, `${rf}.sha256`, MAX_DETECT_SHA256);
@@ -979,10 +1019,11 @@ export function parseSpec(o: Table, opts?: ParseGizletOptions): GizletToml {
     if (kind === "runtime") throw new IndexError("assets are only for apps and services; a runtime cannot declare [[assets]]");
     const rawAssets = list(o.assets, "assets", MAX_ASSETS);
     const seenAssets = new Set<string>();
+    let genericCount = 0;
     assets = rawAssets.map((a, i): AssetSpec => {
       const f = `assets[${i}]`;
       if (!isTable(a)) throw new IndexError(`${f} must be a table`);
-      only(a, f, ["name", "mount", "kind", "download", "required", "title", "titles", "detect"]);
+      only(a, f, ["name", "mount", "kind", "download", "required", "generic", "title", "titles", "detect"]);
       const name = str(a.name, `${f}.name`, 32);
       if (!ASSET_PACK_NAME.test(name)) {
         throw new IndexError(`${f}.name ${JSON.stringify(name)} must match ^[a-z0-9][a-z0-9._-]{0,31}$`);
@@ -1006,6 +1047,11 @@ export function parseSpec(o: Table, opts?: ParseGizletOptions): GizletToml {
         if (typeof a.required !== "boolean") throw new IndexError(`${f}.required must be true or false`);
         required = a.required;
       }
+      let generic = false;
+      if (a.generic !== undefined) {
+        if (typeof a.generic !== "boolean") throw new IndexError(`${f}.generic must be true or false`);
+        generic = a.generic;
+      }
       let mount = "";
       if (a.mount !== undefined) {
         if (typeof a.mount !== "string" || !isAssetMount(a.mount)) {
@@ -1019,9 +1065,33 @@ export function parseSpec(o: Table, opts?: ParseGizletOptions): GizletToml {
       if (assetKind === "file" && download) {
         throw new IndexError(`${f}: kind = "file" requires download = false (hosted .gzla packs are directory archives; use kind = "dir" for hosted files)`);
       }
+      if (generic) {
+        genericCount += 1;
+        if (genericCount > 1) {
+          throw new IndexError(`${f}: at most one [[assets]] slot may set generic = true`);
+        }
+        if (kind !== "app") {
+          throw new IndexError(`${f}.generic is only allowed for apps (kind = "app")`);
+        }
+        if (!platform || platform === "native") {
+          throw new IndexError(`${f}: generic = true requires a non-native platform (e.g. platform = "nes")`);
+        }
+        if (assetKind !== "file") {
+          throw new IndexError(`${f}: generic = true requires kind = "file"`);
+        }
+        if (download) {
+          throw new IndexError(`${f}: generic = true requires download = false`);
+        }
+        if (!required) {
+          throw new IndexError(`${f}: generic = true requires required = true`);
+        }
+      }
       const title = a.title === undefined ? undefined : str(a.title, `${f}.title`, 80);
       const titles = langMap(a.titles, `${f}.titles`, 80);
-      const detect = a.detect === undefined ? [] : parseDetectRules(a.detect, `${f}.detect`, assetKind);
+      const detect = a.detect === undefined ? [] : parseDetectRules(a.detect, `${f}.detect`, assetKind, generic);
+      if (generic && detect.length === 0) {
+        throw new IndexError(`${f}: generic = true requires at least one [[assets.detect]] rule`);
+      }
       let file = "";
       if (download) {
         file = assetFile(id, name);
@@ -1035,6 +1105,7 @@ export function parseSpec(o: Table, opts?: ParseGizletOptions): GizletToml {
         ...(assetKind !== "dir" ? { kind: assetKind } : {}),
         ...(!download ? { download: false } : {}),
         ...(!required ? { required: false } : {}),
+        ...(generic ? { generic: true } : {}),
         ...(title !== undefined ? { title } : {}),
         ...(Object.keys(titles).length ? { titles } : {}),
         ...(detect.length ? { detect } : {}),
@@ -1099,6 +1170,23 @@ export function parseSpec(o: Table, opts?: ParseGizletOptions): GizletToml {
               `${f}.assets: locally mountable slots ${JSON.stringify(a.name)} (mount ${JSON.stringify(a.mount)}) and ${JSON.stringify(b.name)} (mount ${JSON.stringify(b.mount)}) have overlapping mount paths`,
             );
           }
+        }
+      }
+      const genericSlots = resolvedRefs
+        .map((n) => declaredAssetByName.get(n)!)
+        .filter((a) => Boolean(a.generic));
+      if (genericSlots.length > 0) {
+        const gSlot = genericSlots[0]!;
+        if (p.runner === undefined) {
+          throw new IndexError(`${f}: packages referencing generic asset ${JSON.stringify(gSlot.name)} must declare runner`);
+        }
+        if (entry !== gSlot.mount) {
+          throw new IndexError(
+            `${f}.entry ${JSON.stringify(entry)} must match generic asset ${JSON.stringify(gSlot.name)} mount ${JSON.stringify(gSlot.mount)}`,
+          );
+        }
+        if (p.rootfs !== undefined || p.payload !== undefined) {
+          throw new IndexError(`${f}: packages referencing generic asset ${JSON.stringify(gSlot.name)} must not declare rootfs or payload`);
         }
       }
       if (resolvedRefs.length) pkgAssets = resolvedRefs;

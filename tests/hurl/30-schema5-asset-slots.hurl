@@ -336,3 +336,34 @@ jsonpath "$.rev" == {{rules_rev}}
 jsonpath "$.has_more" == false
 jsonpath "$.upserts" count == 0
 jsonpath "$.deletes" count == 0
+
+# 8. Per-platform /api/v1/asset-rules/summary endpoint (ETag + 304) and ?generic= validation
+GET {{base}}/api/v1/asset-rules/summary
+HTTP 200
+[Captures]
+summary_etag: header "etag"
+[Asserts]
+header "cache-control" == "public, max-age=30"
+jsonpath "$.schema" == 1
+jsonpath "$.epoch" == 1
+jsonpath "$.latest_rev" >= {{rules_rev}}
+jsonpath "$.platforms[?(@.platform == 'gba')].rule_count" >= 1
+jsonpath "$.platforms[?(@.platform == 'gba')].generic_count" == 0
+jsonpath "$.platforms[?(@.platform == 'gba')].latest_rev" == {{rules_rev}}
+
+GET {{base}}/api/v1/asset-rules/summary
+If-None-Match: {{summary_etag}}
+HTTP 304
+[Asserts]
+header "etag" == "{{summary_etag}}"
+
+GET {{base}}/api/v1/asset-rules?generic=maybe
+HTTP 400
+[Asserts]
+jsonpath "$.error.code" == "bad_request"
+
+GET {{base}}/api/v1/asset-rules?platform=gba&generic=1
+HTTP 200
+[Asserts]
+jsonpath "$.epoch" == 1
+jsonpath "$.upserts[?(@.repo == 'github.com/fixture-org/rom-gba-fixture')].can_direct_launch" == true

@@ -506,6 +506,7 @@ export async function mirrorRelease(env: Env, job: MirrorJob, attempt: number): 
             ...(declaredAsset.kind !== undefined ? { kind: declaredAsset.kind } : {}),
             download: false,
             ...(declaredAsset.required !== undefined ? { required: declaredAsset.required } : {}),
+            ...(declaredAsset.generic ? { generic: true } : {}),
             ...(declaredAsset.title !== undefined ? { title: declaredAsset.title } : {}),
             ...(declaredAsset.titles !== undefined ? { titles: declaredAsset.titles } : {}),
             ...(declaredAsset.detect !== undefined ? { detect: declaredAsset.detect } : {}),

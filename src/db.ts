@@ -431,6 +431,7 @@ export interface ReleaseAssetRow {
   kind?: AssetKind;
   download?: boolean | number;
   required?: boolean | number;
+  generic?: boolean | number;
   title?: string | null;
   titles_json?: Record<string, string> | string | null;
   detect_json?: DetectRule[] | string | null;
@@ -443,6 +444,7 @@ export function normalizeReleaseAssetRow(raw: Record<string, unknown>): ReleaseA
     size: raw.size == null ? null : Number(raw.size),
     download: raw.download == null ? true : asBool(raw.download as boolean | number),
     required: raw.required == null ? true : asBool(raw.required as boolean | number),
+    generic: raw.generic == null ? false : asBool(raw.generic as boolean | number),
   };
 }
 
@@ -454,6 +456,7 @@ export interface PackageAssetJson {
   mount: string;
   download: boolean;
   required: boolean;
+  generic?: boolean;
   detect?: DetectRule[];
   file?: string;
   size?: number | null;
@@ -618,6 +621,7 @@ export function packageJson(env: Env, p: PackageRow, pkgSpec?: PackageSpec, rele
       .map((a): PackageAssetJson => {
         const download = a.download === undefined ? true : asBool(a.download);
         const required = a.required === undefined ? true : asBool(a.required);
+        const generic = a.generic === undefined ? false : asBool(a.generic);
         const kind: AssetKind = a.kind === "file" ? "file" : "dir";
         const titles = parse<Record<string, string>>(a.titles_json ?? null, {});
         const detect = parse<DetectRule[]>(a.detect_json ?? null, []);
@@ -629,6 +633,7 @@ export function packageJson(env: Env, p: PackageRow, pkgSpec?: PackageSpec, rele
           mount: a.mount,
           download,
           required,
+          ...(generic ? { generic: true } : {}),
           ...(detect.length ? { detect } : {}),
           ...(download
             ? {
@@ -1746,6 +1751,20 @@ export async function listRuntimes(
 
 export const ASSET_RULES_EPOCH = 1;
 
+export interface AssetRulePlatformSummary {
+  platform: string;
+  rule_count: number;
+  generic_count: number;
+  latest_rev: number;
+}
+
+export interface AssetRuleSummary {
+  schema: 1;
+  epoch: number;
+  latest_rev: number;
+  platforms: AssetRulePlatformSummary[];
+}
+
 export interface AssetRuleDiffEntry {
   repo: string;
   id: string;
@@ -1755,6 +1774,7 @@ export interface AssetRuleDiffEntry {
   color: string | null;
   device_icon_url: string | null;
   runner: string | null;
+  runtimes?: string[];
   args: string[];
   entry: string | null;
   can_direct_launch: boolean;
@@ -1763,6 +1783,9 @@ export interface AssetRuleDiffEntry {
   mount: string;
   required: boolean;
   download: boolean;
+  generic?: boolean;
+  downloads?: number;
+  fame?: number;
   detect: DetectRule[];
 }
 
@@ -1791,6 +1814,7 @@ interface StoredAssetRulePayload {
   has_icon: boolean;
   art_revision: string | null;
   runner: string | null;
+  runtimes?: string[];
   args: string[];
   entry: string | null;
   can_direct_launch: boolean;
@@ -1799,12 +1823,73 @@ interface StoredAssetRulePayload {
   mount: string;
   required: boolean;
   download: boolean;
+  generic?: boolean;
   detect: DetectRule[];
+}
+
+/**
+ * Per-platform rule counts and latest revisions for on-demand sharded rule sync.
+ * Executed in a single CTE over `pgRead(env)` so Hyperdrive caches overall and per-platform
+ * watermarks from the same Postgres MVCC snapshot.
+ */
+export async function listAssetRuleSummary(env: Env, exec?: PgExecutor): Promise<AssetRuleSummary> {
+  const db = exec ?? pgRead(env);
+  const rows = await queryAll<{
+    overall_latest_rev: number | string | null;
+    platform: string | null;
+    rule_count: number | string | null;
+    generic_count: number | string | null;
+    latest_rev: number | string | null;
+  }>(
+    db,
+    `WITH per_platform AS (
+       SELECT platform,
+              COUNT(*) FILTER (WHERE NOT deleted AND NOT is_generic)::integer AS rule_count,
+              COUNT(*) FILTER (WHERE NOT deleted AND is_generic)::integer AS generic_count,
+              MAX(rev)::bigint AS latest_rev
+         FROM asset_rule_revisions
+        GROUP BY platform
+     ),
+     overall AS (
+       SELECT COALESCE(MAX(latest_rev), 0)::bigint AS latest_rev
+         FROM per_platform
+     )
+     SELECT o.latest_rev AS overall_latest_rev,
+            p.platform,
+            p.rule_count,
+            p.generic_count,
+            p.latest_rev
+       FROM overall o
+       LEFT JOIN per_platform p ON TRUE
+      ORDER BY p.platform ASC NULLS LAST`,
+    [],
+  );
+
+  const latestRev = Number(rows[0]?.overall_latest_rev ?? 0) || 0;
+  const platforms: AssetRulePlatformSummary[] = [];
+  for (const row of rows) {
+    if (!row.platform) continue;
+    platforms.push({
+      platform: row.platform,
+      rule_count: Number(row.rule_count ?? 0) || 0,
+      generic_count: Number(row.generic_count ?? 0) || 0,
+      latest_rev: Number(row.latest_rev ?? 0) || 0,
+    });
+  }
+  return {
+    schema: 1,
+    epoch: ASSET_RULES_EPOCH,
+    latest_rev: latestRev,
+    platforms,
+  };
 }
 
 /**
  * Incremental watermark diff of declarative local-asset detection rules from `asset_rule_revisions`.
  * Clients remember `rev` (starting at 0) and apply `upserts` + `deletes` idempotently.
+ *
+ * Generic platform descriptor rules (`is_generic = true`) are omitted unless `includeGeneric` is
+ * true, so older Gizlet OS clients never interpret a generic platform rule as a single game.
  *
  * Uses `pgRead(env)` (`HYPERDRIVE_READ`) with ONE single SQL statement (a CTE joining the
  * watermark and page rows) so Hyperdrive caches the watermark and page rows together from the
@@ -1816,7 +1901,12 @@ interface StoredAssetRulePayload {
  */
 export async function listAssetRuleDiff(
   env: Env,
-  { since = 0, limit = 500, platform }: { since?: number; limit?: number; platform?: string | null },
+  {
+    since = 0,
+    limit = 500,
+    platform,
+    includeGeneric = false,
+  }: { since?: number; limit?: number; platform?: string | null; includeGeneric?: boolean },
   exec?: PgExecutor,
 ): Promise<AssetRuleDiffPage> {
   const safeSince = Number.isSafeInteger(since) && since > 0 ? since : 0;
@@ -1825,67 +1915,151 @@ export async function listAssetRuleDiff(
   const db = exec ?? pgRead(env);
 
   const isInitial = safeSince === 0;
+  const exactOnly = includeGeneric ? "" : " AND NOT is_generic";
+  const exactOnlyR = includeGeneric ? "" : " AND NOT r.is_generic";
   const sql = isInitial
     ? safePlatform
       ? `WITH watermark AS (
-           SELECT COALESCE((SELECT rev FROM asset_rule_revisions WHERE platform = $1 ORDER BY rev DESC LIMIT 1), 0)::bigint AS latest_rev,
-                  COALESCE((SELECT rev FROM asset_rule_revisions WHERE platform = $1 AND NOT deleted ORDER BY rev DESC LIMIT 1), 0)::bigint AS latest_active_rev
+           SELECT ${
+             includeGeneric
+               ? `COALESCE((SELECT rev FROM asset_rule_revisions WHERE platform = $1 ORDER BY rev DESC LIMIT 1), 0)::bigint`
+               : `GREATEST(
+                    COALESCE((SELECT rev FROM asset_rule_revisions WHERE platform = $1 AND NOT is_generic ORDER BY rev DESC LIMIT 1), 0),
+                    COALESCE((SELECT legacy_tombstone_rev FROM asset_rule_revisions WHERE platform = $1 AND legacy_tombstone_rev IS NOT NULL ORDER BY legacy_tombstone_rev DESC LIMIT 1), 0)
+                  )::bigint`
+           } AS latest_rev,
+                  COALESCE((SELECT rev FROM asset_rule_revisions WHERE platform = $1 AND NOT deleted${exactOnly} ORDER BY rev DESC LIMIT 1), 0)::bigint AS latest_active_rev
          ),
          page AS (
-           SELECT repo, asset, rev, deleted, platform, entry_json
-             FROM asset_rule_revisions
-            WHERE platform = $1 AND NOT deleted AND rev > 0
-            ORDER BY rev ASC
+           SELECT r.repo, r.asset, r.rev, r.deleted, r.platform, r.is_generic, r.entry_json,
+                  g.downloads, g.flame
+             FROM asset_rule_revisions r
+             LEFT JOIN gizlets g ON r.is_generic AND NOT r.deleted AND g.repo = r.repo
+            WHERE r.platform = $1 AND NOT r.deleted${exactOnlyR} AND r.rev > 0
+            ORDER BY r.rev ASC
             LIMIT $2
          )
-         SELECT w.latest_rev, w.latest_active_rev, p.repo, p.asset, p.rev, p.deleted, p.platform, p.entry_json
+         SELECT w.latest_rev, w.latest_active_rev, p.repo, p.asset, p.rev, p.deleted, p.platform, p.is_generic, p.entry_json, p.downloads, p.flame
            FROM watermark w
            LEFT JOIN page p ON TRUE
           ORDER BY p.rev ASC NULLS LAST`
       : `WITH watermark AS (
-           SELECT COALESCE((SELECT rev FROM asset_rule_revisions WHERE NOT platform_only ORDER BY rev DESC LIMIT 1), 0)::bigint AS latest_rev,
-                  COALESCE((SELECT rev FROM asset_rule_revisions WHERE NOT platform_only AND NOT deleted ORDER BY rev DESC LIMIT 1), 0)::bigint AS latest_active_rev
+           SELECT ${
+             includeGeneric
+               ? `COALESCE((SELECT rev FROM asset_rule_revisions WHERE NOT platform_only ORDER BY rev DESC LIMIT 1), 0)::bigint`
+               : `GREATEST(
+                    COALESCE((SELECT rev FROM asset_rule_revisions WHERE NOT platform_only AND NOT is_generic ORDER BY rev DESC LIMIT 1), 0),
+                    COALESCE((SELECT legacy_tombstone_rev FROM asset_rule_revisions WHERE NOT platform_only AND legacy_tombstone_rev IS NOT NULL ORDER BY legacy_tombstone_rev DESC LIMIT 1), 0)
+                  )::bigint`
+           } AS latest_rev,
+                  COALESCE((SELECT rev FROM asset_rule_revisions WHERE NOT platform_only AND NOT deleted${exactOnly} ORDER BY rev DESC LIMIT 1), 0)::bigint AS latest_active_rev
          ),
          page AS (
-           SELECT repo, asset, rev, deleted, platform, entry_json
-             FROM asset_rule_revisions
-            WHERE NOT platform_only AND NOT deleted AND rev > 0
-            ORDER BY rev ASC
+           SELECT r.repo, r.asset, r.rev, r.deleted, r.platform, r.is_generic, r.entry_json,
+                  g.downloads, g.flame
+             FROM asset_rule_revisions r
+             LEFT JOIN gizlets g ON r.is_generic AND NOT r.deleted AND g.repo = r.repo
+            WHERE NOT r.platform_only AND NOT r.deleted${exactOnlyR} AND r.rev > 0
+            ORDER BY r.rev ASC
             LIMIT $1
          )
-         SELECT w.latest_rev, w.latest_active_rev, p.repo, p.asset, p.rev, p.deleted, p.platform, p.entry_json
+         SELECT w.latest_rev, w.latest_active_rev, p.repo, p.asset, p.rev, p.deleted, p.platform, p.is_generic, p.entry_json, p.downloads, p.flame
            FROM watermark w
            LEFT JOIN page p ON TRUE
           ORDER BY p.rev ASC NULLS LAST`
     : safePlatform
-      ? `WITH watermark AS (
-           SELECT COALESCE((SELECT rev FROM asset_rule_revisions WHERE platform = $1 ORDER BY rev DESC LIMIT 1), 0)::bigint AS latest_rev
-         ),
-         page AS (
-           SELECT repo, asset, rev, deleted, platform, entry_json
-             FROM asset_rule_revisions
-            WHERE platform = $1 AND rev > $2
-            ORDER BY rev ASC
-            LIMIT $3
-         )
-         SELECT w.latest_rev, p.repo, p.asset, p.rev, p.deleted, p.platform, p.entry_json
-           FROM watermark w
-           LEFT JOIN page p ON TRUE
-          ORDER BY p.rev ASC NULLS LAST`
-      : `WITH watermark AS (
-           SELECT COALESCE((SELECT rev FROM asset_rule_revisions WHERE NOT platform_only ORDER BY rev DESC LIMIT 1), 0)::bigint AS latest_rev
-         ),
-         page AS (
-           SELECT repo, asset, rev, deleted, platform, entry_json
-             FROM asset_rule_revisions
-            WHERE NOT platform_only AND rev > $1
-            ORDER BY rev ASC
-            LIMIT $2
-         )
-         SELECT w.latest_rev, p.repo, p.asset, p.rev, p.deleted, p.platform, p.entry_json
-           FROM watermark w
-           LEFT JOIN page p ON TRUE
-          ORDER BY p.rev ASC NULLS LAST`;
+      ? includeGeneric
+        ? `WITH watermark AS (
+             SELECT COALESCE((SELECT rev FROM asset_rule_revisions WHERE platform = $1 ORDER BY rev DESC LIMIT 1), 0)::bigint AS latest_rev
+           ),
+           page AS (
+             SELECT r.repo, r.asset, r.rev, r.deleted, r.platform, r.is_generic, r.entry_json,
+                    g.downloads, g.flame
+               FROM asset_rule_revisions r
+               LEFT JOIN gizlets g ON r.is_generic AND NOT r.deleted AND g.repo = r.repo
+              WHERE r.platform = $1 AND r.rev > $2
+              ORDER BY r.rev ASC
+              LIMIT $3
+           )
+           SELECT w.latest_rev, p.repo, p.asset, p.rev, p.deleted, p.platform, p.is_generic, p.entry_json, p.downloads, p.flame
+             FROM watermark w
+             LEFT JOIN page p ON TRUE
+            ORDER BY p.rev ASC NULLS LAST`
+        : `WITH watermark AS (
+             SELECT GREATEST(
+                      COALESCE((SELECT rev FROM asset_rule_revisions WHERE platform = $1 AND NOT is_generic ORDER BY rev DESC LIMIT 1), 0),
+                      COALESCE((SELECT legacy_tombstone_rev FROM asset_rule_revisions WHERE platform = $1 AND legacy_tombstone_rev IS NOT NULL ORDER BY legacy_tombstone_rev DESC LIMIT 1), 0)
+                    )::bigint AS latest_rev
+           ),
+           page AS (
+             SELECT r.repo,
+                    r.asset,
+                    CASE WHEN r.is_generic THEN r.legacy_tombstone_rev ELSE r.rev END AS rev,
+                    (r.deleted OR r.is_generic) AS deleted,
+                    r.platform,
+                    false AS is_generic,
+                    CASE WHEN r.is_generic THEN NULL ELSE r.entry_json END AS entry_json,
+                    NULL::bigint AS downloads,
+                    NULL::bigint AS flame
+               FROM asset_rule_revisions r
+              WHERE r.platform = $1
+                AND (
+                  (NOT r.is_generic AND r.rev > $2)
+                  OR (r.is_generic AND r.legacy_tombstone_rev > $2)
+                )
+              ORDER BY CASE WHEN r.is_generic THEN r.legacy_tombstone_rev ELSE r.rev END ASC
+              LIMIT $3
+           )
+           SELECT w.latest_rev, p.repo, p.asset, p.rev, p.deleted, p.platform, p.is_generic, p.entry_json, p.downloads, p.flame
+             FROM watermark w
+             LEFT JOIN page p ON TRUE
+            ORDER BY p.rev ASC NULLS LAST`
+      : includeGeneric
+        ? `WITH watermark AS (
+             SELECT COALESCE((SELECT rev FROM asset_rule_revisions WHERE NOT platform_only ORDER BY rev DESC LIMIT 1), 0)::bigint AS latest_rev
+           ),
+           page AS (
+             SELECT r.repo, r.asset, r.rev, r.deleted, r.platform, r.is_generic, r.entry_json,
+                    g.downloads, g.flame
+               FROM asset_rule_revisions r
+               LEFT JOIN gizlets g ON r.is_generic AND NOT r.deleted AND g.repo = r.repo
+              WHERE NOT r.platform_only AND r.rev > $1
+              ORDER BY r.rev ASC
+              LIMIT $2
+           )
+           SELECT w.latest_rev, p.repo, p.asset, p.rev, p.deleted, p.platform, p.is_generic, p.entry_json, p.downloads, p.flame
+             FROM watermark w
+             LEFT JOIN page p ON TRUE
+            ORDER BY p.rev ASC NULLS LAST`
+        : `WITH watermark AS (
+             SELECT GREATEST(
+                      COALESCE((SELECT rev FROM asset_rule_revisions WHERE NOT platform_only AND NOT is_generic ORDER BY rev DESC LIMIT 1), 0),
+                      COALESCE((SELECT legacy_tombstone_rev FROM asset_rule_revisions WHERE NOT platform_only AND legacy_tombstone_rev IS NOT NULL ORDER BY legacy_tombstone_rev DESC LIMIT 1), 0)
+                    )::bigint AS latest_rev
+           ),
+           page AS (
+             SELECT r.repo,
+                    r.asset,
+                    CASE WHEN r.is_generic THEN r.legacy_tombstone_rev ELSE r.rev END AS rev,
+                    (r.deleted OR r.is_generic) AS deleted,
+                    r.platform,
+                    false AS is_generic,
+                    CASE WHEN r.is_generic THEN NULL ELSE r.entry_json END AS entry_json,
+                    NULL::bigint AS downloads,
+                    NULL::bigint AS flame
+               FROM asset_rule_revisions r
+              WHERE NOT r.platform_only
+                AND (
+                  (NOT r.is_generic AND r.rev > $1)
+                  OR (r.is_generic AND r.legacy_tombstone_rev > $1)
+                )
+              ORDER BY CASE WHEN r.is_generic THEN r.legacy_tombstone_rev ELSE r.rev END ASC
+              LIMIT $2
+           )
+           SELECT w.latest_rev, p.repo, p.asset, p.rev, p.deleted, p.platform, p.is_generic, p.entry_json, p.downloads, p.flame
+             FROM watermark w
+             LEFT JOIN page p ON TRUE
+            ORDER BY p.rev ASC NULLS LAST`;
 
   const params = isInitial
     ? safePlatform
@@ -1903,7 +2077,10 @@ export async function listAssetRuleDiff(
     rev: number | string | null;
     deleted: boolean | number | null;
     platform: string | null;
+    is_generic?: boolean | number | null;
     entry_json: StoredAssetRulePayload | string | null;
+    downloads?: number | string | null;
+    flame?: number | string | null;
   }>(db, sql, params);
 
   const latestRev = Number(rows[0]?.latest_rev ?? 0) || 0;
@@ -1926,6 +2103,7 @@ export async function listAssetRuleDiff(
     const payload = typeof row.entry_json === "string"
       ? (JSON.parse(row.entry_json) as StoredAssetRulePayload)
       : row.entry_json;
+    const isGeneric = Boolean(payload.generic) || asBool(row.is_generic ?? false);
     const deviceIconUrl = payload.has_icon && payload.tag
       ? storeArtUrl(
           env,
@@ -1943,6 +2121,7 @@ export async function listAssetRuleDiff(
       color: payload.color ?? null,
       device_icon_url: deviceIconUrl,
       runner: payload.runner ?? null,
+      ...(Array.isArray(payload.runtimes) && payload.runtimes.length ? { runtimes: payload.runtimes } : {}),
       args: Array.isArray(payload.args) ? payload.args : [],
       entry: payload.entry ?? null,
       can_direct_launch: Boolean(payload.can_direct_launch),
@@ -1951,6 +2130,13 @@ export async function listAssetRuleDiff(
       mount: payload.mount ?? "",
       required: Boolean(payload.required),
       download: Boolean(payload.download),
+      ...(isGeneric
+        ? {
+            generic: true,
+            downloads: Number(row.downloads ?? 0) || 0,
+            fame: Number(row.flame ?? 0) || 0,
+          }
+        : {}),
       detect: Array.isArray(payload.detect) ? payload.detect : [],
     });
   }

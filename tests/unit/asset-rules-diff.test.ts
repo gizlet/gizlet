@@ -282,8 +282,9 @@ test("asset-rules diff: migration backfill on existing data (including null pack
       gizletKind: "runtime",
     });
 
-    // Apply migration 0026 onto existing data.
+    // Apply migration 0026 onto existing data, followed by 0038 (zero backfill/churn).
     await db.pglite.exec(readFileSync(new URL("0026_asset_rule_revisions.sql", PG_MIGRATIONS_DIR), "utf8"));
+    await db.pglite.exec(readFileSync(new URL("0038_generic_asset_rules.sql", PG_MIGRATIONS_DIR), "utf8"));
 
     const env = testEnv(db.pool) as unknown as Env;
     const snap = await listAssetRuleDiff(env, { since: 0, limit: 500 });

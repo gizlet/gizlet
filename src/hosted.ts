@@ -292,6 +292,7 @@ export async function inspect(env: Env, text: unknown) {
       kind: a.kind ?? "dir",
       download: a.download ?? true,
       required: a.required ?? true,
+      ...(a.generic ? { generic: true } : {}),
       ...(a.title ? { title: a.title } : {}),
       ...(a.titles && Object.keys(a.titles).length ? { titles: a.titles } : {}),
       ...(a.detect?.length ? { detect: a.detect } : {}),
@@ -1063,6 +1064,7 @@ interface ResolvedLocalAsset {
   kind: AssetKind;
   download: false;
   required: boolean;
+  generic?: boolean;
   title?: string;
   titles?: Record<string, string>;
   detect?: DetectRule[];
@@ -1145,7 +1147,7 @@ async function resolveAssetInputs(env: Env, repo: string, spec: GizletToml, body
       ...(declared.detect?.length ? { detect: declared.detect } : {}),
     };
     if (declared.download === false) {
-      out.push({ ...base, download: false });
+      out.push({ ...base, download: false, ...(declared.generic ? { generic: true } : {}) });
       continue;
     }
     const item = parsedByName.get(declared.name)!;
@@ -1395,6 +1397,7 @@ async function reserveBuild(
             kind: a.kind,
             download: false as const,
             required: a.required,
+            ...(a.generic ? { generic: true } : {}),
             ...(a.title ? { title: a.title } : {}),
             ...(a.titles ? { titles: a.titles } : {}),
             ...(a.detect ? { detect: a.detect } : {}),
