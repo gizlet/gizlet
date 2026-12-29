@@ -51,8 +51,6 @@ RUN yr compile /opt/scanner/rules/high-confidence.yar -o /defs/yara/high-confide
     && printf 'space\n' > '/tmp/smk/src/space.txt ' \
     && ln -s /etc/passwd /tmp/smk/src/badlink \
     && mksquashfs /tmp/smk/src /tmp/smk/pkg/test.sqfs -noappend -quiet \
-    && cp /tmp/smk/pkg/test.sqfs /tmp/smk/pkg/zpoly.sqfs \
-    && printf 'TRAILER' >> /tmp/smk/pkg/zpoly.sqfs \
     && python3 -c 'import pathlib, struct, sys, zipfile, zlib; sys.path.insert(0, "/opt/scanner"); import scan_server as s; \
         love = pathlib.Path("/tmp/smk/pkg/game.love"); \
         zf = zipfile.ZipFile(love, "w", zipfile.ZIP_DEFLATED); zf.writestr("main.lua", "print(1)\n"); zf.close(); \
@@ -66,9 +64,8 @@ RUN yr compile /opt/scanner/rules/high-confidence.yar -o /defs/yara/high-confide
         assert s.unpack_nested_zips(pathlib.Path("/tmp/smk/pkg"), pathlib.Path("/tmp/smk/nested"), b) == 1; \
         assert not love.exists() and plove.is_file() and slove.is_file(); \
         assert (pathlib.Path("/tmp/smk/nested/zip_0/main.lua")).is_file(); \
-        assert s.unpack_squashfs_recursive(pathlib.Path("/tmp/smk/pkg"), pathlib.Path("/tmp/smk/sqfs"), pathlib.Path("/tmp/smk/lists"), b) == 2' \
-    && test ! -e /tmp/smk/pkg/test.sqfs \
-    && test -f /tmp/smk/pkg/zpoly.sqfs \
+        assert s.unpack_squashfs_recursive(pathlib.Path("/tmp/smk/pkg"), pathlib.Path("/tmp/smk/sqfs"), pathlib.Path("/tmp/smk/lists"), b) == 1' \
+    && test -f /tmp/smk/pkg/test.sqfs \
     && test -f /tmp/smk/sqfs/sqfs_0_0/ok.txt \
     && test -f '/tmp/smk/sqfs/sqfs_0_0/space.txt ' \
     && test ! -L /tmp/smk/sqfs/sqfs_0_0/badlink \

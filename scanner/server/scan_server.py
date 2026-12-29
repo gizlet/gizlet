@@ -42,7 +42,6 @@ CLAM_MAX_FILE_BYTES = 2 * 1024 * 1024 * 1024  # Matches clamd.conf MaxFileSize 2
 CLAMDSCAN_TIMEOUT_S = 600
 YARA_TIMEOUT_S = 300
 MAX_NESTING = 2
-SQUASHFS_MAX_PAD_BYTES = 1024 * 1024
 NESTED_ZIP_EXTS = frozenset({".love", ".zip", ".jar", ".apk", ".pk3", ".pk4"})
 ZIP_LOCAL_MAGIC = b"PK\x03\x04"
 CHUNK_READ_BUF = 1024 * 1024
@@ -299,41 +298,9 @@ def list_regular_squashfs_entries(archive: Path, budget: list[int]) -> list[str]
     return included
 
 
-def is_clean_squashfs_for_unlink(archive: Path) -> bool:
-    """Return True iff `archive` is a SquashFS 4.0 image with only zero padding after `bytes_used`."""
-    try:
-        st_size = archive.stat().st_size
-        if st_size < 96:
-            return False
-        with archive.open("rb") as f:
-            sb = f.read(96)
-            if len(sb) != 96 or sb[:4] != SQUASHFS_MAGIC:
-                return False
-            s_major, s_minor = struct.unpack_from("<HH", sb, 28)
-            bytes_used = struct.unpack_from("<Q", sb, 40)[0]
-            if s_major != 4 or s_minor != 0 or bytes_used < 96 or bytes_used > st_size:
-                return False
-            trailing = st_size - bytes_used
-            if trailing > SQUASHFS_MAX_PAD_BYTES:
-                return False
-            if trailing > 0:
-                f.seek(bytes_used)
-                remaining = trailing
-                while remaining > 0:
-                    chunk = f.read(min(remaining, CHUNK_READ_BUF))
-                    if not chunk:
-                        return False
-                    if chunk.strip(b"\x00"):
-                        return False
-                    remaining -= len(chunk)
-        return True
-    except OSError:
-        return False
-
-
 def _inspect_contiguous_clean_zip(archive: Path, zf: zipfile.ZipFile) -> dict[int, int] | None:
     """Verify exact byte coverage of a nested ZIP (no prepended/slack/trailing polyglot bytes,
-    no mismatched headers, no large extra fields/comments) and return `{id(info): data_offset}`
+    no mismatched headers, no extra fields/comments) and return `{id(info): data_offset}`
     for STORED/DEFLATED entries so extraction can verify 100% compressed-stream consumption.
     """
     try:
@@ -357,7 +324,7 @@ def _inspect_contiguous_clean_zip(archive: Path, zf: zipfile.ZipFile) -> dict[in
                     return None
                 l_flags, l_method = struct.unpack_from("<HH", lfh, 6)
                 l_crc, l_comp, l_uncomp, l_fn_len, l_ex_len = struct.unpack_from("<IIIHH", lfh, 14)
-                if l_flags != info.flag_bits or l_method != info.compress_type or l_ex_len > 64:
+                if l_flags != info.flag_bits or l_method != info.compress_type or l_ex_len != 0:
                     return None
                 raw_l_fn = f.read(l_fn_len)
                 if len(raw_l_fn) != l_fn_len:
@@ -403,7 +370,7 @@ def _inspect_contiguous_clean_zip(archive: Path, zf: zipfile.ZipFile) -> dict[in
                 if len(cdh) != 46 or cdh[:4] != b"PK\x01\x02":
                     return None
                 fn_len, ex_len, cm_len = struct.unpack_from("<HHH", cdh, 28)
-                if ex_len > 64 or cm_len > 0:
+                if ex_len != 0 or cm_len != 0:
                     return None
                 cur += 46 + fn_len + ex_len + cm_len
                 if cur > file_size:
@@ -415,7 +382,7 @@ def _inspect_contiguous_clean_zip(archive: Path, zf: zipfile.ZipFile) -> dict[in
                 if len(hdr) < 12:
                     return None
                 z64_size = struct.unpack_from("<Q", hdr, 4)[0]
-                if z64_size > 1024:
+                if z64_size != 44:
                     return None
                 cur += 12 + z64_size
                 if cur > file_size:
@@ -626,7 +593,6 @@ def unpack_squashfs_recursive(
             continue
         idx = counter[0]
         counter[0] += 1
-        can_unlink = is_clean_squashfs_for_unlink(path)
         included = list_regular_squashfs_entries(path, budget)
         unpacked += 1
         if not included:
@@ -666,8 +632,8 @@ def unpack_squashfs_recursive(
                     raise ValueError("too_many_entries")
                 if budget[1] > MAX_UNPACKED_BYTES:
                     raise ValueError("unpacked_limit_exceeded")
-        if can_unlink:
-            path.unlink()
+        # Retain the original SquashFS image in `root` so ClamAV and YARA-X also scan any
+        # unreferenced/unused bytes inside the container image that `unsquashfs` does not extract.
         unpacked += unpack_squashfs_recursive(out_dir, sqfs_root, lists_root, budget, counter, depth + 1)
     return unpacked
 

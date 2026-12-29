@@ -104,35 +104,36 @@ class ScanServerTests(unittest.TestCase):
     def tearDown(self) -> None:
         shutil.rmtree(self.tmp, ignore_errors=True)
 
-    def _make_sqfs_bytes(self, bytes_used: int, pad: bytes = b"") -> bytes:
+    def test_unpack_squashfs_retains_original_image_for_unused_interior_scanning(self) -> None:
+        pkg = self.tmp / "pkg"
+        sqfs_root = self.tmp / "sqfs"
+        lists_root = self.tmp / "lists"
+        pkg.mkdir()
+        eicar = b"X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*"
         sb = bytearray(96)
         sb[0:4] = b"hsqs"
         struct.pack_into("<HH", sb, 28, 4, 0)
-        struct.pack_into("<Q", sb, 40, bytes_used)
-        return bytes(sb) + (b"\x01" * (bytes_used - 96)) + pad
+        struct.pack_into("<Q", sb, 40, 96 + len(eicar))
+        img = pkg / "runtime.sqfs"
+        img.write_bytes(bytes(sb) + eicar)
 
-    def test_is_clean_squashfs_for_unlink(self) -> None:
-        exact = self.tmp / "exact.sqfs"
-        exact.write_bytes(self._make_sqfs_bytes(2048))
-        self.assertTrue(s.is_clean_squashfs_for_unlink(exact))
+        def fake_unsquashfs(cmd: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+            if "-lln" in cmd:
+                return subprocess.CompletedProcess(
+                    cmd, 0, stdout="-rw-r--r-- 0/0 6 2026-01-01 00:00 squashfs-root/ok.txt\n", stderr=""
+                )
+            out_dir = pathlib.Path(cmd[cmd.index("-d") + 1])
+            (out_dir / "ok.txt").write_text("hello\n", encoding="utf-8")
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
 
-        padded = self.tmp / "padded.sqfs"
-        padded.write_bytes(self._make_sqfs_bytes(2048, b"\x00" * 2048))
-        self.assertTrue(s.is_clean_squashfs_for_unlink(padded))
-
-        poly = self.tmp / "polyglot.sqfs"
-        poly.write_bytes(self._make_sqfs_bytes(2048, b"\x00" * 16 + b"TRAILER"))
-        self.assertFalse(s.is_clean_squashfs_for_unlink(poly))
-
-        huge_pad = self.tmp / "huge_pad.sqfs"
-        huge_pad.write_bytes(self._make_sqfs_bytes(2048, b"\x00" * (s.SQUASHFS_MAX_PAD_BYTES + 1)))
-        self.assertFalse(s.is_clean_squashfs_for_unlink(huge_pad))
-
-        v3 = self.tmp / "v3.sqfs"
-        raw = bytearray(self._make_sqfs_bytes(2048))
-        struct.pack_into("<HH", raw, 28, 3, 0)
-        v3.write_bytes(bytes(raw))
-        self.assertFalse(s.is_clean_squashfs_for_unlink(v3))
+        budget = [1, img.stat().st_size]
+        with mock.patch.object(subprocess, "run", side_effect=fake_unsquashfs):
+            unpacked = s.unpack_squashfs_recursive(pkg, sqfs_root, lists_root, budget)
+        self.assertEqual(unpacked, 1)
+        self.assertTrue((sqfs_root / "sqfs_0_0/ok.txt").is_file())
+        # Original image must stay in `pkg/` so hidden bytes in unused interior SquashFS space are still scanned.
+        self.assertTrue(img.is_file())
+        self.assertIn(eicar, img.read_bytes())
 
     def test_unpack_nested_zips_clean_stored_deflated_empty_multichunk_and_data_descriptor(self) -> None:
         pkg = self.tmp / "pkg"
@@ -222,9 +223,9 @@ class ScanServerTests(unittest.TestCase):
             )
         )
         (pkg / "comment.love").write_bytes(_build_raw_zip([clean_entry], comment=b"hidden"))
-        big_extra = b"\xaa\xbb" + struct.pack("<H", 100) + (b"X" * 100)
+        small_extra = b"\xaa\xbb" + struct.pack("<H", 12) + b".ssh/id_rsa!"
         (pkg / "extra.love").write_bytes(
-            _build_raw_zip([(b"a.lua", raw_deflate, crc, len(plain), zipfile.ZIP_DEFLATED, big_extra)])
+            _build_raw_zip([(b"a.lua", raw_deflate, crc, len(plain), zipfile.ZIP_DEFLATED, small_extra)])
         )
 
         # 3. Symlink, non-empty dir entry, duplicate normalized path, file/dir collision, path traversal
