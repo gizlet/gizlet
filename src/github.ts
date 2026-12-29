@@ -18,7 +18,7 @@ import { SignJWT } from "jose";
 import type { Env } from "./env";
 import { importRsaKey } from "./pem";
 import { isHostedKey, type RepoRef } from "./repo";
-import { IndexError, MAX_TOML_BYTES, parseGizletToml, type GizletToml } from "./schema";
+import { IndexError, MAX_TOML_BYTES, parseGizletToml, type GizletToml, type ParseGizletOptions } from "./schema";
 
 export class NotFound extends Error {}
 export class UpstreamError extends Error {}
@@ -97,7 +97,7 @@ export async function reader(env: Env, ref: RepoRef): Promise<Reader> {
 }
 
 /** The repository's gizlet.toml at a release tag. */
-export async function fetchGizletToml(src: Reader, ref: RepoRef, tag: string): Promise<GizletToml> {
+export async function fetchGizletToml(src: Reader, ref: RepoRef, tag: string, opts?: ParseGizletOptions): Promise<GizletToml> {
   const res = await src.file(tag, "gizlet.toml");
   if (res.status === 404) {
     await res.body?.cancel();
@@ -116,7 +116,7 @@ export async function fetchGizletToml(src: Reader, ref: RepoRef, tag: string): P
   } catch {
     throw new IndexError("gizlet.toml is not UTF-8");
   }
-  return parseGizletToml(text, ref.key);
+  return parseGizletToml(text, ref.key, opts);
 }
 
 class WebReader implements Reader {

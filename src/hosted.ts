@@ -22,6 +22,7 @@ import { deleteGizlet, indexRelease, refreshLatest } from "./registry";
 import { artKey, deletePrefix } from "./r2";
 import { hostedRef, isHostedKey, pagePath, repoRef, slugOk, type RepoRef } from "./repo";
 import { validateSpecDependencies } from "./runtimes";
+import { getPlatformIds } from "./platforms";
 import { compareVersions, IndexError, MAX_PACKAGE_BYTES, MAX_TOML_BYTES, packageAssetsSchema, parseGizletToml, platformOf, storedSpec, totalPackageBytes, type AssetKind, type Category, type DetectRule, type GamePlatform, type GizletToml, type Kind, type Platform, type Tier } from "./schema";
 import { MAX_WEB_PACKAGE, WEB_TARGET } from "./check";
 import {
@@ -256,11 +257,12 @@ export async function readUploadedArt(env: Env, repo: string, tag: string, path:
 
 // --- Reading gizlet.toml ------------------------------------------------------------------------
 
-function parseToml(text: unknown, repo?: string): GizletToml {
+async function parseToml(env: Env, text: unknown, repo?: string): Promise<GizletToml> {
   if (typeof text !== "string" || !text.trim()) throw new HostedProblem(422, "bad_toml", "gizlet_toml must be the text of gizlet.toml");
   if (new TextEncoder().encode(text).length > MAX_TOML_BYTES) throw new HostedProblem(422, "bad_toml", `gizlet.toml is larger than ${MAX_TOML_BYTES} bytes`);
+  const allowedPlatforms = await getPlatformIds(env, { includeDisabled: true });
   try {
-    return parseGizletToml(text, repo);
+    return parseGizletToml(text, repo, { allowedPlatforms });
   } catch (e) {
     if (e instanceof IndexError) throw new HostedProblem(422, "bad_toml", e.message);
     throw e;
@@ -273,8 +275,8 @@ export function artPaths(spec: GizletToml): string[] {
 }
 
 /** POST /api/v1/hosted/inspect: what a gizlet.toml says, so clients need no TOML parser. */
-export function inspect(text: unknown) {
-  const spec = parseToml(text);
+export async function inspect(env: Env, text: unknown) {
+  const spec = await parseToml(env, text);
   return {
     id: spec.id,
     name: spec.name,
@@ -1269,7 +1271,7 @@ async function reserveBuild(
     rethrowIndexError(e);
   }
 
-  const spec = parseToml(body?.gizlet_toml, target.repo);
+  const spec = await parseToml(env, body?.gizlet_toml, target.repo);
   if (spec.id !== target.appId) throw new HostedProblem(422, "id_mismatch", `gizlet.toml's id is ${spec.id}, but ${target.repo} is ${target.appId}`);
   if (target.isHosted) {
     if (spec.hosted && spec.hosted !== target.repo) throw new HostedProblem(422, "hosted_mismatch", `gizlet.toml says hosted = "${spec.hosted}", not ${target.repo}`);
@@ -1428,7 +1430,7 @@ export async function openRepoBuild(env: Env, g: GizletRow, opener: Opener, body
 
 /** PUT H/builds/{n}/packages: register final patched .gzl sha256/sizes and return all missing blobs. */
 export async function registerBuildPackages(env: Env, build: BuildRow, body: Record<string, unknown> | null) {
-  const spec = parseToml(build.toml, build.repo);
+  const spec = await parseToml(env, build.toml, build.repo);
   const packages = wantedList(body?.packages, "packages", (o, i) => {
     if (typeof o.target !== "string" || (o.tier !== "lite" && o.tier !== "full")) {
       throw new HostedProblem(422, "bad_file", `packages[${i}] needs its target and tier, from its manifest.json`);
@@ -1689,7 +1691,7 @@ async function indexUploadedBuild(env: Env, build: BuildRow): Promise<{ status: 
   const db = pgWrite(env);
   const repo = build.repo;
   const tag = buildTagOf(build);
-  const spec = parseToml(build.toml, repo);
+  const spec = await parseToml(env, build.toml, repo);
 
   const [pkgFiles, assetFiles] = await Promise.all([
     queryAll<{ target: string; tier: Tier; sha256: string; size: number; object: string }>(

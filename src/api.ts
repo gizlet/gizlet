@@ -181,7 +181,8 @@ import { isRole, rolesOf, setRole } from "./roles";
 import { MARKS, ratingAverage, rescore, type Mark } from "./score";
 import { HOSTED_HOST, hostedRef, isHostedKey, pagePath, parseRepoAddress, refOfKey, repoRef, type RepoRef } from "./repo";
 import { canonicalCategory, GENRES, INSTALLER, LAUNCHER } from "./categories";
-import { CATEGORIES, CHANNELS, DISCOVERY_KINDS, GAME_PLATFORMS, IndexError, KINDS, parseSplitBody, parseSplitQuery, storedSpec, type Category, type Channel, type GamePlatform, type Kind, type Tier } from "./schema";
+import { getPlatformIds, listPlatforms } from "./platforms";
+import { CATEGORIES, CHANNELS, DISCOVERY_KINDS, IndexError, KINDS, parseSplitBody, parseSplitQuery, storedSpec, type Category, type Channel, type GamePlatform, type Kind, type Tier } from "./schema";
 import { asJson, fromMs, isGizletDeletedError, isPgCode, pgRead, pgWrite, queryAll, queryExec, queryOne, toMs, withTransaction } from "./pg";
 import { getQualityReport, qualityBadge, submitAppeal } from "./quality-report.ts";
 import {
@@ -326,6 +327,7 @@ api.get("/api/v1", (c) =>
     version: VERSION,
     source: "https://github.com/gizlet/gizlet",
     endpoints: [
+      "GET /api/v1/platforms",
       "GET /api/v1/store/home?target=&compat=&tier=&channel=&hosted=&split=",
       "GET /api/v1/featured?kind=&target=&tier=&channel=",
       "GET /api/v1/featured?view=counts&target=&compat=&tier=&channel=&hosted=&split=",
@@ -524,7 +526,7 @@ api.get("/api/v1/featured", async (c) => {
 function launcherCursorScope(env: Env, q: ListQuery): string {
   const policy = q.sort === "default" || q.sort === "quality" ? qualityRankEnabled(env) : null;
   const context: unknown[] = [policy, q.sort, q.scope, q.target, q.compat, q.tier, q.channel, q.hosted, q.maxSplit,
-    q.kind, q.category, q.platform, q.genres?.map((genre) => genre.id), q.mark, q.awesome, q.hero, q.q, q.repos];
+    q.kind, q.category, q.platform, q.genres?.map((genre) => genre.id), q.mark, q.awesome, q.hero, q.requiresLocalAssets, q.q, q.repos];
   if (q.excludeGenres?.length) context.push(q.excludeGenres.map((genre) => genre.id));
   return createHash("sha256").update(JSON.stringify(context)).digest("base64url").slice(0, 22);
 }
@@ -589,6 +591,18 @@ api.get("/api/v1/store/home", async (c) => {
   return c.body(body, 200, { "content-type": "application/json; charset=UTF-8" });
 });
 
+api.get("/api/v1/platforms", async (c) => {
+  const platforms = await listPlatforms(c.env, { includeDisabled: true });
+  const body = JSON.stringify({ platforms });
+  const etag = `W/"${createHash("sha256").update(body).digest("base64url")}"`;
+  c.header("etag", etag);
+  c.header("cache-control", "public, max-age=60");
+  if (c.req.header("if-none-match")?.split(",").some((value) => [etag, etag.slice(2), "*"].includes(value.trim()))) {
+    return c.body(null, 304);
+  }
+  return c.body(body, 200, { "content-type": "application/json; charset=UTF-8" });
+});
+
 api.get("/api/v1/runtimes", async (c) => {
   const target = c.req.query("target")?.trim() || undefined;
   if (!target || !TARGET.test(target)) return apiError(c, 400, "bad_request", "target must be a target triple");
@@ -610,6 +624,7 @@ api.get("/api/v1/gizlets", async (c) => {
   const mark = c.req.query("mark") || undefined;
   const awesomeParam = c.req.query("awesome");
   const heroParam = c.req.query("hero");
+  const localAssetsParam = c.req.query("requires_local_assets");
   const sort = (c.req.query("sort") || undefined) as ListSort | undefined;
   const scope = c.req.query("scope") || "device";
   const rawTags = c.req.queries("tag") ?? [];
@@ -630,6 +645,13 @@ api.get("/api/v1/gizlets", async (c) => {
     return apiError(c, 400, "bad_request", "hero must be 0 or 1");
   }
   const hero = heroParam ? heroParam === "1" || heroParam === "true" : undefined;
+  if (localAssetsParam !== undefined && localAssetsParam !== "" && localAssetsParam !== "0" && localAssetsParam !== "1" && localAssetsParam !== "true" && localAssetsParam !== "false") {
+    return apiError(c, 400, "bad_request", "requires_local_assets must be 0 or 1");
+  }
+  const requiresLocalAssets =
+    localAssetsParam !== undefined && localAssetsParam !== ""
+      ? localAssetsParam === "1" || localAssetsParam === "true"
+      : undefined;
   if (sort && !LIST_SORTS.includes(sort)) return apiError(c, 400, "bad_request", `sort must be ${LIST_SORTS.join(", ")}`);
   if (scope !== "device" && scope !== "web") return apiError(c, 400, "bad_request", "scope must be device or web");
   const apiCategories = [...CATEGORIES, LAUNCHER.id, INSTALLER.id] as const;
@@ -637,7 +659,12 @@ api.get("/api/v1/gizlets", async (c) => {
     return apiError(c, 400, "bad_request", `category must be one of ${apiCategories.join(", ")}`);
   }
   if (category && kind === "service") return apiError(c, 400, "bad_request", "category is for apps; services have none");
-  if (platform && !GAME_PLATFORMS.includes(platform as GamePlatform)) return apiError(c, 400, "bad_request", `platform must be one of ${GAME_PLATFORMS.join(", ")}`);
+  if (platform) {
+    const allowedPlatforms = await getPlatformIds(c.env, { includeDisabled: true });
+    if (!allowedPlatforms.has(platform)) {
+      return apiError(c, 400, "bad_request", `platform must be one of ${[...allowedPlatforms].join(", ")}`);
+    }
+  }
   if (platform && kind === "service") return apiError(c, 400, "bad_request", "platform is for apps; services have none");
   const limit = Math.min(Math.max(Number.parseInt(c.req.query("limit") ?? "24", 10) || 24, 1), 100);
   const cursor = c.req.query("cursor") || undefined;
@@ -663,6 +690,7 @@ api.get("/api/v1/gizlets", async (c) => {
     mark,
     awesome,
     hero,
+    requiresLocalAssets,
     sort: effectiveSort,
     scope,
     genres,
@@ -1139,8 +1167,11 @@ api.get("/api/v1/asset-rules", async (c) => {
     }
   }
 
-  if (platformRaw && !GAME_PLATFORMS.includes(platformRaw as GamePlatform)) {
-    return apiError(c, 400, "bad_request", `platform must be one of ${GAME_PLATFORMS.join(", ")}`);
+  if (platformRaw) {
+    const allowedPlatforms = await getPlatformIds(c.env, { includeDisabled: true });
+    if (!allowedPlatforms.has(platformRaw)) {
+      return apiError(c, 400, "bad_request", `platform must be one of ${[...allowedPlatforms].join(", ")}`);
+    }
   }
 
   const page = await listAssetRuleDiff(c.env, { since, limit, platform: platformRaw });
@@ -1428,7 +1459,7 @@ const HOSTED = "/api/v1/gizlets/:host{gizlet\\.io}/:owner/:repo";
 api.post("/api/v1/hosted/inspect", async (c) => {
   const body = await jsonBody(c);
   try {
-    return c.json(inspect(body?.gizlet_toml), 200, noStore);
+    return c.json(await inspect(c.env, body?.gizlet_toml), 200, noStore);
   } catch (e) {
     if (e instanceof HostedProblem) return apiError(c, e.status, e.code, e.message, e.extra);
     throw e;
@@ -3131,6 +3162,9 @@ api.post(`${DEV_GIZLET}/awesome`, async (c) => {
   const b = await c.req.json<{ awesome?: unknown }>().catch(() => null);
   if (typeof b?.awesome !== "boolean") return apiError(c, 400, "bad_request", "awesome must be a boolean");
   if (existing.kind === "runtime") return apiError(c, 400, "bad_request", "runtimes cannot be marked awesome");
+  if (b.awesome && Boolean(existing.requires_local_assets)) {
+    return apiError(c, 400, "bad_request", "gizlets requiring local assets cannot be marked awesome");
+  }
   await queryExec(pgWrite(c.env), "UPDATE gizlets SET awesome = $2 WHERE repo = $1", [r.key, b.awesome]);
   return c.json({ repo: r.key, awesome: b.awesome });
 });
@@ -3142,6 +3176,9 @@ api.post(`${DEV_GIZLET}/hero`, async (c) => {
   const b = await c.req.json<{ hero?: unknown }>().catch(() => null);
   if (typeof b?.hero !== "boolean") return apiError(c, 400, "bad_request", "hero must be a boolean");
   if (existing.kind === "runtime") return apiError(c, 400, "bad_request", "runtimes cannot be marked hero");
+  if (b.hero && Boolean(existing.requires_local_assets)) {
+    return apiError(c, 400, "bad_request", "gizlets requiring local assets cannot be marked hero");
+  }
   await queryExec(pgWrite(c.env), "UPDATE gizlets SET hero = $2 WHERE repo = $1", [r.key, b.hero]);
   return c.json({ repo: r.key, hero: b.hero });
 });

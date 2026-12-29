@@ -72,7 +72,7 @@ function packageRows(d, t) {
 }
 
 const platformLabel = (d, t) =>
-  d.kind === "app" && d.platform ? (t.community.explore.platformNames[d.platform] ?? d.platform) : null;
+  d.kind === "app" && d.platform ? (d.platform_name ?? t.community.explore.platformNames[d.platform] ?? d.platform) : null;
 
 const gameNotice = (d, t, lang) =>
   d.kind === "app" && d.category === "game" ? launcherNotice(d.platform, t, lang) : "";
