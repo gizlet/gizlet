@@ -19,6 +19,7 @@ import os
 import re
 import shutil
 import stat
+import struct
 import subprocess
 import tempfile
 import threading
@@ -37,9 +38,21 @@ SQUASHFS_MAGIC = b"hsqs"
 MAX_ENTRIES = 20_000
 MAX_UNPACKED_BYTES = 3 * 1024 * 1024 * 1024  # 3 GiB safety cap inside 8 GB container disk
 CLAM_MAX_FILE_BYTES = 2 * 1024 * 1024 * 1024  # Matches clamd.conf MaxFileSize 2048M
+CLAMDSCAN_TIMEOUT_S = 600
+YARA_TIMEOUT_S = 300
 MAX_NESTING = 2
+SQUASHFS_MAX_PAD_BYTES = 1024 * 1024
+NESTED_ZIP_EXTS = frozenset({".love", ".zip", ".jar", ".apk", ".pk3", ".pk4"})
+ZIP_LOCAL_MAGIC = b"PK\x03\x04"
 CHUNK_READ_BUF = 1024 * 1024
 DIRECT_MAX_BYTES = 32 * 1024 * 1024
+
+
+class ScanError(Exception):
+    def __init__(self, code: str, detail: str = "") -> None:
+        super().__init__(code)
+        self.code = code
+        self.detail = detail
 
 JOB_ID_RE = re.compile(r"^[a-zA-Z0-9_-]{1,80}$")
 ALLOWED_DEFS = {
@@ -285,6 +298,213 @@ def list_regular_squashfs_entries(archive: Path, budget: list[int]) -> list[str]
     return included
 
 
+def is_clean_squashfs_for_unlink(archive: Path) -> bool:
+    """Return True iff `archive` is a SquashFS 4.0 image with only zero padding after `bytes_used`."""
+    try:
+        st_size = archive.stat().st_size
+        if st_size < 96:
+            return False
+        with archive.open("rb") as f:
+            sb = f.read(96)
+            if len(sb) != 96 or sb[:4] != SQUASHFS_MAGIC:
+                return False
+            s_major, s_minor = struct.unpack_from("<HH", sb, 28)
+            bytes_used = struct.unpack_from("<Q", sb, 40)[0]
+            if s_major != 4 or s_minor != 0 or bytes_used < 96 or bytes_used > st_size:
+                return False
+            trailing = st_size - bytes_used
+            if trailing > SQUASHFS_MAX_PAD_BYTES:
+                return False
+            if trailing > 0:
+                f.seek(bytes_used)
+                remaining = trailing
+                while remaining > 0:
+                    chunk = f.read(min(remaining, CHUNK_READ_BUF))
+                    if not chunk:
+                        return False
+                    if chunk.strip(b"\x00"):
+                        return False
+                    remaining -= len(chunk)
+        return True
+    except OSError:
+        return False
+
+
+def _is_contiguous_clean_zip(archive: Path, zf: zipfile.ZipFile) -> bool:
+    """Verify exact byte coverage (no prepended/slack/trailing polyglot bytes or large extra fields)."""
+    try:
+        file_size = archive.stat().st_size
+        infos = sorted(zf.infolist(), key=lambda i: i.header_offset)
+        if not infos or infos[0].header_offset != 0:
+            return False
+        with archive.open("rb") as f:
+            cur = 0
+            for info in infos:
+                if info.header_offset != cur:
+                    return False
+                f.seek(cur)
+                lfh = f.read(30)
+                if len(lfh) != 30 or lfh[:4] != ZIP_LOCAL_MAGIC:
+                    return False
+                l_fn_len, l_ex_len = struct.unpack_from("<HH", lfh, 26)
+                if l_ex_len > 64:
+                    return False
+                end = cur + 30 + l_fn_len + l_ex_len + info.compress_size
+                if end > file_size:
+                    return False
+                if info.flag_bits & 0x08:
+                    f.seek(end)
+                    dd = f.read(24)
+                    pos = 4 if dd[:4] == b"PK\x07\x08" else 0
+                    if len(dd) >= pos + 12 and struct.unpack_from("<III", dd, pos) == (
+                        info.CRC,
+                        info.compress_size,
+                        info.file_size,
+                    ):
+                        end += pos + 12
+                    elif len(dd) >= pos + 20 and struct.unpack_from("<IQQ", dd, pos) == (
+                        info.CRC,
+                        info.compress_size,
+                        info.file_size,
+                    ):
+                        end += pos + 20
+                    else:
+                        return False
+                cur = end
+
+            for _ in range(len(infos)):
+                f.seek(cur)
+                cdh = f.read(46)
+                if len(cdh) != 46 or cdh[:4] != b"PK\x01\x02":
+                    return False
+                fn_len, ex_len, cm_len = struct.unpack_from("<HHH", cdh, 28)
+                if ex_len > 64 or cm_len > 0:
+                    return False
+                cur += 46 + fn_len + ex_len + cm_len
+                if cur > file_size:
+                    return False
+
+            f.seek(cur)
+            hdr = f.read(12)
+            if hdr[:4] == b"PK\x06\x06":
+                if len(hdr) < 12:
+                    return False
+                z64_size = struct.unpack_from("<Q", hdr, 4)[0]
+                if z64_size > 1024:
+                    return False
+                cur += 12 + z64_size
+                if cur > file_size:
+                    return False
+                f.seek(cur)
+                loc = f.read(20)
+                if len(loc) != 20 or loc[:4] != b"PK\x06\x07":
+                    return False
+                cur += 20
+
+            f.seek(cur)
+            eocd = f.read(22)
+            if len(eocd) != 22 or eocd[:4] != b"PK\x05\x06":
+                return False
+            comment_len = struct.unpack_from("<H", eocd, 20)[0]
+            return comment_len == 0 and cur + 22 == file_size
+    except OSError:
+        return False
+
+
+def unpack_nested_zips(root: Path, nested_root: Path, budget: list[int]) -> int:
+    """Safely unpack clean nested ZIP archives (e.g. `.love`, `.jar`, `.apk`) so ClamAV and YARA-X
+    scan individual inner files concurrently without tripping single-file `MaxScanTime`.
+
+    Unrecognized, encrypted, non-contiguous/polyglot, or over-budget archives are left intact in
+    `root` so ClamAV still scans them directly.
+    """
+    unpacked = 0
+    idx = 0
+    for path in sorted(root.rglob("*")):
+        if not path.is_file() or path.is_symlink():
+            continue
+        if path.suffix.lower() not in NESTED_ZIP_EXTS:
+            continue
+        try:
+            with path.open("rb") as f:
+                if f.read(4) != ZIP_LOCAL_MAGIC:
+                    continue
+        except OSError:
+            continue
+
+        try:
+            with zipfile.ZipFile(path, "r") as zf:
+                if not _is_contiguous_clean_zip(path, zf):
+                    continue
+                regular: list[tuple[zipfile.ZipInfo, Path]] = []
+                seen_rels: set[Path] = set()
+                parent_dirs: set[Path] = set()
+                est_bytes = 0
+                safe = True
+                for info in zf.infolist():
+                    if info.flag_bits & 0x1:
+                        safe = False
+                        break
+                    mode = (info.external_attr >> 16) & 0o170000
+                    if mode in (stat.S_IFLNK, stat.S_IFBLK, stat.S_IFCHR, stat.S_IFIFO, stat.S_IFSOCK):
+                        safe = False
+                        break
+                    if info.is_dir():
+                        if info.file_size != 0 or info.compress_size != 0:
+                            safe = False
+                            break
+                        continue
+                    rel = safe_rel(info.filename)
+                    if rel is None or rel in seen_rels:
+                        safe = False
+                        break
+                    seen_rels.add(rel)
+                    parent_dirs.update(rel.parents)
+                    est_bytes += max(0, info.file_size)
+                    regular.append((info, rel))
+                if not safe or not regular or not seen_rels.isdisjoint(parent_dirs):
+                    continue
+                if budget[0] + len(regular) > MAX_ENTRIES or budget[1] + est_bytes > MAX_UNPACKED_BYTES:
+                    continue
+
+                nested_root.mkdir(parents=True, exist_ok=True)
+                out_dir = nested_root / f"zip_{idx}"
+                idx += 1
+                out_dir.mkdir(parents=True, exist_ok=True)
+                resolved_out = out_dir.resolve()
+                extracted_bytes = 0
+                try:
+                    for info, rel in regular:
+                        target = (out_dir / rel).resolve()
+                        if resolved_out not in target.parents:
+                            raise ValueError("path_escape")
+                        target.parent.mkdir(parents=True, exist_ok=True)
+                        written = 0
+                        with zf.open(info, "r") as src, target.open("wb") as out:
+                            while True:
+                                buf = src.read(CHUNK_READ_BUF)
+                                if not buf:
+                                    break
+                                written += len(buf)
+                                if written > max(info.file_size, 0):
+                                    raise ValueError("zip_size_mismatch")
+                                out.write(buf)
+                        if written != info.file_size:
+                            raise ValueError("zip_size_mismatch")
+                        extracted_bytes += written
+                except Exception:
+                    shutil.rmtree(out_dir, ignore_errors=True)
+                    continue
+
+                budget[0] += len(regular)
+                budget[1] += extracted_bytes
+                path.unlink()
+                unpacked += 1
+        except (zipfile.BadZipFile, OSError, NotImplementedError, RuntimeError):
+            continue
+    return unpacked
+
+
 def unpack_squashfs_recursive(
     root: Path,
     sqfs_root: Path,
@@ -314,7 +534,7 @@ def unpack_squashfs_recursive(
     unpacked = 0
     sqfs_root.mkdir(parents=True, exist_ok=True)
     lists_root.mkdir(parents=True, exist_ok=True)
-    for path in list(root.rglob("*")):
+    for path in sorted(root.rglob("*")):
         if not path.is_file() or path.is_symlink():
             continue
         try:
@@ -326,6 +546,7 @@ def unpack_squashfs_recursive(
             continue
         idx = counter[0]
         counter[0] += 1
+        can_unlink = is_clean_squashfs_for_unlink(path)
         included = list_regular_squashfs_entries(path, budget)
         unpacked += 1
         if not included:
@@ -365,8 +586,19 @@ def unpack_squashfs_recursive(
                     raise ValueError("too_many_entries")
                 if budget[1] > MAX_UNPACKED_BYTES:
                     raise ValueError("unpacked_limit_exceeded")
+        if can_unlink:
+            path.unlink()
         unpacked += unpack_squashfs_recursive(out_dir, sqfs_root, lists_root, budget, counter, depth + 1)
     return unpacked
+
+
+def _clamav_limit_code(rule: str) -> str:
+    suffix = rule.removeprefix("Heuristics.Limits.Exceeded").lstrip(".")
+    if not suffix:
+        return "clamav_limit_exceeded"
+    snake = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", suffix).lower()
+    snake = re.sub(r"[^a-z0-9]+", "_", snake).strip("_")
+    return f"clamav_limit_{snake}"[:64] if snake else "clamav_limit_exceeded"
 
 
 def run_clamav(scan_dir: Path, pkg_file: str, pkg_sha: str, manifest: dict[str, Any]) -> list[dict[str, str]]:
@@ -377,19 +609,26 @@ def run_clamav(scan_dir: Path, pkg_file: str, pkg_sha: str, manifest: dict[str, 
     if not ensure_clamd():
         raise ValueError("clamd_unavailable")
     for p in scan_dir.rglob("*"):
-        if p.is_file() and not p.is_symlink() and p.stat().st_size > CLAM_MAX_FILE_BYTES:
-            raise ValueError("clamav_size_limit_exceeded")
-    res = subprocess.run(
-        ["clamdscan", "--multiscan", "--fdpass", "--no-summary", "--infected", str(scan_dir)],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        timeout=300,
-        check=False,
-    )
+        if p.is_file() and not p.is_symlink():
+            st_size = p.stat().st_size
+            if st_size > CLAM_MAX_FILE_BYTES:
+                rel = str(p.relative_to(scan_dir)) if scan_dir in p.parents else p.name
+                raise ScanError("clamav_size_limit_exceeded", f"path={rel[:240]} size={st_size} max={CLAM_MAX_FILE_BYTES}")
+    try:
+        res = subprocess.run(
+            ["clamdscan", "--multiscan", "--fdpass", "--no-summary", "--infected", str(scan_dir)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=CLAMDSCAN_TIMEOUT_S,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        raise ScanError("clamd_timeout", f"timeout={CLAMDSCAN_TIMEOUT_S}s pkg={pkg_file[:120]}")
     if res.returncode not in (0, 1):
         raise ValueError(f"clamd_exit_{res.returncode}")
     findings: list[dict[str, str]] = []
+    limit_err: ScanError | None = None
     for line in res.stdout.splitlines():
         if not line.endswith(" FOUND"):
             continue
@@ -398,9 +637,18 @@ def run_clamav(scan_dir: Path, pkg_file: str, pkg_sha: str, manifest: dict[str, 
             continue
         hit_path = Path(parts[0])
         rule = parts[1].removesuffix(" FOUND").strip()[:160]
-        if rule.startswith("Heuristics.Limits.Exceeded"):
-            raise ValueError("clamav_limit_exceeded")
         rel = str(hit_path.relative_to(scan_dir)) if scan_dir in hit_path.parents else hit_path.name
+        if rule.startswith("Heuristics.Limits.Exceeded"):
+            if limit_err is None:
+                try:
+                    size = hit_path.stat().st_size if hit_path.is_file() else -1
+                except OSError:
+                    size = -1
+                limit_err = ScanError(
+                    _clamav_limit_code(rule),
+                    f"rule={rule} path={rel[:240]} size={size}",
+                )
+            continue
         inner_sha = sha256_file(hit_path) if hit_path.is_file() else ""
         findings.append(
             {
@@ -413,7 +661,11 @@ def run_clamav(scan_dir: Path, pkg_file: str, pkg_sha: str, manifest: dict[str, 
                 "inner_sha256": inner_sha,
             }
         )
-    if res.returncode == 1 and not findings:
+    if findings:
+        return findings
+    if limit_err is not None:
+        raise limit_err
+    if res.returncode == 1:
         raise ValueError("clamd_scan_error")
     return findings
 
@@ -421,14 +673,17 @@ def run_clamav(scan_dir: Path, pkg_file: str, pkg_sha: str, manifest: dict[str, 
 def run_yara(compiled: Path, engine: str, severity: str, scan_dir: Path, pkg_file: str, pkg_sha: str) -> list[dict[str, str]]:
     if not compiled.is_file():
         raise ValueError(f"yara_rules_missing_{engine}")
-    res = subprocess.run(
-        ["yr", "scan", "--compiled-rules", "--recursive", str(compiled), str(scan_dir)],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        timeout=180,
-        check=False,
-    )
+    try:
+        res = subprocess.run(
+            ["yr", "scan", "--compiled-rules", "--recursive", str(compiled), str(scan_dir)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=YARA_TIMEOUT_S,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        raise ScanError(f"yara_timeout_{engine}", f"timeout={YARA_TIMEOUT_S}s pkg={pkg_file[:120]}")
     if res.returncode not in (0, 1):
         raise ValueError(f"yara_exit_{res.returncode}")
     findings: list[dict[str, str]] = []
@@ -555,6 +810,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def _execute_scan(self, work: Path, archive: Path, expected_sha: str, pkg_file: str) -> None:
         scan_root = work / "scan"
         extract_dir = scan_root / "pkg"
+        nested_root = scan_root / "nested"
         sqfs_root = scan_root / "sqfs"
         lists_root = work / "lists"
         started = time.monotonic()
@@ -569,7 +825,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
             extract_dir.mkdir(parents=True, exist_ok=True)
             budget = [0, 0]
             zip_files = safe_extract_zip(archive, extract_dir, budget)
-            sqfs_count = unpack_squashfs_recursive(extract_dir, sqfs_root, lists_root, budget)
+            unpack_nested_zips(extract_dir, nested_root, budget)
+            sqfs_counter = [0]
+            sqfs_count = unpack_squashfs_recursive(extract_dir, sqfs_root, lists_root, budget, counter=sqfs_counter)
+            if nested_root.exists():
+                sqfs_count += unpack_squashfs_recursive(nested_root, sqfs_root, lists_root, budget, counter=sqfs_counter)
             with _DefsReadLock():
                 manifest = current_defs_manifest()
                 findings = []
@@ -592,6 +852,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 "findings": findings[:100],
                 "scanned_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             }
+        except ScanError as err:
+            status_code = 422
+            payload = {"error": err.code[:80]}
+            if err.detail:
+                payload["detail"] = err.detail[:1400]
+            elif err.code == "clamd_unavailable" and _clamd_last_error:
+                payload["detail"] = _clamd_last_error
         except Exception as err:
             status_code = 422
             code = str(err).split(":", 1)[0][:80]

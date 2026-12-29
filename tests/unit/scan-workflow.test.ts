@@ -438,3 +438,83 @@ test("enforce clean scan pushes Firefly quality immediately and requeueStuckScan
   const reviewJob = (await pool.query("SELECT id, dispatched_at FROM gizlet_review_jobs WHERE id = $1", [qualityQueued[0]!])).rows[0];
   assert.ok(reviewJob?.dispatched_at, "pushed quality job should record dispatched_at");
 });
+
+test("claimScanJob skips individually cached clean artifacts, settles full late cache hits, and keeps manual rescans full", async (t) => {
+  const { env, pool, queued, job } = await setup(t, "enforce");
+  const sharedAssetSha = "b".repeat(64);
+  const reviewAssetSha = "c".repeat(64);
+  const infectedAssetSha = "d".repeat(64);
+  await pool.query(
+    `INSERT INTO release_assets(repo,tag,revision,name,file,size,sha256,object,download)
+     VALUES ($1,$2,1,'shared','shared.gzla',4096,$3,'r2/shared',true),
+            ($1,$2,1,'review-pack','review.gzla',2048,$4,'r2/review',true),
+            ($1,$2,1,'tainted-pack','tainted.gzla',2048,$5,'r2/tainted',true)`,
+    [repo, tag, sharedAssetSha, reviewAssetSha, infectedAssetSha],
+  );
+  // Pre-seed package_scans: sharedAssetSha is clean, reviewAssetSha is review, infectedAssetSha was clean
+  // in package_scans but also blacklisted in infected.
+  await pool.query(
+    `INSERT INTO package_scans(sha256, verdict, defs_version, engine, report_json, scanned_at)
+     VALUES ($1, 'clean', '20261228T0935Z-91a8df9a', 'clamav+yara-x', $4::jsonb, now()),
+            ($2, 'review', '20261228T0935Z-91a8df9a', 'clamav+yara-x', $4::jsonb, now()),
+            ($3, 'clean', '20261228T0935Z-91a8df9a', 'clamav+yara-x', $4::jsonb, now())`,
+    [sharedAssetSha, reviewAssetSha, infectedAssetSha, JSON.stringify(cleanReport({ files_scanned: 12 }))],
+  );
+  await pool.query(
+    `INSERT INTO infected(sha256, repo, tag, error, created_at)
+     VALUES ($1, 'github.com/other/bad', 'v1.0.0', 'manual malware mark', now())`,
+    [infectedAssetSha],
+  );
+
+  // Enqueue job while releases.scan IS NULL (first-time scan): only sharedAssetSha should be skipped.
+  const id1 = await enqueueScanJob(env, job, "enforce");
+  assert.ok(id1);
+  const claimed1 = await claimScanJob(env, id1, "cf-container:scanner-0", "20261228T0935Z-91a8df9a", fakeDeps(pool));
+  assert.ok(claimed1);
+  const returnedShas = claimed1.packages.map((p) => p.sha256).sort();
+  assert.deepEqual(returnedShas, [digest, reviewAssetSha, infectedAssetSha].sort());
+
+  // Clean up test rows for revision 2: all artifacts become cached clean between enqueue and claim -> settles directly.
+  await pool.query("DELETE FROM infected WHERE sha256 = $1", [infectedAssetSha]);
+  await pool.query("UPDATE scan_jobs SET status = 'stale', stage = 'stale' WHERE id = $1", [id1]);
+  await pool.query("UPDATE releases SET revision = 2, status = 'scanning', scan = NULL WHERE repo = $1", [repo]);
+  await pool.query("UPDATE packages SET revision = 2 WHERE repo = $1 AND tag = $2", [repo, tag]);
+  await pool.query(
+    `INSERT INTO release_assets(repo,tag,revision,name,file,size,sha256,object,download)
+     VALUES ($1,$2,2,'shared','shared.gzla',4096,$3,'r2/shared',true),
+            ($1,$2,2,'shared-dup','shared-dup.gzla',4096,$3,'r2/shared',true)`,
+    [repo, tag, sharedAssetSha],
+  );
+  const id2 = await enqueueScanJob(env, { repo, tag, revision: 2 }, "enforce");
+  assert.ok(id2);
+  // Populate package_scans for digest AFTER enqueue (simulating concurrent duplicate upload finishing first).
+  await pool.query(
+    `INSERT INTO package_scans(sha256, verdict, defs_version, engine, report_json, scanned_at)
+     VALUES ($1, 'clean', '20261228T0935Z-91a8df9a', 'clamav+yara-x', $2::jsonb, now())`,
+    [digest, JSON.stringify(cleanReport({ files_scanned: 5 }))],
+  );
+  let settledCount = 0;
+  const claimed2 = await claimScanJob(env, id2, "cf-container:scanner-0", "20261228T0935Z-91a8df9a", {
+    ...fakeDeps(pool),
+    async settle() {
+      settledCount++;
+    },
+  });
+  assert.equal(claimed2, null);
+  assert.equal(settledCount, 1);
+  const rel2 = (await pool.query("SELECT status, scan, scan_report FROM releases WHERE repo = $1", [repo])).rows[0]!;
+  assert.equal(rel2.status, "ready");
+  assert.equal(rel2.scan, "clean");
+  assert.equal(rel2.scan_report.cached, true);
+  assert.equal(rel2.scan_report.files_scanned, 17);
+  const job2 = (await pool.query("SELECT status FROM scan_jobs WHERE id = $1", [id2])).rows[0]!;
+  assert.equal(job2.status, "complete");
+
+  // Manual rescan on an already-scanned release (releases.scan = 'clean') must NOT skip cached artifacts.
+  const id3 = await enqueueScanJob(env, { repo, tag, revision: 2 }, "shadow");
+  assert.ok(id3);
+  assert.equal(queued.length >= 3, true);
+  const claimed3 = await claimScanJob(env, id3, "cf-container:scanner-0", "20261228T0935Z-91a8df9a", fakeDeps(pool));
+  assert.ok(claimed3);
+  assert.deepEqual(claimed3.packages.map((p) => p.sha256).sort(), [digest, sharedAssetSha].sort());
+});

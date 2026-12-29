@@ -173,7 +173,7 @@ export class ScanCallback extends WorkerEntrypoint<Env> {
 
   async claimScanJob(id: string, workerId: string, defsVersion: string | null) {
     this.assertWritable();
-    return withPgScope(this.env, this.ctx, () => claimScanJob(this.env, id, workerId, defsVersion));
+    return withPgScope(this.env, this.ctx, () => claimScanJob(this.env, id, workerId, defsVersion, { reportInfected, settle }));
   }
 
   async markScanJobRetry(id: string, error: string, retryable: boolean) {

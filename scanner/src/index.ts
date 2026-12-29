@@ -79,7 +79,7 @@ export interface Env {
 /** Must match `containers[0].max_instances` and `queues.consumers[0].max_concurrency` in scanner/wrangler.jsonc. */
 const SHARD_COUNT = 4;
 const CHUNK_BYTES = 32 * 1024 * 1024;
-const INACTIVITY_MS = 60_000;
+const INACTIVITY_MS = 5 * 60_000;
 const DEFS_CHECK_TTL_MS = 5 * 60_000;
 const DEFS_FILES = [
   "main.cvd",
@@ -476,7 +476,9 @@ export default {
         msg.ack();
         continue;
       }
-      const start = ([...body.id].reduce((sum, ch) => sum + ch.charCodeAt(0), 0) + msg.attempts) % SHARD_COUNT;
+      // Prefer scanner-0 first on attempt 1 so low-volume traffic reuses a single warm container
+      // instead of cold-booting all 4 shards; rotate on retries to avoid a degraded shard.
+      const start = msg.attempts > 1 ? (msg.attempts - 1) % SHARD_COUNT : 0;
       let shard = `scanner-${start}`;
       let stub: DurableObjectStub<ScannerContainer> | null = null;
       let claimed: ClaimedScanJob | null = null;
@@ -583,7 +585,7 @@ export default {
           claimed: Boolean(claimed),
           code,
         });
-        const nonRetryable = /^scan_error_(?:sha256_mismatch|path_traversal|path_escape|forbidden_entry_type|too_many_entries|unpacked_limit_exceeded|unsquashfs_ambiguous_listing|unsquashfs_unsafe_path|squashfs_nesting_limit_exceeded)/.test(code);
+        const nonRetryable = /^scan_error_(?:sha256_mismatch|path_traversal|path_escape|forbidden_entry_type|too_many_entries|unpacked_limit_exceeded|unsquashfs_ambiguous_listing|unsquashfs_unsafe_path|squashfs_nesting_limit_exceeded|clamav_size_limit_exceeded|clamav_limit_(?:max_files|max_file_size|max_scan_size|max_recursion))/.test(code);
         if (claimed) {
           await env.GIZLET.markScanJobRetry(claimed.id, code, !nonRetryable).catch(() => {});
         }
