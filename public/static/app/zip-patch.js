@@ -259,6 +259,7 @@ function isSchema5Asset(a) {
     (a.kind ?? "dir") !== "dir" ||
     a.download === false ||
     a.required === false ||
+    Boolean(a.generic) ||
     Boolean(a.title) ||
     Boolean(a.titles && Object.keys(a.titles).length > 0) ||
     Boolean(a.detect && a.detect.length > 0)
@@ -278,6 +279,7 @@ function formatManifestAsset(a, schema) {
     mount: a.mount ?? "",
     download,
     required: a.required !== false,
+    ...(a.generic ? { generic: true } : {}),
     ...(a.detect?.length ? { detect: a.detect } : {}),
     ...(download ? { size: a.size, sha256: a.sha256 } : {}),
   };

@@ -449,6 +449,34 @@ test("asset-rules summary & generic=1 gating: backwards compat, single-query CTE
     // And a legacy client already caught up past the conversion receives no duplicate delete.
     const legacyNoDup = await listAssetRuleDiff(env, { since: legacyAfterConvert.rev, limit: 500, platform: "nes" });
     assert.equal(legacyNoDup.deletes.length, 0);
+
+    // Same-tag republication (exact -> pending/deleted -> ready as generic = true) MUST also
+    // preserve a legacy tombstone so exact-only clients that missed the pending window still delete
+    // the obsolete exact rule.
+    const legacyBeforeGbaPending = await listAssetRuleDiff(env, { since: 0, limit: 500, platform: "gba" });
+    assert.deepEqual(legacyBeforeGbaPending.upserts.map((u) => u.repo), ["gizlet.io/idy/gba-metroid"]);
+
+    // 1. Release enters pending (tombstones the exact rule).
+    await db.pool.query("UPDATE releases SET status = 'pending' WHERE repo = $1", ["gizlet.io/idy/gba-metroid"]);
+    const legacyAtPending = await listAssetRuleDiff(env, { since: legacyBeforeGbaPending.rev, limit: 500, platform: "gba" });
+    assert.deepEqual(legacyAtPending.deletes, [{ repo: "gizlet.io/idy/gba-metroid", asset: "rom" }]);
+
+    // 2. Republished as ready with generic = true while exact-only client still holds rev from before pending.
+    await db.pool.query(
+      "UPDATE release_assets SET generic = true, detect_json = '[{\"extensions\":[\".gba\"]}]'::jsonb WHERE repo = $1 AND name = 'rom'",
+      ["gizlet.io/idy/gba-metroid"],
+    );
+    await db.pool.query("UPDATE releases SET status = 'ready' WHERE repo = $1", ["gizlet.io/idy/gba-metroid"]);
+
+    const legacyMissedPending = await listAssetRuleDiff(env, { since: legacyBeforeGbaPending.rev, limit: 500, platform: "gba" });
+    assert.deepEqual(legacyMissedPending.deletes, [{ repo: "gizlet.io/idy/gba-metroid", asset: "rom" }]);
+    assert.equal(legacyMissedPending.upserts.length, 0);
+    // Client that already synced during pending gets no duplicate delete.
+    const legacySawPending = await listAssetRuleDiff(env, { since: legacyAtPending.rev, limit: 500, platform: "gba" });
+    assert.equal(legacySawPending.deletes.length, 0);
+    // New client (?generic=1) sees the republished generic descriptor.
+    const newGba = await listAssetRuleDiff(env, { since: 0, limit: 500, platform: "gba", includeGeneric: true });
+    assert.equal(newGba.upserts.some((u) => u.repo === "gizlet.io/idy/gba-metroid" && u.generic === true), true);
   } finally {
     await db.close();
   }

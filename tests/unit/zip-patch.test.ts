@@ -388,3 +388,73 @@ test("patchZipVersion stamps Schema 5 mixed hosted+local slots, preserves non-ho
     /cannot include non-hosted asset/,
   );
 });
+
+test("patchZipVersion preserves generic = true on Schema 5 descriptors and passes checkPackage", async () => {
+  const genericManifest = {
+    schema: 5,
+    kind: "app",
+    runtime: 1,
+    id: "io.gizlet.platform.nes",
+    name: "NES ROM Runner",
+    version: "0.1.0",
+    platform: "nes",
+    target: "aarch64-unknown-linux-gnu",
+    tier: "lite",
+    runner: "github.com/gizlet/runtime-rag",
+    args: ["--core", "nestopia"],
+    entry: "rom/game.nes",
+  };
+  const manifestBytes = enc.encode(`${JSON.stringify(genericManifest, null, 2)}\n`);
+  const checksumsBytes = enc.encode(`${sha256Hex(manifestBytes)}  manifest.json\n`);
+  const raw = makeZip([
+    { name: "manifest.json", data: manifestBytes, method: 8 },
+    { name: "CHECKSUMS", data: checksumsBytes, method: 0 },
+  ]);
+
+  const detect = [{ extensions: [".nes", ".unf"], dirs: ["nes", "fc"], exclude: ["bios.nes"] }];
+  const resolvedAssets = [
+    {
+      name: "rom",
+      mount: "rom/game.nes",
+      kind: "file" as const,
+      download: false,
+      required: true,
+      generic: true,
+      detect,
+    },
+  ];
+  const { blob: patchedBlob, manifest, patched } = await patchZipVersion(new Blob([raw]), "0.1.0-dev.1", resolvedAssets);
+  assert.equal(patched, true);
+  assert.equal(manifest.schema, 5);
+  assert.equal(manifest.assets.length, 1);
+  assert.equal(manifest.assets[0].generic, true);
+  assert.deepEqual(manifest.assets[0].detect, detect);
+
+  const outBytes = new Uint8Array(await patchedBlob.arrayBuffer());
+  const env = bucketEnv({ k: outBytes });
+  const check = await checkPackage(env, "k", "nes-runner.gzl", outBytes.length, {
+    id: "io.gizlet.platform.nes",
+    name: "NES ROM Runner",
+    kind: "app",
+    version: "0.1.0-dev.1",
+    runtime: 1,
+    platform: "nes",
+    target: "aarch64-unknown-linux-gnu",
+    tier: "lite",
+    runner: "github.com/gizlet/runtime-rag",
+    args: ["--core", "nestopia"],
+    entry: "rom/game.nes",
+    assets: [
+      {
+        name: "rom",
+        mount: "rom/game.nes",
+        kind: "file",
+        download: false,
+        required: true,
+        generic: true,
+        detect,
+      },
+    ],
+  });
+  assert.deepEqual(check, { errors: [], warnings: [] });
+});

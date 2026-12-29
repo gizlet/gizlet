@@ -236,7 +236,7 @@ BEGIN
          AND NOT platform_only;
 
       -- 3. Upsert the rule on `desired_platform` only when it actually changed.
-      SELECT deleted, platform_only, is_generic, legacy_tombstone_rev, entry_json INTO existing
+      SELECT rev, deleted, platform_only, is_generic, legacy_tombstone_rev, entry_json INTO existing
         FROM asset_rule_revisions
        WHERE repo = g.repo
          AND asset = rec.asset
@@ -262,6 +262,7 @@ BEGIN
                legacy_tombstone_rev = CASE
                  WHEN NOT rec.generic THEN NULL
                  WHEN NOT existing.is_generic AND NOT existing.deleted THEN next_rev
+                 WHEN NOT existing.is_generic AND existing.deleted THEN existing.rev
                  ELSE existing.legacy_tombstone_rev
                END,
                entry_json = desired_json,
