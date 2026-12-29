@@ -25,6 +25,7 @@ import tempfile
 import threading
 import time
 import zipfile
+import zlib
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote
@@ -330,28 +331,51 @@ def is_clean_squashfs_for_unlink(archive: Path) -> bool:
         return False
 
 
-def _is_contiguous_clean_zip(archive: Path, zf: zipfile.ZipFile) -> bool:
-    """Verify exact byte coverage (no prepended/slack/trailing polyglot bytes or large extra fields)."""
+def _inspect_contiguous_clean_zip(archive: Path, zf: zipfile.ZipFile) -> dict[int, int] | None:
+    """Verify exact byte coverage of a nested ZIP (no prepended/slack/trailing polyglot bytes,
+    no mismatched headers, no large extra fields/comments) and return `{id(info): data_offset}`
+    for STORED/DEFLATED entries so extraction can verify 100% compressed-stream consumption.
+    """
     try:
         file_size = archive.stat().st_size
         infos = sorted(zf.infolist(), key=lambda i: i.header_offset)
         if not infos or infos[0].header_offset != 0:
-            return False
+            return None
+        data_offsets: dict[int, int] = {}
         with archive.open("rb") as f:
             cur = 0
             for info in infos:
                 if info.header_offset != cur:
-                    return False
+                    return None
+                if info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+                    return None
+                if info.compress_type == zipfile.ZIP_STORED and info.compress_size != info.file_size:
+                    return None
                 f.seek(cur)
                 lfh = f.read(30)
                 if len(lfh) != 30 or lfh[:4] != ZIP_LOCAL_MAGIC:
-                    return False
-                l_fn_len, l_ex_len = struct.unpack_from("<HH", lfh, 26)
-                if l_ex_len > 64:
-                    return False
-                end = cur + 30 + l_fn_len + l_ex_len + info.compress_size
+                    return None
+                l_flags, l_method = struct.unpack_from("<HH", lfh, 6)
+                l_crc, l_comp, l_uncomp, l_fn_len, l_ex_len = struct.unpack_from("<IIIHH", lfh, 14)
+                if l_flags != info.flag_bits or l_method != info.compress_type or l_ex_len > 64:
+                    return None
+                raw_l_fn = f.read(l_fn_len)
+                if len(raw_l_fn) != l_fn_len:
+                    return None
+                expected_fn = info.filename.encode("utf-8" if (info.flag_bits & 0x800) else "cp437")
+                if raw_l_fn != expected_fn:
+                    return None
+                if not (info.flag_bits & 0x08):
+                    if l_crc != info.CRC:
+                        return None
+                    if l_comp != 0xFFFFFFFF and l_comp != info.compress_size:
+                        return None
+                    if l_uncomp != 0xFFFFFFFF and l_uncomp != info.file_size:
+                        return None
+                data_off = cur + 30 + l_fn_len + l_ex_len
+                end = data_off + info.compress_size
                 if end > file_size:
-                    return False
+                    return None
                 if info.flag_bits & 0x08:
                     f.seek(end)
                     dd = f.read(24)
@@ -369,54 +393,118 @@ def _is_contiguous_clean_zip(archive: Path, zf: zipfile.ZipFile) -> bool:
                     ):
                         end += pos + 20
                     else:
-                        return False
+                        return None
+                data_offsets[id(info)] = data_off
                 cur = end
 
             for _ in range(len(infos)):
                 f.seek(cur)
                 cdh = f.read(46)
                 if len(cdh) != 46 or cdh[:4] != b"PK\x01\x02":
-                    return False
+                    return None
                 fn_len, ex_len, cm_len = struct.unpack_from("<HHH", cdh, 28)
                 if ex_len > 64 or cm_len > 0:
-                    return False
+                    return None
                 cur += 46 + fn_len + ex_len + cm_len
                 if cur > file_size:
-                    return False
+                    return None
 
             f.seek(cur)
             hdr = f.read(12)
             if hdr[:4] == b"PK\x06\x06":
                 if len(hdr) < 12:
-                    return False
+                    return None
                 z64_size = struct.unpack_from("<Q", hdr, 4)[0]
                 if z64_size > 1024:
-                    return False
+                    return None
                 cur += 12 + z64_size
                 if cur > file_size:
-                    return False
+                    return None
                 f.seek(cur)
                 loc = f.read(20)
                 if len(loc) != 20 or loc[:4] != b"PK\x06\x07":
-                    return False
+                    return None
                 cur += 20
 
             f.seek(cur)
             eocd = f.read(22)
             if len(eocd) != 22 or eocd[:4] != b"PK\x05\x06":
-                return False
+                return None
             comment_len = struct.unpack_from("<H", eocd, 20)[0]
-            return comment_len == 0 and cur + 22 == file_size
+            if comment_len != 0 or cur + 22 != file_size:
+                return None
+        return data_offsets
     except OSError:
-        return False
+        return None
+
+
+def _extract_verified_zip_entry(raw_f: Any, data_off: int, info: zipfile.ZipInfo, target: Path) -> int:
+    """Extract one STORED or DEFLATED entry directly from `raw_f` and verify that 100% of
+    `info.compress_size` bytes are consumed (rejecting trailing slack bytes inside DEFLATE streams),
+    exact output length equals `info.file_size`, and CRC-32 matches `info.CRC`.
+    """
+    raw_f.seek(data_off)
+    remaining = info.compress_size
+    written = 0
+    crc = 0
+    with target.open("wb") as out:
+        if info.compress_type == zipfile.ZIP_STORED:
+            if remaining != info.file_size:
+                raise ValueError("zip_size_mismatch")
+            while remaining > 0:
+                buf = raw_f.read(min(remaining, CHUNK_READ_BUF))
+                if not buf:
+                    raise ValueError("truncated_compressed_stream")
+                remaining -= len(buf)
+                written += len(buf)
+                crc = zlib.crc32(buf, crc)
+                out.write(buf)
+        elif info.compress_type == zipfile.ZIP_DEFLATED:
+            decomp = zlib.decompressobj(-zlib.MAX_WBITS)
+            while True:
+                if decomp.unconsumed_tail:
+                    raw_in = decomp.unconsumed_tail
+                elif remaining > 0:
+                    raw_in = raw_f.read(min(remaining, CHUNK_READ_BUF))
+                    if not raw_in:
+                        raise ValueError("truncated_compressed_stream")
+                    remaining -= len(raw_in)
+                else:
+                    break
+                allow = info.file_size - written + 1
+                chunk_out = decomp.decompress(raw_in, min(CHUNK_READ_BUF, allow))
+                if chunk_out:
+                    written += len(chunk_out)
+                    if written > info.file_size:
+                        raise ValueError("zip_size_mismatch")
+                    crc = zlib.crc32(chunk_out, crc)
+                    out.write(chunk_out)
+                if decomp.eof:
+                    if decomp.unused_data or remaining > 0:
+                        raise ValueError("deflate_trailing_bytes")
+                    break
+            tail = decomp.flush()
+            if tail:
+                written += len(tail)
+                if written > info.file_size:
+                    raise ValueError("zip_size_mismatch")
+                crc = zlib.crc32(tail, crc)
+                out.write(tail)
+            if not decomp.eof or decomp.unused_data or remaining != 0:
+                raise ValueError("deflate_trailing_bytes")
+        else:
+            raise ValueError("unsupported_compression")
+    if written != info.file_size or (crc & 0xFFFFFFFF) != info.CRC:
+        raise ValueError("zip_integrity_mismatch")
+    return written
 
 
 def unpack_nested_zips(root: Path, nested_root: Path, budget: list[int]) -> int:
     """Safely unpack clean nested ZIP archives (e.g. `.love`, `.jar`, `.apk`) so ClamAV and YARA-X
     scan individual inner files concurrently without tripping single-file `MaxScanTime`.
 
-    Unrecognized, encrypted, non-contiguous/polyglot, or over-budget archives are left intact in
-    `root` so ClamAV still scans them directly.
+    Unrecognized, encrypted, non-contiguous/polyglot, trailing-slack, or over-budget archives are
+    left intact in `root` so ClamAV still scans them directly.
     """
     unpacked = 0
     idx = 0
@@ -434,7 +522,8 @@ def unpack_nested_zips(root: Path, nested_root: Path, budget: list[int]) -> int:
 
         try:
             with zipfile.ZipFile(path, "r") as zf:
-                if not _is_contiguous_clean_zip(path, zf):
+                data_offsets = _inspect_contiguous_clean_zip(path, zf)
+                if data_offsets is None:
                     continue
                 regular: list[tuple[zipfile.ZipInfo, Path]] = []
                 seen_rels: set[Path] = set()
@@ -474,24 +563,13 @@ def unpack_nested_zips(root: Path, nested_root: Path, budget: list[int]) -> int:
                 resolved_out = out_dir.resolve()
                 extracted_bytes = 0
                 try:
-                    for info, rel in regular:
-                        target = (out_dir / rel).resolve()
-                        if resolved_out not in target.parents:
-                            raise ValueError("path_escape")
-                        target.parent.mkdir(parents=True, exist_ok=True)
-                        written = 0
-                        with zf.open(info, "r") as src, target.open("wb") as out:
-                            while True:
-                                buf = src.read(CHUNK_READ_BUF)
-                                if not buf:
-                                    break
-                                written += len(buf)
-                                if written > max(info.file_size, 0):
-                                    raise ValueError("zip_size_mismatch")
-                                out.write(buf)
-                        if written != info.file_size:
-                            raise ValueError("zip_size_mismatch")
-                        extracted_bytes += written
+                    with path.open("rb") as raw_f:
+                        for info, rel in regular:
+                            target = (out_dir / rel).resolve()
+                            if resolved_out not in target.parents:
+                                raise ValueError("path_escape")
+                            target.parent.mkdir(parents=True, exist_ok=True)
+                            extracted_bytes += _extract_verified_zip_entry(raw_f, data_offsets[id(info)], info, target)
                 except Exception:
                     shutil.rmtree(out_dir, ignore_errors=True)
                     continue
@@ -502,6 +580,8 @@ def unpack_nested_zips(root: Path, nested_root: Path, budget: list[int]) -> int:
                 unpacked += 1
         except (zipfile.BadZipFile, OSError, NotImplementedError, RuntimeError):
             continue
+    if unpacked == 0 and nested_root.exists():
+        shutil.rmtree(nested_root, ignore_errors=True)
     return unpacked
 
 
