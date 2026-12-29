@@ -185,7 +185,9 @@ async function cachedVerdict(
     `SELECT sha256, verdict, defs_version, engine, report_json, scanned_at
        FROM package_scans
       WHERE sha256 = ANY($1::text[])
-        AND scanned_at >= now() - interval '${CACHE_TTL_INTERVAL}'`,
+        AND defs_version <> 'bootstrap-baseline'
+        AND scanned_at >= now() - interval '${CACHE_TTL_INTERVAL}'
+        AND (verdict <> 'clean' OR NOT EXISTS (SELECT 1 FROM infected i WHERE i.sha256 = package_scans.sha256))`,
     [shas],
   );
   if (rows.length !== shas.length) return null;
@@ -384,6 +386,7 @@ export async function claimScanJob(
   id: string,
   workerId: string,
   defsVersion: string | null,
+  deps?: Pick<ScanDeps, "reportInfected" | "settle">,
 ): Promise<ClaimedScanJob | null> {
   const claimed = await withTransaction(env, async (tx) => {
     const job = await queryOne<{
@@ -402,9 +405,9 @@ export async function claimScanJob(
       [id],
     );
     if (!job) return null;
-    const rel = await queryOne<{ status: string }>(
+    const rel = await queryOne<{ status: string; scan: string | null }>(
       tx,
-      "SELECT status FROM releases WHERE repo = $1 AND tag = $2 AND revision = $3 FOR SHARE",
+      "SELECT status, scan FROM releases WHERE repo = $1 AND tag = $2 AND revision = $3 FOR SHARE",
       [job.repo, job.tag, job.revision],
     );
     if (!rel || rel.status === "failed") {
@@ -432,23 +435,111 @@ export async function claimScanJob(
       "UPDATE releases SET scan_attempts = GREATEST(scan_attempts, $2) WHERE repo = $1 AND tag = $3 AND revision = $4",
       [job.repo, nextAttempt, job.tag, job.revision],
     );
-    return { ...job, attempt: nextAttempt };
+    return { ...job, attempt: nextAttempt, releaseScan: rel.scan };
   });
   if (!claimed) return null;
-  const packages = await listRevisionArtifacts(env, claimed);
-  if (!packages.length) {
-    await markScanJobRetry(env, claimed.id, "no_artifacts", false);
-    return null;
+  try {
+    const allArtifacts = await listRevisionArtifacts(env, claimed);
+    if (!allArtifacts.length) {
+      await markScanJobRetry(env, claimed.id, "no_artifacts", false, deps);
+      return null;
+    }
+
+    // Deduplicate identical hashes within the revision, and for first-time scans (releases.scan IS NULL)
+    // skip individual artifacts (such as unchanged shared `.gzla` asset packs or platform `.gzl` blobs)
+    // that already have a fresh, non-infected `clean` verdict in `package_scans`. Manual rescans of
+    // already-scanned releases (`releases.scan IS NOT NULL`) always scan every artifact fresh.
+    const dedupedAll: ClaimedScanPackage[] = [];
+    const seenAll = new Set<string>();
+    for (const art of allArtifacts) {
+      const sha = art.sha256.toLowerCase();
+      if (seenAll.has(sha)) continue;
+      seenAll.add(sha);
+      dedupedAll.push(art);
+    }
+
+    let packages = dedupedAll;
+    if (claimed.releaseScan === null) {
+      const shas = [...seenAll];
+      const cachedRows = await queryAll<{
+        sha256: string;
+        defs_version: string;
+        engine: string;
+        report_json: ScanReport | string;
+      }>(
+        pgWrite(env),
+        `SELECT ps.sha256, ps.defs_version, ps.engine, ps.report_json
+           FROM package_scans ps
+          WHERE ps.sha256 = ANY($1::text[])
+            AND ps.verdict = 'clean'
+            AND ps.defs_version <> 'bootstrap-baseline'
+            AND ps.scanned_at >= now() - interval '${CACHE_TTL_INTERVAL}'
+            AND NOT EXISTS (SELECT 1 FROM infected i WHERE i.sha256 = ps.sha256)`,
+        [shas],
+      );
+      if (cachedRows.length > 0) {
+        const cachedClean = new Map(cachedRows.map((r) => [r.sha256.toLowerCase(), r]));
+        const uncached = dedupedAll.filter((art) => !cachedClean.has(art.sha256.toLowerCase()));
+        if (uncached.length > 0) {
+          packages = uncached;
+        } else if (deps) {
+          // Every artifact hit a fresh clean verdict since the job was queued: settle directly.
+          let filesScanned = 0;
+          let squashfsUnpacked = 0;
+          let cachedDefs = cachedRows[0]!.defs_version;
+          let cachedEngine = cachedRows[0]!.engine;
+          for (const row of cachedRows) {
+            const parsed =
+              typeof row.report_json === "string"
+                ? (JSON.parse(row.report_json) as Partial<ScanReport>)
+                : row.report_json;
+            filesScanned += Number(parsed?.files_scanned ?? 0);
+            squashfsUnpacked += Number(parsed?.squashfs_unpacked ?? 0);
+            if (row.defs_version) cachedDefs = row.defs_version;
+            if (row.engine) cachedEngine = row.engine;
+          }
+          const done = await completeScan(
+            env,
+            {
+              job_id: claimed.id,
+              repo: claimed.repo,
+              tag: claimed.tag,
+              revision: claimed.revision,
+              verdict: "clean",
+              report: {
+                engine: cachedEngine,
+                defs_version: cachedDefs,
+                duration_ms: 0,
+                files_scanned: filesScanned,
+                squashfs_unpacked: squashfsUnpacked,
+                findings: [],
+                scanned_at: new Date().toISOString(),
+                cached: true,
+              },
+              package_verdicts: [],
+            },
+            deps,
+          );
+          if (done.applied || done.reason === "stale") {
+            return null;
+          }
+        }
+      }
+    }
+
+    return {
+      id: claimed.id,
+      repo: claimed.repo,
+      tag: claimed.tag,
+      revision: claimed.revision,
+      mode: claimed.mode,
+      attempt: claimed.attempt,
+      packages,
+    };
+  } catch (err) {
+    await markScanJobRetry(env, claimed.id, "claim_prepare_failed", true, deps).catch(() => {});
+    throw err;
   }
-  return {
-    id: claimed.id,
-    repo: claimed.repo,
-    tag: claimed.tag,
-    revision: claimed.revision,
-    mode: claimed.mode,
-    attempt: claimed.attempt,
-    packages,
-  };
 }
 
 /** Mark a running scan job as retryable or permanently failed, clearing its lease and settling failed scanning releases. */

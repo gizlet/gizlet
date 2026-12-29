@@ -19,11 +19,13 @@ import os
 import re
 import shutil
 import stat
+import struct
 import subprocess
 import tempfile
 import threading
 import time
 import zipfile
+import zlib
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote
@@ -37,9 +39,21 @@ SQUASHFS_MAGIC = b"hsqs"
 MAX_ENTRIES = 20_000
 MAX_UNPACKED_BYTES = 3 * 1024 * 1024 * 1024  # 3 GiB safety cap inside 8 GB container disk
 CLAM_MAX_FILE_BYTES = 2 * 1024 * 1024 * 1024  # Matches clamd.conf MaxFileSize 2048M
+CLAMDSCAN_TIMEOUT_S = 600
+YARA_TIMEOUT_S = 300
 MAX_NESTING = 2
+MAX_NESTED_ZIP_CD_BYTES = 8 * 1024 * 1024
+NESTED_ZIP_EXTS = frozenset({".love", ".zip", ".jar", ".apk", ".pk3", ".pk4"})
+ZIP_LOCAL_MAGIC = b"PK\x03\x04"
 CHUNK_READ_BUF = 1024 * 1024
 DIRECT_MAX_BYTES = 32 * 1024 * 1024
+
+
+class ScanError(Exception):
+    def __init__(self, code: str, detail: str = "") -> None:
+        super().__init__(code)
+        self.code = code
+        self.detail = detail
 
 JOB_ID_RE = re.compile(r"^[a-zA-Z0-9_-]{1,80}$")
 ALLOWED_DEFS = {
@@ -285,6 +299,313 @@ def list_regular_squashfs_entries(archive: Path, budget: list[int]) -> list[str]
     return included
 
 
+def _nested_zip_eocd_within_budget(archive: Path, max_entries: int) -> bool:
+    """Bound entry count and central-directory size from EOCD / ZIP64 EOCD BEFORE calling
+    `zipfile.ZipFile` so a nested ZIP with millions of empty entries cannot OOM the container.
+    Only accepts single-disk, zero-comment archives ending cleanly at EOCD.
+    """
+    try:
+        file_size = archive.stat().st_size
+        if file_size < 22:
+            return False
+        with archive.open("rb") as f:
+            f.seek(file_size - 22)
+            eocd = f.read(22)
+            if len(eocd) != 22 or eocd[:4] != b"PK\x05\x06":
+                return False
+            disk_no, cd_disk, disk_entries, total_entries, cd_size, cd_off, comment_len = struct.unpack_from(
+                "<HHHHIIH", eocd, 4
+            )
+            if disk_no != 0 or cd_disk != 0 or comment_len != 0 or disk_entries != total_entries:
+                return False
+            has_sentinel = total_entries == 0xFFFF or cd_size == 0xFFFFFFFF or cd_off == 0xFFFFFFFF
+            if has_sentinel or cd_off + cd_size != file_size - 22:
+                if file_size < 22 + 20 + 56:
+                    return False
+                f.seek(file_size - 22 - 20)
+                loc = f.read(20)
+                if len(loc) != 20 or loc[:4] != b"PK\x06\x07":
+                    return False
+                z64_disk, z64_off, total_disks = struct.unpack_from("<IQI", loc, 4)
+                if z64_disk != 0 or total_disks != 1 or z64_off + 56 != file_size - 22 - 20:
+                    return False
+                f.seek(z64_off)
+                z64 = f.read(56)
+                if len(z64) != 56 or z64[:4] != b"PK\x06\x06":
+                    return False
+                z64_size = struct.unpack_from("<Q", z64, 4)[0]
+                if z64_size != 44:
+                    return False
+                z64_disk_no, z64_cd_disk, z64_disk_entries, z64_total, z64_cd_size, z64_cd_off = struct.unpack_from(
+                    "<IIQQQQ", z64, 16
+                )
+                if z64_disk_no != 0 or z64_cd_disk != 0 or z64_disk_entries != z64_total:
+                    return False
+                total_entries, cd_size, cd_off = z64_total, z64_cd_size, z64_cd_off
+                if cd_off + cd_size != z64_off:
+                    return False
+            return 0 < total_entries <= max_entries and cd_size <= MAX_NESTED_ZIP_CD_BYTES
+    except OSError:
+        return False
+
+
+def _inspect_contiguous_clean_zip(archive: Path, zf: zipfile.ZipFile) -> dict[int, int] | None:
+    """Verify exact byte coverage of a nested ZIP (no prepended/slack/trailing polyglot bytes,
+    no mismatched headers, no extra fields/comments) and return `{id(info): data_offset}`
+    for STORED/DEFLATED entries so extraction can verify 100% compressed-stream consumption.
+    """
+    try:
+        file_size = archive.stat().st_size
+        infos = sorted(zf.infolist(), key=lambda i: i.header_offset)
+        if not infos or infos[0].header_offset != 0:
+            return None
+        data_offsets: dict[int, int] = {}
+        with archive.open("rb") as f:
+            cur = 0
+            for info in infos:
+                if info.header_offset != cur:
+                    return None
+                if info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+                    return None
+                if info.compress_type == zipfile.ZIP_STORED and info.compress_size != info.file_size:
+                    return None
+                f.seek(cur)
+                lfh = f.read(30)
+                if len(lfh) != 30 or lfh[:4] != ZIP_LOCAL_MAGIC:
+                    return None
+                l_flags, l_method = struct.unpack_from("<HH", lfh, 6)
+                l_crc, l_comp, l_uncomp, l_fn_len, l_ex_len = struct.unpack_from("<IIIHH", lfh, 14)
+                if l_flags != info.flag_bits or l_method != info.compress_type or l_ex_len != 0:
+                    return None
+                raw_l_fn = f.read(l_fn_len)
+                if len(raw_l_fn) != l_fn_len:
+                    return None
+                expected_fn = info.filename.encode("utf-8" if (info.flag_bits & 0x800) else "cp437")
+                if raw_l_fn != expected_fn:
+                    return None
+                if not (info.flag_bits & 0x08):
+                    if l_crc != info.CRC:
+                        return None
+                    if l_comp != 0xFFFFFFFF and l_comp != info.compress_size:
+                        return None
+                    if l_uncomp != 0xFFFFFFFF and l_uncomp != info.file_size:
+                        return None
+                data_off = cur + 30 + l_fn_len + l_ex_len
+                end = data_off + info.compress_size
+                if end > file_size:
+                    return None
+                if info.flag_bits & 0x08:
+                    f.seek(end)
+                    dd = f.read(24)
+                    pos = 4 if dd[:4] == b"PK\x07\x08" else 0
+                    if len(dd) >= pos + 12 and struct.unpack_from("<III", dd, pos) == (
+                        info.CRC,
+                        info.compress_size,
+                        info.file_size,
+                    ):
+                        end += pos + 12
+                    elif len(dd) >= pos + 20 and struct.unpack_from("<IQQ", dd, pos) == (
+                        info.CRC,
+                        info.compress_size,
+                        info.file_size,
+                    ):
+                        end += pos + 20
+                    else:
+                        return None
+                data_offsets[id(info)] = data_off
+                cur = end
+
+            for _ in range(len(infos)):
+                f.seek(cur)
+                cdh = f.read(46)
+                if len(cdh) != 46 or cdh[:4] != b"PK\x01\x02":
+                    return None
+                fn_len, ex_len, cm_len = struct.unpack_from("<HHH", cdh, 28)
+                if ex_len != 0 or cm_len != 0:
+                    return None
+                cur += 46 + fn_len + ex_len + cm_len
+                if cur > file_size:
+                    return None
+
+            f.seek(cur)
+            hdr = f.read(12)
+            if hdr[:4] == b"PK\x06\x06":
+                if len(hdr) < 12:
+                    return None
+                z64_size = struct.unpack_from("<Q", hdr, 4)[0]
+                if z64_size != 44:
+                    return None
+                cur += 12 + z64_size
+                if cur > file_size:
+                    return None
+                f.seek(cur)
+                loc = f.read(20)
+                if len(loc) != 20 or loc[:4] != b"PK\x06\x07":
+                    return None
+                cur += 20
+
+            f.seek(cur)
+            eocd = f.read(22)
+            if len(eocd) != 22 or eocd[:4] != b"PK\x05\x06":
+                return None
+            comment_len = struct.unpack_from("<H", eocd, 20)[0]
+            if comment_len != 0 or cur + 22 != file_size:
+                return None
+        return data_offsets
+    except OSError:
+        return None
+
+
+def _extract_verified_zip_entry(raw_f: Any, data_off: int, info: zipfile.ZipInfo, target: Path) -> int:
+    """Extract one STORED or DEFLATED entry directly from `raw_f` and verify that 100% of
+    `info.compress_size` bytes are consumed (rejecting trailing slack bytes inside DEFLATE streams),
+    exact output length equals `info.file_size`, and CRC-32 matches `info.CRC`.
+    """
+    raw_f.seek(data_off)
+    remaining = info.compress_size
+    written = 0
+    crc = 0
+    with target.open("wb") as out:
+        if info.compress_type == zipfile.ZIP_STORED:
+            if remaining != info.file_size:
+                raise ValueError("zip_size_mismatch")
+            while remaining > 0:
+                buf = raw_f.read(min(remaining, CHUNK_READ_BUF))
+                if not buf:
+                    raise ValueError("truncated_compressed_stream")
+                remaining -= len(buf)
+                written += len(buf)
+                crc = zlib.crc32(buf, crc)
+                out.write(buf)
+        elif info.compress_type == zipfile.ZIP_DEFLATED:
+            decomp = zlib.decompressobj(-zlib.MAX_WBITS)
+            while True:
+                if decomp.unconsumed_tail:
+                    raw_in = decomp.unconsumed_tail
+                elif remaining > 0:
+                    raw_in = raw_f.read(min(remaining, CHUNK_READ_BUF))
+                    if not raw_in:
+                        raise ValueError("truncated_compressed_stream")
+                    remaining -= len(raw_in)
+                else:
+                    break
+                allow = info.file_size - written + 1
+                chunk_out = decomp.decompress(raw_in, min(CHUNK_READ_BUF, allow))
+                if chunk_out:
+                    written += len(chunk_out)
+                    if written > info.file_size:
+                        raise ValueError("zip_size_mismatch")
+                    crc = zlib.crc32(chunk_out, crc)
+                    out.write(chunk_out)
+                if decomp.eof:
+                    if decomp.unused_data or remaining > 0:
+                        raise ValueError("deflate_trailing_bytes")
+                    break
+            tail = decomp.flush()
+            if tail:
+                written += len(tail)
+                if written > info.file_size:
+                    raise ValueError("zip_size_mismatch")
+                crc = zlib.crc32(tail, crc)
+                out.write(tail)
+            if not decomp.eof or decomp.unused_data or remaining != 0:
+                raise ValueError("deflate_trailing_bytes")
+        else:
+            raise ValueError("unsupported_compression")
+    if written != info.file_size or (crc & 0xFFFFFFFF) != info.CRC:
+        raise ValueError("zip_integrity_mismatch")
+    return written
+
+
+def unpack_nested_zips(root: Path, nested_root: Path, budget: list[int]) -> int:
+    """Safely unpack clean nested ZIP archives (e.g. `.love`, `.jar`, `.apk`) so ClamAV and YARA-X
+    scan individual inner files concurrently without tripping single-file `MaxScanTime`.
+
+    Unrecognized, encrypted, non-contiguous/polyglot, trailing-slack, or over-budget archives are
+    left intact in `root` so ClamAV still scans them directly.
+    """
+    unpacked = 0
+    idx = 0
+    for path in sorted(root.rglob("*")):
+        if not path.is_file() or path.is_symlink():
+            continue
+        if path.suffix.lower() not in NESTED_ZIP_EXTS:
+            continue
+        try:
+            with path.open("rb") as f:
+                if f.read(4) != ZIP_LOCAL_MAGIC:
+                    continue
+        except OSError:
+            continue
+
+        if not _nested_zip_eocd_within_budget(path, MAX_ENTRIES):
+            continue
+
+        try:
+            with zipfile.ZipFile(path, "r") as zf:
+                data_offsets = _inspect_contiguous_clean_zip(path, zf)
+                if data_offsets is None:
+                    continue
+                regular: list[tuple[zipfile.ZipInfo, Path]] = []
+                seen_rels: set[Path] = set()
+                parent_dirs: set[Path] = set()
+                est_bytes = 0
+                safe = True
+                for info in zf.infolist():
+                    if info.flag_bits & 0x1:
+                        safe = False
+                        break
+                    mode = (info.external_attr >> 16) & 0o170000
+                    if mode in (stat.S_IFLNK, stat.S_IFBLK, stat.S_IFCHR, stat.S_IFIFO, stat.S_IFSOCK):
+                        safe = False
+                        break
+                    if info.is_dir():
+                        if info.file_size != 0 or info.compress_size != 0:
+                            safe = False
+                            break
+                        continue
+                    rel = safe_rel(info.filename)
+                    if rel is None or rel in seen_rels:
+                        safe = False
+                        break
+                    seen_rels.add(rel)
+                    parent_dirs.update(rel.parents)
+                    est_bytes += max(0, info.file_size)
+                    regular.append((info, rel))
+                if not safe or not regular or not seen_rels.isdisjoint(parent_dirs):
+                    continue
+                if budget[0] + len(regular) > MAX_ENTRIES or budget[1] + est_bytes > MAX_UNPACKED_BYTES:
+                    continue
+
+                nested_root.mkdir(parents=True, exist_ok=True)
+                out_dir = nested_root / f"zip_{idx}"
+                idx += 1
+                out_dir.mkdir(parents=True, exist_ok=True)
+                resolved_out = out_dir.resolve()
+                extracted_bytes = 0
+                try:
+                    with path.open("rb") as raw_f:
+                        for info, rel in regular:
+                            target = (out_dir / rel).resolve()
+                            if resolved_out not in target.parents:
+                                raise ValueError("path_escape")
+                            target.parent.mkdir(parents=True, exist_ok=True)
+                            extracted_bytes += _extract_verified_zip_entry(raw_f, data_offsets[id(info)], info, target)
+                except Exception:
+                    shutil.rmtree(out_dir, ignore_errors=True)
+                    continue
+
+                budget[0] += len(regular)
+                budget[1] += extracted_bytes
+                path.unlink()
+                unpacked += 1
+        except (zipfile.BadZipFile, OSError, NotImplementedError, RuntimeError):
+            continue
+    if unpacked == 0 and nested_root.exists():
+        shutil.rmtree(nested_root, ignore_errors=True)
+    return unpacked
+
+
 def unpack_squashfs_recursive(
     root: Path,
     sqfs_root: Path,
@@ -314,7 +635,7 @@ def unpack_squashfs_recursive(
     unpacked = 0
     sqfs_root.mkdir(parents=True, exist_ok=True)
     lists_root.mkdir(parents=True, exist_ok=True)
-    for path in list(root.rglob("*")):
+    for path in sorted(root.rglob("*")):
         if not path.is_file() or path.is_symlink():
             continue
         try:
@@ -365,8 +686,19 @@ def unpack_squashfs_recursive(
                     raise ValueError("too_many_entries")
                 if budget[1] > MAX_UNPACKED_BYTES:
                     raise ValueError("unpacked_limit_exceeded")
+        # Retain the original SquashFS image in `root` so ClamAV and YARA-X also scan any
+        # unreferenced/unused bytes inside the container image that `unsquashfs` does not extract.
         unpacked += unpack_squashfs_recursive(out_dir, sqfs_root, lists_root, budget, counter, depth + 1)
     return unpacked
+
+
+def _clamav_limit_code(rule: str) -> str:
+    suffix = rule.removeprefix("Heuristics.Limits.Exceeded").lstrip(".")
+    if not suffix:
+        return "clamav_limit_exceeded"
+    snake = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", suffix).lower()
+    snake = re.sub(r"[^a-z0-9]+", "_", snake).strip("_")
+    return f"clamav_limit_{snake}"[:64] if snake else "clamav_limit_exceeded"
 
 
 def run_clamav(scan_dir: Path, pkg_file: str, pkg_sha: str, manifest: dict[str, Any]) -> list[dict[str, str]]:
@@ -377,19 +709,26 @@ def run_clamav(scan_dir: Path, pkg_file: str, pkg_sha: str, manifest: dict[str, 
     if not ensure_clamd():
         raise ValueError("clamd_unavailable")
     for p in scan_dir.rglob("*"):
-        if p.is_file() and not p.is_symlink() and p.stat().st_size > CLAM_MAX_FILE_BYTES:
-            raise ValueError("clamav_size_limit_exceeded")
-    res = subprocess.run(
-        ["clamdscan", "--multiscan", "--fdpass", "--no-summary", "--infected", str(scan_dir)],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        timeout=300,
-        check=False,
-    )
+        if p.is_file() and not p.is_symlink():
+            st_size = p.stat().st_size
+            if st_size > CLAM_MAX_FILE_BYTES:
+                rel = str(p.relative_to(scan_dir)) if scan_dir in p.parents else p.name
+                raise ScanError("clamav_size_limit_exceeded", f"path={rel[:240]} size={st_size} max={CLAM_MAX_FILE_BYTES}")
+    try:
+        res = subprocess.run(
+            ["clamdscan", "--multiscan", "--fdpass", "--no-summary", "--infected", str(scan_dir)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=CLAMDSCAN_TIMEOUT_S,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        raise ScanError("clamd_timeout", f"timeout={CLAMDSCAN_TIMEOUT_S}s pkg={pkg_file[:120]}")
     if res.returncode not in (0, 1):
         raise ValueError(f"clamd_exit_{res.returncode}")
     findings: list[dict[str, str]] = []
+    limit_err: ScanError | None = None
     for line in res.stdout.splitlines():
         if not line.endswith(" FOUND"):
             continue
@@ -398,9 +737,18 @@ def run_clamav(scan_dir: Path, pkg_file: str, pkg_sha: str, manifest: dict[str, 
             continue
         hit_path = Path(parts[0])
         rule = parts[1].removesuffix(" FOUND").strip()[:160]
-        if rule.startswith("Heuristics.Limits.Exceeded"):
-            raise ValueError("clamav_limit_exceeded")
         rel = str(hit_path.relative_to(scan_dir)) if scan_dir in hit_path.parents else hit_path.name
+        if rule.startswith("Heuristics.Limits.Exceeded"):
+            if limit_err is None:
+                try:
+                    size = hit_path.stat().st_size if hit_path.is_file() else -1
+                except OSError:
+                    size = -1
+                limit_err = ScanError(
+                    _clamav_limit_code(rule),
+                    f"rule={rule} path={rel[:240]} size={size}",
+                )
+            continue
         inner_sha = sha256_file(hit_path) if hit_path.is_file() else ""
         findings.append(
             {
@@ -413,7 +761,11 @@ def run_clamav(scan_dir: Path, pkg_file: str, pkg_sha: str, manifest: dict[str, 
                 "inner_sha256": inner_sha,
             }
         )
-    if res.returncode == 1 and not findings:
+    if findings:
+        return findings
+    if limit_err is not None:
+        raise limit_err
+    if res.returncode == 1:
         raise ValueError("clamd_scan_error")
     return findings
 
@@ -421,14 +773,17 @@ def run_clamav(scan_dir: Path, pkg_file: str, pkg_sha: str, manifest: dict[str, 
 def run_yara(compiled: Path, engine: str, severity: str, scan_dir: Path, pkg_file: str, pkg_sha: str) -> list[dict[str, str]]:
     if not compiled.is_file():
         raise ValueError(f"yara_rules_missing_{engine}")
-    res = subprocess.run(
-        ["yr", "scan", "--compiled-rules", "--recursive", str(compiled), str(scan_dir)],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        timeout=180,
-        check=False,
-    )
+    try:
+        res = subprocess.run(
+            ["yr", "scan", "--compiled-rules", "--recursive", str(compiled), str(scan_dir)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=YARA_TIMEOUT_S,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        raise ScanError(f"yara_timeout_{engine}", f"timeout={YARA_TIMEOUT_S}s pkg={pkg_file[:120]}")
     if res.returncode not in (0, 1):
         raise ValueError(f"yara_exit_{res.returncode}")
     findings: list[dict[str, str]] = []
@@ -555,6 +910,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def _execute_scan(self, work: Path, archive: Path, expected_sha: str, pkg_file: str) -> None:
         scan_root = work / "scan"
         extract_dir = scan_root / "pkg"
+        nested_root = scan_root / "nested"
         sqfs_root = scan_root / "sqfs"
         lists_root = work / "lists"
         started = time.monotonic()
@@ -569,7 +925,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
             extract_dir.mkdir(parents=True, exist_ok=True)
             budget = [0, 0]
             zip_files = safe_extract_zip(archive, extract_dir, budget)
-            sqfs_count = unpack_squashfs_recursive(extract_dir, sqfs_root, lists_root, budget)
+            unpack_nested_zips(extract_dir, nested_root, budget)
+            sqfs_counter = [0]
+            sqfs_count = unpack_squashfs_recursive(extract_dir, sqfs_root, lists_root, budget, counter=sqfs_counter)
+            if nested_root.exists():
+                sqfs_count += unpack_squashfs_recursive(nested_root, sqfs_root, lists_root, budget, counter=sqfs_counter)
             with _DefsReadLock():
                 manifest = current_defs_manifest()
                 findings = []
@@ -592,6 +952,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 "findings": findings[:100],
                 "scanned_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             }
+        except ScanError as err:
+            status_code = 422
+            payload = {"error": err.code[:80]}
+            if err.detail:
+                payload["detail"] = err.detail[:1400]
+            elif err.code == "clamd_unavailable" and _clamd_last_error:
+                payload["detail"] = _clamd_last_error
         except Exception as err:
             status_code = 422
             code = str(err).split(":", 1)[0][:80]
