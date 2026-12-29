@@ -292,6 +292,7 @@ export async function inspect(env: Env, text: unknown) {
       kind: a.kind ?? "dir",
       download: a.download ?? true,
       required: a.required ?? true,
+      ...(a.generic ? { generic: true } : {}),
       ...(a.title ? { title: a.title } : {}),
       ...(a.titles && Object.keys(a.titles).length ? { titles: a.titles } : {}),
       ...(a.detect?.length ? { detect: a.detect } : {}),

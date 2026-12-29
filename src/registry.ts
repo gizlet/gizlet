@@ -186,9 +186,9 @@ export async function indexRelease(env: Env, ref: RepoRef, tag: string, opts: In
           await client.query(
             `INSERT INTO release_assets (
                repo, tag, revision, name, file, mount, size, sha256, object,
-               kind, download, required, title, titles_json, detect_json
+               kind, download, required, generic, title, titles_json, detect_json
              ) VALUES (
-               $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14::jsonb, $15::jsonb
+               $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15::jsonb, $16::jsonb
              )`,
             [
               ref.key,
@@ -203,6 +203,7 @@ export async function indexRelease(env: Env, ref: RepoRef, tag: string, opts: In
               a.kind ?? "dir",
               hosted,
               a.required !== false,
+              Boolean(a.generic),
               a.title ?? null,
               a.titles && Object.keys(a.titles).length ? JSON.stringify(a.titles) : null,
               a.detect?.length ? JSON.stringify(a.detect) : null,

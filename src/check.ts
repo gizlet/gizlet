@@ -17,6 +17,7 @@ export interface ExpectedAsset {
   kind?: AssetKind;
   download?: boolean;
   required?: boolean;
+  generic?: boolean;
   title?: string;
   titles?: Record<string, string>;
   detect?: DetectRule[];
@@ -580,7 +581,7 @@ export function manifestMismatches(manifest: Record<string, unknown>, expected: 
     } else {
       const allowedKeys =
         expectedSchema === 5
-          ? ["name", "mount", "kind", "download", "required", "title", "titles", "detect", "size", "sha256"]
+          ? ["name", "mount", "kind", "download", "required", "generic", "title", "titles", "detect", "size", "sha256"]
           : ["name", "mount", "size", "sha256"];
       for (let i = 0; i < wantAssets.length; i++) {
         const exp = wantAssets[i]!;
@@ -606,9 +607,11 @@ export function manifestMismatches(manifest: Record<string, unknown>, expected: 
           const expKind = exp.kind ?? "dir";
           const expDownload = exp.download ?? true;
           const expRequired = exp.required ?? true;
+          const expGeneric = exp.generic ?? false;
           const gotKind = g.kind === undefined ? "dir" : g.kind;
           const gotDownload = g.download === undefined ? true : g.download;
           const gotRequired = g.required === undefined ? true : g.required;
+          const gotGeneric = g.generic === undefined ? false : g.generic;
           if (expKind === "file" && expDownload) {
             out.push(`manifest.json assets[${i}] (${exp.name}) has kind = "file" with download = true, which is not supported for .gzla directory packs`);
           }
@@ -626,6 +629,7 @@ export function manifestMismatches(manifest: Record<string, unknown>, expected: 
             gotKind !== expKind ||
             gotDownload !== expDownload ||
             gotRequired !== expRequired ||
+            gotGeneric !== expGeneric ||
             (g.title ?? null) !== (exp.title ?? null) ||
             !titlesMatch ||
             !detectMatch ||

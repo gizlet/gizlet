@@ -137,6 +137,7 @@ import {
   isWebHidden,
   launcherSummary,
   listAssetRuleDiff,
+  listAssetRuleSummary,
   LIST_SORTS,
   listChannel,
   listGizlets,
@@ -339,7 +340,8 @@ api.get("/api/v1", (c) =>
       "GET /api/v1/gizlets/github.com/{owner}/{repo}/releases/{tag}",
       "GET /api/v1/gizlets/github.com/{owner}/{repo}/install?target=&tier=&channel=&split=",
       "POST /api/v1/updates",
-      "GET /api/v1/asset-rules?since=&limit=&platform=",
+      "GET /api/v1/asset-rules/summary",
+      "GET /api/v1/asset-rules?since=&limit=&platform=&generic=",
       "GET /api/v1/resolve?url=",
       "GET /api/v1/links/{id}",
       "GET /api/v1/handhelds?status=&soc=&q=&page=",
@@ -1142,14 +1144,34 @@ api.post("/api/v1/updates", async (c) => {
 });
 
 /**
- * Incremental revision-based local-asset detection rules (`?since=<rev>&limit=500&platform=`).
+ * Per-platform local-asset rule counts and latest revisions for on-demand sharded rule sync.
+ * Clients compare each platform's `latest_rev` against their local shard and fetch only stale
+ * platforms via `GET /api/v1/asset-rules?platform=<p>&since=<rev>&generic=1`.
+ */
+api.get("/api/v1/asset-rules/summary", async (c) => {
+  const data = await listAssetRuleSummary(c.env);
+  const body = JSON.stringify(data);
+  const etag = `W/"${createHash("sha256").update(body).digest("base64url")}"`;
+  const cacheControl = "public, max-age=30";
+  c.header("etag", etag);
+  c.header("cache-control", cacheControl);
+  if (c.req.header("if-none-match")?.split(",").some((value) => [etag, etag.slice(2), "*"].includes(value.trim()))) {
+    return c.body(null, 304);
+  }
+  return c.body(body, 200, { "content-type": "application/json; charset=UTF-8" });
+});
+
+/**
+ * Incremental revision-based local-asset detection rules (`?since=<rev>&limit=500&platform=&generic=`).
  * Clients track `epoch` and monotonic `rev`, applying `upserts` + `deletes` locally so syncing
- * newly published or removed gizlets transfers only changed entries.
+ * newly published or removed gizlets transfers only changed entries. Generic platform descriptor
+ * rules are omitted unless `generic=1` (or `generic=true`) is passed.
  */
 api.get("/api/v1/asset-rules", async (c) => {
   const sinceRaw = c.req.query("since");
   const limitRaw = c.req.query("limit");
   const platformRaw = c.req.query("platform")?.trim().toLowerCase() || null;
+  const genericRaw = c.req.query("generic");
 
   let since = 0;
   if (sinceRaw !== undefined && sinceRaw !== "") {
@@ -1167,6 +1189,13 @@ api.get("/api/v1/asset-rules", async (c) => {
     }
   }
 
+  let includeGeneric = false;
+  if (genericRaw !== undefined && genericRaw !== "") {
+    if (genericRaw === "1" || genericRaw === "true") includeGeneric = true;
+    else if (genericRaw === "0" || genericRaw === "false") includeGeneric = false;
+    else return apiError(c, 400, "bad_request", "generic must be 0, 1, true, or false");
+  }
+
   if (platformRaw) {
     const allowedPlatforms = await getPlatformIds(c.env, { includeDisabled: true });
     if (!allowedPlatforms.has(platformRaw)) {
@@ -1174,7 +1203,7 @@ api.get("/api/v1/asset-rules", async (c) => {
     }
   }
 
-  const page = await listAssetRuleDiff(c.env, { since, limit, platform: platformRaw });
+  const page = await listAssetRuleDiff(c.env, { since, limit, platform: platformRaw, includeGeneric });
   const body = JSON.stringify(page);
   const etag = `W/"${createHash("sha256").update(body).digest("base64url")}"`;
   const cacheControl = "public, max-age=30";
