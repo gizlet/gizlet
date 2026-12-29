@@ -40,9 +40,10 @@ import {
   withTransaction,
 } from "./pg";
 import { deletePrefix } from "./r2";
+import { getPlatformIds } from "./platforms";
 import { isHostedKey, repoRef, type RepoRef } from "./repo";
 import { validateSpecDependencies } from "./runtimes";
-import { channelOf, compareVersions, IndexError, packageSplitLevel, sameSpec, storedSpec, tagVersion, tierRunsOn, withVersion, type Channel, type GizletToml, type Tier } from "./schema";
+import { channelOf, compareVersions, IndexError, packageSplitLevel, sameSpec, specRequiresLocalAssets, storedSpec, tagVersion, tierRunsOn, withVersion, type Channel, type GizletToml, type Tier } from "./schema";
 import { releasesSnapshot, releasesSnapshotSql } from "./release-snapshot";
 import { rescore } from "./score";
 
@@ -89,7 +90,11 @@ export async function indexRelease(env: Env, ref: RepoRef, tag: string, opts: In
     repo: ref.key,
     owner: opts.display?.owner ?? ref.owner,
   });
-  const toml = opts.toml ?? (await fetchGizletToml(opts.reader ?? (await reader(env, ref)), ref, tag));
+  const toml =
+    opts.toml ??
+    (await fetchGizletToml(opts.reader ?? (await reader(env, ref)), ref, tag, {
+      allowedPlatforms: await getPlatformIds(env, { includeDisabled: true }),
+    }));
   // `hosted` says the project is published by uploading it to that hosted gizlet, never from GitHub.
   if (toml.hosted && !isHostedKey(ref.key)) throw new IndexError(`gizlet.toml says hosted = "${toml.hosted}": this project is published by uploading it there, not from GitHub`);
   if (!/^v?\d/.test(tag)) throw new IndexError(`tag ${tag} must be v<version>`);
@@ -284,7 +289,7 @@ async function copyLatest(env: Env, repo: string): Promise<{ written: boolean; n
     const publish = idx.publish !== false && optedIn(newest!);
     const targets = [...new Set(idx.packages.map((p) => p.target))].sort();
     const tiers = [...new Set(idx.packages.map((p) => p.tier))].sort();
-    const requiresLocalAssets = (idx.assets ?? []).some((a) => a.download === false && a.required !== false);
+    const requiresLocalAssets = specRequiresLocalAssets(idx);
     const webPlay = latest.status === "ready" && !requiresLocalAssets && (idx.web_play || targets.includes(WEB_TARGET));
     changes = await queryExec(
       db,
@@ -292,9 +297,12 @@ async function copyLatest(env: Env, repo: string): Promise<{ written: boolean; n
          kind = $6, category = $7, platform = $8, tags = $9::text[], color = $10, license = $11, links = $12::jsonb,
          icon = $13, cover = $14, pattern = $15, screenshots = $16::jsonb, about = $17::jsonb, controls = $18::jsonb,
          targets = $19::text[], tiers = $20::text[], version = $21, publish = $22, web_play = $23,
-         background = $24::text[], permissions = $25::text[],
-         updated_at = CASE WHEN latest_tag IS NOT DISTINCT FROM $26 THEN updated_at ELSE $27 END, latest_tag = $26
-       WHERE repo = $28 AND ${releasesSnapshotSql("$28")} = $29 AND stable_tag IS NOT DISTINCT FROM $30`,
+         requires_local_assets = $24,
+         awesome = CASE WHEN $24 THEN false ELSE awesome END,
+         hero = CASE WHEN $24 THEN false ELSE hero END,
+         background = $25::text[], permissions = $26::text[],
+         updated_at = CASE WHEN latest_tag IS NOT DISTINCT FROM $27 THEN updated_at ELSE $28 END, latest_tag = $27
+       WHERE repo = $29 AND ${releasesSnapshotSql("$29")} = $30 AND stable_tag IS NOT DISTINCT FROM $31`,
       [
         idx.id,
         idx.name,
@@ -319,6 +327,7 @@ async function copyLatest(env: Env, repo: string): Promise<{ written: boolean; n
         latest.version,
         publish,
         webPlay,
+        requiresLocalAssets,
         idx.background ?? [],
         idx.kind === "app" ? (idx.permissions ?? []) : [],
         latest.tag,

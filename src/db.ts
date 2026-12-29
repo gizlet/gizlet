@@ -13,10 +13,10 @@ import {
   toMsOrNull,
   type PgExecutor,
 } from "./pg.ts";
+import { listPlatforms } from "./platforms.ts";
 import {
   channelOf,
   compareVersions,
-  GAME_PLATFORMS,
   stableVersionSql,
   storedClassification,
   storedSpec,
@@ -112,6 +112,7 @@ export interface GizletRow {
   visibility_locked: boolean | number;
   publish: boolean | number;
   web_play: boolean | number;
+  requires_local_assets: boolean | number;
   background: string[] | string;
   permissions: string[] | string;
   private: boolean | number;
@@ -300,7 +301,7 @@ export const SUMMARY_COLS = `
   gizlets.latest_tag, gizlets.stable_tag, gizlets.previous_stable_tag, gizlets.version,
   gizlets.targets, gizlets.tiers, gizlets.downloads,
   gizlets.visibility, gizlets.visibility_reason, gizlets.visibility_locked,
-  gizlets.publish, gizlets.web_play, gizlets.background, gizlets.permissions,
+  gizlets.publish, gizlets.web_play, gizlets.requires_local_assets, gizlets.background, gizlets.permissions,
   gizlets.private, gizlets.awesome, gizlets.hero, gizlets.marks, gizlets.rating_count, gizlets.rating_sum, gizlets.score,
   gizlets.like_count, gizlets.comment_count, gizlets.fame_base, gizlets.flame, gizlets.platform,
   gizlets.takedown_kind, gizlets.takedown_reference, gizlets.takedown_claimant, gizlets.takedown_at,
@@ -332,6 +333,7 @@ export function normalizeGizletRow(raw: Record<string, unknown>): GizletRow {
     visibility_locked: asBool(raw.visibility_locked as boolean | number),
     publish: asBool(raw.publish as boolean | number),
     web_play: asBool(raw.web_play as boolean | number),
+    requires_local_assets: asBool(raw.requires_local_assets as boolean | number),
     private: asBool(raw.private as boolean | number),
     awesome: asBool(raw.awesome as boolean | number),
     hero: asBool(raw.hero as boolean | number),
@@ -513,6 +515,7 @@ export function launcherSummary(env: Env, g: GizletRow) {
     kind: g.kind,
     category: g.kind === "app" ? category : null,
     platform: g.kind === "app" ? ((g.platform as GamePlatform | null) ?? "native") : null,
+    requires_local_assets: asBool(g.requires_local_assets),
     awesome: asBool(g.awesome),
     hero: asBool(g.hero),
     tags,
@@ -1021,6 +1024,7 @@ export interface ListQuery extends DeviceFilter {
   owner?: string;
   mark?: string;
   awesome?: boolean;
+  requiresLocalAssets?: boolean;
   /** The Explore gallery uses the displayed release's screenshot count for the back of a box. */
   galleryArt?: boolean;
   /** Batch lookup for saved cards. The same scope and eligibility filters still apply. */
@@ -1407,6 +1411,9 @@ export async function listGizlets(env: Env, query: ListQuery): Promise<GizletRow
   if (query.awesome) {
     where.push(`gizlets.awesome = true`);
   }
+  if (query.requiresLocalAssets !== undefined) {
+    where.push(query.requiresLocalAssets ? "gizlets.requires_local_assets = true" : "gizlets.requires_local_assets = false");
+  }
   if (query.hero !== undefined) {
     where.push(query.hero ? "gizlets.hero = true" : "gizlets.hero = false");
   }
@@ -1521,6 +1528,7 @@ export async function exploreFacets(env: Env, query: { q?: string; picks?: boole
          kind,
          platform,
          visibility,
+         requires_local_assets,
          CASE WHEN kind = 'app' THEN gizlet_canonical_category(kind, category, tags) ELSE '' END AS ccat,
          gizlet_canonical_tags(repo, app_id, version, kind, category, tags) AS ctags
        FROM gizlets
@@ -1538,7 +1546,7 @@ export async function exploreFacets(env: Env, query: { q?: string; picks?: boole
          kind,
          CASE WHEN launcher THEN '${LAUNCHER.id}' ELSE ccat END AS category,
          CASE WHEN kind = 'app' AND NOT launcher THEN COALESCE(platform, 'native') ELSE '' END AS platform,
-         (visibility = 'listed') AS listed,
+         (visibility = 'listed' AND NOT requires_local_assets) AS listed,
          ctags
        FROM flagged
        WHERE NOT (installer AND NOT launcher)
@@ -1580,19 +1588,22 @@ export async function platformAwesomeCounts(env: Env, filter: DeviceFilter, chan
     "gizlets.awesome = true",
     ...deviceConditions("gizlets", { ...filter, kind: undefined }, bind, channel),
   ];
-  const rows = await queryAll<{ key: string; n: string | number }>(
-    pgRead(env),
-    `SELECT CASE WHEN gizlets.kind = 'service' THEN 'service'
-                 WHEN COALESCE(${genreCondition(LAUNCHER, bind)}, false) THEN 'launcher'
-                 WHEN COALESCE(${genreCondition(INSTALLER, bind)}, false) THEN 'installer'
-                 ELSE COALESCE(gizlets.platform, 'native') END AS key,
-            COUNT(*)::bigint AS n
-       FROM gizlets
-      WHERE ${where.join(" AND ")}
-      GROUP BY 1`,
-    params,
-  );
-  const counts = Object.fromEntries([...GAME_PLATFORMS, "service", "launcher", "installer"].map((key) => [key, 0]));
+  const [rows, platforms] = await Promise.all([
+    queryAll<{ key: string; n: string | number }>(
+      pgRead(env),
+      `SELECT CASE WHEN gizlets.kind = 'service' THEN 'service'
+                   WHEN COALESCE(${genreCondition(LAUNCHER, bind)}, false) THEN 'launcher'
+                   WHEN COALESCE(${genreCondition(INSTALLER, bind)}, false) THEN 'installer'
+                   ELSE COALESCE(gizlets.platform, 'native') END AS key,
+              COUNT(*)::bigint AS n
+         FROM gizlets
+        WHERE ${where.join(" AND ")}
+        GROUP BY 1`,
+      params,
+    ),
+    listPlatforms(env, { includeDisabled: true }),
+  ]);
+  const counts = Object.fromEntries([...platforms.map((p) => p.id), "service", "launcher", "installer"].map((key) => [key, 0]));
   for (const row of rows) {
     if (Object.hasOwn(counts, row.key)) counts[row.key] = Number(row.n);
   }

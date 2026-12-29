@@ -37,17 +37,22 @@ import { gizletHistory, publicActivity } from "./fame";
 import type { Locale } from "./i18n";
 import { artKey } from "./mirror";
 import { renderMarkdown } from "./markdown";
+import { listPlatforms, resolvePlatformFromList, type PlatformRecord } from "./platforms";
 import { AWAITING_APPROVAL } from "./registry";
 import { isHostedKey } from "./repo";
-import { BUTTONS, CATEGORIES, DISCOVERY_KINDS, GAME_PLATFORMS, packageDependencies, platformAlias, platformOf, storedSpec, type Category, type Channel, type Control, type GamePlatform, type Kind, type Tier } from "./schema";
+import { BUTTONS, CATEGORIES, DISCOVERY_KINDS, packageDependencies, platformOf, storedSpec, type Category, type Channel, type Control, type GamePlatform, type Kind, type Tier } from "./schema";
 import { localized } from "../public/static/app/text.js";
 import { SORTS } from "../public/static/app/views/explore.js";
 
 type Summary = ReturnType<typeof summary>;
 type Detail = Awaited<ReturnType<typeof gizletDetail>>;
 
+function platformNamesMap(platforms: readonly PlatformRecord[], lang: Locale): Record<string, string> {
+  return Object.fromEntries(platforms.map((p) => [p.id, localized(p.names, p.name, lang)]));
+}
+
 /** A gizlet as a cartridge shows it. */
-export function card(env: Env, g: Summary) {
+export function card(env: Env, g: Summary, platformNames?: Record<string, string>) {
   const art = (url: string | null, name: string) => (url && g.tag ? storeArtUrl(env, g, g.tag, `${WEB_DIR}/${name}`) : null);
   return {
     repo: g.repo,
@@ -56,6 +61,8 @@ export function card(env: Env, g: Summary) {
     kind: g.kind,
     category: g.category,
     platform: g.platform,
+    ...(g.platform && platformNames?.[g.platform] ? { platform_name: platformNames[g.platform] } : {}),
+    requires_local_assets: g.requires_local_assets,
     color: g.color,
     version: g.version,
     tag: g.tag,
@@ -90,14 +97,11 @@ export async function homeData(env: Env, badUrl?: string) {
   };
 }
 
-/** Platforms shown in Web Explore filter UIs (`portmaster` stays in GAME_PLATFORMS for compatibility). */
-const EXPLORE_PLATFORMS = GAME_PLATFORMS.filter((id) => id !== "portmaster");
-
 /** Explore's orders (views/explore.js), the first the default. */
 type Sort = Extract<ListSort, "default" | "quality" | "likes" | "updated" | "downloads" | "comments">;
 
 /** Explore's filters from its query; anything it does not know is left out. */
-function exploreFilters(query: Record<string, string | undefined>) {
+function exploreFilters(query: Record<string, string | undefined>, platforms: readonly PlatformRecord[]) {
   const q = query.q?.trim().slice(0, 100) || undefined;
   const asKind = DISCOVERY_KINDS.includes(query.kind as Kind) ? (query.kind as Kind) : undefined;
   const requestedCategory = query.category && canonicalCategory(query.category);
@@ -107,9 +111,9 @@ function exploreFilters(query: Record<string, string | undefined>) {
     asKind !== "service" && (CATEGORIES.includes(requestedCategory as Category) || requestedCategory === LAUNCHER.id)
       ? (requestedCategory as ExploreCategory)
       : undefined;
-  const requestedPlatform = platformAlias(query.platform?.trim().toLowerCase());
+  const requestedPlatform = resolvePlatformFromList(platforms, query.platform);
   const platform =
-    asKind !== "service" && category !== LAUNCHER.id && GAME_PLATFORMS.includes(requestedPlatform as GamePlatform)
+    asKind !== "service" && category !== LAUNCHER.id && requestedPlatform
       ? (requestedPlatform as GamePlatform)
       : undefined;
   const kind = asKind ?? (category || platform ? "app" : undefined);
@@ -131,7 +135,7 @@ type ExploreCategory = Category | "launcher";
 const FEATURE_PREVIEW = 10;
 
 /** The same public web art as detail pages, with no install or package data. */
-function galleryCard(env: Env, g: GizletRow, lang: Locale) {
+function galleryCard(env: Env, g: GizletRow, lang: Locale, platformNames?: Record<string, string>) {
   const s = summary(env, g);
   const label = localized(s.names, s.name, lang);
   const genreNames = GENRES.filter((item) => item.under === (s.category ?? s.kind) && item.tags.some((tag) => s.tags.includes(tag)))
@@ -139,7 +143,7 @@ function galleryCard(env: Env, g: GizletRow, lang: Locale) {
   const screenshots = s.tag ? parse<string[]>(g.screenshots, []).slice(0, 3)
     .map((_, i) => storeArtUrl(env, g, s.tag!, `${WEB_DIR}/screenshot-${i + 1}.webp`)) : [];
   return {
-    ...card(env, s),
+    ...card(env, s, platformNames),
     play_url: undefined,
     name: label,
     description: localized(s.descriptions, s.description ?? "", lang),
@@ -152,7 +156,10 @@ function galleryCard(env: Env, g: GizletRow, lang: Locale) {
 /** Explore (public/static/app/views/explore.js): a page of gizlets and the counts for its filters. */
 export async function exploreData(env: Env, lang: Locale, query: Record<string, string | undefined>) {
   const pageSize = Math.min(Math.max(Number.parseInt(env.EXPLORE_PAGE_SIZE ?? "", 10) || 24, 1), 100);
-  const f = exploreFilters(query);
+  const allPlatforms = await listPlatforms(env, { includeDisabled: true });
+  const enabledPlatforms = allPlatforms.filter((p) => p.enabled);
+  const platformNames = platformNamesMap(allPlatforms, lang);
+  const f = exploreFilters(query, allPlatforms);
   const offset = parseCursorOffset(query.cursor);
   const launchers = f.category === LAUNCHER.id;
   const device = BROWSE_DEVICES.find((key) => key === query.device);
@@ -238,17 +245,18 @@ export async function exploreData(env: Env, lang: Locale, query: Record<string, 
       totals,
       tags: GENRES.filter((g) => g !== LAUNCHER && g !== INSTALLER && (totals[""]?.[g.id] || g === f.genre)).map((g) => ({ id: g.id, name: g.names[lang] })),
     },
-    platforms: launchers ? [] : EXPLORE_PLATFORMS.map((id) => ({
-      id,
-      n: count({ kind: "app", ...(f.category ? { category: f.category } : {}), platform: id }),
+    platformNames,
+    platforms: launchers ? [] : enabledPlatforms.map((p) => ({
+      id: p.id,
+      n: count({ kind: "app", ...(f.category ? { category: f.category } : {}), platform: p.id }),
     })),
     // The root platform strip enters a game shelf. Exclude services, launchers and apps from those counts.
-    gamePlatforms: !f.kind ? EXPLORE_PLATFORMS.map((id) => ({ id, n: count({ kind: "app", category: "game", platform: id }) })) : undefined,
+    gamePlatforms: !f.kind ? enabledPlatforms.map((p) => ({ id: p.id, n: count({ kind: "app", category: "game", platform: p.id }) })) : undefined,
     genres: { game: genres("game"), app: genres("app"), service: genres("service") },
-    gizlets: page.map((g) => card(env, summary(env, g))),
+    gizlets: page.map((g) => card(env, summary(env, g), platformNames)),
     hasPlatforms: buckets.some((b) => b.category === "game" && b.platform && b.platform !== "native" && b.platform !== "portmaster" && !b.tag && val(b) > 0),
     onlyFeatured,
-    featured: gallery.slice(0, featureSize).map((g) => galleryCard(env, g, lang)),
+    featured: gallery.slice(0, featureSize).map((g) => galleryCard(env, g, lang, platformNames)),
     moreFeatured: gallery.length > featureSize,
     featureCursor: onlyFeatured && gallery.length > featureSize
       ? encodeListCursor("default", gallery[featureSize - 1]!, offset + featureSize) : null,
@@ -308,12 +316,12 @@ function uniqueReleaseAssets(packages: Detail["packages"]) {
 }
 
 /** What a gizlet's page and its sheet both show. */
-function gizletBasics(env: Env, g: GizletRow, d: Detail) {
+function gizletBasics(env: Env, g: GizletRow, d: Detail, platformNames?: Record<string, string>) {
   const tag = d.tag;
   const allAssets = uniqueReleaseAssets(d.packages);
   const requiresLocalAssets = allAssets.some((a) => !a.download && a.required);
   return {
-    ...card(env, d),
+    ...card(env, d, platformNames),
     play_url: requiresLocalAssets ? null : d.play_url,
     requires_local_assets: requiresLocalAssets,
     description: d.description,
@@ -485,7 +493,7 @@ export async function gizletData(env: Env, g: GizletRow, lang: Locale, short: st
   const dev = d.channels.stable && d.channels.dev ? d.channels.dev : null;
   const primaryPkgs = [...d.packages].sort((a, b) => Number(platformOf(b.target) === "gizlet-os") - Number(platformOf(a.target) === "gizlet-os"));
   const channel: Channel = d.channels.stable ? "stable" : "dev";
-  const [who, thread, mine, about, history, devPackages, runtimeDeps] = await Promise.all([
+  const [who, thread, mine, about, history, devPackages, runtimeDeps, allPlatforms] = await Promise.all([
     around(env, g, d, ctx),
     listComments(env, g.repo, null),
     listGizlets(env, { owner: g.owner, host: isHostedKey(g.repo) ? "gizlet.io" : "github.com", scope: "web", excludeGenres: [INSTALLER], sort: "likes", limit: 5, offset: 0 }),
@@ -493,7 +501,9 @@ export async function gizletData(env: Env, g: GizletRow, lang: Locale, short: st
     gizletHistory(env, g.repo),
     dev ? getPackages(env, g.repo, dev.tag) : Promise.resolve([]),
     runtimeDepSummaries(env, g.repo, primaryPkgs, channel),
+    listPlatforms(env, { includeDisabled: true }),
   ]);
+  const platformNames = platformNamesMap(allPlatforms, lang);
   const allAssets = uniqueReleaseAssets(d.packages);
   const optionalAssets = allAssets
     .filter((a) => !a.required)
@@ -511,7 +521,7 @@ export async function gizletData(env: Env, g: GizletRow, lang: Locale, short: st
   const payload = primaryPkgs.find((p) => p.payload)?.payload ?? null;
   const rootfs = primaryPkgs.find((p) => p.rootfs)?.rootfs ?? null;
   return {
-    ...gizletBasics(env, g, d),
+    ...gizletBasics(env, g, d, platformNames),
     ...who,
     owner: d.owner,
     license: d.license,
@@ -548,7 +558,7 @@ export async function gizletData(env: Env, g: GizletRow, lang: Locale, short: st
     about,
     thread,
     // Other gizlets by the same developer that Explore shows.
-    more: mine.filter((m) => m.repo !== g.repo).slice(0, 4).map((m) => card(env, summary(env, m))),
+    more: mine.filter((m) => m.repo !== g.repo).slice(0, 4).map((m) => card(env, summary(env, m), platformNames)),
     short,
     host: new URL(env.SITE_ORIGIN).host,
     /** Its public history of the last 30 days (src/fame.ts), newest day first. */

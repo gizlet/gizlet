@@ -284,7 +284,7 @@ export function cart(g, t, lang, { cover = false } = {}) {
   </a>`;
 
   const platform = g.kind === "app" && g.platform && g.platform !== "native"
-    ? (t.community.explore.platformNames[g.platform] ?? g.platform)
+    ? (g.platform_name ?? t.community.explore.platformNames[g.platform] ?? g.platform)
     : null;
   return html`<a class="cart ${colors}" ${link}${lightShell(g.color) ? html` data-light-shell` : ""}>
   ${face}

@@ -9,10 +9,10 @@ const cartIcon = html`<svg viewBox="0 0 24 24" class="gallery-icon" aria-hidden=
 const openIcon = html`<svg viewBox="0 0 24 24" class="gallery-icon" aria-hidden="true"><path d="m2 4 10 2 10-2v15l-10 2-10-2zm10 2v15M5 9l4 .8m-4 3 4 .8m6-4.2 4-.8v5l-4 .8z"/></svg>`;
 const heart = html`<svg class="gallery-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M20 5.6a5.3 5.3 0 0 0-8 .6 5.3 5.3 0 0 0-8-.6C-.8 10 4 15.3 12 21c8-5.7 12.8-11 8-15.4Z"/></svg>`;
 
-export function groupName(f, t) {
+export function groupName(f, t, platformNames) {
   const x = t.community.explore, g = t.explore.gallery;
   if (f.platform) {
-    const platform = f.platform === "gb" ? "GB / GBC" : x.platformNames[f.platform];
+    const platform = f.platform === "gb" ? "GB / GBC" : (platformNames?.[f.platform] ?? x.platformNames[f.platform] ?? f.platform);
     return fmt(f.category === "app" ? g.platformApps : g.platformGames, { platform });
   }
   return f.kind === "service" ? x.services : f.category === "game" ? x.games : f.category === "app" ? t.explore.apps : f.category === "launcher" ? x.launchers : g.gizlets;
@@ -34,12 +34,14 @@ export function savedMenu(t) {
     </dialog>`;
 }
 
-function galleryItem(g, t, lang, single) {
+function galleryItem(g, t, lang, single, platformNames) {
   const { repo, kind, category, platform, version, icon_url, cover_url, screenshots } = g;
   const name = nameOf(g, lang);
   const model = { repo, name, kind, category, platform, version, icon_url, cover_url, screenshots, color: g.color };
   const x = t.community.explore, copy = t.explore.gallery;
-  const label = platform && platform !== "native" ? x.platformNames[platform] : t.home.category[category ?? kind];
+  const label = platform && platform !== "native"
+    ? (g.platform_name ?? platformNames?.[platform] ?? x.platformNames[platform] ?? platform)
+    : t.home.category[category ?? kind];
   const type = [label, ...g.genres].filter(Boolean).join(" · ");
   const link = html`href="${pageOf(repo)}" data-sheet="${repo}"`;
   // The fallback uses the same link and artwork when scripting or 3D is unavailable.
@@ -67,7 +69,7 @@ export function featureShelf(d, t, lang, href) {
   const cards = d.featured ?? [];
   if (!cards.length && !d.onlyFeatured) return "";
   const g = t.explore.gallery;
-  const heading = fmt(g.featured, { group: groupName(d.f, t) });
+  const heading = fmt(g.featured, { group: groupName(d.f, t, d.platformNames) });
   const single = cards.length === 1 && !d.featureCursor;
   const more = (cursor) => href({ ...d.f, awesome: true }, cursor) + "#featured";
   const modes = [["covers", icon("image")], ["boxes", boxIcon], ["loose", cartIcon]];
@@ -79,7 +81,7 @@ export function featureShelf(d, t, lang, href) {
       </div>` : ""}
       ${d.onlyFeatured ? html`<a class="gallery-more" href="${href(d.f)}">${icon("arrow-left")}${g.back}</a>` : d.moreFeatured ? html`<a class="gallery-more" href="${more()}">${g.more}${icon("arrow-right")}</a>` : ""}
     </div>
-    ${cards.length ? html`<div class="gallery-tiles">${cards.map((card) => galleryItem(card, t, lang, single))}</div>` : html`<p>${t.community.explore.none}</p>`}
+    ${cards.length ? html`<div class="gallery-tiles">${cards.map((card) => galleryItem(card, t, lang, single, d.platformNames))}</div>` : html`<p>${t.community.explore.none}</p>`}
     ${d.featureCursor ? html`<p class="more"><a class="btn" href="${more(d.featureCursor)}">${g.next}${icon("arrow-right")}</a></p>` : ""}
   </section>`;
 }

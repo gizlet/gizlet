@@ -25,7 +25,14 @@ export const GAME_PLATFORMS = [
   "atari2600", "lynx", "ngp", "msx", "vb", "gw", "pico8",
   "dos", "j2me", "openbor", "easyrpg",
 ] as const;
-export type GamePlatform = (typeof GAME_PLATFORMS)[number];
+export type BuiltinGamePlatform = (typeof GAME_PLATFORMS)[number];
+/** Runtime platform identifier for `kind = "app"` (backed by the `platforms` table; `GAME_PLATFORMS` holds the built-in defaults). */
+export type GamePlatform = string;
+
+/** Whether a gizlet requires at least one user-supplied local asset (`download = false`, `required !== false`). */
+export function specRequiresLocalAssets(spec: Pick<GizletToml, "assets">): boolean {
+  return (spec.assets ?? []).some((a) => a.download === false && a.required !== false);
+}
 
 /** Aliases used by the handheld and common ROM directory names. GBC and GB share one catalog. */
 export function platformAlias(value?: string) {
@@ -894,20 +901,25 @@ function browserReleaseTags(repo: string | undefined, spec: Listing, tags: strin
     ? ["productivity", "learning"] : tags;
 }
 
+export interface ParseGizletOptions {
+  /** Valid platform IDs from the `platforms` table; defaults to the built-in `GAME_PLATFORMS` list. */
+  allowedPlatforms?: ReadonlySet<string>;
+}
+
 /** Parse and validate gizlet.toml. */
-export function parseGizletToml(text: string, repo?: string): GizletToml {
+export function parseGizletToml(text: string, repo?: string, opts?: ParseGizletOptions): GizletToml {
   let doc: Table;
   try {
     doc = parseToml(text) as Table;
   } catch (e) {
     throw new IndexError(`gizlet.toml is not valid TOML: ${(e instanceof Error ? e.message : String(e)).split("\n")[0]}`);
   }
-  const spec = parseSpec(doc);
+  const spec = parseSpec(doc, opts);
   spec.tags = browserReleaseTags(repo, spec, spec.tags);
   return spec;
 }
 
-export function parseSpec(o: Table): GizletToml {
+export function parseSpec(o: Table, opts?: ParseGizletOptions): GizletToml {
   only(o, "", FIELDS);
   const id = str(o.id, "id", 128);
   if (!ID.test(id)) throw new IndexError("id must be reverse-DNS (lowercase)");
@@ -925,10 +937,15 @@ export function parseSpec(o: Table): GizletToml {
   let platform: GamePlatform | undefined;
   if (o.platform !== undefined) {
     if (kind !== "app") throw new IndexError('platform is only for apps (kind = "app")');
-    if (typeof o.platform !== "string" || !GAME_PLATFORMS.includes(o.platform as GamePlatform)) {
-      throw new IndexError(`platform must be one of ${GAME_PLATFORMS.join(", ")}`);
+    const allowed = opts?.allowedPlatforms;
+    if (
+      typeof o.platform !== "string" ||
+      !(allowed ? allowed.has(o.platform) : (GAME_PLATFORMS as readonly string[]).includes(o.platform))
+    ) {
+      const list = allowed ? [...allowed].join(", ") : GAME_PLATFORMS.join(", ");
+      throw new IndexError(`platform must be one of ${list}`);
     }
-    platform = o.platform as GamePlatform;
+    platform = o.platform;
   }
   const color = optStr(o.color, "color", 7);
   if (color && !COLOR.test(color)) throw new IndexError("color must be #RRGGBB");

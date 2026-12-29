@@ -38,8 +38,9 @@ export function href(f, cursor = 0) {
 }
 
 /** Plain links before enhancement. The dialog edits a draft and only follows the final combination. */
-function phoneFilters({ f, platforms, filters }, t) {
+function phoneFilters({ f, platforms, filters, platformNames }, t) {
   const x = t.community.explore;
+  const pName = (id) => platformNames?.[id] ?? x.platformNames[id] ?? id;
   const visiblePlatforms = (platforms ?? []).filter(({ id }) => id !== "portmaster");
   const tags = filters?.tags ?? [];
   const totals = filters?.totals ?? {};
@@ -54,7 +55,7 @@ function phoneFilters({ f, platforms, filters }, t) {
     <summary>${title}</summary>
     <div class="filter-choices" data-totals="${JSON.stringify(totals)}" data-current="${JSON.stringify(f)}">
       <fieldset><legend>${x.show}</legend>${choice("picks", false, x.allPublished)}${choice("picks", true, x.picksOnly)}</fieldset>
-      ${f.kind === "app" && visiblePlatforms.length ? html`<fieldset><legend>${x.platforms}</legend>${choice("platform", undefined, x.allPlatforms)}${visiblePlatforms.map(({ id }) => choice("platform", id, x.platformNames[id] ?? id))}</fieldset>` : ""}
+      ${f.kind === "app" && visiblePlatforms.length ? html`<fieldset><legend>${x.platforms}</legend>${choice("platform", undefined, x.allPlatforms)}${visiblePlatforms.map(({ id }) => choice("platform", id, pName(id)))}</fieldset>` : ""}
       ${tags.length ? html`<fieldset><legend>${x.tags}</legend>${choice("genre", undefined, x.allTags)}${tags.map(({ id, name }) => choice("genre", id, name))}</fieldset>` : ""}
     </div>
   </details>
@@ -98,9 +99,10 @@ export function render(d, { t, lang }) {
     if (!f.kind && id) Object.assign(next, { kind: "app", category: "game" });
     return html`<li${!n && !on ? html` class="empty-plat"` : ""}><a href="${href(next)}" data-platform="${id ?? ""}" data-total="${n}"${on ? html` aria-current="page"` : ""}><span>${label}</span>${count(n || null, numbers.format(n))}</a></li>`;
   };
+  const pName = (id) => d.platformNames?.[id] ?? x.platformNames[id] ?? id;
   const platformBar = platforms?.length ? html`<nav class="explore-platforms navlist" aria-label="${x.platforms}"><ul>
     ${platformLink(undefined, allPlatformCount, x.allPlatforms)}
-    ${platforms.map(({ id, n }) => platformLink(id, n, id === "gb" ? "GB / GBC" : x.platformNames[id] ?? id))}
+    ${platforms.map(({ id, n }) => platformLink(id, n, id === "gb" ? "GB / GBC" : pName(id)))}
   </ul></nav>` : "";
   const genres = Object.values(d.genres).flat().filter((genre) =>
     genre.id === f.genre || ((!f.kind || genre.kind === f.kind) && (!f.category || genre.category === f.category)));
@@ -125,14 +127,14 @@ export function render(d, { t, lang }) {
   const clear = href({ q: f.q, sort: f.sort, picks: false });
   const remove = (field, text) => html`<a href="${href({ ...f, [field]: undefined })}">${text}<span class="x-mark" aria-hidden="true"></span></a>`;
   const active = [
-    f.platform && remove("platform", x.platformNames[f.platform] ?? f.platform),
+    f.platform && remove("platform", pName(f.platform)),
     f.genre && remove("genre", genres.find((g) => g.id === f.genre)?.name ?? f.genre),
     f.picks && remove("picks", x.picksOnly),
     f.device && remove("device", devices.find(([value]) => value === f.device)?.[1]),
   ].filter(Boolean);
   const recovery = filtered ? html`<a class="btn" href="${clear}">${x.clear}</a>`
     : f.q ? html`<a class="btn" href="${href({ ...f, q: undefined })}">${x.clearSearch}</a>` : "";
-  const heading = f.q ? g.results : fmt(g.all, { group: groupName(f, t) });
+  const heading = f.q ? g.results : fmt(g.all, { group: groupName(f, t, d.platformNames) });
   return html`<section class="band explore-search${browse ? " browse-intro" : ""}">
   <div class="wrap">
     <h1 class="display">${browse ? t.nav.explore : e.title}</h1>

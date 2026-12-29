@@ -133,12 +133,48 @@ HTTP 200
 jsonpath "$.gizlets[?(@.repo == 'github.com/fixture-org/pm-gta-fixture')]" not exists
 jsonpath "$.gizlets[?(@.repo == 'github.com/fixture-org/rom-gba-fixture')]" not exists
 
-# Device scope with split=2 exposes Schema 5 apps
+# Device scope excludes gizlets requiring user-supplied local assets even with split=2 (they belong in My ROMs)
 GET {{base}}/api/v1/gizlets?target=aarch64-unknown-linux-gnu&tier=lite&split=2&limit=100
 HTTP 200
 [Asserts]
-jsonpath "$.gizlets[?(@.repo == 'github.com/fixture-org/pm-gta-fixture')]" exists
-jsonpath "$.gizlets[?(@.repo == 'github.com/fixture-org/rom-gba-fixture')]" exists
+jsonpath "$.gizlets[?(@.repo == 'github.com/fixture-org/pm-gta-fixture')]" not exists
+jsonpath "$.gizlets[?(@.repo == 'github.com/fixture-org/rom-gba-fixture')]" not exists
+
+# Web scope still exposes them with requires_local_assets = true, and awesome/hero curation is rejected
+GET {{base}}/api/v1/gizlets?scope=web&requires_local_assets=1&limit=100
+HTTP 200
+[Asserts]
+jsonpath "$.gizlets[?(@.repo == 'github.com/fixture-org/pm-gta-fixture')].requires_local_assets" == true
+jsonpath "$.gizlets[?(@.repo == 'github.com/fixture-org/rom-gba-fixture')].requires_local_assets" == true
+
+POST {{base}}/api/v1/dev/gizlets/github.com/fixture-org/rom-gba-fixture/awesome
+{"awesome": true}
+HTTP 400
+[Asserts]
+jsonpath "$.error.code" == "bad_request"
+
+POST {{base}}/api/v1/dev/gizlets/github.com/fixture-org/rom-gba-fixture/hero
+{"hero": true}
+HTTP 400
+[Asserts]
+jsonpath "$.error.code" == "bad_request"
+
+# Public DB-backed platforms catalog with ETag / 304 support
+GET {{base}}/api/v1/platforms
+HTTP 200
+[Captures]
+platforms_etag: header "etag"
+[Asserts]
+header "cache-control" == "public, max-age=60"
+jsonpath "$.platforms[?(@.id == 'native')].system" == true
+jsonpath "$.platforms[?(@.id == 'portmaster')].enabled" == false
+jsonpath "$.platforms[?(@.id == 'gba')].folder_hints" exists
+
+GET {{base}}/api/v1/platforms
+If-None-Match: {{platforms_etag}}
+HTTP 304
+[Asserts]
+header "etag" == "{{platforms_etag}}"
 
 # 4. /install gating: omitted & split=1 -> 409 launcher_upgrade_required; split=2 -> 200 with full assets[]
 GET {{base}}/api/v1/gizlets/github.com/fixture-org/pm-gta-fixture/install?target=aarch64-unknown-linux-gnu&tier=lite
@@ -238,10 +274,12 @@ POST {{base}}/api/v1/updates
 HTTP 200
 [Asserts]
 jsonpath "$.gizlets[0].status" == "update"
+jsonpath "$.gizlets[0].requires_local_assets" == true
 jsonpath "$.gizlets[0].package.assets" count == 2
 jsonpath "$.gizlets[0].package.assets[0].download" == false
 jsonpath "$.gizlets[0].package.assets[1].download" == true
 jsonpath "$.gizlets[1].status" == "update"
+jsonpath "$.gizlets[1].requires_local_assets" == true
 jsonpath "$.gizlets[1].package.assets" count == 1
 jsonpath "$.gizlets[1].package.assets[0].kind" == "file"
 

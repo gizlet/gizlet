@@ -33,6 +33,7 @@ import { collectMissingRuntimeRepos, resolvePackageRuntimesFromCache, type Resol
 import {
   compareVersions,
   packageDependencies,
+  specRequiresLocalAssets,
   storedSpec,
   type Channel,
   type PackageSpec,
@@ -103,6 +104,7 @@ export async function checkInstalledUpdates(
           category: string | null;
           tags: string[];
           platform?: string;
+          requires_local_assets: boolean;
           color: string | null;
           visibility: Visibility;
           device_icon_url: string | null;
@@ -154,6 +156,7 @@ export async function checkInstalledUpdates(
       category: s.category,
       tags,
       ...(s.platform ? { platform: s.platform } : {}),
+      requires_local_assets: pkgFullSpec ? specRequiresLocalAssets(pkgFullSpec) : s.requires_local_assets,
       color: s.color,
       visibility: s.visibility,
       device_icon_url: s.device_icon_url,
