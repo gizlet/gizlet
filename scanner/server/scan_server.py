@@ -42,6 +42,7 @@ CLAM_MAX_FILE_BYTES = 2 * 1024 * 1024 * 1024  # Matches clamd.conf MaxFileSize 2
 CLAMDSCAN_TIMEOUT_S = 600
 YARA_TIMEOUT_S = 300
 MAX_NESTING = 2
+MAX_NESTED_ZIP_CD_BYTES = 8 * 1024 * 1024
 NESTED_ZIP_EXTS = frozenset({".love", ".zip", ".jar", ".apk", ".pk3", ".pk4"})
 ZIP_LOCAL_MAGIC = b"PK\x03\x04"
 CHUNK_READ_BUF = 1024 * 1024
@@ -298,6 +299,56 @@ def list_regular_squashfs_entries(archive: Path, budget: list[int]) -> list[str]
     return included
 
 
+def _nested_zip_eocd_within_budget(archive: Path, max_entries: int) -> bool:
+    """Bound entry count and central-directory size from EOCD / ZIP64 EOCD BEFORE calling
+    `zipfile.ZipFile` so a nested ZIP with millions of empty entries cannot OOM the container.
+    Only accepts single-disk, zero-comment archives ending cleanly at EOCD.
+    """
+    try:
+        file_size = archive.stat().st_size
+        if file_size < 22:
+            return False
+        with archive.open("rb") as f:
+            f.seek(file_size - 22)
+            eocd = f.read(22)
+            if len(eocd) != 22 or eocd[:4] != b"PK\x05\x06":
+                return False
+            disk_no, cd_disk, disk_entries, total_entries, cd_size, cd_off, comment_len = struct.unpack_from(
+                "<HHHHIIH", eocd, 4
+            )
+            if disk_no != 0 or cd_disk != 0 or comment_len != 0 or disk_entries != total_entries:
+                return False
+            has_sentinel = total_entries == 0xFFFF or cd_size == 0xFFFFFFFF or cd_off == 0xFFFFFFFF
+            if has_sentinel or cd_off + cd_size != file_size - 22:
+                if file_size < 22 + 20 + 56:
+                    return False
+                f.seek(file_size - 22 - 20)
+                loc = f.read(20)
+                if len(loc) != 20 or loc[:4] != b"PK\x06\x07":
+                    return False
+                z64_disk, z64_off, total_disks = struct.unpack_from("<IQI", loc, 4)
+                if z64_disk != 0 or total_disks != 1 or z64_off + 56 != file_size - 22 - 20:
+                    return False
+                f.seek(z64_off)
+                z64 = f.read(56)
+                if len(z64) != 56 or z64[:4] != b"PK\x06\x06":
+                    return False
+                z64_size = struct.unpack_from("<Q", z64, 4)[0]
+                if z64_size != 44:
+                    return False
+                z64_disk_no, z64_cd_disk, z64_disk_entries, z64_total, z64_cd_size, z64_cd_off = struct.unpack_from(
+                    "<IIQQQQ", z64, 16
+                )
+                if z64_disk_no != 0 or z64_cd_disk != 0 or z64_disk_entries != z64_total:
+                    return False
+                total_entries, cd_size, cd_off = z64_total, z64_cd_size, z64_cd_off
+                if cd_off + cd_size != z64_off:
+                    return False
+            return 0 < total_entries <= max_entries and cd_size <= MAX_NESTED_ZIP_CD_BYTES
+    except OSError:
+        return False
+
+
 def _inspect_contiguous_clean_zip(archive: Path, zf: zipfile.ZipFile) -> dict[int, int] | None:
     """Verify exact byte coverage of a nested ZIP (no prepended/slack/trailing polyglot bytes,
     no mismatched headers, no extra fields/comments) and return `{id(info): data_offset}`
@@ -485,6 +536,9 @@ def unpack_nested_zips(root: Path, nested_root: Path, budget: list[int]) -> int:
                 if f.read(4) != ZIP_LOCAL_MAGIC:
                     continue
         except OSError:
+            continue
+
+        if not _nested_zip_eocd_within_budget(path, MAX_ENTRIES):
             continue
 
         try:

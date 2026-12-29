@@ -255,6 +255,64 @@ class ScanServerTests(unittest.TestCase):
         self.assertEqual(sorted(p.name for p in pkg.iterdir()), expected)
         self.assertFalse(nested.exists())
 
+    def test_unpack_nested_zips_bounds_eocd_and_zip64_before_opening_zipfile(self) -> None:
+        pkg = self.tmp / "pkg"
+        nested = self.tmp / "nested"
+        pkg.mkdir()
+
+        # 1. Standard EOCD claiming > MAX_ENTRIES entries
+        eocd_many = (
+            b"PK\x03\x04"
+            + b"\x00" * 60
+            + struct.pack("<IHHHHIIH", 0x06054B50, 0, 0, s.MAX_ENTRIES + 1, s.MAX_ENTRIES + 1, 64, 0, 0)
+        )
+        (pkg / "many_entries.love").write_bytes(eocd_many)
+
+        # 2. ZIP64 EOCD claiming millions of entries
+        z64_off = 64
+        z64_eocd = struct.pack(
+            "<IQHHIIQQQQ",
+            0x06064B50,
+            44,
+            45,
+            45,
+            0,
+            0,
+            2_000_000,
+            2_000_000,
+            64,
+            0,
+        )
+        z64_loc = struct.pack("<IIQI", 0x07064B50, 0, z64_off, 1)
+        eocd_z64 = struct.pack("<IHHHHIIH", 0x06054B50, 0, 0, 0xFFFF, 0xFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0)
+        (pkg / "zip64_many.love").write_bytes(b"PK\x03\x04" + b"\x00" * 60 + z64_eocd + z64_loc + eocd_z64)
+
+        # 3. Oversized central directory (> MAX_NESTED_ZIP_CD_BYTES) with consistent offsets
+        z64_big_cd = struct.pack(
+            "<IQHHIIQQQQ",
+            0x06064B50,
+            44,
+            45,
+            45,
+            0,
+            0,
+            10,
+            10,
+            64,
+            0,
+        )
+        (pkg / "big_cd.love").write_bytes(b"PK\x03\x04" + b"\x00" * 60 + z64_big_cd + z64_loc + eocd_z64)
+
+        # ZipFile must NOT even be constructed for any of these oversized EOCDs.
+        with (
+            mock.patch.object(s, "MAX_NESTED_ZIP_CD_BYTES", 32),
+            mock.patch.object(zipfile, "ZipFile", side_effect=AssertionError("ZipFile must not open oversized EOCD")),
+        ):
+            self.assertEqual(s.unpack_nested_zips(pkg, nested, [3, 1000]), 0)
+        for name in ("many_entries.love", "zip64_many.love", "big_cd.love"):
+            self.assertTrue((pkg / name).is_file())
+        self.assertFalse(nested.exists())
+
     def test_clamav_limit_subcodes_malware_precedence_and_timeout(self) -> None:
         self.assertEqual(s._clamav_limit_code("Heuristics.Limits.Exceeded.MaxScanTime"), "clamav_limit_max_scan_time")
         self.assertEqual(s._clamav_limit_code("Heuristics.Limits.Exceeded.MaxFiles"), "clamav_limit_max_files")
