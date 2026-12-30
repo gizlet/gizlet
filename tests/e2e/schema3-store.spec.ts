@@ -371,13 +371,24 @@ test("Schema 3 runtime and PortMaster game render typed manage panels, detail ru
     await expect(rtBadge).toContainText("v1.0.0-dev.1");
     await expect(rtBadge).toContainText("KB");
 
-    // Clicking the runtime badge opens the runtime detail page showing mount_names and Runtime status.
+    // Clicking the runtime badge opens the runtime detail page showing mount_names, Hero runtime notice, and gizlet.toml snippet without misleading install box or cartridge rig.
     await rtBadge.click();
     await expect(page).toHaveURL(new RegExp(`/${handle}/${rtSlug}$`));
     await ready(page, "gizlet");
     await expect(page.locator(".gz-mounts")).toContainText("frt_1.0.squashfs");
     await expect(page.locator(".gz-mounts")).toContainText("frt_latest.squashfs");
-    await expect(page.locator(".gz-status")).toContainText("Shared runtime package");
+    await expect(page.locator(".gz-status")).toHaveCount(1);
+    await expect(page.locator(".gz-hero .gz-status")).toContainText("Shared runtime package");
+    await expect(page.locator(".gz-get")).toHaveCount(0);
+    await expect(page.locator(".gz-rig")).toHaveCount(0);
+    await expect(page.locator(".gz-hero.is-runtime")).toBeVisible();
+    await expect(page.locator(".gz-rt-use")).toContainText(`runner = "${rtRepo}"`);
+    const rtSheetRes = await page.request.get(`/${handle}/${rtSlug}?view=sheet`);
+    expect(rtSheetRes.ok()).toBe(true);
+    const rtSheetHtml = await rtSheetRes.text();
+    expect(rtSheetHtml).toContain("Shared runtime package");
+    expect(rtSheetHtml).not.toContain("gz-get");
+    expect(rtSheetHtml).not.toContain("sheet-cart");
 
     // 6. Create & upload a non-game NES app (category = "app", platform = "nes") and verify unified platform UI.
     const appSlug = `nesapp-${suffix}`;

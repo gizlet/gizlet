@@ -20,7 +20,7 @@ import { GAME_PLATFORMS, parseGizletToml, platformAlias, sameSpec } from "../../
 import { modelFor } from "../../public/static/app/galerie/models.js";
 import { render as renderAccount } from "../../public/static/app/views/account.js";
 import { render as renderExplore } from "../../public/static/app/views/explore.js";
-import { render as renderGizlet } from "../../public/static/app/views/gizlet.js";
+import { render as renderGizlet, sheet as renderGizletSheet } from "../../public/static/app/views/gizlet.js";
 import { render as renderManage } from "../../public/static/app/views/gizlet-manage.js";
 import { createTestPg, testEnv } from "./pg-test.ts";
 import { bucketEnv, zip } from "./zip-fixture.ts";
@@ -1335,5 +1335,87 @@ test("gallery modelFor registers every platform with a valid spotlight color and
     assert.match(model.color, /^\d+,\d+,\d+$/, platform);
     const meshUrl = new URL(`../../public/static/museum/platforms/${model.meshId}.mesh`, import.meta.url);
     assert.ok(existsSync(meshUrl), `${platform} -> ${model.meshId}.mesh`);
+  }
+});
+
+test("runtime detail page and sheet omit install box and cartridge rig, promote runtimePageNote, and show gizlet.toml snippet", () => {
+  const baseRuntime = {
+    repo: "github.com/gizlet/runtime-fbneo",
+    name: "FBNeo Arcade Runtime",
+    names: {},
+    kind: "runtime",
+    category: null,
+    platform: null,
+    color: "#D94E2A",
+    version: "0.1.1",
+    tag: "v0.1.1",
+    icon_url: null,
+    cover_url: null,
+    pattern_url: null,
+    play_url: null,
+    requires_local_assets: false,
+    fame: 0,
+    description: "Shared arcade runtime.",
+    descriptions: {},
+    github_url: "https://github.com/gizlet/runtime-fbneo",
+    private: false,
+    visibility: "listed",
+    publish: true,
+    likes: 0,
+    comments: 0,
+    marks: [],
+    rating: { avg: 0, count: 0 },
+    dev_only: false,
+    screenshots: [],
+    developer: { login: "gizlet", kind: "org", name: "Gizlet", bio: null, location: null, followers: null, github_url: "https://github.com/gizlet", page_url: "https://gizlet.io/github.com/gizlet", avatar_url: null, links: [] },
+    links: [],
+    owner: "gizlet",
+    license: "GPL-3.0-or-later",
+    updated_at: "2026-12-30T00:00:00Z",
+    downloads: 12,
+    tags: [],
+    background: [],
+    permissions: [],
+    optional_assets: [],
+    why: null,
+    controls: [],
+    packages: [{ target: TARGET, tier: "lite", url: "/assets/runtime-fbneo.gzl", size: 2048 }],
+    runtime_deps: [],
+    mount_names: ["fbneo.sqfs"],
+    has_entry: true,
+    runner: null,
+    args: [],
+    payload: null,
+    rootfs: "runtime.sqfs",
+    dev: null,
+    about: null,
+    thread: { comments: [], more: false },
+    more: [],
+    short: null,
+    host: "gizlet.io",
+    history: [],
+    flame: 0,
+  };
+
+  for (const lang of LOCALES) {
+    const t = MESSAGES[lang];
+    const pageHtml = String(renderGizlet(baseRuntime, { t, lang }));
+    assert.doesNotMatch(pageHtml, /class="cmd gz-get"/, lang);
+    assert.doesNotMatch(pageHtml, /class="rig gz-rig"/, lang);
+    assert.match(pageHtml, /class="wrap gz-hero is-runtime"/, lang);
+    assert.equal(pageHtml.match(/class="gz-status\b/g)?.length, 1, lang);
+    assert.ok(pageHtml.includes(t.share.runtimePageNote), lang);
+    assert.match(pageHtml, /class="gz-card gz-rt-use"/, lang);
+    assert.ok(pageHtml.includes(`runner = &quot;${baseRuntime.repo}&quot;`), lang);
+    assert.ok(pageHtml.includes(t.share.runtimeUse), lang);
+
+    const libRuntimeHtml = String(renderGizlet({ ...baseRuntime, repo: "github.com/gizlet/runtime-westonpack", has_entry: false }, { t, lang }));
+    assert.ok(libRuntimeHtml.includes(`runtimes = [&quot;github.com/gizlet/runtime-westonpack&quot;]`), lang);
+
+    const sheetHtml = String(renderGizletSheet(baseRuntime, { t, lang }));
+    assert.doesNotMatch(sheetHtml, /class="cmd gz-get"/, lang);
+    assert.doesNotMatch(sheetHtml, /sheet-cart/, lang);
+    assert.match(sheetHtml, /class="gz-status gz-runtime-note"/, lang);
+    assert.ok(sheetHtml.includes(t.share.runtimePageNote), lang);
   }
 });

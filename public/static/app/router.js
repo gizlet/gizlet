@@ -31,6 +31,7 @@ const BEHAVIORS = {
   handheld: ["flash-steps"],
   create: ["details-target"],
   login: ["login"],
+  "reset-password": ["reset-password"],
   device: ["device"],
   lan: ["lan"],
   account: ["account", "code-copy"],

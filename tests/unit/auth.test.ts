@@ -278,3 +278,58 @@ test("gizlet-publish sessions expire after 90 idle days on /get-session without 
   assert.equal(queries.length, 2);
   assert.match(queries[1]!.sql, /UPDATE session SET "updatedAt"/);
 });
+
+test("browser auth call maps HTTP 429 rate-limit responses without an error code to TOO_MANY_REQUESTS", async () => {
+  const prevFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify({ message: "Too many requests. Please try again later." }), {
+        status: 429,
+        headers: { "content-type": "application/json" },
+      })) as typeof fetch;
+    // @ts-expect-error: the browser module has no type declarations.
+    const { call } = (await import("../../public/static/app/auth.js")) as { call: (path: string, body?: unknown) => Promise<unknown> };
+    await assert.rejects(
+      () => call("/request-password-reset", { email: "player@example.com", redirectTo: "/reset-password" }),
+      (err: unknown) => {
+        assert.ok(err instanceof Error);
+        assert.equal((err as Error & { status?: number; code?: string | null }).status, 429);
+        assert.equal((err as Error & { status?: number; code?: string | null }).code, "TOO_MANY_REQUESTS");
+        return true;
+      },
+    );
+  } finally {
+    globalThis.fetch = prevFetch;
+  }
+});
+
+test("login and reset-password views render forgot-password link and all three reset states across locales", async () => {
+  const { LOCALES, MESSAGES } = await import("../../src/i18n.ts");
+  // @ts-expect-error: browser view modules have no type declarations.
+  const loginView = await import("../../public/static/app/views/login.js");
+  // @ts-expect-error: browser view modules have no type declarations.
+  const resetView = await import("../../public/static/app/views/reset-password.js");
+
+  for (const lang of LOCALES) {
+    const t = MESSAGES[lang];
+    const loginHtml = String(loginView.render({ github: true, x: false, discord: false, forDevice: false, dashboardOrigin: "" }, { t, lang }));
+    assert.match(loginHtml, /id="forgot-password" class="link signin-only" href="\/reset-password"/, lang);
+    assert.ok(loginHtml.includes(t.login.forgotPassword), lang);
+
+    const reqHtml = String(resetView.render({ hasToken: false, invalidToken: false, dashboardOrigin: "" }, { t, lang }));
+    assert.match(reqHtml, /id="reset-request"/, lang);
+    assert.doesNotMatch(reqHtml, /id="reset-confirm"/, lang);
+    assert.match(reqHtml, /<p id="message" role="status"><\/p>/, lang);
+
+    const errHtml = String(resetView.render({ hasToken: false, invalidToken: true, dashboardOrigin: "" }, { t, lang }));
+    assert.match(errHtml, /id="reset-request"/, lang);
+    assert.ok(errHtml.includes(`<p id="message" role="status">${t.resetPassword.invalidToken}</p>`), lang);
+
+    const confirmHtml = String(resetView.render({ hasToken: true, invalidToken: false, dashboardOrigin: "https://dashboard.gizlet.io" }, { t, lang }));
+    assert.match(confirmHtml, /id="reset-confirm"/, lang);
+    assert.match(confirmHtml, /minlength="10" maxlength="128"/, lang);
+    assert.match(confirmHtml, /id="reset-retry" class="link" href="\/reset-password" hidden/, lang);
+    assert.match(confirmHtml, /data-dashboard-origin="https:\/\/dashboard\.gizlet\.io"/, lang);
+    assert.doesNotMatch(confirmHtml, /id="reset-request"/, lang);
+  }
+});

@@ -27,9 +27,10 @@ export async function call(path, body) {
   });
   const data = await res.json().catch(() => null);
   if (!res.ok) {
-    const err = new Error(t.errors?.[data?.code] ?? data?.message ?? data?.error_description ?? fmt(t.requestFailed, { status: res.status }));
+    const code = data?.code ?? data?.error ?? (res.status === 429 ? "TOO_MANY_REQUESTS" : null);
+    const err = new Error(t.errors?.[code] ?? data?.message ?? data?.error_description ?? fmt(t.requestFailed, { status: res.status }));
     err.status = res.status;
-    err.code = data?.code ?? data?.error ?? null;
+    err.code = code;
     throw err;
   }
   return data;

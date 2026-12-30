@@ -6,8 +6,10 @@ export function mount(root, signal) {
   const form = root.querySelector("#signin");
   const submit = form.querySelector("button[type=submit]");
   const toggle = root.querySelector("#toggle");
+  const forgot = root.querySelector("#forgot-password");
   const dashboardOrigin = form.dataset.dashboardOrigin ?? "";
   const next = nextPath("/account", dashboardOrigin ? [dashboardOrigin] : []);
+  if (forgot && next !== "/account") forgot.href = `/reset-password?${new URLSearchParams({ next })}`;
   const goNext = (opts) => {
     if (/^https?:\/\//i.test(next)) location.assign(next);
     else router.navigate(next, opts);
@@ -17,6 +19,7 @@ export function mount(root, signal) {
   const callbackURL = `/login?${new URLSearchParams({ verified: "1", next })}`;
   if (params.get("error")) message(Object.hasOwn(t.errors ?? {}, params.get("error")) ? t.errors[params.get("error")] : t.errors?.INVALID_TOKEN);
   else if (params.get("deleted") === "1") message(t.accountDeleted);
+  else if (params.get("reset") === "1") message(t.passwordReset);
   else if (params.get("verified") === "1") {
     router.forget().then(() => goNext({ replace: true }));
     return;

@@ -92,7 +92,7 @@ site.use("*", async (c, next) => {
     // A page may set its own, such as the player's, which frames a game.
     if (!c.res.headers.has("content-security-policy")) c.res.headers.set("content-security-policy", csp);
     c.res.headers.set("x-content-type-options", "nosniff");
-    c.res.headers.set("referrer-policy", "strict-origin-when-cross-origin");
+    if (!c.res.headers.has("referrer-policy")) c.res.headers.set("referrer-policy", "strict-origin-when-cross-origin");
     c.res.headers.set("content-language", lang);
     c.res.headers.append("vary", "Accept-Language, Cookie");
   } else if (c.env.DATA_LANG && type.startsWith("application/json")) {
@@ -279,6 +279,18 @@ site.get("/login", (c) => {
     x: Boolean(c.env.X_CLIENT_ID && c.env.X_CLIENT_SECRET),
     discord: Boolean(c.env.DISCORD_CLIENT_ID && c.env.DISCORD_CLIENT_SECRET),
     forDevice,
+    dashboardOrigin: c.env.DASHBOARD_ORIGIN ?? "",
+  });
+});
+
+site.get("/reset-password", (c) => {
+  c.header("cache-control", "private, no-store");
+  c.header("referrer-policy", "no-referrer");
+  const token = (c.req.query("token") ?? "").trim();
+  const invalidToken = !token && Boolean((c.req.query("error") ?? "").trim());
+  return respond(c, "reset-password", {
+    hasToken: Boolean(token),
+    invalidToken,
     dashboardOrigin: c.env.DASHBOARD_ORIGIN ?? "",
   });
 });
