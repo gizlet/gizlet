@@ -16,7 +16,7 @@ export const LINK_HOLD_MS = 30 * 24 * 60 * 60 * 1000;
 const LINK_ID = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
 
 export const RESERVED = new Set([
-  "account", "assets", "blog", "login", "device", "devices", "dmca", "explore", "install", "flash", "open", "os", "static", "status", "favicon",
+  "account", "assets", "blog", "login", "reset-password", "device", "devices", "dmca", "explore", "install", "flash", "open", "os", "static", "status", "favicon",
   "play", "controllers", "sdk", "shop", "create", "publish", "hosted",
   "about", "admin", "api", "app", "apps", "auth", "browse", "dashboard", "developer", "developers", "dl", "docs",
   "download", "downloads", "gizlet", "gizlets", "github", "help", "home", "legal", "link", "links", "logout", "mail", "me",

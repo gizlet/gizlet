@@ -516,6 +516,7 @@ export async function gizletData(env: Env, g: GizletRow, lang: Locale, short: st
       size: a.download ? (a.size ?? null) : null,
     }));
   const mountNames = d.kind === "runtime" ? [...new Set(primaryPkgs.flatMap((p) => p.mount_names ?? []))] : [];
+  const hasEntry = d.kind === "runtime" ? primaryPkgs.some((p) => Boolean(p.entry)) : false;
   const runner = primaryPkgs.find((p) => p.runner)?.runner ?? null;
   const args = primaryPkgs.find((p) => p.args?.length)?.args ?? [];
   const payload = primaryPkgs.find((p) => p.payload)?.payload ?? null;
@@ -548,6 +549,7 @@ export async function gizletData(env: Env, g: GizletRow, lang: Locale, short: st
     })),
     runtime_deps: runtimeDeps,
     mount_names: mountNames,
+    has_entry: hasEntry,
     runner,
     args,
     payload,

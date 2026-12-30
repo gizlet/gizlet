@@ -33,6 +33,28 @@ function glyph(b, t) {
   return html`<span class="key face${b === "a" ? " a" : ""}">${b.toUpperCase()}</span>`;
 }
 
+/** Prominent note for shared runtime packages (not directly installed by players). */
+function runtimeNotice(t) {
+  return html`<p class="gz-status gz-runtime-note">${pill("wait", t.home.category.runtime, "code")}<span>${t.share.runtimePageNote}</span></p>`;
+}
+
+/** Primary action block in the hero and sheet: install box for apps/services, runtime notice for runtimes. */
+const heroAction = (d, t) => (d.kind === "runtime" ? runtimeNotice(t) : installBox(d, t));
+
+/** Developer-facing gizlet.toml snippet for referencing a shared runtime package. */
+function runtimeUsageCard(d, t) {
+  if (d.kind !== "runtime") return "";
+  const snippet = d.has_entry ? `runner = "${d.repo}"` : `runtimes = ["${d.repo}"]`;
+  return html`<section class="gz-card gz-rt-use">
+      <h3>${t.share.runtimeUse}</h3>
+      <div class="cmd">
+        <div class="cmd-head"><span>gizlet.toml</span>${copyButton(snippet, t.devices.copy, t.devices.copied)}</div>
+        <pre><code>${snippet}</code></pre>
+      </div>
+      <p class="note">${t.share.runtimeUseText}</p>
+    </section>`;
+}
+
 /** What to type on a device: the repository address; the launcher's GitHub source fills in github.com/. */
 function installBox(d, t) {
   const [source, path] = [d.repo.slice(0, d.repo.indexOf("/")), d.repo.slice(d.repo.indexOf("/") + 1)];
@@ -80,9 +102,7 @@ const gameNotice = (d, t, lang) =>
 /** Listed in the handheld Store, published on the web only and why not listed yet, or kept out of the lists by its developer. */
 function status(d, t) {
   const c = t.community.gizlet;
-  if (d.kind === "runtime") {
-    return html`<p class="gz-status">${pill("wait", t.home.category.runtime, "code")}${t.share.runtimePageNote}</p>`;
-  }
+  if (d.kind === "runtime") return "";
   if (!d.publish) return html`<p class="gz-status">${pill("wait", c.optedOut, "circle")}${c.optedOutText}</p>`;
   if (d.visibility === "listed") return html`<p class="gz-status">${pill("ok", c.pick, "storefront")}${c.pickText}</p>`;
   const why = d.why ? html` <code>${d.why}</code>` : "";
@@ -132,8 +152,9 @@ export function render(d, { t, lang }) {
     ? html`<a class="gz-quality-link" href="${pageOf(d.repo)}/review"><span class="quality-mini-grade">${d.quality_grade && d.quality_score != null ? `${d.quality_grade} · ${d.quality_score}` : "Q"}</span>${lang === "ja" ? "品質レポート" : lang === "en" ? "Quality report" : lang === "zh-TW" ? "品質報告" : "质量报告"}</a>`
     : "";
 
+  const isRuntime = d.kind === "runtime";
   return html`<section class="band gz-band${theme}${patternClasses(d)}">
-  <div class="wrap gz-hero">
+  <div class="wrap gz-hero${isRuntime ? " is-runtime" : ""}">
     <div class="copy">
       <a class="back" href="/explore">${icon("arrow-left")} ${t.explore.title}</a>
       <p class="kicker">${category}</p>
@@ -141,18 +162,18 @@ export function render(d, { t, lang }) {
       <p class="gz-by">${developerChip(dev)}</p>
       ${description ? html`<p class="lede">${description}</p>` : ""}
       ${playButton(d, t)}
-      ${installBox(d, t)}
+      ${heroAction(d, t)}
       ${reportEntry}
       ${installable ? "" : html`<p class="gz-wait">${s.checking}</p>`}
       ${devRow(d, t)}
       <div class="gz-social">${likeButton(t, lang, d.repo, name, d.likes, true)}${commentsLink(t, lang, d, "#comments")}</div>
       ${ratingStars(t, lang, d.repo, name, d.rating)}
-      <p class="gz-facts">${platform ? html`<a class="gz-platform" href="/explore?kind=app&category=${d.category ?? "app"}&platform=${d.platform}">${platform}</a>` : ""}${d.kind === "runtime" ? html`<span class="gz-platform">${t.home.category.runtime}</span>` : ""}${d.requires_local_assets ? html`<a class="gz-local-assets" href="/dmca#game-compatibility">${s.localAssetsRequired}</a>` : ""}${d.background?.includes("audio") ? html`<span class="gz-background">${s.backgroundAudio}</span>` : ""}${shortShown ? html`<a class="gz-short" href="/${d.short}">${shortShown}</a>` : ""}${d.version ? html`<span>${s.version(d.version)}</span>` : ""}${d.license ? html`<span>${d.license}</span>` : ""}<span>${updated}</span></p>
+      <p class="gz-facts">${platform ? html`<a class="gz-platform" href="/explore?kind=app&category=${d.category ?? "app"}&platform=${d.platform}">${platform}</a>` : ""}${isRuntime ? html`<span class="gz-platform">${t.home.category.runtime}</span>` : ""}${d.requires_local_assets ? html`<a class="gz-local-assets" href="/dmca#game-compatibility">${s.localAssetsRequired}</a>` : ""}${d.background?.includes("audio") ? html`<span class="gz-background">${s.backgroundAudio}</span>` : ""}${shortShown ? html`<a class="gz-short" href="/${d.short}">${shortShown}</a>` : ""}${d.version ? html`<span>${s.version(d.version)}</span>` : ""}${d.license ? html`<span>${d.license}</span>` : ""}<span>${updated}</span></p>
     </div>
-    <div class="rig gz-rig">
+    ${isRuntime ? "" : html`<div class="rig gz-rig">
       <span class="cart rig-cart ${shell(d)}${patternClasses(d)}" aria-hidden="true"><span class="grip"></span><span class="label">${art(d)}</span></span>
       ${handheld(screen, "body-smoke", "big")}
-    </div>
+    </div>`}
   </div>
 </section>
 
@@ -200,6 +221,7 @@ ${d.screenshots.length
       <p class="note">${s.optionalAssetsText}</p>
     </section>`
       : ""}
+    ${runtimeUsageCard(d, t)}
     ${runtimeDepsCard(d, t, lang)}
     <section class="gz-card">
       <h3>${s.details}</h3>
@@ -252,11 +274,12 @@ export function sheet(d, { t, lang }) {
   const theme = themeClass(d.color) ? ` ${themeClass(d.color)}` : "";
   const dev = d.developer;
   const page = pageOf(d.repo);
+  const isRuntime = d.kind === "runtime";
   return html`<article class="sheet-body" data-repo="${d.repo}" aria-labelledby="sheet-title">
   <header class="sheet-head gz-band${theme}${patternClasses(d)}">
     ${d.cover_url ? html`<img class="sheet-cover" src="${d.cover_url}" alt="" loading="lazy" decoding="async">` : ""}
     <div class="sheet-id">
-      <span class="cart sheet-cart ${shell(d)}${patternClasses(d)}" aria-hidden="true"><span class="label">${art(d)}</span></span>
+      ${isRuntime ? "" : html`<span class="cart sheet-cart ${shell(d)}${patternClasses(d)}" aria-hidden="true"><span class="label">${art(d)}</span></span>`}
       <div>
         <p class="kicker">${category}${platform ? html` · ${platform}` : ""}${d.visibility === "listed" ? html` · ${c.gizlet.pick}` : ""}</p>
         <h2 id="sheet-title" class="display">${name}</h2>
@@ -269,7 +292,7 @@ export function sheet(d, { t, lang }) {
       ${description ? html`<p class="sheet-text">${description}</p>` : ""}
       ${d.screenshots.length ? html`<div class="sheet-shots">${d.screenshots.slice(0, 3).map((u) => html`<img src="${u.src}" alt="" width="640" height="480" loading="lazy" decoding="async">`)}</div>` : ""}
       <div class="sheet-social">${likeButton(t, lang, d.repo, name, d.likes, true)}${commentsLink(t, lang, d, `${page}?view=page#comments`)}</div>
-      ${installBox(d, t)}
+      ${heroAction(d, t)}
       ${devRow(d, t)}
       ${gameNotice(d, t, lang)}
       ${developerCard(t, lang, dev, d.links, d.private ? null : d.github_url)}
