@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
 import { test } from "node:test";
 import { calculateJwkThumbprint, createLocalJWKSet, jwtVerify } from "jose";
-import { browserName, lanAddress, lanKeys, lanOrigin, parseLan, signTicket, storedLan, type Lan } from "../../src/lan.ts";
+import { browserName, lanAddress, lanKeys, lanOrigin, parseLan, routableAddress, signTicket, storedLan, type Lan } from "../../src/lan.ts";
 
 const KEY = "9f3c00000000000000000000000000000000000000000000000000000000e21a";
 
@@ -11,21 +11,27 @@ test("the production key's id is the one Gizlet OS has built in", async () => {
   assert.equal(kid, "Qws6A0BSw_UuSe1oKN6OgxX5DnTKCmy7InBbReAl6Fs");
 });
 
-test("addresses: IPv4 and global IPv6, normalized; loopback, link-local, zones and junk are refused", () => {
+test("addresses: IPv4 (including USB link-local) and global IPv6 for handhelds; routableAddress rejects 169.254/16", () => {
   assert.equal(lanAddress("10.0.8.23"), "10.0.8.23");
+  assert.equal(lanAddress("169.254.10.137"), "169.254.10.137");
   assert.equal(lanAddress("2001:DB8:0:0::23"), "2001:db8::23");
-  for (const bad of ["127.0.0.1", "0.0.0.0", "169.254.1.2", "224.0.0.251", "10.0.8.256", "010.0.8.1", "::1", "::", "fe80::1", "fe80::1%wlan0", "ff02::fb", "::ffff:10.0.0.1", "gizlet-a1b2", "[2001:db8::1]", "1.2.3"]) {
+  assert.equal(routableAddress("10.0.8.23"), "10.0.8.23");
+  assert.equal(routableAddress("2001:DB8:0:0::23"), "2001:db8::23");
+  assert.equal(routableAddress("169.254.10.137"), null);
+  assert.equal(routableAddress("169.254.1.2"), null);
+  for (const bad of ["127.0.0.1", "0.0.0.0", "224.0.0.251", "10.0.8.256", "010.0.8.1", "169.254.01.2", "::1", "::", "fe80::1", "fe80::1%wlan0", "ff02::fb", "::ffff:10.0.0.1", "gizlet-a1b2", "[2001:db8::1]", "1.2.3"]) {
     assert.equal(lanAddress(bad), null, bad);
+    assert.equal(routableAddress(bad), null, bad);
   }
 });
 
 test("lan as a handheld sends it", () => {
   assert.equal(parseLan(undefined), null);
   assert.equal(parseLan(null), null);
-  assert.deepEqual(parseLan({ key: KEY, host: "Gizlet-A1B2", addresses: ["10.0.8.23", "10.0.8.23"], access: false }), {
+  assert.deepEqual(parseLan({ key: KEY, host: "Gizlet-A1B2", addresses: ["10.0.8.23", "10.0.8.23", "169.254.10.137"], access: false }), {
     key: KEY,
     host: "gizlet-a1b2",
-    addresses: ["10.0.8.23"],
+    addresses: ["10.0.8.23", "169.254.10.137"],
     access: false,
   });
   for (const bad of [
@@ -50,11 +56,12 @@ test("a stored lan reads back, and an incomplete one is none", () => {
 });
 
 test("a browser goes back only to the handheld's own http address", () => {
-  const lan: Lan = { key: KEY, host: "gizlet-a1b2", addresses: ["10.0.8.23", "2001:db8::23"], access: true };
+  const lan: Lan = { key: KEY, host: "gizlet-a1b2", addresses: ["10.0.8.23", "169.254.10.137", "2001:db8::23"], access: true };
   assert.equal(lanOrigin("http://gizlet-a1b2.local", lan), "http://gizlet-a1b2.local");
   assert.equal(lanOrigin("http://GIZLET-A1B2.local:80/", lan), "http://gizlet-a1b2.local");
   assert.equal(lanOrigin("http://gizlet-a1b2", lan), "http://gizlet-a1b2");
   assert.equal(lanOrigin("http://10.0.8.23", lan), "http://10.0.8.23");
+  assert.equal(lanOrigin("http://169.254.10.137", lan), "http://169.254.10.137");
   assert.equal(lanOrigin("http://[2001:db8::23]", lan), "http://[2001:db8::23]");
   for (const bad of [
     "https://gizlet-a1b2.local",
@@ -65,6 +72,7 @@ test("a browser goes back only to the handheld's own http address", () => {
     "http://user@gizlet-a1b2.local",
     "http://gizlet-a1b2.local.evil.example",
     "http://10.0.8.24",
+    "http://169.254.10.138",
     "javascript:alert(1)",
     "//gizlet-a1b2.local",
     "",
