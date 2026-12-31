@@ -110,6 +110,7 @@ import {
   type CloudProfile,
   type CommitResult,
 } from "./cloud";
+import { addBookmark, listBookmarks, MAX_BOOKMARKS, mergeBookmarks, removeBookmark } from "./bookmarks";
 import { addComment, deleteComment, listComments, myComments, myLikes, setLike, type CommentProblem } from "./community";
 import { cardData, cardJson as cardWithUrls, cardUrl } from "./card";
 import {
@@ -422,6 +423,9 @@ api.get("/api/v1", (c) =>
       "GET|PUT|DELETE /api/v1/me/input",
       "GET /api/v1/me/likes",
       "PUT|DELETE /api/v1/me/likes/github.com/{owner}/{repo}",
+      "GET /api/v1/me/bookmarks",
+      "POST /api/v1/me/bookmarks/merge",
+      "PUT|DELETE /api/v1/me/bookmarks/{github.com|gizlet.io}/{owner}/{repo}",
       "GET /api/v1/gizlets/github.com/{owner}/{repo}/comments?cursor=",
       "GET|POST /api/v1/me/comments/github.com/{owner}/{repo}",
       "DELETE /api/v1/me/comments/{id}",
@@ -3156,6 +3160,65 @@ api.delete(LIKE, (c) =>
     const { likes, changed } = await setLike(c.env, r.key, u.id, false);
     if (changed) logEvent(c.env, c.executionCtx, { action: "unlike", repo: r.key, actor: actorOf(u) });
     return c.json({ repo: r.key, liked: false, likes }, 200, noStore);
+  }),
+);
+
+// --- Bookmarks (src/bookmarks.ts) -------------------------------------------------------------
+
+/** Browser cookie sessions (not Bearer/device/API-key callers) must carry a matching same-site Origin. */
+function bookmarkOriginBlocked(c: C, session: MeSession | null): boolean {
+  if (c.req.header("authorization") || !session || session.clientId) return false;
+  const origin = c.req.header("origin");
+  return !origin || (origin !== linkOrigin(c.env, c.req.raw) && origin !== c.env.SITE_ORIGIN);
+}
+
+/** The user's private bookmarks, newest first: canonical lowercase repository keys. */
+api.get("/api/v1/me/bookmarks", (c) =>
+  signedIn(c, async (u) => c.json({ bookmarks: await listBookmarks(c.env, u.id) }, 200, noStore)),
+);
+
+/** Merge a browser's local bookmarks into the signed-in account in one atomic transaction. */
+api.post("/api/v1/me/bookmarks/merge", (c) =>
+  signedIn(c, async (u, _pool, session) => {
+    if (bookmarkOriginBlocked(c, session)) return apiError(c, 403, "invalid_origin", "Use this site to manage bookmarks.");
+    if (notJson(c)) return apiError(c, 400, "bad_request", "send application/json");
+    const b = await c.req.json<{ repos?: unknown }>().catch(() => null);
+    if (!b || !Array.isArray(b.repos) || b.repos.length > MAX_BOOKMARKS || !b.repos.every((item) => typeof item === "string")) {
+      return apiError(c, 400, "bad_request", `body must be {"repos": string[]} with at most ${MAX_BOOKMARKS} entries`);
+    }
+    const merged = await mergeBookmarks(c.env, u.id, b.repos);
+    return c.json(merged, 200, noStore);
+  }),
+);
+
+const BOOKMARK = `/api/v1/me/bookmarks/${KEY}`;
+
+/** Save a gizlet privately to the signed-in account (idempotent; does not affect public likes or Fame). */
+api.put(BOOKMARK, (c) =>
+  signedIn(c, async (u, _pool, session) => {
+    if (bookmarkOriginBlocked(c, session)) return apiError(c, 403, "invalid_origin", "Use this site to manage bookmarks.");
+    const r = await rateable(c);
+    if ("error" in r) return r.error;
+    if (r.gizlet.kind === "runtime") return apiError(c, 400, "bad_request", "runtimes cannot be bookmarked");
+    const res = await addBookmark(c.env, u.id, r.gizlet.repo);
+    if ("problem" in res) {
+      if (res.problem === "too_many_bookmarks") {
+        return apiError(c, 409, "too_many_bookmarks", `You may save at most ${MAX_BOOKMARKS} gizlets.`, { max: MAX_BOOKMARKS });
+      }
+      return apiError(c, 404, "not_found", `${r.gizlet.repo} is not a gizlet`);
+    }
+    return c.json({ repo: r.gizlet.repo, bookmarked: true }, 200, noStore);
+  }),
+);
+
+/** Remove a private bookmark, including for a gizlet that has since been unpublished or blocked. */
+api.delete(BOOKMARK, (c) =>
+  signedIn(c, async (u, _pool, session) => {
+    if (bookmarkOriginBlocked(c, session)) return apiError(c, 403, "invalid_origin", "Use this site to manage bookmarks.");
+    const r = ref(c);
+    if (!r) return apiError(c, 400, "bad_request", "not a GitHub repository");
+    await removeBookmark(c.env, u.id, r.key);
+    return c.json({ repo: r.key, bookmarked: false }, 200, noStore);
   }),
 );
 

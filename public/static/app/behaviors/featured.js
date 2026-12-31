@@ -1,18 +1,106 @@
-// Explore's display preferences and private, browser-local bookmarks.
+// Explore's display preferences and private bookmarks (browser-local when signed out, account-synced when signed in).
 import { html } from "../html.js";
 import { fmt } from "../text.js";
 import { icon, nameOf, pageOf } from "../ui.js";
 
 const MODE = "gizlet-gallery-view";
-const SAVED = "gizlet-browser-bookmarks";
+export const SAVED_KEY = "gizlet-browser-bookmarks";
+const MAX_BOOKMARKS = 500;
 const modes = ["covers", "boxes", "loose"];
-const memory = new Map();
-function read(key) {
-  try { return localStorage.getItem(key) ?? memory.get(key); } catch { return memory.get(key); }
+
+// Display mode is purely an ephemeral view toggle, so an in-memory fallback is fine when storage is disabled.
+let modeMemory;
+function readMode() {
+  try { return localStorage.getItem(MODE) ?? modeMemory; } catch { return modeMemory; }
 }
-function write(key, value) {
-  memory.set(key, value);
-  try { localStorage.setItem(key, value); } catch { /* Storage disabled. Keep this page usable. */ }
+function writeMode(value) {
+  modeMemory = value;
+  try { localStorage.setItem(MODE, value); } catch { /* View preference only. */ }
+}
+
+const GITHUB_OWNER = /^[a-z0-9](?:[a-z0-9-]{0,38})$/;
+const HOSTED_HANDLE = /^[a-z0-9](?:[a-z0-9]|-(?=[a-z0-9])){0,38}$/;
+const REPO_NAME = /^[a-z0-9._-]{1,100}$/;
+
+/** Normalize a bookmark key to canonical lowercase (`github.com/<owner>/<repo>` or `gizlet.io/<handle>/<slug>`). */
+export function normalizeBookmarkKey(value) {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > 200) return null;
+  const parts = trimmed.split("/");
+  if (parts.length !== 3) return null;
+  const host = parts[0].toLowerCase();
+  const owner = parts[1].toLowerCase();
+  const name = parts[2].toLowerCase();
+  if (name === "." || name === ".." || !REPO_NAME.test(name)) return null;
+  if (host === "github.com") return GITHUB_OWNER.test(owner) ? `github.com/${owner}/${name}` : null;
+  if (host === "gizlet.io") return HOSTED_HANDLE.test(owner) ? `gizlet.io/${owner}/${name}` : null;
+  return null;
+}
+
+/** Parse serialized local bookmarks (oldest-to-newest) into canonical unique keys. */
+export function parseLocalBookmarks(raw) {
+  if (!raw) return { keys: [], normalized: false };
+  try {
+    const values = JSON.parse(raw);
+    if (!Array.isArray(values)) return { keys: [], normalized: false };
+    const seen = new Set();
+    let normalized = false;
+    for (const item of values) {
+      const key = normalizeBookmarkKey(item);
+      if (!key) { normalized = true; continue; }
+      if (key !== item || seen.has(key)) normalized = true;
+      seen.add(key);
+    }
+    return { keys: [...seen], normalized };
+  } catch {
+    return { keys: [], normalized: false };
+  }
+}
+
+/** Read local bookmarks from storage without inventing a silent in-memory fallback. */
+export function readLocalBookmarks(storage = globalThis.localStorage) {
+  try {
+    const raw = storage?.getItem(SAVED_KEY) ?? null;
+    const parsed = parseLocalBookmarks(raw);
+    if (parsed.normalized && raw !== null) {
+      try {
+        if (parsed.keys.length) storage.setItem(SAVED_KEY, JSON.stringify(parsed.keys));
+        else storage.removeItem(SAVED_KEY);
+      } catch { /* Storage is read-only; keep normalized keys for this render. */ }
+    }
+    return { keys: parsed.keys, unreadable: false };
+  } catch {
+    return { keys: [], unreadable: true };
+  }
+}
+
+/** Write local bookmarks (oldest-to-newest) to storage. Returns false when storage rejects writes. */
+export function writeLocalBookmarks(keys, storage = globalThis.localStorage) {
+  try {
+    if (!storage) return false;
+    if (!keys.length) storage.removeItem(SAVED_KEY);
+    else storage.setItem(SAVED_KEY, JSON.stringify(keys));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function clearLocalBookmarks(storage = globalThis.localStorage) {
+  try { storage?.removeItem(SAVED_KEY); } catch { /* Best-effort cleanup after cloud merge. */ }
+}
+
+let toastTimer;
+function toast(text) {
+  let el = document.querySelector(".toast.bookmarks");
+  if (!el) el = Object.assign(document.createElement("p"), { className: "toast bookmarks", role: "alert" });
+  const host = document.querySelector("dialog[open]") ?? document.body;
+  if (el.parentElement !== host) host.append(el);
+  el.textContent = text;
+  el.classList.add("on");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove("on"), 5500);
 }
 
 function display(shelf, signal) {
@@ -38,12 +126,12 @@ function display(shelf, signal) {
     }
   }
   const requested = new URL(location.href).searchParams.get("view");
-  apply(requested ?? read(MODE) ?? (boxes ? "boxes" : "covers"));
+  apply(requested ?? readMode() ?? (boxes ? "boxes" : "covers"));
   controls.hidden = false;
   controls.addEventListener("click", (event) => {
     const button = event.target.closest("button[data-mode]");
     if (button) {
-      write(MODE, button.dataset.mode);
+      writeMode(button.dataset.mode);
       apply(button.dataset.mode);
     }
   }, { signal });
@@ -54,33 +142,136 @@ function bookmarks(root, signal) {
   const dialog = root.querySelector(".saved-dialog");
   if (!trigger || !dialog?.showModal) return;
   const t = JSON.parse(dialog.dataset.labels);
+  const scopeEl = dialog.querySelector("[data-saved-scope]");
+  const scopeText = dialog.querySelector("[data-saved-scope-text]");
+  const signInLink = dialog.querySelector("[data-saved-signin]");
+  const alertEl = dialog.querySelector("[data-saved-alert]");
   const list = dialog.querySelector("ul");
   const notice = dialog.querySelector("[role=status]");
   const more = dialog.querySelector("[data-saved-more]");
   const moreLabel = more.textContent;
   const lang = document.documentElement.lang;
-  const saved = new Set();
+
+  // Kept newest-first so dialog rendering and cloud responses share one order.
+  let saved = new Set();
+  let mode = "local";
+  let storageBlocked = false;
+  const inFlight = new Set();
   let pending, queue;
-  function sync() {
-    saved.clear();
-    try {
-      const values = JSON.parse(read(SAVED) || "[]");
-      if (Array.isArray(values)) for (const id of values) if (typeof id === "string" && /^(github\.com|gizlet\.io)\/[a-z0-9-]{1,39}\/[a-z0-9._-]{1,100}$/.test(id)) saved.add(id);
-    } catch { /* A corrupt preference is not a list of visible works. */ }
-    paint();
+
+  let channel = null;
+  try {
+    if (typeof BroadcastChannel === "function") channel = new BroadcastChannel("gizlet-bookmarks");
+  } catch { /* Restricted browsing contexts may disallow BroadcastChannel. */ }
+
+  function setAlert(text) {
+    if (!alertEl) return;
+    alertEl.textContent = text;
+    alertEl.hidden = !text;
   }
+
+  function paintScope() {
+    if (signInLink) signInLink.href = `/login?next=${encodeURIComponent(location.pathname + location.search)}`;
+    const synced = mode === "cloud";
+    if (scopeText) scopeText.textContent = synced ? t.synced : t.local;
+    if (signInLink) signInLink.hidden = synced;
+    scopeEl?.classList.toggle("is-synced", synced);
+  }
+
   function paint() {
     const count = trigger.querySelector("b");
     count.textContent = String(saved.size);
     count.hidden = !saved.size;
     for (const b of root.querySelectorAll("[data-bookmark]")) {
-      const on = saved.has(b.dataset.bookmark);
+      const key = normalizeBookmarkKey(b.dataset.bookmark);
+      const on = key !== null && saved.has(key);
       b.setAttribute("aria-pressed", String(on));
       b.setAttribute("aria-label", on ? b.dataset.remove : b.dataset.save);
       b.title = on ? b.dataset.remove : b.dataset.save;
       b.hidden = false;
     }
   }
+
+  function syncLocal() {
+    const local = readLocalBookmarks();
+    storageBlocked = local.unreadable;
+    saved = new Set(local.keys.slice().reverse());
+    if (storageBlocked && mode === "local") setAlert(t.storageBlocked);
+    paint();
+    return local;
+  }
+
+  async function init() {
+    const local = syncLocal();
+    paintScope();
+    try {
+      const res = await fetch("/api/v1/me/bookmarks", { credentials: "same-origin", cache: "no-store", signal });
+      if (signal.aborted) return;
+      if (res.status === 401) {
+        mode = "local";
+        paintScope();
+        if (storageBlocked) setAlert(t.storageBlocked);
+        return;
+      }
+      if (!res.ok) {
+        mode = "offline";
+        paintScope();
+        return;
+      }
+      const data = await res.json();
+      if (signal.aborted) return;
+      const cloudKeys = Array.isArray(data.bookmarks) ? data.bookmarks.map(normalizeBookmarkKey).filter(Boolean) : [];
+      mode = "cloud";
+      storageBlocked = false;
+      setAlert("");
+      if (local.keys.length > 0) {
+        const localOverflow = local.keys.length > MAX_BOOKMARKS;
+        const mergeKeys = localOverflow ? local.keys.slice(-MAX_BOOKMARKS) : local.keys;
+        try {
+          const mergeRes = await fetch("/api/v1/me/bookmarks/merge", {
+            method: "POST",
+            credentials: "same-origin",
+            cache: "no-store",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ repos: mergeKeys }),
+            signal,
+          });
+          if (signal.aborted) return;
+          if (mergeRes.ok) {
+            const merged = await mergeRes.json();
+            if (signal.aborted) return;
+            const mergedKeys = Array.isArray(merged.bookmarks) ? merged.bookmarks.map(normalizeBookmarkKey).filter(Boolean) : cloudKeys;
+            saved = new Set(mergedKeys);
+            // Clear local bookmarks once merged into the account so later removals never resurrect
+            // and shared computers never leak bookmarks into a different account.
+            clearLocalBookmarks();
+            channel?.postMessage({ type: "bookmarks", keys: [...saved] });
+            if (merged.limit_reached || localOverflow) {
+              const msg = fmt(t.tooMany, { n: String(MAX_BOOKMARKS) });
+              setAlert(msg);
+              toast(msg);
+            }
+          } else {
+            saved = new Set([...local.keys.slice().reverse(), ...cloudKeys]);
+            setAlert(t.syncFailed);
+          }
+        } catch {
+          if (signal.aborted) return;
+          saved = new Set([...local.keys.slice().reverse(), ...cloudKeys]);
+          setAlert(t.syncFailed);
+        }
+      } else {
+        saved = new Set(cloudKeys);
+      }
+      paintScope();
+      paint();
+    } catch {
+      if (signal.aborted) return;
+      mode = "offline";
+      paintScope();
+    }
+  }
+
   // Never show a saved title based solely on old local data. Resolve only a page of
   // keys at a time, under the catalog's web visibility rules including takedowns.
   async function load() {
@@ -117,42 +308,131 @@ function bookmarks(root, signal) {
       if (pending === request) pending = undefined;
     }
   }
+
   function cancel() { pending?.abort(); pending = undefined; }
   function refresh() {
     cancel();
     list.replaceChildren();
-    queue = Array.from(saved).reverse();
+    queue = [...saved];
     load();
   }
+
+  async function setSaved(key, wantSaved, button) {
+    await ready;
+    if (signal.aborted || !key || inFlight.has(key)) return false;
+    if (mode === "cloud") {
+      inFlight.add(key);
+      if (button) button.disabled = true;
+      try {
+        const res = await fetch(`/api/v1/me/bookmarks/${key}`, {
+          method: wantSaved ? "PUT" : "DELETE",
+          credentials: "same-origin",
+          cache: "no-store",
+          signal,
+        });
+        if (signal.aborted) return false;
+        if (res.status === 401) {
+          mode = "local";
+          saved = new Set();
+          paintScope();
+          paint();
+          setAlert(t.sessionExpired);
+          toast(t.sessionExpired);
+          if (dialog.open) refresh();
+          return false;
+        }
+        if (res.status === 409) {
+          const data = await res.json().catch(() => null);
+          const msg = fmt(t.tooMany, { n: String(data?.error?.max ?? MAX_BOOKMARKS) });
+          setAlert(msg);
+          toast(msg);
+          return false;
+        }
+        if (!res.ok) {
+          const msg = res.status === 403 ? t.unavailable : t.syncFailed;
+          toast(msg);
+          return false;
+        }
+        setAlert("");
+        if (wantSaved) saved = new Set([key, ...saved]);
+        else saved.delete(key);
+        paint();
+        channel?.postMessage({ type: "bookmarks", keys: [...saved] });
+        return true;
+      } catch {
+        if (!signal.aborted) toast(t.syncFailed);
+        return false;
+      } finally {
+        inFlight.delete(key);
+        if (button) button.disabled = false;
+      }
+    }
+
+    const next = wantSaved ? new Set([key, ...saved]) : new Set(saved);
+    if (!wantSaved) next.delete(key);
+    if (!writeLocalBookmarks([...next].reverse())) {
+      storageBlocked = true;
+      setAlert(t.storageBlocked);
+      toast(t.storageBlocked);
+      return false;
+    }
+    storageBlocked = false;
+    setAlert("");
+    saved = next;
+    paint();
+    return true;
+  }
+
   trigger.hidden = false;
-  sync();
-  trigger.addEventListener("click", () => { dialog.showModal(); refresh(); }, { signal });
+  const ready = init();
+
+  trigger.addEventListener("click", async () => {
+    dialog.showModal();
+    await ready;
+    if (dialog.open) refresh();
+  }, { signal });
   dialog.addEventListener("close", () => { if (!dialog.open) cancel(); }, { signal });
   dialog.querySelector("[data-saved-close]").addEventListener("click", () => dialog.close(), { signal });
+  signInLink?.addEventListener("click", () => dialog.close(), { signal });
   more.addEventListener("click", load, { signal });
-  list.addEventListener("click", (e) => {
+  list.addEventListener("click", async (e) => {
     if (e.target.closest("a")) dialog.close();
     const b = e.target.closest("[data-forget]");
     if (!b) return;
-    saved.delete(b.dataset.forget);
-    write(SAVED, JSON.stringify([...saved]));
-    paint();
-    b.closest("li").remove();
+    const key = normalizeBookmarkKey(b.dataset.forget);
+    if (!key) return;
+    const ok = await setSaved(key, false, b);
+    if (!ok) return;
+    b.closest("li")?.remove();
     if (!list.children.length) load();
   }, { signal });
-  root.addEventListener("click", (e) => {
+  root.addEventListener("click", async (e) => {
     const b = e.target.closest("[data-bookmark]");
     if (!b) return;
-    const key = b.dataset.bookmark;
-    if (saved.has(key)) saved.delete(key);
-    else saved.add(key);
-    write(SAVED, JSON.stringify([...saved]));
-    paint();
+    const key = normalizeBookmarkKey(b.dataset.bookmark);
+    if (!key) return;
+    await ready;
+    if (signal.aborted) return;
+    await setSaved(key, !saved.has(key), b);
   }, { signal });
   window.addEventListener("storage", (e) => {
-    if (e.key === SAVED || e.key === null) { memory.delete(SAVED); sync(); if (dialog.open) refresh(); }
+    if (mode === "cloud") return;
+    if (e.key === SAVED_KEY || e.key === null) {
+      syncLocal();
+      if (dialog.open) refresh();
+    }
   }, { signal });
-  signal.addEventListener("abort", () => { cancel(); dialog.close(); }, { once: true });
+  channel?.addEventListener("message", (e) => {
+    if (mode !== "cloud" || e.data?.type !== "bookmarks" || !Array.isArray(e.data.keys)) return;
+    saved = new Set(e.data.keys.map(normalizeBookmarkKey).filter(Boolean));
+    paint();
+    if (dialog.open) refresh();
+  }, { signal });
+  signal.addEventListener("abort", () => {
+    cancel();
+    dialog.close();
+    channel?.close();
+  }, { once: true });
 }
 
 export function mount(root, signal) {

@@ -71,6 +71,9 @@ test("deleted_gizlets cascades only the selected gizlet, blocks late writes with
       INSERT INTO likes (repo, user_id, created_at) VALUES
         ('github.com/o/gone', 'u1', to_timestamp(1)),
         ('github.com/o/kept', 'u1', to_timestamp(1));
+      INSERT INTO bookmarks (user_id, repo, created_at) VALUES
+        ('u1', 'github.com/o/gone', to_timestamp(1)),
+        ('u1', 'github.com/o/kept', to_timestamp(1));
       INSERT INTO ratings (repo, user_id, stars, created_at, updated_at) VALUES
         ('github.com/o/gone', 'u1', 5, to_timestamp(1), to_timestamp(1));
       INSERT INTO marks (repo, mark, created_at) VALUES
@@ -104,6 +107,7 @@ test("deleted_gizlets cascades only the selected gizlet, blocks late writes with
       "packages",
       "release_assets",
       "likes",
+      "bookmarks",
       "marks",
       "comments",
       "links",
@@ -135,6 +139,7 @@ test("deleted_gizlets cascades only the selected gizlet, blocks late writes with
     );
     for (const sql of [
       "INSERT INTO likes (repo, user_id, created_at) VALUES ('github.com/o/gone', 'u1', now())",
+      "INSERT INTO bookmarks (user_id, repo, created_at) VALUES ('u1', 'github.com/o/gone', now())",
       "INSERT INTO ratings (repo, user_id, stars, created_at, updated_at) VALUES ('github.com/o/gone', 'u1', 5, now(), now())",
       "INSERT INTO marks (repo, mark, created_at) VALUES ('github.com/o/gone', 'scanned', now())",
       "INSERT INTO comments (repo, user_id, author_name, body, created_at) VALUES ('github.com/o/gone', 'u1', 'U1', 'late', now())",
@@ -325,6 +330,7 @@ test("schema check constraints, Schema 5 defaults, and cross-domain user FK casc
     // Deleting a user cascades owned tables and sets NULL on history/ownership tables.
     await db.pglite.exec(`
       INSERT INTO likes (repo, user_id, created_at) VALUES ('github.com/o/app', 'u-del', now());
+      INSERT INTO bookmarks (user_id, repo, created_at) VALUES ('u-del', 'github.com/o/app', now());
       INSERT INTO wants (handheld, user_id, created_at) VALUES ('r36s', 'u-del', now());
       INSERT INTO input_mappings (user_id, mapping, updated_at) VALUES ('u-del', '{}'::jsonb, now());
       INSERT INTO comments (repo, user_id, author_name, body, created_at) VALUES ('github.com/o/app', 'u-del', 'U', 'hi', now());
@@ -332,7 +338,7 @@ test("schema check constraints, Schema 5 defaults, and cross-domain user FK casc
         VALUES ('gizlet.io/u-del/app', 'u-del', 'u-del', 'app', 'io.gizlet.app', 'App', 900001, '1.0.0', now());
     `);
     await db.pool.query(`DELETE FROM "user" WHERE id = 'u-del'`);
-    for (const table of ["likes", "wants", "input_mappings"]) {
+    for (const table of ["likes", "bookmarks", "wants", "input_mappings"]) {
       assert.equal(Number((await db.pool.query<{ n: number }>(`SELECT count(*) AS n FROM ${table} WHERE user_id = 'u-del'`)).rows[0]!.n), 0, table);
     }
     assert.equal((await db.pool.query<{ user_id: string | null }>("SELECT user_id FROM comments WHERE repo = 'github.com/o/app'")).rows[0]!.user_id, null);

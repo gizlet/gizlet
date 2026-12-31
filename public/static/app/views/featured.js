@@ -18,7 +18,7 @@ export function groupName(f, t, platformNames) {
   return f.kind === "service" ? x.services : f.category === "game" ? x.games : f.category === "app" ? t.explore.apps : f.category === "launcher" ? x.launchers : g.gizlets;
 }
 
-/** Bookmarks are private to this browser. They never change the account's public likes. */
+/** Bookmarks are private (browser-local when signed out, account-synced when signed in). They never change the account's public likes. */
 export function saveButton(g, t, lang) {
   const label = t.explore.gallery, name = nameOf(g, lang);
   return html`<button class="gallery-heart" type="button" hidden data-bookmark="${g.repo}" aria-pressed="false" data-save="${fmt(label.save, { name })}" data-remove="${fmt(label.remove, { name })}">${heart}</button>`;
@@ -29,7 +29,9 @@ export function savedMenu(t) {
   return html`<button type="button" class="saved-toggle" data-saved-open aria-haspopup="dialog" hidden>${heart}<span>${g.saved}</span><b hidden></b></button>
     <dialog class="saved-dialog" aria-labelledby="saved-title" closedby="any" data-labels="${JSON.stringify(g)}">
       <div class="saved-heading"><h2 id="saved-title">${g.saved}</h2><button class="btn small" type="button" data-saved-close aria-label="${g.close}"><span class="x-mark" aria-hidden="true"></span></button></div>
-      <p class="note">${g.local}</p><p role="status" class="saved-status"></p><ul></ul>
+      <p class="note" data-saved-scope><span data-saved-scope-text>${g.local}</span> <a class="saved-signin" data-saved-signin href="/login">${g.signIn}</a></p>
+      <p class="saved-alert" role="alert" data-saved-alert hidden></p>
+      <p role="status" class="saved-status"></p><ul></ul>
       <button type="button" class="btn small" data-saved-more hidden>${t.explore.more}</button>
     </dialog>`;
 }

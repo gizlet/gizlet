@@ -59,6 +59,18 @@ test("classifyRoute normalizes API, downloads, web, SPA _data, and skips static 
     group: "api.account",
     target: "me/api-keys",
   });
+  assert.deepEqual(classifyRoute("/api/v1/me/bookmarks", "GET"), {
+    group: "api.account",
+    target: "me/bookmarks",
+  });
+  assert.deepEqual(classifyRoute("/api/v1/me/bookmarks/merge", "POST"), {
+    group: "api.account",
+    target: "me/bookmarks",
+  });
+  assert.deepEqual(classifyRoute("/api/v1/me/bookmarks/github.com/gizlet/overeaten", "PUT"), {
+    group: "api.account",
+    target: "me/bookmarks",
+  });
   assert.deepEqual(classifyRoute("/reset-password/super-secret-token", "GET"), {
     group: "web.other",
     target: "",
