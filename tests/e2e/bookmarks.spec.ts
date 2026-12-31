@@ -153,3 +153,43 @@ test("signed-out bookmarks merge into the signed-in account, clear localStorage,
   await ready(page, "explore");
   await expect(page.locator("[data-saved-open] b")).toHaveText("2");
 });
+
+test("concurrent local bookmark written while cloud merge is in flight is preserved and synced", async ({ page, baseURL, problems }) => {
+  await page.context().setExtraHTTPHeaders({ "cf-connecting-ip": "192.0.2.145" });
+  const email = `bookmarks-race-${Date.now()}@example.test`;
+  const signup = await page.request.post("/api/v1/auth/sign-up/email", {
+    headers: { origin: baseURL! },
+    data: { email, password: "a bookmark race password", name: "Race Tester", callbackURL: "/account" },
+  });
+  expect(signup.status()).toBe(200);
+  const mail = (await (await page.request.get(`/api/v1/dev/mail?to=${encodeURIComponent(email)}`)).json()) as { link: string };
+  await page.goto(mail.link);
+  await ready(page, "account");
+
+  // Seed one local bookmark before opening Explore, then simulate a second signed-out tab writing
+  // `hello` into localStorage while the first POST /api/v1/me/bookmarks/merge is still in flight.
+  await page.evaluate((repo) => {
+    localStorage.setItem("gizlet-browser-bookmarks", JSON.stringify([repo]));
+  }, rocket);
+
+  let mergeCalls = 0;
+  await page.route("**/api/v1/me/bookmarks/merge", async (route) => {
+    mergeCalls++;
+    if (mergeCalls === 1) {
+      await page.evaluate(([first, second]) => {
+        localStorage.setItem("gizlet-browser-bookmarks", JSON.stringify([first, second]));
+      }, [rocket, hello]);
+    }
+    await route.continue();
+  });
+
+  await page.goto("/explore");
+  await ready(page, "explore");
+
+  // Both the original bookmark and the concurrently written one were merged, and localStorage is now empty.
+  await expect(page.locator("[data-saved-open] b")).toHaveText("2");
+  await expect(page.locator(`.carts [data-bookmark="${rocket}"]`)).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator(`.carts [data-bookmark="${hello}"]`)).toHaveAttribute("aria-pressed", "true");
+  await expect.poll(() => page.evaluate(() => localStorage.getItem("gizlet-browser-bookmarks"))).toBeNull();
+  expect(mergeCalls).toBe(2);
+});

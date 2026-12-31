@@ -13,7 +13,7 @@ import {
   applyBookmarkDelta,
   normalizeBookmarkKey,
   parseLocalBookmarks,
-  prunePendingLocalBookmark,
+  pruneLocalBookmarks,
   readLocalBookmarks,
   SAVED_KEY,
   writeLocalBookmarks,
@@ -111,17 +111,23 @@ test("parseLocalBookmarks, readLocalBookmarks and writeLocalBookmarks normalize 
   try {
     assert.deepEqual(readLocalBookmarks(), { keys: [], unreadable: true });
     assert.equal(writeLocalBookmarks(["github.com/fixture-org/rocket-snail"]), false);
-    assert.deepEqual(prunePendingLocalBookmark("github.com/fixture-org/rocket-snail"), { remaining: 0, pruned: false });
+    assert.deepEqual(pruneLocalBookmarks(["github.com/fixture-org/rocket-snail"]), { remaining: [], pruned: false });
   } finally {
     if (originalDesc) Object.defineProperty(globalThis, "localStorage", originalDesc);
     else delete (globalThis as { localStorage?: unknown }).localStorage;
   }
 
-  // Pruning a removed bookmark from pending local storage prevents resurrection after a failed merge.
+  // Pruning only submitted keys preserves concurrent additions from another tab and removes the key when empty.
   store.set(SAVED_KEY, JSON.stringify(["github.com/fixture-org/rocket-snail", "github.com/fixture-org/hello-gizlet"]));
-  assert.deepEqual(prunePendingLocalBookmark("github.com/fixture-org/rocket-snail", memoryStorage), { remaining: 1, pruned: true });
+  assert.deepEqual(pruneLocalBookmarks(["github.com/fixture-org/rocket-snail"], memoryStorage), {
+    remaining: ["github.com/fixture-org/hello-gizlet"],
+    pruned: true,
+  });
   assert.equal(store.get(SAVED_KEY), JSON.stringify(["github.com/fixture-org/hello-gizlet"]));
-  assert.deepEqual(prunePendingLocalBookmark("github.com/fixture-org/hello-gizlet", memoryStorage), { remaining: 0, pruned: true });
+  assert.deepEqual(pruneLocalBookmarks(["github.com/fixture-org/hello-gizlet"], memoryStorage), {
+    remaining: [],
+    pruned: true,
+  });
   assert.equal(store.has(SAVED_KEY), false);
 
   // Concurrent cross-tab deltas merge additively instead of clobbering each other's bookmarks.

@@ -90,21 +90,15 @@ export function writeLocalBookmarks(keys, storage) {
   }
 }
 
-function clearLocalBookmarks(storage) {
-  try {
-    const store = storage === undefined ? globalThis.localStorage : storage;
-    store?.removeItem(SAVED_KEY);
-  } catch { /* Best-effort cleanup after cloud merge. */ }
-}
-
-/** Remove one canonical key from pending local bookmarks (e.g. after a failed cloud merge). */
-export function prunePendingLocalBookmark(key, storage) {
+/** Remove only `consumed` canonical keys from localStorage, preserving any keys added concurrently. */
+export function pruneLocalBookmarks(consumed, storage) {
   const local = readLocalBookmarks(storage);
-  if (local.unreadable) return { remaining: 0, pruned: false };
-  const filtered = local.keys.filter((item) => item !== key);
-  if (filtered.length === local.keys.length) return { remaining: filtered.length, pruned: false };
-  writeLocalBookmarks(filtered, storage);
-  return { remaining: filtered.length, pruned: true };
+  if (local.unreadable) return { remaining: [], pruned: false };
+  const drop = new Set(consumed);
+  const remaining = local.keys.filter((item) => !drop.has(item));
+  if (remaining.length === local.keys.length) return { remaining, pruned: false };
+  writeLocalBookmarks(remaining, storage);
+  return { remaining, pruned: true };
 }
 
 /** Apply a single cross-tab bookmark delta without clobbering concurrent writes from other tabs. */
@@ -231,7 +225,7 @@ function bookmarks(root, signal) {
   }
 
   async function init() {
-    const local = syncLocal();
+    syncLocal();
     paintScope();
     try {
       const res = await fetch("/api/v1/me/bookmarks", { credentials: "same-origin", cache: "no-store", signal });
@@ -253,45 +247,48 @@ function bookmarks(root, signal) {
       mode = "cloud";
       storageBlocked = false;
       setAlert("");
-      if (local.keys.length > 0) {
-        const localOverflow = local.keys.length > MAX_BOOKMARKS;
-        const mergeKeys = localOverflow ? local.keys.slice(-MAX_BOOKMARKS) : local.keys;
-        try {
-          const mergeRes = await fetch("/api/v1/me/bookmarks/merge", {
-            method: "POST",
-            credentials: "same-origin",
-            cache: "no-store",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ repos: mergeKeys }),
-            signal,
-          });
-          if (signal.aborted) return;
-          if (mergeRes.ok) {
+      const latestLocal = readLocalBookmarks().keys;
+      if (latestLocal.length > 0) {
+        let pendingLocal = latestLocal;
+        let currentCloud = cloudKeys;
+        let limitAlerted = false;
+        let mergeFailed = false;
+        for (let pass = 0; pass < 3 && pendingLocal.length > 0; pass++) {
+          const localOverflow = pendingLocal.length > MAX_BOOKMARKS;
+          const mergeKeys = localOverflow ? pendingLocal.slice(-MAX_BOOKMARKS) : pendingLocal;
+          try {
+            const mergeRes = await fetch("/api/v1/me/bookmarks/merge", {
+              method: "POST",
+              credentials: "same-origin",
+              cache: "no-store",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ repos: mergeKeys }),
+              signal,
+            });
+            if (signal.aborted) return;
+            if (!mergeRes.ok) { mergeFailed = true; break; }
             const merged = await mergeRes.json();
             if (signal.aborted) return;
-            const mergedKeys = Array.isArray(merged.bookmarks) ? merged.bookmarks.map(normalizeBookmarkKey).filter(Boolean) : cloudKeys;
-            saved = new Set(mergedKeys);
-            // Clear local bookmarks once merged into the account so later removals never resurrect
-            // and shared computers never leak bookmarks into a different account.
-            clearLocalBookmarks();
-            hasPendingLocal = false;
-            channel?.postMessage({ type: "refresh" });
-            if (merged.limit_reached || localOverflow) {
+            currentCloud = Array.isArray(merged.bookmarks) ? merged.bookmarks.map(normalizeBookmarkKey).filter(Boolean) : currentCloud;
+            // Remove only the submitted batch from localStorage so concurrent writes from another
+            // signed-out tab are preserved and picked up on the next pass (or next load).
+            pendingLocal = pruneLocalBookmarks(pendingLocal).remaining;
+            if ((merged.limit_reached || localOverflow) && !limitAlerted) {
+              limitAlerted = true;
               const msg = fmt(t.tooMany, { n: String(MAX_BOOKMARKS) });
               setAlert(msg);
               toast(msg);
             }
-          } else {
-            hasPendingLocal = true;
-            saved = new Set([...local.keys.slice().reverse(), ...cloudKeys]);
-            setAlert(t.syncFailed);
+          } catch {
+            if (signal.aborted) return;
+            mergeFailed = true;
+            break;
           }
-        } catch {
-          if (signal.aborted) return;
-          hasPendingLocal = true;
-          saved = new Set([...local.keys.slice().reverse(), ...cloudKeys]);
-          setAlert(t.syncFailed);
         }
+        hasPendingLocal = mergeFailed || pendingLocal.length > 0;
+        saved = hasPendingLocal ? new Set([...pendingLocal.slice().reverse(), ...currentCloud]) : new Set(currentCloud);
+        if (mergeFailed) setAlert(t.syncFailed);
+        channel?.postMessage({ type: "refresh" });
       } else {
         saved = new Set(cloudKeys);
       }
@@ -390,8 +387,8 @@ function bookmarks(root, signal) {
         else {
           saved.delete(key);
           if (hasPendingLocal) {
-            const { remaining } = prunePendingLocalBookmark(key);
-            if (!remaining) hasPendingLocal = false;
+            const { remaining } = pruneLocalBookmarks([key]);
+            if (!remaining.length) hasPendingLocal = false;
           }
         }
         paint();
