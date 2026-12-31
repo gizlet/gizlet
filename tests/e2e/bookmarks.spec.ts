@@ -136,10 +136,12 @@ test("signed-out bookmarks merge into the signed-in account, clear localStorage,
   await expect(page.locator("[data-saved-open] b")).toHaveText("1");
   await expect(page.locator(`.carts [data-bookmark="${rocket}"]`)).toHaveAttribute("aria-pressed", "true");
 
-  // Even if browser localStorage becomes completely blocked while signed in, cloud bookmarks still work.
+  // Even if accessing window.localStorage itself throws a SecurityError while signed in, cloud bookmarks still work.
   await page.addInitScript(() => {
-    Storage.prototype.getItem = () => { throw new DOMException("blocked", "SecurityError"); };
-    Storage.prototype.setItem = () => { throw new DOMException("blocked", "SecurityError"); };
+    Object.defineProperty(window, "localStorage", {
+      configurable: true,
+      get() { throw new DOMException("blocked", "SecurityError"); },
+    });
   });
   expect((await request.post(`/api/v1/dev/gizlets/${hello}/visibility`, { data: { visibility: "listed" } })).ok()).toBe(true);
   await page.reload();

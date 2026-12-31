@@ -59,14 +59,16 @@ export function parseLocalBookmarks(raw) {
 }
 
 /** Read local bookmarks from storage without inventing a silent in-memory fallback. */
-export function readLocalBookmarks(storage = globalThis.localStorage) {
+export function readLocalBookmarks(storage) {
   try {
-    const raw = storage?.getItem(SAVED_KEY) ?? null;
+    const store = storage === undefined ? globalThis.localStorage : storage;
+    if (!store) return { keys: [], unreadable: true };
+    const raw = store.getItem(SAVED_KEY) ?? null;
     const parsed = parseLocalBookmarks(raw);
     if (parsed.normalized && raw !== null) {
       try {
-        if (parsed.keys.length) storage.setItem(SAVED_KEY, JSON.stringify(parsed.keys));
-        else storage.removeItem(SAVED_KEY);
+        if (parsed.keys.length) store.setItem(SAVED_KEY, JSON.stringify(parsed.keys));
+        else store.removeItem(SAVED_KEY);
       } catch { /* Storage is read-only; keep normalized keys for this render. */ }
     }
     return { keys: parsed.keys, unreadable: false };
@@ -76,19 +78,44 @@ export function readLocalBookmarks(storage = globalThis.localStorage) {
 }
 
 /** Write local bookmarks (oldest-to-newest) to storage. Returns false when storage rejects writes. */
-export function writeLocalBookmarks(keys, storage = globalThis.localStorage) {
+export function writeLocalBookmarks(keys, storage) {
   try {
-    if (!storage) return false;
-    if (!keys.length) storage.removeItem(SAVED_KEY);
-    else storage.setItem(SAVED_KEY, JSON.stringify(keys));
+    const store = storage === undefined ? globalThis.localStorage : storage;
+    if (!store) return false;
+    if (!keys.length) store.removeItem(SAVED_KEY);
+    else store.setItem(SAVED_KEY, JSON.stringify(keys));
     return true;
   } catch {
     return false;
   }
 }
 
-function clearLocalBookmarks(storage = globalThis.localStorage) {
-  try { storage?.removeItem(SAVED_KEY); } catch { /* Best-effort cleanup after cloud merge. */ }
+function clearLocalBookmarks(storage) {
+  try {
+    const store = storage === undefined ? globalThis.localStorage : storage;
+    store?.removeItem(SAVED_KEY);
+  } catch { /* Best-effort cleanup after cloud merge. */ }
+}
+
+/** Remove one canonical key from pending local bookmarks (e.g. after a failed cloud merge). */
+export function prunePendingLocalBookmark(key, storage) {
+  const local = readLocalBookmarks(storage);
+  if (local.unreadable) return { remaining: 0, pruned: false };
+  const filtered = local.keys.filter((item) => item !== key);
+  if (filtered.length === local.keys.length) return { remaining: filtered.length, pruned: false };
+  writeLocalBookmarks(filtered, storage);
+  return { remaining: filtered.length, pruned: true };
+}
+
+/** Apply a single cross-tab bookmark delta without clobbering concurrent writes from other tabs. */
+export function applyBookmarkDelta(current, delta) {
+  if (!delta || delta.type !== "set") return null;
+  const key = normalizeBookmarkKey(delta.key);
+  if (!key) return null;
+  const next = new Set(current);
+  if (delta.saved) return new Set([key, ...next]);
+  next.delete(key);
+  return next;
 }
 
 let toastTimer;
@@ -156,6 +183,8 @@ function bookmarks(root, signal) {
   let saved = new Set();
   let mode = "local";
   let storageBlocked = false;
+  let hasPendingLocal = false;
+  let cloudSyncSeq = 0;
   const inFlight = new Set();
   let pending, queue;
 
@@ -245,18 +274,21 @@ function bookmarks(root, signal) {
             // Clear local bookmarks once merged into the account so later removals never resurrect
             // and shared computers never leak bookmarks into a different account.
             clearLocalBookmarks();
-            channel?.postMessage({ type: "bookmarks", keys: [...saved] });
+            hasPendingLocal = false;
+            channel?.postMessage({ type: "refresh" });
             if (merged.limit_reached || localOverflow) {
               const msg = fmt(t.tooMany, { n: String(MAX_BOOKMARKS) });
               setAlert(msg);
               toast(msg);
             }
           } else {
+            hasPendingLocal = true;
             saved = new Set([...local.keys.slice().reverse(), ...cloudKeys]);
             setAlert(t.syncFailed);
           }
         } catch {
           if (signal.aborted) return;
+          hasPendingLocal = true;
           saved = new Set([...local.keys.slice().reverse(), ...cloudKeys]);
           setAlert(t.syncFailed);
         }
@@ -355,9 +387,15 @@ function bookmarks(root, signal) {
         }
         setAlert("");
         if (wantSaved) saved = new Set([key, ...saved]);
-        else saved.delete(key);
+        else {
+          saved.delete(key);
+          if (hasPendingLocal) {
+            const { remaining } = prunePendingLocalBookmark(key);
+            if (!remaining) hasPendingLocal = false;
+          }
+        }
         paint();
-        channel?.postMessage({ type: "bookmarks", keys: [...saved] });
+        channel?.postMessage({ type: "set", key, saved: wantSaved });
         return true;
       } catch {
         if (!signal.aborted) toast(t.syncFailed);
@@ -422,9 +460,43 @@ function bookmarks(root, signal) {
       if (dialog.open) refresh();
     }
   }, { signal });
+  async function reloadCloud() {
+    const seq = ++cloudSyncSeq;
+    try {
+      const res = await fetch("/api/v1/me/bookmarks", { credentials: "same-origin", cache: "no-store", signal });
+      if (signal.aborted || seq !== cloudSyncSeq || mode !== "cloud") return;
+      if (res.status === 401) {
+        mode = "local";
+        saved = new Set();
+        paintScope();
+        paint();
+        if (dialog.open) refresh();
+        return;
+      }
+      if (!res.ok) return;
+      const data = await res.json();
+      if (signal.aborted || seq !== cloudSyncSeq || mode !== "cloud") return;
+      const cloudKeys = Array.isArray(data.bookmarks) ? data.bookmarks.map(normalizeBookmarkKey).filter(Boolean) : [];
+      if (hasPendingLocal) {
+        const local = readLocalBookmarks();
+        saved = new Set([...local.keys.slice().reverse(), ...cloudKeys]);
+      } else {
+        saved = new Set(cloudKeys);
+      }
+      paint();
+      if (dialog.open) refresh();
+    } catch { /* Keep current state if the background refresh failed. */ }
+  }
+
   channel?.addEventListener("message", (e) => {
-    if (mode !== "cloud" || e.data?.type !== "bookmarks" || !Array.isArray(e.data.keys)) return;
-    saved = new Set(e.data.keys.map(normalizeBookmarkKey).filter(Boolean));
+    if (mode !== "cloud") return;
+    if (e.data?.type === "refresh") {
+      void reloadCloud();
+      return;
+    }
+    const next = applyBookmarkDelta(saved, e.data);
+    if (!next) return;
+    saved = next;
     paint();
     if (dialog.open) refresh();
   }, { signal });

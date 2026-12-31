@@ -10,8 +10,10 @@ import {
 } from "../../src/bookmarks.ts";
 import type { Env } from "../../src/env.ts";
 import {
+  applyBookmarkDelta,
   normalizeBookmarkKey,
   parseLocalBookmarks,
+  prunePendingLocalBookmark,
   readLocalBookmarks,
   SAVED_KEY,
   writeLocalBookmarks,
@@ -99,6 +101,38 @@ test("parseLocalBookmarks, readLocalBookmarks and writeLocalBookmarks normalize 
   };
   assert.deepEqual(readLocalBookmarks(blockedStorage), { keys: [], unreadable: true });
   assert.equal(writeLocalBookmarks(["github.com/fixture-org/rocket-snail"], blockedStorage), false);
+
+  // Accessing globalThis.localStorage when its property getter throws must be caught safely.
+  const originalDesc = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    get() { throw new Error("SecurityError: storage denied"); },
+  });
+  try {
+    assert.deepEqual(readLocalBookmarks(), { keys: [], unreadable: true });
+    assert.equal(writeLocalBookmarks(["github.com/fixture-org/rocket-snail"]), false);
+    assert.deepEqual(prunePendingLocalBookmark("github.com/fixture-org/rocket-snail"), { remaining: 0, pruned: false });
+  } finally {
+    if (originalDesc) Object.defineProperty(globalThis, "localStorage", originalDesc);
+    else delete (globalThis as { localStorage?: unknown }).localStorage;
+  }
+
+  // Pruning a removed bookmark from pending local storage prevents resurrection after a failed merge.
+  store.set(SAVED_KEY, JSON.stringify(["github.com/fixture-org/rocket-snail", "github.com/fixture-org/hello-gizlet"]));
+  assert.deepEqual(prunePendingLocalBookmark("github.com/fixture-org/rocket-snail", memoryStorage), { remaining: 1, pruned: true });
+  assert.equal(store.get(SAVED_KEY), JSON.stringify(["github.com/fixture-org/hello-gizlet"]));
+  assert.deepEqual(prunePendingLocalBookmark("github.com/fixture-org/hello-gizlet", memoryStorage), { remaining: 0, pruned: true });
+  assert.equal(store.has(SAVED_KEY), false);
+
+  // Concurrent cross-tab deltas merge additively instead of clobbering each other's bookmarks.
+  const tabA = new Set(["github.com/o/a"]);
+  const tabB = new Set(["github.com/o/b"]);
+  const tabAAfterB = applyBookmarkDelta(tabA, { type: "set", key: "github.com/o/b", saved: true })!;
+  const tabBAfterA = applyBookmarkDelta(tabB, { type: "set", key: "github.com/o/a", saved: true })!;
+  assert.deepEqual([...tabAAfterB].sort(), ["github.com/o/a", "github.com/o/b"]);
+  assert.deepEqual([...tabBAfterA].sort(), ["github.com/o/a", "github.com/o/b"]);
+  const afterRemove = applyBookmarkDelta(tabAAfterB, { type: "set", key: "github.com/o/a", saved: false })!;
+  assert.deepEqual([...afterRemove], ["github.com/o/b"]);
 });
 
 test("bookmarks CRUD is private per user, idempotent, ordered newest-first, and isolated from likes", async () => {
