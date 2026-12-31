@@ -32,6 +32,7 @@ import {
 import { createAuth, DEVICE_CLIENTS, DEVICE_ID, devGithubUrl, devOutbox, linkOrigin, PUBLISH_CLIENT, PUBLISH_IDLE_MS, siteDomains } from "./auth";
 import { resolveClient, withResolvedIp } from "./client-ip.ts";
 import { apiKeyAccount, apiKeyName, apiKeyScopes, apiKeyUser, createApiKey, listApiKeys, personalBearer, revokeApiKey } from "./api-keys";
+import { authorizeQualityRunnerRequest, authorizeVideoPersonalApiKey, timingSafeTokensEqual } from "./quality-auth.ts";
 import {
   actionsMayUpload,
   bindGithub,
@@ -751,28 +752,13 @@ async function gizletOr404(c: C): Promise<{ gizlet: GizletRow } | { error: Respo
 
 const GIZLET = `/api/v1/gizlets/${KEY}`;
 
-async function tokensEqual(a: string, b: string): Promise<boolean> {
-  const enc = new TextEncoder();
-  const [da, db] = await Promise.all([
-    crypto.subtle.digest("SHA-256", enc.encode(a)),
-    crypto.subtle.digest("SHA-256", enc.encode(b)),
-  ]);
-  const x = new Uint8Array(da);
-  const y = new Uint8Array(db);
-  if (x.length !== y.length) return false;
-  let diff = 0;
-  for (let i = 0; i < x.length; i++) diff |= x[i]! ^ y[i]!;
-  return diff === 0;
-}
-
-async function requireRunnerToken(c: C): Promise<Response | null> {
-  const expected = c.env.QUALITY_RUNNER_TOKEN;
-  if (!expected) return apiError(c, 404, "not_found", "Quality runner API is not enabled");
-  const supplied = /^Bearer\s+(\S+)$/i.exec(c.req.header("authorization") ?? "")?.[1] ?? "";
-  if (!supplied || !(await tokensEqual(supplied, expected))) {
-    return apiError(c, 401, "unauthorized", "Invalid runner token");
+async function authenticateQualityRunner(c: C) {
+  c.header("cache-control", "no-store");
+  const auth = await authorizeQualityRunnerRequest(pgWrite(c.env), c.env, c.req.raw.headers);
+  if (!auth.ok) {
+    return { ok: false as const, response: apiError(c, auth.status, auth.code, auth.message) };
   }
-  return null;
+  return { ok: true as const, actorId: auth.actorId, userId: auth.userId };
 }
 
 api.get("/api/v1/quality/formula", async (c) => {
@@ -786,8 +772,8 @@ api.get("/api/v1/quality/firefly-rules", async (c) => {
 });
 
 api.post("/api/v1/runner/quality/claim", async (c) => {
-  const denied = await requireRunnerToken(c);
-  if (denied) return denied;
+  const auth = await authenticateQualityRunner(c);
+  if (!auth.ok) return auth.response;
   if (c.env.READ_ONLY_MAINTENANCE === "1") return apiError(c, 503, "maintenance", "Read-only maintenance");
   const body = (await jsonBody(c)) ?? {};
   const track = body.track;
@@ -801,8 +787,8 @@ api.post("/api/v1/runner/quality/claim", async (c) => {
 });
 
 api.post("/api/v1/runner/quality/heartbeat", async (c) => {
-  const denied = await requireRunnerToken(c);
-  if (denied) return denied;
+  const auth = await authenticateQualityRunner(c);
+  if (!auth.ok) return auth.response;
   if (c.env.READ_ONLY_MAINTENANCE === "1") return apiError(c, 503, "maintenance", "Read-only maintenance");
   const body = (await jsonBody(c)) ?? {};
   const jobId = typeof body.job_id === "string" ? body.job_id.trim() : "";
@@ -816,8 +802,8 @@ api.post("/api/v1/runner/quality/heartbeat", async (c) => {
 });
 
 api.post("/api/v1/runner/quality/submit", async (c) => {
-  const denied = await requireRunnerToken(c);
-  if (denied) return denied;
+  const auth = await authenticateQualityRunner(c);
+  if (!auth.ok) return auth.response;
   if (c.env.READ_ONLY_MAINTENANCE === "1") return apiError(c, 503, "maintenance", "Read-only maintenance");
   const body = (await jsonBody(c)) ?? {};
   const jobId = typeof body.job_id === "string" ? body.job_id.trim() : "";
@@ -850,8 +836,8 @@ api.post("/api/v1/runner/quality/submit", async (c) => {
 });
 
 api.post("/api/v1/runner/quality/report", async (c) => {
-  const denied = await requireRunnerToken(c);
-  if (denied) return denied;
+  const auth = await authenticateQualityRunner(c);
+  if (!auth.ok) return auth.response;
   if (c.env.READ_ONLY_MAINTENANCE === "1") return apiError(c, 503, "maintenance", "Read-only maintenance");
   const body = (await jsonBody(c)) ?? {};
   const rawRepo = typeof body.repo === "string" ? body.repo.trim() : "";
@@ -872,7 +858,7 @@ api.post("/api/v1/runner/quality/report", async (c) => {
     meta: body.meta && typeof body.meta === "object" && !Array.isArray(body.meta) ? (body.meta as Record<string, unknown>) : {},
     judger_name: typeof body.judger_name === "string" ? body.judger_name : undefined,
     judger_version: typeof body.judger_version === "string" ? body.judger_version : undefined,
-    worker_id: typeof body.worker_id === "string" ? body.worker_id : undefined,
+    worker_id: typeof body.worker_id === "string" && body.worker_id.trim() ? body.worker_id : auth.actorId,
     tag: typeof body.tag === "string" ? body.tag : undefined,
     revision,
     file: typeof body.file === "string" ? body.file : undefined,
@@ -1005,18 +991,34 @@ async function requireVideoWriter(
   c: C,
   fn: (writer: { repo: string; actor: string }) => Promise<Response>,
 ): Promise<Response> {
+  c.header("cache-control", "no-store");
   if (c.env.READ_ONLY_MAINTENANCE === "1") return apiError(c, 503, "maintenance", "Read-only maintenance");
   const r = ref(c);
   if (!r) return apiError(c, 400, "bad_request", "Invalid gizlet address");
+  const pool = pgWrite(c.env);
+  const keyAuth = await authorizeVideoPersonalApiKey(pool, c.env, c.req.raw.headers);
+  if (keyAuth.kind === "error") {
+    return apiError(c, keyAuth.status, keyAuth.code, keyAuth.message);
+  }
+  if (keyAuth.kind === "staff") {
+    return fn({ repo: r.key, actor: keyAuth.user.id });
+  }
+  if (keyAuth.kind === "check_ownership") {
+    const access = await gizletManageAccess(c.env, pool, keyAuth.user, r);
+    if (!access || (access.kind === "github" && !access.canManage)) {
+      return apiError(c, 403, "forbidden", `you do not have access to manage videos for ${r.key}`);
+    }
+    return fn({ repo: r.key, actor: keyAuth.user.id });
+  }
   const runnerSecret = c.env.QUALITY_RUNNER_TOKEN;
   const supplied = /^Bearer\s+(\S+)$/i.exec(c.req.header("authorization") ?? "")?.[1] ?? "";
-  if (runnerSecret && supplied && (await tokensEqual(supplied, runnerSecret))) {
+  if (runnerSecret && supplied && (await timingSafeTokensEqual(supplied, runnerSecret))) {
     return fn({ repo: r.key, actor: "runner" });
   }
   return hostedCall(c, "publish", async (caller) => {
     const u = userOf(caller);
-    // Restrict staff bypass to first-party browser/desktop sessions; publish API keys and device tokens
-    // must always pass per-gizlet ownership checks.
+    // Restrict staff bypass to first-party browser/desktop sessions; device publish tokens
+    // must always pass per-gizlet ownership checks (personal API keys are handled above).
     if (u.via === "browser" || u.via === "desktop") {
       const staffRoles = await rolesOf(u.pool, u.user, c.env.BOOTSTRAP_ADMINS);
       if (staffRoles.includes("admin") || staffRoles.includes("curator")) {
