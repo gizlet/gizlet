@@ -1446,6 +1446,7 @@ export interface ExploreFacetBucket {
   tag: string;
   total_count: number;
   listed_count: number;
+  local_assets_count: number;
 }
 
 const GENRE_TAG_MAP_SQL = (() => {
@@ -1489,9 +1490,9 @@ export async function exploreFacets(env: Env, query: { q?: string; picks?: boole
       "SELECT 1 AS ok FROM system_state WHERE key = 'explore_facets_refreshed' AND updated_at > to_timestamp(0)",
     );
     if (refreshed) {
-      const raw = await queryAll<{ kind: Kind; category: string; platform: string; tag: string; total_count: number; listed_count: number }>(
+      const raw = await queryAll<{ kind: Kind; category: string; platform: string; tag: string; total_count: number; listed_count: number; local_assets_count: number }>(
         db,
-        `SELECT kind, category, platform, tag, total_count, listed_count FROM mv_explore_facets`,
+        `SELECT kind, category, platform, tag, total_count, listed_count, local_assets_count FROM mv_explore_facets`,
       );
       return raw.map((r) => ({
         kind: r.kind,
@@ -1500,6 +1501,7 @@ export async function exploreFacets(env: Env, query: { q?: string; picks?: boole
         tag: r.tag,
         total_count: Number(r.total_count),
         listed_count: Number(r.listed_count),
+        local_assets_count: Number(r.local_assets_count),
       }));
     }
   }
@@ -1507,7 +1509,7 @@ export async function exploreFacets(env: Env, query: { q?: string; picks?: boole
   const where = [query.picks ? "gizlets.discover_store_dev" : "gizlets.discover_web"];
   if (query.q) where.push(searchCondition(query.q, bind));
   if (query.device) where.push(deviceTarget(query.device));
-  const rows = await queryAll<{ kind: Kind; category: string; platform: string; tag: string; total_count: number; listed_count: number }>(
+  const rows = await queryAll<{ kind: Kind; category: string; platform: string; tag: string; total_count: number; listed_count: number; local_assets_count: number }>(
     db,
     // Launchers are a category of their own, on no platform and with no genre rows.
     `WITH canon AS (
@@ -1534,19 +1536,22 @@ export async function exploreFacets(env: Env, query: { q?: string; picks?: boole
          CASE WHEN launcher THEN '${LAUNCHER.id}' ELSE ccat END AS category,
          CASE WHEN kind = 'app' AND NOT launcher THEN COALESCE(platform, 'native') ELSE '' END AS platform,
          (visibility = 'listed' AND NOT requires_local_assets) AS listed,
+         requires_local_assets,
          ctags
        FROM flagged
      ),
      gmap(gkind, gcat, raw_tag, genre_id) AS (${GENRE_TAG_MAP_SQL})
      SELECT kind, category, platform, ''::text AS tag,
             COUNT(*)::bigint AS total_count,
-            COUNT(*) FILTER (WHERE listed)::bigint AS listed_count
+            COUNT(*) FILTER (WHERE listed)::bigint AS listed_count,
+            COUNT(*) FILTER (WHERE requires_local_assets)::bigint AS local_assets_count
        FROM base
       GROUP BY kind, category, platform
      UNION ALL
      SELECT b.kind, b.category, b.platform, g.genre_id AS tag,
             COUNT(*)::bigint AS total_count,
-            COUNT(*) FILTER (WHERE b.listed)::bigint AS listed_count
+            COUNT(*) FILTER (WHERE b.listed)::bigint AS listed_count,
+            COUNT(*) FILTER (WHERE b.requires_local_assets)::bigint AS local_assets_count
        FROM base b
        CROSS JOIN LATERAL (
          SELECT DISTINCT m.genre_id
@@ -1563,6 +1568,7 @@ export async function exploreFacets(env: Env, query: { q?: string; picks?: boole
     tag: r.tag,
     total_count: Number(r.total_count),
     listed_count: Number(r.listed_count),
+    local_assets_count: Number(r.local_assets_count),
   }));
 }
 

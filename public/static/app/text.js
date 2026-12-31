@@ -45,6 +45,49 @@ export const day = (lang, date) => new Intl.DateTimeFormat(lang, { dateStyle: "m
 /** A date and time, in UTC like `day`, and saying so. */
 export const moment = (lang, date) => `${new Intl.DateTimeFormat(lang, { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" }).format(new Date(date))} UTC`;
 
+/** Visual width estimate (CJK/fullwidth ≈ 1.85 units, ASCII ≈ 1.0 unit). */
+export function visualWidth(text) {
+  let total = 0;
+  for (const ch of text) total += ch.codePointAt(0) > 0x2e7f ? 1.85 : 1;
+  return total;
+}
+
+const ROMAN_NUMERAL = /^(?:I|II|III|IV|V|VI|VII|VIII|IX|X|XI|XII|XIII|XIV|XV|XVI|XVII|XVIII|XIX|XX)$/i;
+
+/**
+ * Truncate a title without breaking Roman numerals (e.g. `Street Fighter III` never becomes
+ * `Street Fighter II…`), numbers/years, or Latin words mid-token.
+ */
+export function safeTruncate(text, maxUnits) {
+  const clean = String(text ?? "").replace(/\s+/g, " ").trim();
+  if (!clean || visualWidth(clean) <= maxUnits) return clean;
+  const tokens = clean.match(/\s+|[A-Za-z0-9]+(?:['’-][A-Za-z0-9]+)*|[^\sA-Za-z0-9]/gu) ?? [];
+  const budget = Math.max(2, maxUnits - 1);
+  let out = "";
+  let used = 0;
+  for (const tok of tokens) {
+    const w = visualWidth(tok);
+    if (used + w <= budget) {
+      out += tok;
+      used += w;
+      continue;
+    }
+    if (!out.trim()) {
+      // Single oversized token: never split a standalone Roman numeral; otherwise slice safely.
+      if (ROMAN_NUMERAL.test(tok)) return clean;
+      for (const ch of tok) {
+        const cw = visualWidth(ch);
+        if (used + cw > budget) break;
+        out += ch;
+        used += cw;
+      }
+    }
+    break;
+  }
+  const trimmed = out.replace(/[\s:：\-–—·,，/([{'"]+$/u, "").trim();
+  return `${trimmed || out.trim()}…`;
+}
+
 /** A size in bytes as people read it: 512 B, 1.4 MB, 1 GB (powers of 1024). */
 export function bytes(lang, n) {
   if (n < 1024) return `${new Intl.NumberFormat(lang).format(n)} B`;

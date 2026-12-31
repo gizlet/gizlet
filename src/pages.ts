@@ -100,6 +100,9 @@ export async function homeData(env: Env, badUrl?: string) {
 /** Explore's orders (views/explore.js), the first the default. */
 type Sort = Extract<ListSort, "default" | "quality" | "likes" | "updated" | "downloads" | "comments">;
 
+/** Explore's catalog partition: all web entries, instant-play Store entries, or My ROMs local-asset entries. */
+type ExploreLibrary = "store" | "roms";
+
 /** Explore's filters from its query; anything it does not know is left out. */
 function exploreFilters(query: Record<string, string | undefined>, platforms: readonly PlatformRecord[]) {
   const q = query.q?.trim().slice(0, 100) || undefined;
@@ -117,11 +120,16 @@ function exploreFilters(query: Record<string, string | undefined>, platforms: re
       ? (requestedPlatform as GamePlatform)
       : undefined;
   const kind = asKind ?? (category || platform ? "app" : undefined);
+  const picks = query.picks === "1";
+  const requestedLibrary: ExploreLibrary | undefined =
+    query.library === "store" || query.library === "roms" ? query.library : undefined;
+  // Listed Store picks never require local assets; keep `?picks=1` unambiguous if combined with `library=roms`.
+  const library: ExploreLibrary | undefined = picks && requestedLibrary === "roms" ? undefined : requestedLibrary;
   // Launchers have no subcategories of their own; a link to the old launcher tag opens their category.
   const askedGenre = findGenre(query.genre) ?? (query.category === "learning" && kind === "app" ? LEARNING : undefined);
-  if (askedGenre === LAUNCHER && kind !== "service") return { q, kind: "app" as Kind, category: LAUNCHER.id as ExploreCategory, platform: undefined, genre: undefined, sort: sortOf(query), picks: query.picks === "1" };
+  if (askedGenre === LAUNCHER && kind !== "service") return { q, kind: "app" as Kind, category: LAUNCHER.id as ExploreCategory, platform: undefined, genre: undefined, sort: sortOf(query), picks, library };
   const genre = category === LAUNCHER.id ? undefined : askedGenre;
-  return { q, kind, category, platform, genre, sort: sortOf(query), picks: query.picks === "1" };
+  return { q, kind, category, platform, genre, sort: sortOf(query), picks, library };
 }
 
 function sortOf(query: Record<string, string | undefined>): Sort {
@@ -174,12 +182,13 @@ export async function exploreData(env: Env, lang: Locale, query: Record<string, 
   };
   // A featured page has its own cursor. Search and subsequent pages of the ordinary list
   // never repeat the preview or accidentally filter out uncurated community submissions.
-  const onlyFeatured = !f.q && query.awesome === "1";
+  const onlyFeatured = !f.q && query.awesome === "1" && f.library !== "roms";
   const featureSize = onlyFeatured ? pageSize : FEATURE_PREVIEW;
-  const preview = !f.q && !query.cursor;
+  const preview = !f.q && !query.cursor && f.library !== "roms";
+  const requiresLocalAssets = f.library === "roms" ? true : f.library === "store" ? false : undefined;
   const [rows, buckets, gallery] = await Promise.all([
     onlyFeatured ? [] : listGizlets(env, {
-      ...scope, q: f.q, sort: f.sort, scope: f.picks ? "device" : "web", limit: pageSize + 1, cursor: query.cursor,
+      ...scope, q: f.q, sort: f.sort, scope: f.picks ? "device" : "web", requiresLocalAssets, limit: pageSize + 1, cursor: query.cursor,
     }),
     exploreFacets(env, { q: f.q, device }),
     onlyFeatured || preview ? listGizlets(env, {
@@ -188,19 +197,31 @@ export async function exploreData(env: Env, lang: Locale, query: Record<string, 
     }) : [],
   ]);
   // The phone panel previews combinations across all pages without fetching each one. Keys are
-  // platform then genre (empty = all), values are [published, store picks]. Send no individual rows.
-  const totals: Record<string, Record<string, [number, number]>> = {};
+  // platform then genre (empty = all), values are [all, listed, instant-play store, my roms]. Send no individual rows.
+  const totals: Record<string, Record<string, [number, number, number, number]>> = {};
   for (const b of buckets) {
     if ((f.kind && f.kind !== b.kind) || (f.category && f.category !== b.category)) continue;
     for (const key of f.kind === "app" && b.platform ? ["", b.platform] : [""]) {
       const group = (totals[key] ??= {});
-      const pair = (group[b.tag] ??= [0, 0]);
-      pair[0] += b.total_count;
-      pair[1] += b.listed_count;
+      const tuple = (group[b.tag] ??= [0, 0, 0, 0]);
+      tuple[0] += b.total_count;
+      tuple[1] += b.listed_count;
+      tuple[2] += Math.max(0, b.total_count - b.local_assets_count);
+      tuple[3] += b.local_assets_count;
     }
   }
-  const val = (b: ExploreFacetBucket) => (f.picks ? b.listed_count : b.total_count);
-  const count = (where: { kind?: Kind; category?: ExploreCategory; platform?: GamePlatform; genre?: Genre }) => {
+  const val = (b: ExploreFacetBucket) =>
+    f.picks
+      ? b.listed_count
+      : f.library === "roms"
+        ? b.local_assets_count
+        : f.library === "store"
+          ? Math.max(0, b.total_count - b.local_assets_count)
+          : b.total_count;
+  const sum = (
+    where: { kind?: Kind; category?: ExploreCategory; platform?: GamePlatform; genre?: Genre },
+    pick: (b: ExploreFacetBucket) => number,
+  ) => {
     const wantedTag = where.genre ? where.genre.id : "";
     let n = 0;
     for (const b of buckets) {
@@ -208,9 +229,18 @@ export async function exploreData(env: Env, lang: Locale, query: Record<string, 
       if (where.kind && b.kind !== where.kind) continue;
       if (where.category && !(b.kind === "app" && b.category === where.category)) continue;
       if (where.platform && !(b.kind === "app" && b.platform === where.platform)) continue;
-      n += val(b);
+      n += pick(b);
     }
     return n;
+  };
+  const count = (where: { kind?: Kind; category?: ExploreCategory; platform?: GamePlatform; genre?: Genre }) => sum(where, val);
+  const sliceAll = sum(f, (b) => b.total_count);
+  const sliceRoms = sum(f, (b) => b.local_assets_count);
+  const libraryCounts = {
+    all: sliceAll,
+    store: Math.max(0, sliceAll - sliceRoms),
+    listed: sum(f, (b) => b.listed_count),
+    roms: sliceRoms,
   };
   const genres = (under: Genre["under"]) =>
     GENRES.filter((g) => g.under === under && g !== LAUNCHER)
@@ -228,7 +258,7 @@ export async function exploreData(env: Env, lang: Locale, query: Record<string, 
   const more = rows.length > pageSize;
   const nextCursor = more && page.length > 0 ? encodeListCursor(f.sort, page[page.length - 1]!, offset + pageSize) : null;
   return {
-    f: { q: f.q, kind: f.kind, category: f.category, platform: f.platform, device, genre: f.genre?.id, sort: f.sort, picks: f.picks },
+    f: { q: f.q, kind: f.kind, category: f.category, platform: f.platform, device, genre: f.genre?.id, sort: f.sort, picks: f.picks, library: f.library },
     offset,
     pageSize,
     more,
@@ -241,6 +271,7 @@ export async function exploreData(env: Env, lang: Locale, query: Record<string, 
       launchers: count({ kind: "app", category: "launcher" }),
       services: count({ kind: "service" }),
     },
+    libraryCounts,
     filters: {
       totals,
       tags: GENRES.filter((g) => g !== LAUNCHER && (totals[""]?.[g.id] || g === f.genre)).map((g) => ({ id: g.id, name: g.names[lang] })),

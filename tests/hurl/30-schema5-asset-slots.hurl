@@ -283,11 +283,13 @@ jsonpath "$.gizlets[1].requires_local_assets" == true
 jsonpath "$.gizlets[1].package.assets" count == 1
 jsonpath "$.gizlets[1].package.assets[0].kind" == "file"
 
-# 6. Store HTML detail page: local-data badge, no /play/ button, optional DLC card (en & zh-CN)
+# 6. Store HTML detail page: local-data badge, My ROMs compatibility status, no /play/ button, optional DLC card (en & zh-CN)
 GET {{base}}/github.com/fixture-org/pm-gta-fixture?lang=en
 HTTP 200
 [Asserts]
 body contains "Local game data required"
+body contains "My ROMs compatibility"
+body not contains "Picked for the Store on every handheld"
 body contains "Optional add-ons"
 body contains "Chinese Patch"
 body not contains "gz-play"
@@ -296,9 +298,44 @@ GET {{base}}/github.com/fixture-org/pm-gta-fixture?lang=zh-CN
 HTTP 200
 [Asserts]
 body contains "需本地游戏资源"
+body contains "我的 ROM 兼容"
+body not contains "已选进所有掌机的商店"
 body contains "可选扩展包"
 body contains "中文补丁"
 body not contains "gz-play"
+
+# 6b. Web Explore Store vs My ROMs partition & recovery flow for local-asset platforms
+GET {{base}}/_data/zh-CN/explore?kind=app&category=game&platform=gba
+HTTP 200
+[Asserts]
+jsonpath "$.data.libraryCounts.all" >= 1
+jsonpath "$.data.libraryCounts.roms" >= 1
+jsonpath "$.data.libraryCounts.store" == 0
+jsonpath "$.data.gizlets[?(@.repo == 'github.com/fixture-org/rom-gba-fixture')].requires_local_assets" == true
+
+GET {{base}}/explore?kind=app&category=game&platform=gba&lang=zh-CN
+HTTP 200
+[Asserts]
+body contains "explore-library"
+body contains "library-note"
+body contains "cart-roms-badge"
+body contains "我的 ROM 兼容库"
+
+GET {{base}}/explore?kind=app&category=game&platform=gba&picks=1&lang=zh-CN
+HTTP 200
+[Asserts]
+body contains "查看我的 ROM 兼容库"
+body contains "library=roms"
+
+GET {{base}}/_data/zh-CN/explore?kind=app&category=game&library=store
+HTTP 200
+[Asserts]
+jsonpath "$.data.gizlets[?(@.repo == 'github.com/fixture-org/rom-gba-fixture')]" not exists
+
+GET {{base}}/_data/zh-CN/explore?kind=app&category=game&library=roms
+HTTP 200
+[Asserts]
+jsonpath "$.data.gizlets[?(@.repo == 'github.com/fixture-org/rom-gba-fixture')]" exists
 
 # 7. Incremental /api/v1/asset-rules diff endpoint: validation, scoped snapshot, ETag 304, and incremental catch-up
 GET {{base}}/api/v1/asset-rules?since=-1
