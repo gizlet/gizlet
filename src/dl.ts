@@ -17,6 +17,7 @@ import { latestMacosRelease, MACOS_FILE, MACOS_LATEST, macosKey } from "./macos-
 import { channelState, ensureGizlet, pickInstallRecovering } from "./registry";
 import { HOSTED_HOST, hostedRef, pagePath, repoRef } from "./repo";
 import { CHANNELS, isAssetName, isRepoPath, parseSplitQuery, TARGET, type Channel, type GizletToml, type Tier } from "./schema";
+import { VIDEO_FILENAME_RE } from "./videos";
 
 type App = { Bindings: Env };
 export const dl = new Hono<App>();
@@ -376,6 +377,34 @@ async function resizedArt(c: Context<App>, web: boolean) {
 }
 dl.on(["GET", "HEAD"], `/${KEY}/:tag/~device/:name`, (c) => resizedArt(c, false));
 dl.on(["GET", "HEAD"], `/${KEY}/:tag/${WEB_DIR}/:name`, (c) => resizedArt(c, true));
+
+/** Preview videos attached to a gizlet (src/videos.ts), served with Range and immutable caching. */
+dl.on(["GET", "HEAD"], `/${KEY}/~videos/:file`, async (c) => {
+  const r = keyRef(c);
+  const file = c.req.param("file");
+  if (!r || !VIDEO_FILENAME_RE.test(file)) return c.text("Not found", 404);
+  const row = await queryOne<{
+    visibility: GizletRow["visibility"];
+    publish: boolean | number;
+    private: boolean | number;
+    object: string;
+    sha256: string;
+  }>(
+    pgWrite(c.env),
+    `SELECT g.visibility, g.publish, g.private, v.object, v.sha256
+       FROM gizlets g
+       JOIN gizlet_videos v ON v.repo = g.repo AND v.filename = $2
+      WHERE g.repo = $1
+      LIMIT 1`,
+    [r.key, file],
+  );
+  if (!row) return c.text("Not found", 404);
+  if (isBlocked(row.visibility)) return c.text(`${r.key} is ${row.visibility}`, 403);
+  const isPublic = publicStoreArt(row);
+  const cacheControl = isPublic ? IMMUTABLE : "private, no-store";
+  const res = await fromR2(c, row.object, file, cacheControl, row.sha256, () => {}, isPublic);
+  return res ?? c.text("Not found", 404);
+});
 
 /** A package (a release asset name) or store art (a repository path) of a release. */
 dl.on(["GET", "HEAD"], `/${KEY}/:tag/:file{.+}`, async (c) => {

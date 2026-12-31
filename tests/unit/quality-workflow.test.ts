@@ -9,6 +9,7 @@ import {
   QUALITY_RULE_ID_RE,
   refillQuality,
   runQuality,
+  submitDirectQualityReport,
   submitPullQualityResult,
 } from '../../src/quality-jobs.ts';
 import { getQualityReport, qualityBadge, submitAppeal } from '../../src/quality-report.ts';
@@ -60,8 +61,10 @@ test('a published .gzl is scored once, trials stay private and rejudging keeps h
   assert.equal(pkg.report?.judger_name,'Firefly');
   assert.equal(pkg.report?.judger_version,'2.0.0');
   assert.equal(pkg.report?.score,70);
-  assert.match(qualityBadge(pkg),/C · 70/);
-  assert.equal((await pool.query('SELECT score FROM quality_scores')).rows[0]?.score,70);
+  // Default weighted_mean_fill_missing (0.2 / 0.4 / 0.4, missing_score = 50):
+  // round(70*0.2 + 50*0.4 + 50*0.4) = 54 ('F')
+  assert.match(qualityBadge(pkg),/F · 54/);
+  assert.equal((await pool.query('SELECT score FROM quality_scores')).rows[0]?.score,54);
   const trial = await manual(true);
   await runQuality(env,trial,async () => ({...await judge(),score:100,grade:'A+',findings:[],summary:'trial-only'}));
   assert.equal((await status(trial)).status,'complete');
@@ -178,11 +181,11 @@ test('multi-track scoring renormalizes weights, isolates tracks, and serves pull
   assert.notEqual(fireflyId,deepId);
   assert.notEqual(deepId,perfId);
 
-  // Run Firefly (70, weight 0.5) -> composite must remain 70 when only Firefly completed.
+  // Run Firefly (70, weight 0.2) -> fill-missing composite: round(70*0.2 + 50*0.4 + 50*0.4) = 54 ('F').
   await runQuality(env,fireflyId,judge);
   let composite=(await pool.query(`SELECT score, grade FROM quality_scores WHERE repo=$1`,[repo])).rows[0];
-  assert.equal(composite.score,70);
-  assert.equal(composite.grade,'C');
+  assert.equal(composite.score,54);
+  assert.equal(composite.grade,'F');
 
   // Claim Deep AI via pull API (must ignore device_perf and firefly) and expose the public package route.
   const deepClaim=await claimPullQualityJobs(env,'deep_ai','mac-codex-1',2);
@@ -209,14 +212,14 @@ test('multi-track scoring renormalizes weights, isolates tracks, and serves pull
   assert.equal(staleSubmit.applied,false);
   assert.equal(staleSubmit.reason,'job_not_claimed');
 
-  // Bad deduction math for deep_ai must be rejected without completing the job.
-  const bad=await submitPullQualityResult(env,{
-    job_id:deepId,worker_id:'mac-codex-1',attempt:2,score:90,grade:'A',summary:'bad math',findings:[],
+  // Mismatched grade for deep_ai must still be rejected without completing the job.
+  const badGrade=await submitPullQualityResult(env,{
+    job_id:deepId,worker_id:'mac-codex-1',attempt:2,score:90,grade:'B',summary:'bad grade',findings:[],
   });
-  assert.equal(bad.applied,false);
-  assert.equal(bad.reason,'invalid_review');
+  assert.equal(badGrade.applied,false);
+  assert.equal(badGrade.reason,'invalid_review');
 
-  // Valid Deep AI (90, weight 0.3): round((70*0.5 + 90*0.3) / 0.8) = 78 ('C').
+  // Valid Deep AI (90, weight 0.4): round(70*0.2 + 90*0.4 + 50*0.4) = round(14 + 36 + 20) = 70 ('C').
   assert.ok(QUALITY_RULE_ID_RE.test('D201'));
   assert.ok(!QUALITY_RULE_ID_RE.test('bad rule/id'));
   const okDeep=await submitPullQualityResult(env,{
@@ -226,7 +229,7 @@ test('multi-track scoring renormalizes weights, isolates tracks, and serves pull
   });
   assert.equal(okDeep.applied,true);
   composite=(await pool.query(`SELECT score, grade FROM quality_scores WHERE repo=$1`,[repo])).rows[0];
-  assert.equal(composite.score,78);
+  assert.equal(composite.score,70);
   assert.equal(composite.grade,'C');
 
   // Appeals on both Firefly (Q101) and Deep AI (D201) findings stay valid after newer tracks complete.
@@ -236,7 +239,7 @@ test('multi-track scoring renormalizes weights, isolates tracks, and serves pull
   const deepAppeal=await submitAppeal(env,repo,'bob',deepId,'D201','false positive UI overlap');
   assert.ok(deepAppeal);
 
-  // Claim and submit Device Perf (100, weight 0.2): round((35 + 27 + 20) / 1.0) = 82 ('B').
+  // Claim and submit Device Perf (100, weight 0.4): round(70*0.2 + 90*0.4 + 100*0.4) = round(14 + 36 + 40) = 90 ('A').
   const perfClaim=await claimPullQualityJobs(env,'device_perf','r36-bench-1',1);
   assert.equal(perfClaim.length,1);
   assert.equal(perfClaim[0]!.job_id,perfId);
@@ -247,20 +250,23 @@ test('multi-track scoring renormalizes weights, isolates tracks, and serves pull
   assert.equal(okPerf.applied,true);
   assert.equal((await status(perfId)).status,'complete');
   composite=(await pool.query(`SELECT score, grade FROM quality_scores WHERE repo=$1`,[repo])).rows[0];
-  assert.equal(composite.score,82);
-  assert.equal(composite.grade,'B');
+  assert.equal(composite.score,90);
+  assert.equal(composite.grade,'A');
 
   // Public report includes composite, formula, scan summary, and all 3 track cards.
   const report=await getQualityReport(env,repo);
   assert.ok(report);
   const pkg=report.packages[0]!;
-  assert.equal(pkg.composite?.score,82);
-  assert.equal(pkg.composite?.grade,'B');
+  assert.equal(pkg.composite?.score,90);
+  assert.equal(pkg.composite?.grade,'A');
   assert.equal(pkg.tracks?.firefly.report?.score,70);
+  assert.equal(pkg.tracks?.firefly.missing_score,50);
   assert.equal(pkg.tracks?.deep_ai.report?.score,90);
+  assert.equal(pkg.tracks?.deep_ai.missing_score,50);
   assert.equal(pkg.tracks?.device_perf.report?.score,100);
+  assert.equal(pkg.tracks?.device_perf.missing_score,50);
   assert.equal(pkg.scan?.verdict,'clean');
-  assert.match(qualityBadge(pkg),/B · 82/);
+  assert.match(qualityBadge(pkg),/A · 90/);
 
   // Updating formula weights + rank factor curve refreshes composite score and gizlet_quality_rank.
   await pool.query(`UPDATE quality_tracks SET weight=CASE track WHEN 'firefly' THEN 0.2 WHEN 'deep_ai' THEN 0.3 WHEN 'device_perf' THEN 0.5 END`);
@@ -268,6 +274,7 @@ test('multi-track scoring renormalizes weights, isolates tracks, and serves pull
   await pool.query(`SELECT refresh_all_gizlet_quality_ranks()`);
   const formula=await getQualityFormula(env);
   assert.equal(formula.version,2);
+  assert.equal(formula.mode,'weighted_mean_fill_missing');
   // round((70*0.2 + 90*0.3 + 100*0.5)/1.0) = round(14 + 27 + 50) = 91 ('A')
   const rank=(await pool.query(`SELECT score, grade, factor FROM gizlet_quality_rank WHERE repo=$1 AND mode='web-stable'`,[repo])).rows[0];
   assert.equal(rank.score,91);
@@ -279,6 +286,70 @@ test('multi-track scoring renormalizes weights, isolates tracks, and serves pull
   const replaced=await getQualityReport(env,repo);
   assert.equal(replaced?.packages[0]?.composite,null);
   assert.match(qualityBadge(replaced!.packages[0]!),/unrated/);
+});
+
+test('direct quality report API accepts non-deduction deep_ai scores, exposes whitelisted details, and preserves score on appeal', async t => {
+  const { env, pool, ready } = await setup(t);
+  await ready();
+  await seedUser(pool, 'nana_user');
+
+  // Direct submission with Nana-chan judger_name and multi-dimensional meta (no pre-queued job required).
+  const res = await submitDirectQualityReport(env, {
+    repo,
+    track: 'deep_ai',
+    score: 88,
+    summary: '手感扎实，关卡节奏顺畅',
+    findings: [{ rule: 'D301', severity: 'issue', deduction: 0, evidence: '标题页小字略糊', fix: '增大字号' }],
+    meta: {
+      dimensions: { playability: 92, visuals: 85, controls: 87 },
+      math_metrics: { frame_stability: 0.96, color_entropy: 5.4 },
+      craftsmanship: '主菜单过渡和震动反馈很用心',
+      internal_debug: 'must-not-leak',
+    },
+    judger_name: '奈奈酱',
+    judger_version: '2027.1',
+  });
+  assert.equal(res.applied, true);
+  assert.equal(res.judger_name, '奈奈酱');
+  assert.equal(res.score, 88);
+  assert.equal(res.grade, 'B');
+  // Only deep_ai=88 completed (firefly=50 default, device_perf=50 default):
+  // round(50*0.2 + 88*0.4 + 50*0.4) = round(10 + 35.2 + 20) = 65 ('D')
+  assert.deepEqual(res.composite, { score: 65, grade: 'D' });
+
+  // Stale sha256 guard rejects mismatches cleanly.
+  const stale = await submitDirectQualityReport(env, {
+    repo,
+    track: 'deep_ai',
+    sha256: 'f'.repeat(64),
+    score: 90,
+  });
+  assert.equal(stale.applied, false);
+  assert.equal(stale.status, 'stale');
+  assert.equal(stale.reason, 'package_changed');
+
+  // Public report exposes whitelisted details without leaking raw meta or internal_debug.
+  const report = await getQualityReport(env, repo);
+  const deepReport = report?.packages[0]?.tracks?.deep_ai.report;
+  assert.ok(deepReport);
+  assert.equal(deepReport.judger_name, '奈奈酱');
+  assert.equal((deepReport as unknown as { meta?: unknown }).meta, undefined);
+  assert.deepEqual(deepReport.details, {
+    dimensions: { playability: 92, visuals: 85, controls: 87 },
+    math_metrics: { frame_stability: 0.96, color_entropy: 5.4 },
+    craftsmanship: '主菜单过渡和震动反馈很用心',
+  });
+  assert.ok(!JSON.stringify(report).includes('must-not-leak'));
+
+  // Accepting an appeal on deep_ai removes the finding while preserving the multi-dimensional score.
+  const appeal = await submitAppeal(env, repo, 'nana_user', res.job_id!, 'D301', 'fixed in font scaling');
+  assert.ok(appeal);
+  await pool.query(`SELECT quality_resolve($1, true, 'acknowledged', 'staff')`, [appeal.id]);
+  const after = (await pool.query(`SELECT score, grade, summary, findings FROM gizlet_reviews WHERE job_id = $1`, [res.job_id])).rows[0];
+  assert.equal(after.score, 88);
+  assert.equal(after.grade, 'B');
+  assert.equal(after.summary, '手感扎实，关卡节奏顺畅');
+  assert.deepEqual(after.findings, []);
 });
 
 test('device_perf appeal acceptance preserves benchmark score and per-track history never hides older tracks', async t => {

@@ -4,6 +4,12 @@ import { getQualityFormula } from './quality-jobs.ts';
 
 export type QualityTrackName = 'firefly' | 'deep_ai' | 'device_perf';
 
+export interface QualityPublicDetails {
+  dimensions?: Record<string, unknown>;
+  math_metrics?: Record<string, unknown>;
+  craftsmanship?: unknown;
+}
+
 export interface QualityResult {
   id: string;
   created_at: string;
@@ -14,6 +20,7 @@ export interface QualityResult {
   grade: string;
   summary: string;
   findings: {rule: string; severity: 'issue' | 'warning' | 'suggestion'; deduction: number; evidence: string; fix: string}[];
+  details?: QualityPublicDetails;
   appeals?: {rule: string; message: string; status: string; resolution: string | null}[];
 }
 export interface QualityTrackReport {
@@ -21,6 +28,7 @@ export interface QualityTrackReport {
   label: string;
   mode: 'push' | 'pull';
   weight: number;
+  missing_score: number;
   enabled: boolean;
   status: 'unrated' | 'pending' | 'complete' | 'failed';
   report: QualityResult | null;
@@ -68,6 +76,22 @@ function mapStatus(state: string | null | undefined): 'unrated' | 'pending' | 'c
   return state === 'complete' ? 'complete' : state === 'failed' ? 'failed' : !state || state === 'stale' ? 'unrated' : 'pending';
 }
 
+function sanitizePublicDetails(raw: unknown): QualityPublicDetails | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const obj = raw as Record<string, unknown>;
+  const out: QualityPublicDetails = {};
+  if (obj.dimensions && typeof obj.dimensions === 'object' && !Array.isArray(obj.dimensions)) {
+    out.dimensions = obj.dimensions as Record<string, unknown>;
+  }
+  if (obj.math_metrics && typeof obj.math_metrics === 'object' && !Array.isArray(obj.math_metrics)) {
+    out.math_metrics = obj.math_metrics as Record<string, unknown>;
+  }
+  if (obj.craftsmanship !== undefined && obj.craftsmanship !== null) {
+    out.craftsmanship = obj.craftsmanship;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
 // One strongly-consistent read for both access and data. Never lazy-index or run a model on read.
 // Public report history is restricted to the exact released bytes. No actor, error, private model
 // metadata or trial output is selected. Moderated issues are removed by quality_resolve.
@@ -81,7 +105,7 @@ export async function getQualityReport(env: Env, repo: string, owner = false): P
     tier: string;
     size: number;
     state: string | null;
-    results: QualityResult[];
+    results: (QualityResult & { details?: unknown })[];
     track_states: Record<string, string> | null;
     composite_score: number | null;
     composite_grade: string | null;
@@ -113,14 +137,21 @@ export async function getQualityReport(env: Env, repo: string, owner = false): P
       ) track_states ON true
       LEFT JOIN LATERAL (
         SELECT coalesce(jsonb_agg(to_jsonb(records) ORDER BY records.created_at DESC, records.id DESC), '[]'::jsonb) AS reports FROM (
-          SELECT id, track, judger_name, judger_version, score, grade, summary, created_at, findings
+          SELECT id, track, judger_name, judger_version, score, grade, summary, created_at, findings, details
             ${owner ? ', appeals' : ''}
           FROM (
             SELECT j.id, j.track, j.judger_name, j.judger_version, v.score, v.grade, v.summary, v.created_at,
               row_number() OVER (PARTITION BY j.track ORDER BY j.seq DESC) AS rn,
               (SELECT coalesce(jsonb_agg(jsonb_build_object('rule', item->>'rule', 'severity', item->>'severity',
                 'evidence', item->>'evidence', 'fix', item->>'fix', 'deduction', item->'deduction') ORDER BY ord), '[]'::jsonb)
-                FROM jsonb_array_elements(v.findings) WITH ORDINALITY AS t(item, ord)) AS findings
+                FROM jsonb_array_elements(v.findings) WITH ORDINALITY AS t(item, ord)) AS findings,
+              CASE WHEN jsonb_typeof(v.meta) = 'object' AND v.meta ?| ARRAY['dimensions', 'math_metrics', 'craftsmanship']
+                THEN jsonb_strip_nulls(jsonb_build_object(
+                  'dimensions', v.meta->'dimensions',
+                  'math_metrics', v.meta->'math_metrics',
+                  'craftsmanship', v.meta->'craftsmanship'
+                ))
+                ELSE NULL END AS details
               ${owner ? `, (SELECT coalesce(jsonb_agg(jsonb_build_object('rule', a.rule, 'message', a.message, 'status', a.status, 'resolution', a.resolution)), '[]'::jsonb)
                 FROM gizlet_review_appeals a WHERE a.job_id = j.id) AS appeals` : ''}
             FROM gizlet_review_jobs j JOIN gizlet_reviews v ON v.job_id = j.id
@@ -152,7 +183,11 @@ export async function getQualityReport(env: Env, repo: string, owner = false): P
     },
     packages: rows.map(({name: _name, state, results, track_states, composite_score, composite_grade, scan, scan_report, ...pkg}) => {
       const states = track_states ?? {};
-      const allResults = Array.isArray(results) ? results : [];
+      const allResults: QualityResult[] = (Array.isArray(results) ? results : []).map((item) => {
+        const { details: rawDetails, ...rest } = item;
+        const details = sanitizePublicDetails(rawDetails);
+        return details ? { ...rest, details } : rest;
+      });
       const tracks = {} as Record<QualityTrackName, QualityTrackReport>;
       const completedTracks: QualityTrackName[] = [];
       for (const name of trackOrder) {
@@ -165,6 +200,7 @@ export async function getQualityReport(env: Env, repo: string, owner = false): P
           label: meta?.label ?? name,
           mode: meta?.mode ?? (name === 'firefly' ? 'push' : 'pull'),
           weight: meta?.weight ?? 0,
+          missing_score: meta?.missing_score ?? 50,
           enabled: meta?.enabled ?? false,
           status: mapStatus(states[name]),
           report: trReport,

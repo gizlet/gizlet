@@ -78,3 +78,35 @@ test("quality report view renders composite score, scan badge, and track cards",
   assert.match(output, /Q101/);
   assert.match(output, /D201/);
 });
+
+test("quality report view renders fill-missing defaults, judger name, and deep evaluation details", () => {
+  const output = qualityReport.render({
+    ...data,
+    formula: { version: 3, mode: "weighted_mean_fill_missing", expression: "round(sum(coalesce(s,m)*w)/sum(w))" },
+    packages: [{
+      ...data.packages[0],
+      composite: { score: 75, grade: "C" },
+      tracks: {
+        firefly: { track: "firefly", label: "Firefly", mode: "push", weight: 0.2, missing_score: 50, enabled: true, status: "complete", report: { judger_name: "Firefly", score: 95, grade: "A+", findings: [] } },
+        deep_ai: {
+          track: "deep_ai", label: "Deep AI", mode: "pull", weight: 0.4, missing_score: 50, enabled: true, status: "complete",
+          report: {
+            judger_name: "奈奈酱", score: 90, grade: "A", findings: [],
+            details: {
+              dimensions: { playability: 92 },
+              math_metrics: { frame_stability: 0.98 },
+              craftsmanship: "操作手感打磨到位",
+            },
+          },
+        },
+        device_perf: { track: "device_perf", label: "Device Perf", mode: "pull", weight: 0.4, missing_score: 50, enabled: true, status: "unrated", report: null },
+      },
+      report: { id: "deep-1", judger_name: "奈奈酱", judger_version: "2027.1", score: 90, grade: "A", summary: "很棒的作品", findings: [] },
+    }],
+  }, { lang: "zh-CN", search: "" }).toString();
+  assert.match(output, /缺失轨道按默认分计入/);
+  assert.match(output, /未测默认 50 分/);
+  assert.match(output, /奈奈酱/);
+  assert.match(output, /playability/);
+  assert.match(output, /操作手感打磨到位/);
+});

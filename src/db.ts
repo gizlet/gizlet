@@ -35,6 +35,7 @@ import {
 import { ratingAverage } from "./score.ts";
 import { WEB_TARGET } from "./check.ts";
 import { isHostedKey, pagePath } from "./repo.ts";
+import { listGizletVideos } from "./videos.ts";
 
 /**
  * Where a gizlet is shown and distributed:
@@ -280,8 +281,8 @@ function qualityCatalogSql(
     , quality.score AS quality_score
     , quality.grade AS quality_grade
     , quality.pending AS quality_pending
-    , COALESCE(quality.factor, 1.0)::double precision AS quality_factor
-    , (gizlets.rank_score * COALESCE(quality.factor, 1.0))::double precision AS effective_rank_score`;
+    , COALESCE(quality.factor, ${UNRATED_QUALITY_FACTOR_SQL})::double precision AS quality_factor
+    , (gizlets.rank_score * COALESCE(quality.factor, ${UNRATED_QUALITY_FACTOR_SQL}))::double precision AS effective_rank_score`;
   return { join, fields, effectiveRank: QUALITY_RANK_SQL, orderTable: "gizlets" };
 }
 
@@ -704,13 +705,14 @@ export async function getReleaseAssets(env: Env, repo: string, tag: string, revi
 export async function gizletDetail(env: Env, g: GizletRow) {
   const hosted = isHostedKey(g.repo);
   const db = pgRead(env);
-  const [packages, releaseAssets, latestRel, channels, bound, pendingDl] = await Promise.all([
+  const [packages, releaseAssets, latestRel, channels, bound, pendingDl, videos] = await Promise.all([
     g.latest_tag ? getPackages(env, g.repo, g.latest_tag, db) : [],
     g.latest_tag ? getReleaseAssets(env, g.repo, g.latest_tag, undefined, db) : [],
     g.latest_tag ? queryOne<{ spec_json: GizletToml }>(db, "SELECT spec_json FROM releases WHERE repo = $1 AND tag = $2", [g.repo, g.latest_tag]) : null,
     releaseChannels(env, [g.repo]),
     hosted ? queryOne<{ github_repo: string | null }>(db, "SELECT github_repo FROM hosted_gizlets WHERE repo = $1", [g.repo]) : null,
     queryOne<{ delta: number }>(db, "SELECT COALESCE(SUM(delta), 0)::bigint AS delta FROM download_counters WHERE repo = $1", [g.repo]),
+    listGizletVideos(env, g.repo, db),
   ]);
   const withLiveDownloads = pendingDl?.delta ? { ...g, downloads: g.downloads + Number(pendingDl.delta) } : g;
   const shots = parse<string[]>(g.screenshots, []);
@@ -726,6 +728,8 @@ export async function gizletDetail(env: Env, g: GizletRow) {
       : `https://github.com/${g.owner}/${g.name_repo}`,
     screenshots: tag ? shots.map((s) => storeArtUrl(env, g, tag, s)) : [],
     device_screenshots: tag ? shots.map((_, i) => storeArtUrl(env, g, tag, `${DEVICE_DIR}/screenshot-${i + 1}.png`)) : [],
+    video_url: videos[0]?.url ?? null,
+    videos,
     about_urls: tag
       ? Object.fromEntries(Object.entries(parse<Record<string, string>>(g.about, {})).map(([k, f]) => [k, dlUrl(env, g.repo, tag, f)]))
       : {},
@@ -1083,8 +1087,24 @@ export function defaultOrderSql(table: string, _nowParam?: string): string {
   return `${table}.rank_score DESC, ${table}.flame DESC, ${table}.updated_at DESC, ${table}.repo ASC`;
 }
 
+/** Unrated fallback factor aligned with `refresh_gizlet_quality_rank`. */
+const UNRATED_QUALITY_FACTOR_SQL = `COALESCE(
+  (SELECT CASE
+            WHEN COALESCE(c.mode, 'weighted_mean_fill_missing') = 'weighted_mean_fill_missing'
+                 AND COALESCE((SELECT SUM(weight) FROM quality_tracks WHERE enabled AND weight > 0), 0) > 0
+            THEN COALESCE(c.rank_factor_base, 0.5)
+                 + COALESCE(c.rank_factor_span, 0.5)
+                 * (SELECT SUM(missing_score::double precision * weight) / SUM(weight)
+                      FROM quality_tracks WHERE enabled AND weight > 0) / 100.0
+            ELSE 1.0
+          END
+     FROM (SELECT 1) AS _one
+     LEFT JOIN quality_formula_config c ON c.id = 1),
+  1.0
+)`;
+
 /** Query-time fallback rank expression. Materialized profiles supply their indexed expression explicitly. */
-const QUALITY_RANK_SQL = "gizlets.rank_score * COALESCE(quality.factor, 1.0)";
+const QUALITY_RANK_SQL = `gizlets.rank_score * COALESCE(quality.factor, ${UNRATED_QUALITY_FACTOR_SQL})`;
 
 function qualityDefaultOrderSql(effectiveRank = QUALITY_RANK_SQL, orderTable = "gizlets"): string {
   return `${effectiveRank} DESC, ${orderTable}.flame DESC, ${orderTable}.updated_at DESC, ${orderTable}.repo ASC`;

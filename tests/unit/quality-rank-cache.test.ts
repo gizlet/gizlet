@@ -74,10 +74,11 @@ test("indexed quality profiles stay fresh for web, OS compat, GNU, and featured 
       "os-dev-gnu-lite2", "os-dev-gnu-musl-lite2", "os-stable-gnu-lite2", "os-stable-gnu-musl-lite2", "web-dev", "web-stable",
     ]);
     for (const row of cache.rows) {
+      // firefly 20 only -> round(20*0.2 + 50*0.4 + 50*0.4) = 44 -> factor 0.72
       assert.equal(row.selected_file, "gnu.gzl");
       assert.equal(row.selected_target, GNU);
-      assert.equal(row.score, 20);
-      assert.equal(row.factor, 0.6);
+      assert.equal(row.score, 44);
+      assert.equal(row.factor, 0.72);
       assert.equal(row.pending, false);
     }
 
@@ -86,17 +87,17 @@ test("indexed quality profiles stay fresh for web, OS compat, GNU, and featured 
       scope: "device", channel: "dev", target: GNU, compat: MUSL, tier: "lite", maxSplit: 2,
       sort: "default", limit: 10, offset: 0,
     });
-    assert.equal(os.find((row) => row.repo === repo)?.quality_score, 20);
+    assert.equal(os.find((row) => row.repo === repo)?.quality_score, 44);
     assert.equal(os.find((row) => row.repo === repo)?.effective_rank_score, cache.rows[1]!.factor * os.find((row) => row.repo === repo)!.rank_score!);
 
     const web = await listGizlets(e, { scope: "web", channel: "stable", sort: "default", limit: 10, offset: 0 });
-    assert.equal(web.find((row) => row.repo === repo)?.quality_score, 20);
+    assert.equal(web.find((row) => row.repo === repo)?.quality_score, 44);
     const exploreGallery = await listGizlets(e, { scope: "device", channel: "dev", awesome: true, sort: "default", limit: 10, offset: 0 });
-    assert.equal(exploreGallery.find((row) => row.repo === repo)?.quality_score, 20);
+    assert.equal(exploreGallery.find((row) => row.repo === repo)?.quality_score, 44);
 
     const featuredUnqualified = await featured(e, {}, "dev");
     const featuredCard = featuredUnqualified.sections.flatMap((section) => section.gizlets).find((row) => row.repo === repo);
-    assert.equal(featuredCard?.quality?.score, 20);
+    assert.equal(featuredCard?.quality?.score, 44);
 
     const v2 = new Date(Date.now() - 5 * DAY);
     await db.pool.query(
@@ -122,7 +123,7 @@ test("indexed quality profiles stay fresh for web, OS compat, GNU, and featured 
          FROM gizlet_quality_rank WHERE repo = $1 AND mode = 'os-dev-gnu-musl-lite2'`,
       [repo],
     )).rows[0]!;
-    assert.deepEqual(pending, { selected_tag: "v2", selected_file: "gnu-v2.gzl", score: null, factor: 0.6, pending: true });
+    assert.deepEqual(pending, { selected_tag: "v2", selected_file: "gnu-v2.gzl", score: null, factor: 0.72, pending: true });
 
     await score(db.pool, repo, "gnu-v2.gzl", GNU, "2".repeat(64), 80, "v2");
     const complete = (await db.pool.query<{ score: number; factor: number; pending: boolean; effective_rank_score: number }>(
@@ -130,8 +131,9 @@ test("indexed quality profiles stay fresh for web, OS compat, GNU, and featured 
          FROM gizlet_quality_rank WHERE repo = $1 AND mode = 'os-dev-gnu-musl-lite2'`,
       [repo],
     )).rows[0]!;
-    assert.equal(complete.score, 80);
-    assert.equal(complete.factor, 0.9);
+    // firefly 80 only -> round(80*0.2 + 50*0.4 + 50*0.4) = 56 -> factor 0.78
+    assert.equal(complete.score, 56);
+    assert.equal(complete.factor, 0.78);
     assert.equal(complete.pending, false);
     assert.equal(complete.effective_rank_score, complete.factor * (await db.pool.query<{ rank_score: number }>("SELECT rank_score FROM gizlets WHERE repo = $1", [repo])).rows[0]!.rank_score);
 
@@ -141,7 +143,7 @@ test("indexed quality profiles stay fresh for web, OS compat, GNU, and featured 
       [repo],
     )).rows[0]!;
     assert.equal(copied.rank_score, 123);
-    assert.equal(copied.effective_rank_score, 110.7);
+    assert.ok(Math.abs(copied.effective_rank_score - 123 * 0.78) < 1e-9);
   } finally {
     await db.close();
   }

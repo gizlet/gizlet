@@ -63,6 +63,7 @@ pnpm exec wrangler dev --local --port "${DEV_PORT:-0}" --inspector-port 0 --ip 1
   --var "OIDC_ISSUER:$FIXTURE" \
   --var "OIDC_JWKS_URL:$FIXTURE/.well-known/jwks" \
   --var "BETTER_AUTH_SECRET:test-secret-$(openssl rand -hex 16)" \
+  --var "QUALITY_RUNNER_TOKEN:fixture-quality-runner-token" \
   --var "LAN_TICKET_KEY:$LAN_KEY" \
   >"$STATE/dev.log" 2>&1 &
 worker_job=$!
@@ -78,6 +79,7 @@ if [[ ${#files[@]} -gt 0 ]]; then
     --variable "base=$API" \
     --variable "site=$SITE" \
     --variable "fixture=$FIXTURE" \
+    --variable "runner_token=fixture-quality-runner-token" \
     --variable "run=$(date +%s)" \
     "${files[@]}" || status=$?
 fi
