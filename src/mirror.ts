@@ -528,6 +528,7 @@ export async function mirrorRelease(env: Env, job: MirrorJob, attempt: number): 
         icon: Boolean(spec.icon),
         background: spec.background ?? [],
         permissions: spec.permissions ?? [],
+        desktop_session: spec.desktop_session ?? null,
         rootfs: declared?.rootfs ?? null,
         capabilities: declared?.capabilities ?? null,
         runner: declared?.runner ?? null,

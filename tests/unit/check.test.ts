@@ -71,6 +71,23 @@ test("manifest.json: permissions must match gizlet.toml as a set, each once, mis
   assert.deepEqual(manifestMismatches({ ...expected, permissions: [1] }, expected), ["manifest.json has permissions [1], gizlet.toml says []"]);
 });
 
+test("manifest.json: desktop_session must be valid and match gizlet.toml", () => {
+  const guarded = { ...expected, desktop_session: "guarded" as const };
+  const container = { ...expected, rootfs: "desktop.sqfs", desktop_session: "container" as const };
+  assert.deepEqual(manifestMismatches({ ...expected, desktop_session: "guarded" }, guarded), []);
+  assert.deepEqual(manifestMismatches({ ...expected, rootfs: "desktop.sqfs", desktop_session: "container" }, container), []);
+  assert.deepEqual(manifestMismatches(expected, expected), []);
+  assert.deepEqual(manifestMismatches({ ...expected, desktop_session: null }, expected), []);
+  assert.deepEqual(manifestMismatches(expected, guarded), ['manifest.json has desktop_session null, gizlet.toml says "guarded"']);
+  assert.deepEqual(manifestMismatches({ ...expected, desktop_session: "guarded" }, expected), ['manifest.json has desktop_session "guarded", gizlet.toml says null']);
+  assert.deepEqual(manifestMismatches({ ...expected, desktop_session: "container" }, { ...expected, desktop_session: "container" as const }), [
+    'manifest.json desktop_session "container" requires rootfs',
+  ]);
+  assert.deepEqual(manifestMismatches({ ...expected, desktop_session: "xfce" }, guarded), ['manifest.json desktop_session "xfce" must be one of guarded, container']);
+  const service = { ...expected, schema: 2, kind: "service" as const };
+  assert.deepEqual(manifestMismatches({ ...service, desktop_session: "guarded" }, service), ["manifest.json desktop_session is for apps; a service has none"]);
+});
+
 test("manifest.json: schema 1 (or none) is an app, schema 2 and 3 name their kind", () => {
   assert.equal(manifestKind({}), "app");
   assert.equal(manifestKind({ schema: 1 }), "app");

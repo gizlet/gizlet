@@ -4,7 +4,7 @@
  * served, not even by link. Warnings keep the gizlet out of search and featured lists.
  */
 import type { Env } from "./env";
-import { ASSET_PACK_NAME, assetUsesSchema5, COLOR, IMAGE, isAssetMount, isLocalMountableAsset, isPackagePath, KINDS, mountsOverlap, privilegeProblem, schema3PackageProblem, type AssetKind, type DetectRule, type GamePlatform, type Kind } from "./schema.ts";
+import { ASSET_PACK_NAME, assetUsesSchema5, COLOR, DESKTOP_SESSIONS, IMAGE, isAssetMount, isLocalMountableAsset, isPackagePath, KINDS, mountsOverlap, privilegeProblem, schema3PackageProblem, type AssetKind, type DesktopSession, type DetectRule, type GamePlatform, type Kind } from "./schema.ts";
 
 export interface Findings {
   errors: string[];
@@ -61,6 +61,8 @@ export interface Expected {
   background?: readonly string[];
   /** gizlet.toml's `permissions`; none when left out. */
   permissions?: readonly string[];
+  /** gizlet.toml's `desktop_session`; none when left out. */
+  desktop_session?: DesktopSession | null;
   /** A SquashFS root filesystem inside the package, or none. */
   rootfs?: string | null;
   /** A service's kernel capabilities; none when left out or empty. */
@@ -529,6 +531,22 @@ export function manifestMismatches(manifest: Record<string, unknown>, expected: 
   }
   if ((manifest.platform ?? null) !== (expected.platform ?? null)) {
     out.push(`manifest.json has platform ${JSON.stringify(manifest.platform ?? null)}, gizlet.toml says ${JSON.stringify(expected.platform ?? null)}`);
+  }
+  if (manifest.desktop_session !== undefined && manifest.desktop_session !== null) {
+    if (kind !== "app") {
+      out.push(`manifest.json desktop_session is for apps; ${kindArticle(kind)} has none`);
+    } else if (typeof manifest.desktop_session !== "string" || !DESKTOP_SESSIONS.includes(manifest.desktop_session as DesktopSession)) {
+      out.push(`manifest.json desktop_session ${JSON.stringify(manifest.desktop_session)} must be one of ${DESKTOP_SESSIONS.join(", ")}`);
+    } else {
+      if (manifest.desktop_session === "container" && (manifest.rootfs === undefined || manifest.rootfs === null)) {
+        out.push('manifest.json desktop_session "container" requires rootfs');
+      }
+      if (manifest.desktop_session !== (expected.desktop_session ?? null)) {
+        out.push(`manifest.json has desktop_session ${JSON.stringify(manifest.desktop_session)}, gizlet.toml says ${JSON.stringify(expected.desktop_session ?? null)}`);
+      }
+    }
+  } else if ((expected.desktop_session ?? null) !== null) {
+    out.push(`manifest.json has desktop_session ${JSON.stringify(manifest.desktop_session ?? null)}, gizlet.toml says ${JSON.stringify(expected.desktop_session ?? null)}`);
   }
   if (kind !== expected.kind) out.push(`manifest.json is ${kindArticle(kind)}, gizlet.toml says kind ${JSON.stringify(expected.kind)}`);
   // A device reads these from the manifest alone, so its own kind decides what it may declare.
