@@ -159,6 +159,7 @@ import {
   shownVisibility,
   summary,
   VISIBILITIES,
+  publicStoreArt,
   type Channels,
   type GizletRow,
   type ListQuery,
@@ -1003,13 +1004,6 @@ async function requireVideoWriter(
   if (keyAuth.kind === "staff") {
     return fn({ repo: r.key, actor: keyAuth.user.id });
   }
-  if (keyAuth.kind === "check_ownership") {
-    const access = await gizletManageAccess(c.env, pool, keyAuth.user, r);
-    if (!access || (access.kind === "github" && !access.canManage)) {
-      return apiError(c, 403, "forbidden", `you do not have access to manage videos for ${r.key}`);
-    }
-    return fn({ repo: r.key, actor: keyAuth.user.id });
-  }
   const runnerSecret = c.env.QUALITY_RUNNER_TOKEN;
   const supplied = /^Bearer\s+(\S+)$/i.exec(c.req.header("authorization") ?? "")?.[1] ?? "";
   if (runnerSecret && supplied && (await timingSafeTokensEqual(supplied, runnerSecret))) {
@@ -1017,26 +1011,21 @@ async function requireVideoWriter(
   }
   return hostedCall(c, "publish", async (caller) => {
     const u = userOf(caller);
-    // Restrict staff bypass to first-party browser/desktop sessions; device publish tokens
-    // must always pass per-gizlet ownership checks (personal API keys are handled above).
+    // Store preview videos are official-staff only (no self-serve user or developer uploads).
     if (u.via === "browser" || u.via === "desktop") {
       const staffRoles = await rolesOf(u.pool, u.user, c.env.BOOTSTRAP_ADMINS);
       if (staffRoles.includes("admin") || staffRoles.includes("curator")) {
         return fn({ repo: r.key, actor: u.user.id });
       }
     }
-    const access = await gizletManageAccess(c.env, u.pool, u.user, r);
-    if (!access || (access.kind === "github" && !access.canManage)) {
-      throw new HostedProblem(403, "forbidden", `you do not have access to manage videos for ${r.key}`);
-    }
-    return fn({ repo: r.key, actor: u.user.id });
+    throw new HostedProblem(403, "forbidden", "Only official staff (admin or curator) may manage store videos");
   });
 }
 
 api.get(`${GIZLET}/videos`, async (c) => {
   const r = await gizletOr404(c);
   if ("error" in r) return r.error;
-  const videos = await listGizletVideos(c.env, r.gizlet.repo);
+  const videos = await listGizletVideos(c.env, r.gizlet.repo, undefined, publicStoreArt(r.gizlet));
   return c.json({ repo: r.gizlet.repo, video_url: videos[0]?.url ?? null, videos }, 200, noStore);
 });
 

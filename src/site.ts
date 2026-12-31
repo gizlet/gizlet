@@ -50,6 +50,19 @@ export const site = new Hono<App>();
 
 const csp = "default-src 'self'; img-src 'self' https:; script-src 'self' https://static.cloudflareinsights.com/beacon.min.js https://static.cloudflareinsights.com/beacon.min.js/; style-src 'self' 'sha256-UB+6BwcvJA1QlPJM1T0bOr3BDMWCtOYZkG6vNR1IFtA=' 'sha256-jczsp727QLOVi6d1JklgY017UKa+852gQkhePYVmG2c=' 'sha256-PUUDMs74MdddfyVHQrcJX/ynaD1QTColrfgyCMElF7o='; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self' https://github.com";
 
+function siteCsp(env: Env): string {
+  const media = new Set<string>(["'self'"]);
+  for (const host of Object.values(env.STORE_ART_CDNS ?? {})) {
+    if (host && /^[A-Za-z0-9.-]+(?::\d+)?$/.test(host)) media.add(`https://${host}`);
+  }
+  if (env.STORE_ART_ORIGIN) {
+    try {
+      media.add(new URL(env.STORE_ART_ORIGIN).origin);
+    } catch {}
+  }
+  return csp.replace("img-src 'self' https:;", `img-src 'self' https:; media-src ${[...media].join(" ")};`);
+}
+
 const LANG_COOKIE = "lang";
 const DATA_PREFIX = "/_data/";
 
@@ -90,7 +103,7 @@ site.use("*", async (c, next) => {
   const type = c.res.headers.get("content-type") ?? "";
   if (type.startsWith("text/html")) {
     // A page may set its own, such as the player's, which frames a game.
-    if (!c.res.headers.has("content-security-policy")) c.res.headers.set("content-security-policy", csp);
+    if (!c.res.headers.has("content-security-policy")) c.res.headers.set("content-security-policy", siteCsp(c.env));
     c.res.headers.set("x-content-type-options", "nosniff");
     if (!c.res.headers.has("referrer-policy")) c.res.headers.set("referrer-policy", "strict-origin-when-cross-origin");
     c.res.headers.set("content-language", lang);
@@ -430,7 +443,7 @@ site.get("/play/:host{github\\.com|gizlet\\.io}/:owner/:repo", async (c) => {
   const lang = langOf(c);
   const controls = parse<Control[]>(g.controls, []).map((ctl) => ({ button: ctl.button, action: String(localized(ctl.actions, ctl.action, lang)) }));
   c.header("cache-control", "private, max-age=60");
-  c.header("content-security-policy", csp.replace("default-src 'self';", `default-src 'self'; frame-src 'self';`));
+  c.header("content-security-policy", siteCsp(c.env).replace("default-src 'self';", `default-src 'self'; frame-src 'self';`));
   return c.html(playerPage({
     repo: g.repo, name: g.name, tag: g.latest_tag!, entry: pkg.entry,
     icon_url: g.icon ? storeArtUrl(c.env, g, g.latest_tag!, g.icon) : null, controls,

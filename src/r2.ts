@@ -20,7 +20,7 @@ export function newPackageKey(repo: string, tag: string, revision: number, file:
 }
 
 /** Per-upload immutable R2 key for a gizlet preview video (deleted automatically when `<repo>/` is purged). */
-export function videoKey(repo: string, id: string, sha256: string, ext: "mp4" | "webm"): string {
+export function videoKey(repo: string, id: string, sha256: string, ext: "mp4" = "mp4"): string {
   return `${repo}/videos/${id}/${sha256}.${ext}`;
 }
 

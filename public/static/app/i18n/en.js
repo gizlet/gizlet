@@ -549,6 +549,8 @@ export default {
     packages: "Packages",
     packagesText: "Or copy a package to the handheld and run `gizlet install`.",
     screenshots: "Screenshots",
+    videos: "Preview videos",
+    media: "Videos & screenshots",
     about: "About",
     controls: "Controls",
     permissions: "Permissions",

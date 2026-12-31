@@ -143,6 +143,20 @@ HTTP 200
 jsonpath "$.video_url" == "{{video_url_1}}"
 jsonpath "$.videos" count == 2
 
+# Web store detail page & sheet render the MP4 video preview and emit media-src CSP.
+GET {{base}}/github.com/fixture-org/hello-gizlet
+HTTP 200
+[Asserts]
+header "content-security-policy" contains "media-src 'self'"
+body contains "<video class=\"shot gz-hero-video\""
+body contains "{{video_url_1}}"
+
+GET {{base}}/_data/en/github.com/fixture-org/hello-gizlet?view=sheet
+HTTP 200
+[Asserts]
+jsonpath "$.data.video_url" == "{{video_url_1}}"
+jsonpath "$.data.videos" count == 2
+
 # Video download route serves bytes with Range (206 Partial Content).
 GET {{base}}/assets/github.com/fixture-org/hello-gizlet/~videos/{{video_filename_1}}
 Range: bytes=0-7
@@ -249,10 +263,20 @@ Content-Type: video/mp4
 file,fixtures/sample-clip.mp4;
 HTTP 403
 [Asserts]
-jsonpath "$.error.code" == "scope"
+jsonpath "$.error.code" == "forbidden"
 
 POST {{base}}/api/v1/gizlets/github.com/fixture-org/hello-gizlet/videos
 Authorization: Bearer {{publish_key}}
+Content-Type: video/mp4
+file,fixtures/sample-clip.mp4;
+HTTP 403
+[Asserts]
+jsonpath "$.error.code" == "scope"
+
+# Non-staff browser session is also prohibited from uploading store videos.
+POST {{base}}/api/v1/gizlets/github.com/fixture-org/hello-gizlet/videos
+Cookie: better-auth.session_token={{staff_cookie}}
+Origin: {{site}}
 Content-Type: video/mp4
 file,fixtures/sample-clip.mp4;
 HTTP 403
@@ -300,7 +324,7 @@ Content-Type: video/mp4
 file,fixtures/sample-clip.mp4;
 HTTP 401
 
-# Publish-only key held by curator still cannot bypass scope or ownership checks.
+# Publish-only key held by curator still cannot bypass scope checks.
 POST {{base}}/api/v1/runner/quality/report
 Authorization: Bearer {{publish_key}}
 Content-Type: application/json
@@ -315,7 +339,7 @@ Content-Type: video/mp4
 file,fixtures/sample-clip.mp4;
 HTTP 403
 [Asserts]
-jsonpath "$.error.code" == "forbidden"
+jsonpath "$.error.code" == "scope"
 
 # Curator account-scoped Personal API Key succeeds on both quality report and video CRUD.
 POST {{base}}/api/v1/runner/quality/report

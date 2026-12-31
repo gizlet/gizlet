@@ -1,6 +1,7 @@
 /**
- * Store preview videos attached to a gizlet (`gizlet_videos`), stored content-addressed
- * under `<repo>/videos/<sha256>.<ext>` in R2 and served with Range support from `/assets/.../~videos/<file>`.
+ * Store preview videos attached to a gizlet (`gizlet_videos`), curated by official staff,
+ * stored as MP4 (H.264) under `<repo>/videos/<id>-<sha256>.mp4` in R2, and distributed
+ * via Cloudflare Edge (`gizlet.io/assets`) and mirror CDN (`STORE_ART_ORIGIN`, e.g. `dl.gizway.com`).
  */
 import type { Env } from "./env.ts";
 import { pgRead, pgWrite, queryAll, queryOne, withTransaction, type PgExecutor } from "./pg.ts";
@@ -9,7 +10,7 @@ import { videoKey } from "./r2.ts";
 export const MAX_VIDEO_BYTES = 32 * 1024 * 1024;
 export const MIN_VIDEO_BYTES = 16;
 export const MAX_VIDEOS_PER_GIZLET = 8;
-export const VIDEO_FILENAME_RE = /^[0-9a-f-]{36}-[0-9a-f]{16}\.(?:mp4|webm)$/;
+export const VIDEO_FILENAME_RE = /^[0-9a-f-]{36}-[0-9a-f]{16}\.mp4$/;
 export const VIDEO_SOURCE_RE = /^[A-Za-z0-9._-]{1,40}$/;
 export const VIDEO_TAG_RE = /^[A-Za-z0-9._+-]{1,100}$/;
 
@@ -26,8 +27,8 @@ const STILL_IMAGE_BRANDS = new Set([
 ]);
 
 export interface DetectedVideoFormat {
-  ext: "mp4" | "webm";
-  contentType: "video/mp4" | "video/webm";
+  ext: "mp4";
+  contentType: "video/mp4";
 }
 
 export interface GizletVideoRow {
@@ -36,7 +37,7 @@ export interface GizletVideoRow {
   object?: string;
   filename: string;
   sha256: string;
-  content_type: "video/mp4" | "video/webm";
+  content_type: "video/mp4";
   size: number;
   title: string;
   tag: string | null;
@@ -53,7 +54,7 @@ export interface GizletVideoJson {
   url: string;
   filename: string;
   sha256: string;
-  content_type: "video/mp4" | "video/webm";
+  content_type: "video/mp4";
   size: number;
   title: string;
   tag: string | null;
@@ -87,7 +88,7 @@ function hex(buf: ArrayBuffer): string {
   return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-/** Validate video container magic bytes (MP4 ISO-BMFF `ftyp` excluding still-image brands, or WebM EBML). */
+/** Validate MP4 container magic bytes (ISO-BMFF `ftyp`, excluding still-image brands such as AVIF/HEIC). */
 export function detectVideoFormat(bytes: Uint8Array): DetectedVideoFormat | null {
   if (bytes.byteLength < MIN_VIDEO_BYTES) return null;
   // MP4 / ISO Base Media File Format: 4-byte size + 'ftyp' + 4-byte major brand.
@@ -107,27 +108,31 @@ export function detectVideoFormat(bytes: Uint8Array): DetectedVideoFormat | null
     }
     return null;
   }
-  // WebM: EBML header magic 0x1A 0x45 0xDF 0xA3 with 'webm' DocType in the initial header window.
-  if (bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3) {
-    const headLen = Math.min(bytes.byteLength, 128);
-    let ascii = "";
-    for (let i = 4; i < headLen; i++) ascii += String.fromCharCode(bytes[i]!);
-    if (ascii.includes("webm")) {
-      return { ext: "webm", contentType: "video/webm" };
-    }
-  }
   return null;
 }
 
-export function videoUrl(env: Pick<Env, "DL_ORIGIN" | "SITE_ORIGIN">, repo: string, filename: string): string {
-  const base = (env.DL_ORIGIN || `${env.SITE_ORIGIN}/assets`).replace(/\/+$/, "");
+function isPublicVideoGizlet(g: { private?: boolean | number; publish?: boolean | number; visibility: string }): boolean {
+  return !g.private && !!g.publish && (g.visibility === "listed" || g.visibility === "published");
+}
+
+export function videoUrl(
+  env: Pick<Env, "DL_ORIGIN" | "SITE_ORIGIN" | "STORE_ART_ORIGIN">,
+  repo: string,
+  filename: string,
+  isPublic = false,
+): string {
+  const base = ((isPublic && env.STORE_ART_ORIGIN) || env.DL_ORIGIN || `${env.SITE_ORIGIN}/assets`).replace(/\/+$/, "");
   return `${base}/${repo}/~videos/${encodeURIComponent(filename)}`;
 }
 
-function toVideoJson(env: Pick<Env, "DL_ORIGIN" | "SITE_ORIGIN">, row: GizletVideoRow): GizletVideoJson {
+function toVideoJson(
+  env: Pick<Env, "DL_ORIGIN" | "SITE_ORIGIN" | "STORE_ART_ORIGIN">,
+  row: GizletVideoRow,
+  isPublic = false,
+): GizletVideoJson {
   return {
     id: row.id,
-    url: videoUrl(env, row.repo, row.filename),
+    url: videoUrl(env, row.repo, row.filename, isPublic),
     filename: row.filename,
     sha256: row.sha256,
     content_type: row.content_type,
@@ -146,19 +151,21 @@ function toVideoJson(env: Pick<Env, "DL_ORIGIN" | "SITE_ORIGIN">, row: GizletVid
 const PUBLIC_VIDEO_COLS = `id, repo, filename, sha256, content_type, size, title, tag, source, duration_ms, width, height, sort_order, created_at`;
 
 export async function listGizletVideos(
-  env: Pick<Env, "DL_ORIGIN" | "SITE_ORIGIN" | "HYPERDRIVE" | "HYPERDRIVE_READ">,
+  env: Pick<Env, "DL_ORIGIN" | "SITE_ORIGIN" | "STORE_ART_ORIGIN" | "HYPERDRIVE" | "HYPERDRIVE_READ">,
   repo: string,
   exec?: PgExecutor,
+  isPublic = false,
 ): Promise<GizletVideoJson[]> {
   const rows = await queryAll<GizletVideoRow>(
     exec ?? pgRead(env),
     `SELECT ${PUBLIC_VIDEO_COLS}
        FROM gizlet_videos
       WHERE repo = $1
+        AND content_type = 'video/mp4'
       ORDER BY sort_order ASC, created_at ASC, id ASC`,
     [repo],
   );
-  return rows.map((row) => toVideoJson(env, row));
+  return rows.map((row) => toVideoJson(env, row, isPublic));
 }
 
 function cleanOptionalInt(value: number | null | undefined, min: number, max: number): number | null | "invalid" {
@@ -184,7 +191,7 @@ export async function uploadGizletVideo(
   }
   const format = detectVideoFormat(input.bytes);
   if (!format) {
-    return { ok: false, status: 415, code: "unsupported_media_type", message: "Only valid MP4 (video/mp4) and WebM (video/webm) videos are supported" };
+    return { ok: false, status: 415, code: "unsupported_media_type", message: "Only valid MP4 (video/mp4) videos are supported" };
   }
   const title = typeof input.title === "string" ? input.title.replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, 120) : "";
   const source = typeof input.source === "string" && input.source.trim() ? input.source.trim() : "upload";
@@ -229,9 +236,9 @@ export async function uploadGizletVideo(
 
   try {
     const txRes = await withTransaction(env, async (tx) => {
-      const gizlet = await queryOne<{ visibility: string }>(
+      const gizlet = await queryOne<{ visibility: string; publish: boolean | number; private: boolean | number }>(
         tx,
-        "SELECT visibility FROM gizlets WHERE repo = $1 FOR UPDATE",
+        "SELECT visibility, publish, private FROM gizlets WHERE repo = $1 FOR UPDATE",
         [input.repo],
       );
       if (!gizlet) {
@@ -240,6 +247,7 @@ export async function uploadGizletVideo(
       if (gizlet.visibility === "blocked") {
         return { ok: false as const, status: 403 as const, code: "blocked", message: `${input.repo} is blocked` };
       }
+      const isPublic = isPublicVideoGizlet(gizlet);
 
       let removedObjects: string[] = [];
       let inheritedSortOrder: number | null = null;
@@ -315,13 +323,14 @@ export async function uploadGizletVideo(
         `SELECT ${PUBLIC_VIDEO_COLS}
            FROM gizlet_videos
           WHERE repo = $1
+            AND content_type = 'video/mp4'
           ORDER BY sort_order ASC, created_at ASC, id ASC`,
         [input.repo],
       );
       return {
         ok: true as const,
-        video: toVideoJson(env, inserted!),
-        videos: allRows.map((row) => toVideoJson(env, row)),
+        video: toVideoJson(env, inserted!, isPublic),
+        videos: allRows.map((row) => toVideoJson(env, row, isPublic)),
         removedObjects,
       };
     });
@@ -363,7 +372,11 @@ export async function updateGizletVideo(
     return { ok: false, status: 400, code: "bad_request", message: "sort_order must be an integer between 0 and 10000" };
   }
   return withTransaction(env, async (tx) => {
-    await queryOne(tx, "SELECT repo FROM gizlets WHERE repo = $1 FOR UPDATE", [repo]);
+    const gizlet = await queryOne<{ visibility: string; publish: boolean | number; private: boolean | number }>(
+      tx,
+      "SELECT visibility, publish, private FROM gizlets WHERE repo = $1 FOR UPDATE",
+      [repo],
+    );
     const updated = await queryOne<GizletVideoRow>(
       tx,
       `UPDATE gizlet_videos
@@ -376,10 +389,11 @@ export async function updateGizletVideo(
     if (!updated) {
       return { ok: false as const, status: 404 as const, code: "video_not_found", message: `Video ${id} was not found` };
     }
-    const videos = await listGizletVideos(env, repo, tx);
+    const isPublic = gizlet ? isPublicVideoGizlet(gizlet) : false;
+    const videos = await listGizletVideos(env, repo, tx, isPublic);
     return {
       ok: true as const,
-      video: toVideoJson(env, updated),
+      video: toVideoJson(env, updated, isPublic),
       video_url: videos[0]?.url ?? null,
       videos,
     };
@@ -392,7 +406,11 @@ export async function deleteGizletVideo(
   id: string,
 ): Promise<VideoWriteResult<{ deleted: string; video_url: string | null; videos: GizletVideoJson[] }>> {
   const res = await withTransaction(env, async (tx) => {
-    await queryOne(tx, "SELECT repo FROM gizlets WHERE repo = $1 FOR UPDATE", [repo]);
+    const gizlet = await queryOne<{ visibility: string; publish: boolean | number; private: boolean | number }>(
+      tx,
+      "SELECT visibility, publish, private FROM gizlets WHERE repo = $1 FOR UPDATE",
+      [repo],
+    );
     const deleted = await queryOne<{ object: string }>(
       tx,
       "DELETE FROM gizlet_videos WHERE repo = $1 AND id = $2 RETURNING object",
@@ -401,7 +419,8 @@ export async function deleteGizletVideo(
     if (!deleted) {
       return { ok: false as const, status: 404 as const, code: "video_not_found", message: `Video ${id} was not found` };
     }
-    const videos = await listGizletVideos(env, repo, tx);
+    const isPublic = gizlet ? isPublicVideoGizlet(gizlet) : false;
+    const videos = await listGizletVideos(env, repo, tx, isPublic);
     return {
       ok: true as const,
       removedObject: deleted.object,
