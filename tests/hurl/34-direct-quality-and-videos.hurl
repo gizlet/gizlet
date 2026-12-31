@@ -187,3 +187,202 @@ jsonpath "$.videos" count == 0
 
 GET {{base}}/assets/github.com/fixture-org/hello-gizlet/~videos/{{video_filename_1}}
 HTTP 404
+
+# ── Personal API Key staff authentication (account scope + admin/curator role) ──
+POST {{base}}/api/v1/auth/sign-up/email
+Origin: {{site}}
+{"email":"qa-staff-{{run}}@example.test","name":"QA Staff","password":"fixture password for tests"}
+HTTP 200
+
+GET {{base}}/api/v1/dev/mail?to=qa-staff-{{run}}@example.test
+HTTP 200
+[Captures]
+verify_staff: jsonpath "$.link" regex "token=([^&]+)"
+
+GET {{base}}/api/v1/auth/verify-email?token={{verify_staff}}&callbackURL=%2Faccount
+HTTP 302
+[Captures]
+staff_cookie: cookie "better-auth.session_token"
+
+GET {{base}}/api/v1/me
+Cookie: better-auth.session_token={{staff_cookie}}
+HTTP 200
+[Captures]
+staff_id: jsonpath "$.user.id"
+
+POST {{base}}/api/v1/me/api-keys
+Cookie: better-auth.session_token={{staff_cookie}}
+Origin: {{site}}
+{"name":"QA Account Key","scopes":["account"]}
+HTTP 201
+[Captures]
+account_key: jsonpath "$.key"
+
+POST {{base}}/api/v1/me/api-keys
+Cookie: better-auth.session_token={{staff_cookie}}
+Origin: {{site}}
+{"name":"QA Publish Key","scopes":["publish"]}
+HTTP 201
+[Captures]
+publish_key: jsonpath "$.key"
+
+# Non-staff user is denied on quality report and non-owned gizlet videos.
+POST {{base}}/api/v1/runner/quality/report
+Authorization: Bearer {{account_key}}
+Content-Type: application/json
+{"repo":"github.com/fixture-org/hello-gizlet","tag":"v0.2.0","track":"deep_ai","score":80,"dry_run":true}
+HTTP 403
+[Asserts]
+jsonpath "$.error.code" == "forbidden"
+
+POST {{base}}/api/v1/runner/quality/report
+Authorization: Bearer {{publish_key}}
+Content-Type: application/json
+{"repo":"github.com/fixture-org/hello-gizlet","tag":"v0.2.0","track":"deep_ai","score":80,"dry_run":true}
+HTTP 403
+[Asserts]
+jsonpath "$.error.code" == "scope"
+
+POST {{base}}/api/v1/gizlets/github.com/fixture-org/hello-gizlet/videos
+Authorization: Bearer {{account_key}}
+Content-Type: video/mp4
+file,fixtures/sample-clip.mp4;
+HTTP 403
+[Asserts]
+jsonpath "$.error.code" == "scope"
+
+POST {{base}}/api/v1/gizlets/github.com/fixture-org/hello-gizlet/videos
+Authorization: Bearer {{publish_key}}
+Content-Type: video/mp4
+file,fixtures/sample-clip.mp4;
+HTTP 403
+[Asserts]
+jsonpath "$.error.code" == "forbidden"
+
+# Editor role is not permitted on quality runner routes.
+PUT {{base}}/api/v1/dev/users/{{staff_id}}/roles/editor
+HTTP 200
+
+POST {{base}}/api/v1/runner/quality/report
+Authorization: Bearer {{account_key}}
+Content-Type: application/json
+{"repo":"github.com/fixture-org/hello-gizlet","tag":"v0.2.0","track":"deep_ai","score":80,"dry_run":true}
+HTTP 403
+[Asserts]
+jsonpath "$.error.code" == "forbidden"
+
+DELETE {{base}}/api/v1/dev/users/{{staff_id}}/roles/editor
+HTTP 200
+
+# Grant curator role: ambient cookies are ignored on runner routes and invalid keys never fall back to cookies.
+PUT {{base}}/api/v1/dev/users/{{staff_id}}/roles/curator
+HTTP 200
+
+POST {{base}}/api/v1/runner/quality/report
+Cookie: better-auth.session_token={{staff_cookie}}
+Content-Type: application/json
+{"repo":"github.com/fixture-org/hello-gizlet","tag":"v0.2.0","track":"deep_ai","score":85,"dry_run":true}
+HTTP 401
+[Asserts]
+jsonpath "$.error.code" == "unauthorized"
+
+POST {{base}}/api/v1/runner/quality/report
+Authorization: Bearer gzk_unknown_invalid_key
+Cookie: better-auth.session_token={{staff_cookie}}
+Content-Type: application/json
+{"repo":"github.com/fixture-org/hello-gizlet","tag":"v0.2.0","track":"deep_ai","score":85,"dry_run":true}
+HTTP 401
+
+POST {{base}}/api/v1/gizlets/github.com/fixture-org/hello-gizlet/videos
+Authorization: Bearer gzk_unknown_invalid_key
+Cookie: better-auth.session_token={{staff_cookie}}
+Content-Type: video/mp4
+file,fixtures/sample-clip.mp4;
+HTTP 401
+
+# Publish-only key held by curator still cannot bypass scope or ownership checks.
+POST {{base}}/api/v1/runner/quality/report
+Authorization: Bearer {{publish_key}}
+Content-Type: application/json
+{"repo":"github.com/fixture-org/hello-gizlet","tag":"v0.2.0","track":"deep_ai","score":85,"dry_run":true}
+HTTP 403
+[Asserts]
+jsonpath "$.error.code" == "scope"
+
+POST {{base}}/api/v1/gizlets/github.com/fixture-org/hello-gizlet/videos
+Authorization: Bearer {{publish_key}}
+Content-Type: video/mp4
+file,fixtures/sample-clip.mp4;
+HTTP 403
+[Asserts]
+jsonpath "$.error.code" == "forbidden"
+
+# Curator account-scoped Personal API Key succeeds on both quality report and video CRUD.
+POST {{base}}/api/v1/runner/quality/report
+Authorization: Bearer {{account_key}}
+Content-Type: application/json
+{
+  "repo": "github.com/fixture-org/hello-gizlet",
+  "tag": "v0.2.0",
+  "track": "deep_ai",
+  "score": 86,
+  "judger_name": "奈奈酱",
+  "dry_run": true
+}
+HTTP 201
+[Asserts]
+jsonpath "$.applied" == true
+jsonpath "$.track" == "deep_ai"
+jsonpath "$.score" == 86
+jsonpath "$.grade" == "B"
+
+POST {{base}}/api/v1/gizlets/github.com/fixture-org/hello-gizlet/videos?title=Staff+Key+Clip&source=deep_ai
+Authorization: Bearer {{account_key}}
+Content-Type: video/mp4
+file,fixtures/sample-clip.mp4;
+HTTP 201
+[Captures]
+staff_video_id: jsonpath "$.video.id"
+[Asserts]
+jsonpath "$.video.title" == "Staff Key Clip"
+
+PATCH {{base}}/api/v1/gizlets/github.com/fixture-org/hello-gizlet/videos/{{staff_video_id}}
+Authorization: Bearer {{account_key}}
+Content-Type: application/json
+{"title":"Staff Key Clip Updated"}
+HTTP 200
+[Asserts]
+jsonpath "$.video.title" == "Staff Key Clip Updated"
+
+DELETE {{base}}/api/v1/gizlets/github.com/fixture-org/hello-gizlet/videos/{{staff_video_id}}
+Authorization: Bearer {{account_key}}
+HTTP 200
+[Asserts]
+jsonpath "$.videos" count == 0
+
+# Switching to admin works, and removing all staff roles immediately revokes access.
+DELETE {{base}}/api/v1/dev/users/{{staff_id}}/roles/curator
+HTTP 200
+
+PUT {{base}}/api/v1/dev/users/{{staff_id}}/roles/admin
+HTTP 200
+
+POST {{base}}/api/v1/runner/quality/report
+Authorization: Bearer {{account_key}}
+Content-Type: application/json
+{"repo":"github.com/fixture-org/hello-gizlet","tag":"v0.2.0","track":"device_perf","score":82,"dry_run":true}
+HTTP 201
+[Asserts]
+jsonpath "$.applied" == true
+jsonpath "$.track" == "device_perf"
+
+DELETE {{base}}/api/v1/dev/users/{{staff_id}}/roles/admin
+HTTP 200
+
+POST {{base}}/api/v1/runner/quality/report
+Authorization: Bearer {{account_key}}
+Content-Type: application/json
+{"repo":"github.com/fixture-org/hello-gizlet","tag":"v0.2.0","track":"device_perf","score":82,"dry_run":true}
+HTTP 403
+[Asserts]
+jsonpath "$.error.code" == "forbidden"
