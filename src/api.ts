@@ -181,7 +181,7 @@ import { channelState, ensureGizlet, indexRelease, isDeletedGizlet, pickInstallR
 import { isRole, rolesOf, setRole } from "./roles";
 import { MARKS, ratingAverage, rescore, type Mark } from "./score";
 import { HOSTED_HOST, hostedRef, isHostedKey, pagePath, parseRepoAddress, refOfKey, repoRef, type RepoRef } from "./repo";
-import { canonicalCategory, GENRES, INSTALLER, LAUNCHER } from "./categories";
+import { canonicalCategory, GENRES, LAUNCHER } from "./categories";
 import { getPlatformIds, listPlatforms } from "./platforms";
 import { CATEGORIES, CHANNELS, DISCOVERY_KINDS, IndexError, KINDS, parseSplitBody, parseSplitQuery, storedSpec, type Category, type Channel, type GamePlatform, type Kind, type Tier } from "./schema";
 import { asJson, fromMs, isGizletDeletedError, isPgCode, pgRead, pgWrite, queryAll, queryExec, queryOne, toMs, withTransaction } from "./pg";
@@ -656,7 +656,7 @@ api.get("/api/v1/gizlets", async (c) => {
       : undefined;
   if (sort && !LIST_SORTS.includes(sort)) return apiError(c, 400, "bad_request", `sort must be ${LIST_SORTS.join(", ")}`);
   if (scope !== "device" && scope !== "web") return apiError(c, 400, "bad_request", "scope must be device or web");
-  const apiCategories = [...CATEGORIES, LAUNCHER.id, INSTALLER.id] as const;
+  const apiCategories = [...CATEGORIES, LAUNCHER.id] as const;
   if (category && !apiCategories.includes(canonicalCategory(category) as (typeof apiCategories)[number])) {
     return apiError(c, 400, "bad_request", `category must be one of ${apiCategories.join(", ")}`);
   }
@@ -677,9 +677,6 @@ api.get("/api/v1/gizlets", async (c) => {
   if (repos && (repos.length > 24 || repos.some((key) => refOfKey(key)?.key !== key))) {
     return apiError(c, 400, "bad_request", "repo must be a canonical gizlet key, up to 24 per request");
   }
-  const asksInstaller = category === INSTALLER.id || Boolean(genres?.includes(INSTALLER));
-  const asksLauncher = category === LAUNCHER.id || Boolean(genres?.includes(LAUNCHER));
-  const excludeGenres = scope === "web" && !asksInstaller && !asksLauncher && !repos ? [INSTALLER] : undefined;
   const query: ListQuery = {
     q,
     repos,
@@ -696,7 +693,6 @@ api.get("/api/v1/gizlets", async (c) => {
     sort: effectiveSort,
     scope,
     genres,
-    excludeGenres,
     channel: listChannel(channel),
     hosted: c.req.query("hosted") === "1",
     maxSplit: scope === "device" ? parseSplitQuery(c.req.query("split")) : undefined,

@@ -208,15 +208,15 @@ test("gizlet.toml: permissions, for apps only, each once", () => {
   assert.ok(!sameSpec(JSON.stringify(none), parseGizletToml(`permissions = ["apps.read"]\n${minimal}`)), "adding permissions is a change");
 });
 
-test("gizlet.toml: installer is a subcategory of apps and accepts assets.scan + store.install", () => {
-  const installer = parseGizletToml(
-    `category = "app"\nsubcategories = ["installer"]\nplatform = "native"\npermissions = ["apps.read", "apps.launch", "assets.scan", "store.install"]\n${minimal}`,
+test("gizlet.toml: apps accept assets.scan + store.install and reject retired installer subcategory", () => {
+  const utility = parseGizletToml(
+    `category = "app"\nsubcategories = ["utility"]\nplatform = "native"\npermissions = ["apps.read", "apps.launch", "assets.scan", "store.install"]\n${minimal}`,
   );
-  assert.deepEqual(installer.tags, ["installer"]);
-  assert.equal(installer.category, "app");
-  assert.equal(installer.platform, "native");
-  assert.deepEqual(installer.permissions, ["apps.read", "apps.launch", "assets.scan", "store.install"]);
-  assert.deepEqual(parseGizletToml(`category = "app"\ntags = ["installers"]\n${minimal}`).tags, ["installer"]);
+  assert.deepEqual(utility.tags, ["utility"]);
+  assert.equal(utility.category, "app");
+  assert.equal(utility.platform, "native");
+  assert.deepEqual(utility.permissions, ["apps.read", "apps.launch", "assets.scan", "store.install"]);
+  assert.throws(() => parseGizletToml(`category = "app"\nsubcategories = ["installer"]\n${minimal}`), /installer/);
   assert.throws(() => parseGizletToml(`category = "game"\nsubcategories = ["installer"]\n${minimal}`), /installer/);
   assert.throws(() => parseGizletToml(`kind = "service"\nsubcategories = ["installer"]\n${minimal}`), /installer/);
   // Existing portmaster packages remain valid in the schema.

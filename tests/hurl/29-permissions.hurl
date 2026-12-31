@@ -100,3 +100,75 @@ HTTP 422
 [Asserts]
 jsonpath "$.error.code" == "invalid_index"
 jsonpath "$.error.message" contains "permissions are for apps"
+
+# assets.scan and store.install permissions work on regular apps and render localized descriptions.
+GET {{base}}/api/v1/gizlets/github.com/fixture-org/assets-tool
+HTTP 200
+
+GET {{base}}/api/v1/gizlets/github.com/fixture-org/assets-tool/releases/v1.0.0
+[Options]
+retry: 40
+retry-interval: 250ms
+HTTP 200
+[Asserts]
+jsonpath "$.status" == "ready"
+jsonpath "$.warnings" count == 0
+
+GET {{base}}/api/v1/gizlets/github.com/fixture-org/assets-tool
+HTTP 200
+[Asserts]
+jsonpath "$.kind" == "app"
+jsonpath "$.category" == "app"
+jsonpath "$.tags[0]" == "utility"
+jsonpath "$.permissions" count == 4
+jsonpath "$.permissions[2]" == "assets.scan"
+jsonpath "$.permissions[3]" == "store.install"
+
+GET {{base}}/github.com/fixture-org/assets-tool?lang=en
+HTTP 200
+[Asserts]
+xpath "count(//ul[@class='gz-permissions']/li)" == 4
+xpath "string(//ul[@class='gz-permissions']/li[3]/span[@class='gz-permission'])" == "Scan local game and ROM indexes"
+xpath "string(//ul[@class='gz-permissions']/li[3]/code)" == "assets.scan"
+xpath "string(//ul[@class='gz-permissions']/li[4]/span[@class='gz-permission'])" == "Request Store package installs"
+xpath "string(//ul[@class='gz-permissions']/li[4]/code)" == "store.install"
+
+GET {{base}}/github.com/fixture-org/assets-tool?lang=zh-CN
+HTTP 200
+[Asserts]
+xpath "string(//ul[@class='gz-permissions']/li[3]/span[@class='gz-permission'])" == "扫描本地游戏与 ROM 索引"
+xpath "string(//ul[@class='gz-permissions']/li[4]/span[@class='gz-permission'])" == "请求从商店安装应用包"
+
+GET {{base}}/github.com/fixture-org/assets-tool?lang=zh-TW
+HTTP 200
+[Asserts]
+xpath "string(//ul[@class='gz-permissions']/li[3]/span[@class='gz-permission'])" == "掃描本機遊戲與 ROM 索引"
+xpath "string(//ul[@class='gz-permissions']/li[4]/span[@class='gz-permission'])" == "請求從商店安裝應用程式包"
+
+GET {{base}}/github.com/fixture-org/assets-tool?lang=ja
+HTTP 200
+[Asserts]
+xpath "string(//ul[@class='gz-permissions']/li[3]/span[@class='gz-permission'])" == "ローカルのゲーム・ROM 索引をスキャン"
+xpath "string(//ul[@class='gz-permissions']/li[4]/span[@class='gz-permission'])" == "ストアからのパッケージ導入を要求"
+
+# Retired installer shelf is rejected on category=, returns empty on legacy tag=installer, and PortMaster is omitted from Explore UI.
+GET {{base}}/api/v1/gizlets?category=installer&limit=10
+HTTP 400
+
+GET {{base}}/api/v1/gizlets?category=app&tag=installer&limit=10
+HTTP 200
+[Asserts]
+jsonpath "$.gizlets" count == 0
+
+GET {{base}}/_data/en/explore
+HTTP 200
+[Asserts]
+jsonpath "$.data.platforms[?(@.id == 'portmaster')]" not exists
+jsonpath "$.data.gamePlatforms[?(@.id == 'portmaster')]" not exists
+jsonpath "$.data.genres.app[?(@.id == 'installer')]" not exists
+
+GET {{base}}/explore?kind=app&category=game&lang=en
+HTTP 200
+[Asserts]
+xpath "count(//nav[contains(@class,'explore-platforms')]//a[@data-platform='portmaster'])" == 0
+xpath "count(//nav[contains(@class,'explore-categories')]//a[contains(@href,'category=installer')])" == 0
