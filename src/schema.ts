@@ -366,6 +366,8 @@ export interface GizletToml {
    * gizlet.toml's order. Left out when none, so releases indexed before it keep the same spec.
    */
   permissions?: Permission[];
+  /** Optional Linux desktop session host mode (`"guarded"` or `"container"`); only for `kind = "app"`. */
+  desktop_session?: DesktopSession;
   /** Optional runtime platform (`native`, `port`, `portmaster`, `nes`, ...); only for `kind = "app"`. */
   platform?: GamePlatform;
 }
@@ -373,6 +375,10 @@ export interface GizletToml {
 /** What an app may declare in `background`: only `audio`. Services always run in the background. */
 export const BACKGROUNDS = ["audio"] as const;
 export type Background = (typeof BACKGROUNDS)[number];
+
+/** Linux desktop session host modes an app may opt into on Gizlet OS. */
+export const DESKTOP_SESSIONS = ["guarded", "container"] as const;
+export type DesktopSession = (typeof DESKTOP_SESSIONS)[number];
 
 /**
  * What an app may declare in `permissions` (docs/gizlet-toml.md#permissions): installed apps, starting
@@ -878,7 +884,17 @@ export function isPackagePath(s: string): boolean {
   return s.length > 0 && s.length <= 200 && !/[\\:\0]/.test(s) && s.split("/").every((p) => p !== "" && p !== "." && p !== "..");
 }
 
-const FIELDS = ["id", "name", "names", "version", "description", "descriptions", "kind", "category", "subcategories", "tags", "color", "license", "runtime", "publish", "web_play", "links", "icon", "cover", "pattern", "screenshots", "about", "controls", "assets", "packages", "hosted", "background", "permissions", "platform"] as const;
+const FIELDS = ["id", "name", "names", "version", "description", "descriptions", "kind", "category", "subcategories", "tags", "color", "license", "runtime", "publish", "web_play", "links", "icon", "cover", "pattern", "screenshots", "about", "controls", "assets", "packages", "hosted", "background", "permissions", "desktop_session", "platform"] as const;
+
+/** `desktop_session`: `"guarded"` or `"container"`, only for an app. Undefined when left out. */
+function parseDesktopSession(v: unknown, kind: unknown): DesktopSession | undefined {
+  if (v === undefined) return undefined;
+  if (kind !== "app") throw new IndexError(`desktop_session is for apps; a ${kind} has none`);
+  if (typeof v !== "string" || !DESKTOP_SESSIONS.includes(v as DesktopSession)) {
+    throw new IndexError(`desktop_session must be one of ${DESKTOP_SESSIONS.join(", ")}`);
+  }
+  return v as DesktopSession;
+}
 
 /** `permissions`: a list of PERMISSIONS, each at most once, and only for an app. Empty when left out. */
 function parsePermissions(v: unknown, kind: unknown): Permission[] {
@@ -998,9 +1014,13 @@ export function parseSpec(o: Table, opts?: ParseGizletOptions): GizletToml {
   if (typeof publish !== "boolean") throw new IndexError("publish must be true or false");
   const background = parseBackground(o.background, kind);
   const permissions = parsePermissions(o.permissions, kind);
+  const desktop_session = parseDesktopSession(o.desktop_session, kind);
   // The Launchers shelf lists only apps a profile can actually choose as its home screen.
   if (tags.includes(LAUNCHER.id) && !permissions.some((p) => (LAUNCHER_PERMISSIONS as readonly string[]).includes(p))) {
     throw new IndexError(`subcategories "launcher" needs permissions with ${LAUNCHER_PERMISSIONS.join(" or ")}: without them Gizlet OS cannot use the app as a home screen`);
+  }
+  if (desktop_session === "container" && tags.includes(LAUNCHER.id)) {
+    throw new IndexError('desktop_session "container" cannot use the "launcher" subcategory; use "guarded" for a custom desktop launcher');
   }
   const about = langMap(o.about, "about", 200);
   for (const [k, p] of Object.entries(about)) {
@@ -1138,6 +1158,9 @@ export function parseSpec(o: Table, opts?: ParseGizletOptions): GizletToml {
     }
     const privilege = privilegeProblem(kind as Kind, p, `${f}.`);
     if (privilege) throw new IndexError(privilege);
+    if (desktop_session === "container" && p.rootfs === undefined) {
+      throw new IndexError(`${f}.rootfs is required when desktop_session = "container"`);
+    }
     const s3 = schema3PackageProblem(kind as Kind, p, `${f}.`);
     if (s3) throw new IndexError(s3);
     let pkgAssets: string[] | undefined;
@@ -1248,6 +1271,7 @@ export function parseSpec(o: Table, opts?: ParseGizletOptions): GizletToml {
     ...(hosted ? { hosted } : {}),
     ...(background.length ? { background } : {}),
     ...(permissions.length ? { permissions } : {}),
+    ...(desktop_session ? { desktop_session } : {}),
     ...(platform ? { platform } : {}),
   };
 }

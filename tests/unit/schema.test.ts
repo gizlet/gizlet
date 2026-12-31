@@ -208,6 +208,32 @@ test("gizlet.toml: permissions, for apps only, each once", () => {
   assert.ok(!sameSpec(JSON.stringify(none), parseGizletToml(`permissions = ["apps.read"]\n${minimal}`)), "adding permissions is a change");
 });
 
+test("gizlet.toml: desktop_session, for apps only, container requires rootfs and cannot be a launcher", () => {
+  const withRootfs = `${minimal}\nrootfs = "desktop.sqfs"`;
+  assert.equal(parseGizletToml(`desktop_session = "guarded"\n${minimal}`).desktop_session, "guarded");
+  assert.equal(parseGizletToml(`desktop_session = "container"\n${withRootfs}`).desktop_session, "container");
+  assert.equal(
+    parseGizletToml(`desktop_session = "guarded"\nsubcategories = ["launcher"]\npermissions = ["apps.read", "apps.launch"]\n${minimal}`).desktop_session,
+    "guarded",
+  );
+  const none = parseGizletToml(minimal);
+  assert.ok(!("desktop_session" in none), "left out when not declared");
+  assert.ok(sameSpec(JSON.stringify(none), none), "a release without desktop_session is not indexed again");
+  assert.ok(!sameSpec(JSON.stringify(none), parseGizletToml(`desktop_session = "guarded"\n${minimal}`)), "adding desktop_session is a change");
+  assert.throws(() => parseGizletToml(`desktop_session = "container"\n${minimal}`), /packages\[0\]\.rootfs is required when desktop_session = "container"/);
+  assert.throws(
+    () => parseGizletToml(`desktop_session = "container"\nsubcategories = ["launcher"]\npermissions = ["apps.read", "apps.launch"]\n${withRootfs}`),
+    /desktop_session "container" cannot use the "launcher" subcategory/,
+  );
+  assert.throws(() => parseGizletToml(`desktop_session = "xfce"\n${minimal}`), /desktop_session must be one of guarded, container/);
+  assert.throws(() => parseGizletToml(`desktop_session = true\n${minimal}`), /desktop_session must be one of guarded, container/);
+  assert.throws(() => parseGizletToml(`kind = "service"\ndesktop_session = "guarded"\n${minimal}`), /desktop_session is for apps; a service has none/);
+  assert.throws(
+    () => parseGizletToml(`kind = "runtime"\ndesktop_session = "container"\n${withRootfs}`),
+    /desktop_session is for apps; a runtime has none/,
+  );
+});
+
 test("gizlet.toml: apps accept assets.scan + store.install and reject retired installer subcategory", () => {
   const utility = parseGizletToml(
     `category = "app"\nsubcategories = ["utility"]\nplatform = "native"\npermissions = ["apps.read", "apps.launch", "assets.scan", "store.install"]\n${minimal}`,
