@@ -18,6 +18,35 @@ export const message = (text) => {
   document.querySelector("#message").textContent = text;
 };
 
+/** Seconds until a rate-limited request may be retried, from `X-Retry-After` or `Retry-After`. */
+export function retryAfterSeconds(headers) {
+  const raw = headers?.get?.("x-retry-after") ?? headers?.get?.("retry-after");
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (/^\d+$/.test(trimmed)) {
+    const seconds = Number(trimmed);
+    return Number.isFinite(seconds) && seconds > 0 ? seconds : null;
+  }
+  const at = Date.parse(trimmed);
+  if (Number.isNaN(at)) return null;
+  const seconds = Math.ceil((at - Date.now()) / 1000);
+  return seconds > 0 ? seconds : null;
+}
+
+/** Localized 429 message naming the real wait from `retryAfter`, or null when unavailable. */
+export function rateLimitMessage(seconds, messages = t) {
+  if (!seconds || !messages?.rateLimitWait) return null;
+  if (seconds < 60) {
+    const forms = messages.rateLimitWait.seconds;
+    const template = seconds === 1 ? forms?.one : forms?.other;
+    return template ? fmt(template, { n: seconds }) : null;
+  }
+  const minutes = Math.ceil(seconds / 60);
+  const forms = messages.rateLimitWait.minutes;
+  const template = minutes === 1 ? forms?.one : forms?.other;
+  return template ? fmt(template, { n: minutes }) : null;
+}
+
 export async function call(path, body) {
   const res = await fetch(`/api/v1/auth${path}`, {
     method: body === undefined ? "GET" : "POST",
@@ -28,9 +57,17 @@ export async function call(path, body) {
   const data = await res.json().catch(() => null);
   if (!res.ok) {
     const code = data?.code ?? data?.error ?? (res.status === 429 ? "TOO_MANY_REQUESTS" : null);
-    const err = new Error(t.errors?.[code] ?? data?.message ?? data?.error_description ?? fmt(t.requestFailed, { status: res.status }));
+    const retryAfter = res.status === 429 ? retryAfterSeconds(res.headers) : null;
+    const text =
+      (retryAfter !== null ? rateLimitMessage(retryAfter) : null) ??
+      t.errors?.[code] ??
+      data?.message ??
+      data?.error_description ??
+      fmt(t.requestFailed, { status: res.status });
+    const err = new Error(text);
     err.status = res.status;
     err.code = code;
+    if (retryAfter !== null) err.retryAfter = retryAfter;
     throw err;
   }
   return data;

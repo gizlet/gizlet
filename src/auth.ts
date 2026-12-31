@@ -64,6 +64,23 @@ export const PUBLISH_CLIENT = "gizlet-publish";
 /** A gizlet-publish session unused for this long is signed out. */
 export const PUBLISH_IDLE_MS = 90 * 24 * 60 * 60 * 1000;
 
+/**
+ * Custom rate-limit rules for OAuth device authorization endpoints.
+ *
+ * - `/device`: Better Auth's plugin defaults to `{ window: expiresIn (900s), max: 5 }`. An 8-char
+ *   base32 user code has 32^8 (~1.1e12) combinations, so 30 requests per 60 s keeps brute-force
+ *   infeasible while preventing 15-minute lockouts on typos, retries, or shared NATs.
+ * - `/device/token`: Better Auth's DB limiter resets a bucket only after `window` seconds of
+ *   inactivity. With `interval: "5s"` and `expiresIn: "15m"`, a polling device never idles past the
+ *   default 10 s window (180 polls/device) and would hit default `max: 100` at ~8.3 min; 600 covers
+ *   3+ devices behind one NAT for the full 15 m while RFC 8628 `pollingInterval` (`slow_down`)
+ *   throttles each individual device code.
+ */
+export const DEVICE_RATE_LIMITS = {
+  "/device": { window: 60, max: 30 },
+  "/device/token": { window: 10, max: 600 },
+} as const;
+
 /** Return path for /device after sign-in: keeps only `user_code`, dropping stray query parameters. */
 export function deviceNextPath(userCode: string): string {
   return userCode ? `/device?${new URLSearchParams({ user_code: userCode })}` : "/device";
@@ -431,7 +448,14 @@ export function authOptions(
         else await update;
       }),
     },
-    rateLimit: { enabled: true, storage: "database" },
+    rateLimit: {
+      enabled: true,
+      storage: "database",
+      customRules: {
+        "/device": { ...DEVICE_RATE_LIMITS["/device"] },
+        "/device/token": { ...DEVICE_RATE_LIMITS["/device/token"] },
+      },
+    },
     advanced: {
       // Cookies for gizlet.io and its subdomains; devices use bearer tokens instead.
       crossSubDomainCookies: site.hostname === "localhost" || site.hostname === "127.0.0.1" ? { enabled: false } : { enabled: true, domain: site.hostname },

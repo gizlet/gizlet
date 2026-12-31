@@ -333,3 +333,165 @@ test("login and reset-password views render forgot-password link and all three r
     assert.doesNotMatch(confirmHtml, /id="reset-request"/, lang);
   }
 });
+
+test("device auth rate limits override plugin 5/15m on /device and allow full 15m polling on /device/token", async () => {
+  const { betterAuth } = await import("better-auth");
+  const { authOptions, DEVICE_RATE_LIMITS } = await import("../../src/auth.ts");
+  const { createTestPg } = await import("./pg-test.ts");
+
+  const env = {
+    SITE_ORIGIN: "https://gizlet.io",
+    GITHUB_API: "https://api.github.com",
+    BETTER_AUTH_SECRET: "x".repeat(32),
+    MAIL_FROM: "Gizlet <hello@gizlet.io>",
+  };
+  const opts = authOptions(env, {} as never);
+  assert.deepEqual(opts.rateLimit?.customRules?.["/device"], DEVICE_RATE_LIMITS["/device"]);
+  assert.deepEqual(opts.rateLimit?.customRules?.["/device/token"], DEVICE_RATE_LIMITS["/device/token"]);
+
+  const db = await createTestPg();
+  try {
+    const auth = betterAuth(authOptions(env, db.pool));
+    for (let i = 1; i <= DEVICE_RATE_LIMITS["/device"].max; i++) {
+      const res = await auth.handler(
+        new Request("https://gizlet.io/api/v1/auth/device?user_code=NOTACODE", {
+          headers: { "x-gizlet-resolved-ip": "203.0.113.55" },
+        }),
+      );
+      assert.equal(res.status, 400, `GET /device attempt ${i}`);
+    }
+    const blocked = await auth.handler(
+      new Request("https://gizlet.io/api/v1/auth/device?user_code=NOTACODE", {
+        headers: { "x-gizlet-resolved-ip": "203.0.113.55" },
+      }),
+    );
+    assert.equal(blocked.status, 429);
+    const retryAfter = Number(blocked.headers.get("x-retry-after"));
+    assert.ok(Number.isInteger(retryAfter) && retryAfter >= 1 && retryAfter <= DEVICE_RATE_LIMITS["/device"].window, `retryAfter=${retryAfter}`);
+
+    // Default Better Auth max is 100 per 10 s inactivity window; 5 s polling over 15 m needs 180+ without 429.
+    for (let i = 1; i <= 105; i++) {
+      const res = await auth.handler(
+        new Request("https://gizlet.io/api/v1/auth/device/token", {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-gizlet-resolved-ip": "203.0.113.56" },
+          body: JSON.stringify({
+            grant_type: "urn:ietf:params:oauth:grant-type:device_code",
+            device_code: "missing-device-code",
+            client_id: "gizlet-os",
+          }),
+        }),
+      );
+      assert.equal(res.status, 400, `POST /device/token poll ${i}`);
+    }
+  } finally {
+    await db.close();
+  }
+});
+
+test("retryAfterSeconds parses numeric seconds and HTTP-dates and ignores invalid values", async () => {
+  // @ts-expect-error: the browser module has no type declarations.
+  const { retryAfterSeconds } = (await import("../../public/static/app/auth.js")) as {
+    retryAfterSeconds: (headers: Headers | null | undefined) => number | null;
+  };
+  assert.equal(retryAfterSeconds(new Headers({ "x-retry-after": "45" })), 45);
+  assert.equal(retryAfterSeconds(new Headers({ "retry-after": " 120 " })), 120);
+  assert.equal(retryAfterSeconds(new Headers({ "x-retry-after": "12", "retry-after": "90" })), 12);
+  const futureDate = new Date(Date.now() + 90_000).toUTCString();
+  const parsedDate = retryAfterSeconds(new Headers({ "retry-after": futureDate }));
+  assert.ok(parsedDate !== null && parsedDate >= 85 && parsedDate <= 95, `parsedDate=${parsedDate}`);
+  for (const bad of ["", "0", "-5", "abc", new Date(Date.now() - 5000).toUTCString()]) {
+    assert.equal(retryAfterSeconds(new Headers({ "x-retry-after": bad })), null, bad);
+  }
+  assert.equal(retryAfterSeconds(new Headers()), null);
+  assert.equal(retryAfterSeconds(null), null);
+});
+
+test("browser auth call formats HTTP 429 messages from X-Retry-After and Retry-After across locales", async () => {
+  const { LOCALES, MESSAGES } = await import("../../src/i18n.ts");
+  // @ts-expect-error: the browser module has no type declarations.
+  const { call, t } = (await import("../../public/static/app/auth.js")) as {
+    call: (path: string, body?: unknown) => Promise<unknown>;
+    t: Record<string, unknown>;
+  };
+  const prevFetch = globalThis.fetch;
+  const savedKeys = Object.entries(t);
+  try {
+    const cases: Array<{ headers: Record<string, string>; retryAfter?: number; check: (lang: string, msg: string) => void }> = [
+      {
+        headers: { "x-retry-after": "1" },
+        retryAfter: 1,
+        check: (lang, msg) => {
+          if (lang === "en") assert.equal(msg, "Too many requests. Try again in 1 second.");
+          else assert.match(msg, /1\s*(秒)/);
+        },
+      },
+      {
+        headers: { "x-retry-after": "45" },
+        retryAfter: 45,
+        check: (lang, msg) => {
+          if (lang === "en") assert.equal(msg, "Too many requests. Try again in 45 seconds.");
+          else assert.match(msg, /45\s*(秒)/);
+        },
+      },
+      {
+        headers: { "retry-after": "60" },
+        retryAfter: 60,
+        check: (lang, msg) => {
+          if (lang === "en") assert.equal(msg, "Too many requests. Try again in 1 minute.");
+          else assert.match(msg, /1\s*(分钟|分鐘|分)/);
+        },
+      },
+      {
+        headers: { "x-retry-after": "95" },
+        retryAfter: 95,
+        check: (lang, msg) => {
+          if (lang === "en") assert.equal(msg, "Too many requests. Try again in 2 minutes.");
+          else assert.match(msg, /2\s*(分钟|分鐘|分)/);
+        },
+      },
+      {
+        headers: { "x-retry-after": "900" },
+        retryAfter: 900,
+        check: (lang, msg) => {
+          if (lang === "en") assert.equal(msg, "Too many requests. Try again in 15 minutes.");
+          else assert.match(msg, /15\s*(分钟|分鐘|分)/);
+        },
+      },
+      {
+        headers: {},
+        check: (lang, msg) => {
+          assert.equal(msg, MESSAGES[lang as keyof typeof MESSAGES].js.errors.TOO_MANY_REQUESTS);
+        },
+      },
+    ];
+
+    for (const lang of LOCALES) {
+      for (const k of Object.keys(t)) delete t[k];
+      Object.assign(t, MESSAGES[lang].js);
+      for (const tc of cases) {
+        globalThis.fetch = (async () =>
+          new Response(JSON.stringify({ message: "Too many requests. Please try again later." }), {
+            status: 429,
+            headers: { "content-type": "application/json", ...tc.headers },
+          })) as typeof fetch;
+        await assert.rejects(
+          () => call("/device?user_code=ABCDEFGH"),
+          (err: unknown) => {
+            assert.ok(err instanceof Error);
+            const e = err as Error & { status?: number; code?: string | null; retryAfter?: number };
+            assert.equal(e.status, 429);
+            assert.equal(e.code, "TOO_MANY_REQUESTS");
+            assert.equal(e.retryAfter, tc.retryAfter);
+            tc.check(lang, e.message);
+            return true;
+          },
+        );
+      }
+    }
+  } finally {
+    globalThis.fetch = prevFetch;
+    for (const k of Object.keys(t)) delete t[k];
+    for (const [k, v] of savedKeys) t[k] = v;
+  }
+});
