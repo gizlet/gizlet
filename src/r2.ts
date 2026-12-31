@@ -19,6 +19,11 @@ export function newPackageKey(repo: string, tag: string, revision: number, file:
   return `${packagesPrefix(repo, tag, revision)}${crypto.randomUUID()}/${file}`;
 }
 
+/** Per-upload immutable R2 key for a gizlet preview video (deleted automatically when `<repo>/` is purged). */
+export function videoKey(repo: string, id: string, sha256: string, ext: "mp4" | "webm"): string {
+  return `${repo}/videos/${id}/${sha256}.${ext}`;
+}
+
 /** Content-addressed R2 key for a GitHub-Release-mirrored `.gzla` shared asset pack (deduplicated per repo). */
 export function githubAssetKey(repo: string, sha256: string): string {
   return `${repo}/assets/${sha256}.gzla`;

@@ -80,12 +80,15 @@ export function isPullTrack(value: unknown): value is PullTrack {
   return value === 'deep_ai' || value === 'device_perf';
 }
 
+export type QualityFormulaMode = 'weighted_mean_renorm' | 'weighted_mean_fill_missing';
+
 export interface QualityTrackConfig {
   track: 'firefly' | 'deep_ai' | 'device_perf';
   label: string;
   description: string;
   mode: 'push' | 'pull';
   weight: number;
+  missing_score: number;
   enabled: boolean;
   sort_order: number;
   updated_at: string;
@@ -93,7 +96,7 @@ export interface QualityTrackConfig {
 
 export interface QualityFormulaConfig {
   version: number;
-  mode: 'weighted_mean_renorm';
+  mode: QualityFormulaMode;
   expression: string;
   rank_factor_base: number;
   rank_factor_span: number;
@@ -352,7 +355,7 @@ export async function getQualityFormula(env: Env): Promise<QualityFormulaConfig>
   const [cfg, tracks] = await Promise.all([
     queryOne<{
       version: number;
-      mode: 'weighted_mean_renorm';
+      mode: QualityFormulaMode;
       expression: string;
       rank_factor_base: number;
       rank_factor_span: number;
@@ -366,16 +369,18 @@ export async function getQualityFormula(env: Env): Promise<QualityFormulaConfig>
       description: string;
       mode: 'push' | 'pull';
       weight: number;
+      missing_score: number;
       enabled: boolean;
       sort_order: number;
       updated_at: Date | string;
-    }>(db, `SELECT track, label, description, mode, weight, enabled, sort_order, updated_at
+    }>(db, `SELECT track, label, description, mode, weight, missing_score, enabled, sort_order, updated_at
               FROM quality_tracks ORDER BY sort_order ASC, track ASC`),
   ]);
+  const mode: QualityFormulaMode = cfg?.mode === 'weighted_mean_renorm' ? 'weighted_mean_renorm' : 'weighted_mean_fill_missing';
   return {
     version: cfg ? Number(cfg.version) : 1,
-    mode: cfg?.mode ?? 'weighted_mean_renorm',
-    expression: cfg?.expression ?? 'round(sum(track.score * track.weight) / sum(track.weight)) over completed enabled tracks',
+    mode,
+    expression: cfg?.expression ?? 'round(sum(coalesce(track.score, track.missing_score) * track.weight) / sum(track.weight)) over enabled tracks',
     rank_factor_base: cfg ? Number(cfg.rank_factor_base) : 0.5,
     rank_factor_span: cfg ? Number(cfg.rank_factor_span) : 0.5,
     updated_by: cfg?.updated_by ?? 'system',
@@ -386,6 +391,7 @@ export async function getQualityFormula(env: Env): Promise<QualityFormulaConfig>
       description: t.description,
       mode: t.mode,
       weight: Number(t.weight),
+      missing_score: Number(t.missing_score ?? 50),
       enabled: Boolean(t.enabled),
       sort_order: Number(t.sort_order),
       updated_at: new Date(t.updated_at).toISOString(),
@@ -496,12 +502,11 @@ export async function heartbeatPullQualityJob(
   return row ? { ok: true, lease_expires_at: new Date(row.lease_expires_at).toISOString() } : { ok: false, lease_expires_at: null };
 }
 
-function validatePullFindings(track: PullTrack, score: number, grade: string, findings: unknown): PullFinding[] | null {
+function validatePullFindings(_track: PullTrack, score: number, grade: string, findings: unknown): PullFinding[] | null {
   if (!Number.isInteger(score) || score < 0 || score > 100) return null;
   if (grade !== gradeFor(score)) return null;
   if (!Array.isArray(findings) || findings.length > 100) return null;
   const cleaned: PullFinding[] = [];
-  let deductions = 0;
   for (const item of findings) {
     if (!item || typeof item !== 'object') return null;
     const f = item as Record<string, unknown>;
@@ -514,10 +519,8 @@ function validatePullFindings(track: PullTrack, score: number, grade: string, fi
     if (severity !== 'issue' && severity !== 'warning' && severity !== 'suggestion') return null;
     if (!Number.isInteger(deduction) || deduction < 0 || deduction > 100) return null;
     if (severity !== 'issue' && deduction !== 0) return null;
-    deductions += deduction;
     cleaned.push({ rule, severity, deduction, evidence, fix });
   }
-  if (track === 'deep_ai' && score !== Math.max(0, 100 - deductions)) return null;
   return cleaned;
 }
 
@@ -588,5 +591,212 @@ export async function submitPullQualityResult(
       [job.id, judgerName, judgerVersion],
     );
     return { applied: true, status: 'complete' };
+  });
+}
+
+export interface DirectQualityReportInput {
+  repo: string;
+  track: PullTrack;
+  score: number;
+  grade?: string;
+  summary?: string;
+  findings?: unknown;
+  meta?: Record<string, unknown>;
+  judger_name?: string;
+  judger_version?: string;
+  worker_id?: string;
+  tag?: string;
+  revision?: number;
+  file?: string;
+  sha256?: string;
+  target?: string;
+  tier?: string;
+  channel?: 'stable' | 'dev';
+  dry_run?: boolean;
+}
+
+export interface DirectQualityReportResult {
+  applied: boolean;
+  status?: 'complete' | 'rejected' | 'not_found' | 'stale';
+  reason?: string;
+  job_id?: string;
+  repo?: string;
+  tag?: string;
+  revision?: number;
+  file?: string;
+  target?: string;
+  tier?: string;
+  sha256?: string;
+  track?: PullTrack;
+  score?: number;
+  grade?: string;
+  judger_name?: string;
+  judger_version?: string;
+  composite?: { score: number; grade: string } | null;
+}
+
+/**
+ * Direct one-step API submission for external evaluators (`deep_ai` or `device_perf`),
+ * allowing a runner (e.g. Nana-chan or a hardware bench) to post a completed score
+ * directly against a released package without pre-queuing via Dashboard.
+ */
+export async function submitDirectQualityReport(
+  env: Env,
+  input: DirectQualityReportInput,
+): Promise<DirectQualityReportResult> {
+  if (!isPullTrack(input.track)) {
+    return { applied: false, status: 'rejected', reason: 'invalid_track' };
+  }
+  if (!Number.isInteger(input.score) || input.score < 0 || input.score > 100) {
+    return { applied: false, status: 'rejected', reason: 'invalid_review' };
+  }
+  const grade = typeof input.grade === 'string' && input.grade.trim() ? input.grade.trim() : gradeFor(input.score);
+  const findings = validatePullFindings(input.track, input.score, grade, input.findings ?? []);
+  if (!findings) {
+    return { applied: false, status: 'rejected', reason: 'invalid_review' };
+  }
+  const summary = typeof input.summary === 'string' ? input.summary.trim().slice(0, 1000) : '';
+  const defaultJudger = input.track === 'deep_ai' ? 'DeepAI' : 'DevicePerf';
+  const judgerName = typeof input.judger_name === 'string' && input.judger_name.trim()
+    ? input.judger_name.trim().slice(0, 64)
+    : defaultJudger;
+  const judgerVersion = typeof input.judger_version === 'string' && input.judger_version.trim()
+    ? input.judger_version.trim().slice(0, 32)
+    : '1.0.0';
+  const safeWorker = typeof input.worker_id === 'string' && input.worker_id.trim()
+    ? input.worker_id.trim().slice(0, 120)
+    : judgerName.slice(0, 120);
+  const meta = input.meta && typeof input.meta === 'object' && !Array.isArray(input.meta)
+    ? input.meta
+    : {};
+  const metaPayload = { ...meta, track: input.track, worker_id: safeWorker };
+  const metaJson = JSON.stringify(metaPayload);
+  if (metaJson.length > 16_384) {
+    return { applied: false, status: 'rejected', reason: 'invalid_review' };
+  }
+  const dryRun = Boolean(input.dry_run);
+  const tag = typeof input.tag === 'string' && input.tag.trim() ? input.tag.trim() : null;
+  const file = typeof input.file === 'string' && input.file.trim() ? input.file.trim() : null;
+  const sha256 = typeof input.sha256 === 'string' && input.sha256.trim() ? input.sha256.trim().toLowerCase() : null;
+  const target = typeof input.target === 'string' && input.target.trim() ? input.target.trim() : null;
+  const tier = typeof input.tier === 'string' && input.tier.trim() ? input.tier.trim() : null;
+  const revision = input.revision !== undefined ? Number(input.revision) : null;
+  if (revision !== null && (!Number.isInteger(revision) || revision < 1)) {
+    return { applied: false, status: 'rejected', reason: 'invalid_package' };
+  }
+  if (sha256 !== null && !/^[0-9a-f]{64}$/.test(sha256)) {
+    return { applied: false, status: 'rejected', reason: 'invalid_package' };
+  }
+  const channel = input.channel === 'stable' ? 'stable' : 'dev';
+
+  return withTransaction(env, async (tx) => {
+    const pkg = await queryOne<{
+      repo: string;
+      tag: string;
+      revision: number;
+      file: string;
+      target: string;
+      tier: string;
+      sha256: string;
+    }>(
+      tx,
+      `SELECT p.repo, p.tag, p.revision, p.file, p.target, p.tier, p.sha256
+         FROM gizlets g
+         JOIN releases r ON r.repo = g.repo
+         JOIN packages p ON p.repo = r.repo AND p.tag = r.tag AND p.revision = r.revision
+        WHERE g.repo = $1
+          AND g.visibility <> 'blocked'
+          AND r.status = 'ready' AND r.mirrored
+          AND r.repository_id IS NOT DISTINCT FROM g.repository_id
+          AND p.object IS NOT NULL AND p.sha256 IS NOT NULL AND p.file LIKE '%.gzl'
+          AND ($2::text IS NULL OR r.tag = $2)
+          AND ($3::integer IS NULL OR r.revision = $3)
+          AND ($4::text IS NULL OR p.file = $4)
+          AND ($5::text IS NULL OR p.target = $5)
+          AND ($6::text IS NULL OR p.tier = $6)
+          AND ($2::text IS NOT NULL OR CASE WHEN $7 = 'stable' THEN
+                (g.stable_tag IS NOT NULL AND (r.tag = g.stable_tag OR r.tag = g.previous_stable_tag
+                  OR (r.source = 'github' AND strpos(split_part(r.version, '+', 1), '-') = 0)))
+                ELSE r.tag = g.latest_tag END)
+        ORDER BY
+          CASE WHEN $2::text IS NULL AND $7 = 'stable' THEN
+            CASE WHEN r.tag = g.stable_tag THEN 0 WHEN r.tag = g.previous_stable_tag THEN 1 ELSE 2 END
+          ELSE 0 END,
+          CASE WHEN $2::text IS NULL AND $7 = 'stable' THEN
+            string_to_array(substring(r.version from '^v?([0-9]+(?:[.][0-9]+)*)'), '.')::numeric[]
+          ELSE NULL END DESC NULLS LAST,
+          r.published_at DESC,
+          (p.target = COALESCE($5, 'aarch64-unknown-linux-gnu')) DESC,
+          (p.tier = COALESCE($6, 'lite')) DESC,
+          p.file ASC
+        LIMIT 1
+        FOR SHARE OF p, r, g`,
+      [input.repo, tag, revision, file, target, tier, channel],
+    );
+    if (!pkg) {
+      return { applied: false, status: 'not_found', reason: 'package_not_found' };
+    }
+    if (sha256 && pkg.sha256.toLowerCase() !== sha256) {
+      return { applied: false, status: 'stale', reason: 'package_changed' };
+    }
+    const inserted = await queryOne<{ id: string }>(
+      tx,
+      `INSERT INTO gizlet_review_jobs (
+         repo, tag, revision, file, target, tier, sha256, source, actor, dry_run,
+         track, judger_name, judger_version, status, stage, attempts,
+         worker_id, started_at, finished_at
+       ) VALUES (
+         $1, $2, $3, $4, $5, $6, $7, 'manual', $8, $9,
+         $10, $11, $12, 'complete', 'complete', 1,
+         $8, now(), now()
+       )
+       RETURNING id`,
+      [
+        pkg.repo,
+        pkg.tag,
+        pkg.revision,
+        pkg.file,
+        pkg.target,
+        pkg.tier,
+        pkg.sha256,
+        safeWorker,
+        dryRun,
+        input.track,
+        judgerName,
+        judgerVersion,
+      ],
+    );
+    const jobId = inserted!.id;
+    await tx.query(
+      `INSERT INTO gizlet_reviews (job_id, score, grade, summary, findings, meta)
+       VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb)`,
+      [jobId, input.score, grade, summary, JSON.stringify(findings), metaJson],
+    );
+    const comp = dryRun
+      ? null
+      : await queryOne<{ score: number; grade: string }>(
+          tx,
+          `SELECT score, grade FROM quality_scores
+            WHERE repo = $1 AND tag = $2 AND revision = $3 AND file = $4 AND sha256 = $5`,
+          [pkg.repo, pkg.tag, pkg.revision, pkg.file, pkg.sha256],
+        );
+    return {
+      applied: true,
+      status: 'complete',
+      job_id: jobId,
+      repo: pkg.repo,
+      tag: pkg.tag,
+      revision: Number(pkg.revision),
+      file: pkg.file,
+      target: pkg.target,
+      tier: pkg.tier,
+      sha256: pkg.sha256,
+      track: input.track,
+      score: input.score,
+      grade,
+      judger_name: judgerName,
+      judger_version: judgerVersion,
+      composite: comp ? { score: Number(comp.score), grade: comp.grade } : null,
+    };
   });
 }

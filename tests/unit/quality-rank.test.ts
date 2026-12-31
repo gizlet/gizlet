@@ -92,11 +92,14 @@ test("quality sort uses the selected package and leaves selection and marks unch
     await score(db.pool, "github.com/test/high", "high-aarch64.gzl", highSha, 90);
 
     const e = env(db.pool);
+    // Default weighted_mean_fill_missing (0.2 / 0.4 / 0.4, missing_score = 50):
+    // high: round(90*0.2 + 50*0.4 + 50*0.4) = 58 -> factor 0.5 + 0.5 * 58/100 = 0.79
+    // low:  round(20*0.2 + 50*0.4 + 50*0.4) = 44 -> factor 0.5 + 0.5 * 44/100 = 0.72
     const quality = await listGizlets(e, { target: TARGET, tier: "lite", sort: "quality", limit: 10, offset: 0 });
     assert.deepEqual(quality.map((g) => g.repo), ["github.com/test/high", "github.com/test/low"]);
-    assert.equal(quality[0]!.quality_score, 90);
-    assert.equal(quality[0]!.quality_factor, 0.95);
-    assert.equal(summary(e, quality[0]!).quality_factor, 0.95);
+    assert.equal(quality[0]!.quality_score, 58);
+    assert.equal(quality[0]!.quality_factor, 0.79);
+    assert.equal(summary(e, quality[0]!).quality_factor, 0.79);
     const qualityCursor = encodeListCursor("quality", quality[0]!, 1);
     const qualityNext = await listGizlets(e, { target: TARGET, tier: "lite", sort: "quality", limit: 10, cursor: qualityCursor });
     assert.deepEqual(qualityNext.map((g) => g.repo), ["github.com/test/low"]);
@@ -122,8 +125,9 @@ test("unqualified quality ranking prefers ARM64 Lite in the current release", as
     await score(db.pool, "github.com/test/multi", "arm.gzl", armSha, 40);
     await score(db.pool, "github.com/test/multi", "web.gzl", webSha, 90);
     const rows = await listGizlets(env(db.pool), { sort: "default", limit: 10, offset: 0, scope: "web" });
-    assert.equal(rows[0]!.quality_score, 40);
-    assert.equal(rows[0]!.quality_factor, 0.7);
+    // arm (firefly 40 only): round(40*0.2 + 50*0.4 + 50*0.4) = 48 -> factor 0.74
+    assert.equal(rows[0]!.quality_score, 48);
+    assert.equal(rows[0]!.quality_factor, 0.74);
   } finally {
     await db.close();
   }
@@ -150,8 +154,9 @@ test("pending current packages retain the prior factor for the same channel targ
     await db.pool.query("UPDATE gizlets SET latest_tag = 'v2', version = '2.0.0' WHERE repo = $1", [repo]);
     const rows = await listGizlets(env(db.pool), { scope: "web", sort: "default", limit: 10, offset: 0 });
     const current = rows.find((g) => g.repo === repo)!;
+    // old (firefly 20 only): composite 44 -> factor 0.72
     assert.equal(current.quality_score, null);
-    assert.equal(current.quality_factor, 0.6);
+    assert.equal(current.quality_factor, 0.72);
     assert.equal(current.quality_pending, true);
   } finally {
     await db.close();
@@ -177,7 +182,8 @@ test("stable quality falls back through previous and eligible GitHub stable rele
     const previousRows = await listGizlets(env(db.pool), {
       scope: "web", channel: "stable", target: TARGET, tier: "lite", sort: "default", limit: 10, offset: 0,
     });
-    assert.equal(previousRows.find((g) => g.repo === previousRepo)!.quality_score, 40);
+    // firefly 40 only -> composite 48
+    assert.equal(previousRows.find((g) => g.repo === previousRepo)!.quality_score, 48);
 
     const eligibleRepo = "github.com/test/stable-github";
     await addItem(db.pool, eligibleRepo);
@@ -203,11 +209,13 @@ test("stable quality falls back through previous and eligible GitHub stable rele
       scope: "web", channel: "stable", target: TARGET, tier: "lite", sort: "default", limit: 10, offset: 0,
     });
     const stableCurrent = stableRows.find((g) => g.repo === eligibleRepo)!;
-    assert.equal(stableCurrent.quality_score, 80);
+    // firefly 80 only -> round(80*0.2 + 50*0.4 + 50*0.4) = 56
+    assert.equal(stableCurrent.quality_score, 56);
     const devRows = await listGizlets(env(db.pool), {
       scope: "web", channel: "dev", target: TARGET, tier: "lite", sort: "default", limit: 10, offset: 0,
     });
-    assert.equal(devRows.find((g) => g.repo === eligibleRepo)!.quality_score, 20);
+    // firefly 20 only -> composite 44
+    assert.equal(devRows.find((g) => g.repo === eligibleRepo)!.quality_score, 44);
   } finally {
     await db.close();
   }
@@ -223,7 +231,8 @@ test("a promoted hosted prerelease with build metadata does not break stable ran
   await score(db.pool, repo, "promoted.gzl", sha, 70, tag);
   await db.pool.query("UPDATE gizlets SET latest_tag = $2, stable_tag = $2, previous_stable_tag = 'v1' WHERE repo = $1", [repo, tag]);
   const rows = await listGizlets(env(db.pool), { channel: "stable", target: TARGET, tier: "lite", sort: "default", limit: 10, offset: 0 });
-  assert.equal(rows.find(g => g.repo === repo)?.quality_score, 70);
+  // firefly 70 only -> round(70*0.2 + 50*0.4 + 50*0.4) = 54
+  assert.equal(rows.find(g => g.repo === repo)?.quality_score, 54);
 });
 
 test("same-tag republishing keeps the old factor when the release revision changes", async () => {
@@ -244,8 +253,9 @@ test("same-tag republishing keeps the old factor when the release revision chang
       scope: "web", channel: "stable", target: TARGET, tier: "lite", sort: "default", limit: 10, offset: 0,
     });
     const current = rows.find((g) => g.repo === repo)!;
+    // firefly 30 only -> round(30*0.2 + 50*0.4 + 50*0.4) = 46 -> factor 0.73
     assert.equal(current.quality_score, null);
-    assert.equal(current.quality_factor, 0.65);
+    assert.equal(current.quality_factor, 0.73);
     assert.equal(current.quality_pending, true);
   } finally {
     await db.close();
@@ -261,7 +271,8 @@ test("a dry run never changes the live listing's state, score, or rank", async (
   const e = env(db.pool);
   const read = async () => (await listGizlets(e, { sort: "default", limit: 1, offset: 0 }))[0]!;
   const before = await read();
-  assert.equal(before.quality_score, 70);
+  // firefly 70 only -> composite 54
+  assert.equal(before.quality_score, 54);
   const { rows: [trial] } = await db.pool.query(`SELECT quality_enqueue($1,'v1',1,'dry.gzl',$2,'staff',true) AS id`, [repo, hash]);
   assert.ok(trial.id);
   for (const state of ["queued", "running", "complete"]) {
@@ -269,4 +280,76 @@ test("a dry run never changes the live listing's state, score, or rank", async (
     await db.pool.query('UPDATE gizlet_review_jobs SET status=$2 WHERE id=$1',[trial.id,state]);
     assert.deepEqual(await read(), before);
   }
+});
+
+test("weighted_mean_fill_missing ranks Deep AI + Device Perf above Firefly-only, drops bad Deep AI, and supports renorm fallback", async (t) => {
+  const db = await createTestPg();
+  t.after(() => db.close());
+  const addScored = async (
+    repo: string,
+    scores: { firefly?: number; deep_ai?: number; device_perf?: number },
+  ) => {
+    await addItem(db.pool, repo, 200);
+    const sha = await addPackage(db.pool, repo, `${repo.split("/").at(-1)}.gzl`);
+    for (const [track, pts] of Object.entries(scores)) {
+      if (pts === undefined) continue;
+      const jobId = `${repo.split("/").at(-1)}-${track}`;
+      await db.pool.query(
+        `INSERT INTO gizlet_review_jobs (id, repo, tag, revision, file, target, tier, sha256, source, track, status, finished_at)
+         VALUES ($1, $2, 'v1', 1, $3, $4, 'lite', $5, 'manual', $6, 'complete', now())`,
+        [jobId, repo, `${repo.split("/").at(-1)}.gzl`, TARGET, sha, track],
+      );
+      await db.pool.query(
+        `INSERT INTO gizlet_reviews (job_id, score, grade, summary, findings)
+         VALUES ($1, $2, 'C', 'test', '[]'::jsonb)`,
+        [jobId, pts],
+      );
+    }
+  };
+
+  await addScored("github.com/test/full-great", { firefly: 95, deep_ai: 90, device_perf: 95 }); // 93
+  await addScored("github.com/test/deep-great", { firefly: 95, deep_ai: 90 });                  // 75
+  await addScored("github.com/test/firefly-only", { firefly: 100 });                            // 60
+  await addScored("github.com/test/unrated", {});                                               // null (factor 0.75)
+  await addScored("github.com/test/deep-bad", { firefly: 95, deep_ai: 20 });                    // 47 (factor 0.735)
+
+  const e = env(db.pool);
+  const byDefault = await listGizlets(e, { scope: "web", sort: "default", limit: 10, offset: 0 });
+  assert.deepEqual(byDefault.map((g) => g.repo), [
+    "github.com/test/full-great",
+    "github.com/test/deep-great",
+    "github.com/test/firefly-only",
+    "github.com/test/unrated",
+    "github.com/test/deep-bad",
+  ]);
+  assert.equal(byDefault[0]!.quality_score, 93);
+  assert.equal(byDefault[1]!.quality_score, 75);
+  assert.equal(byDefault[2]!.quality_score, 60);
+  assert.equal(byDefault[3]!.quality_score, null);
+  assert.equal(byDefault[3]!.quality_factor, 0.75);
+  assert.equal(byDefault[4]!.quality_score, 47);
+
+  // Non-cached fallback path (custom target filter) must match unrated_factor = 0.75 too.
+  const fallback = await listGizlets(e, { scope: "web", target: TARGET, tier: "lite", sort: "default", limit: 10, offset: 0 });
+  assert.deepEqual(fallback.map((g) => g.repo), byDefault.map((g) => g.repo));
+  assert.equal(fallback.find((g) => g.repo === "github.com/test/unrated")!.quality_factor, 0.75);
+
+  // Switching to weighted_mean_renorm restores legacy normalization over completed tracks only.
+  await db.pool.query(`UPDATE quality_formula_config SET mode = 'weighted_mean_renorm' WHERE id = 1`);
+  await db.pool.query(`SELECT refresh_all_gizlet_quality_ranks()`);
+  const renorm = await listGizlets(e, { scope: "web", sort: "quality", limit: 10, offset: 0 });
+  assert.equal(renorm.find((g) => g.repo === "github.com/test/firefly-only")!.quality_score, 100);
+  assert.equal(renorm.find((g) => g.repo === "github.com/test/deep-great")!.quality_score, 92);
+  assert.equal(renorm.find((g) => g.repo === "github.com/test/unrated")!.quality_score, null);
+  assert.equal(renorm.find((g) => g.repo === "github.com/test/unrated")!.quality_factor, 1);
+
+  // Zero missing_score mode (all missing_score = 0) works cleanly via weighted_mean_fill_missing.
+  await db.pool.query(`UPDATE quality_tracks SET missing_score = 0`);
+  await db.pool.query(`UPDATE quality_formula_config SET mode = 'weighted_mean_fill_missing' WHERE id = 1`);
+  await db.pool.query(`SELECT refresh_all_gizlet_quality_ranks()`);
+  const zeroMissing = await listGizlets(e, { scope: "web", sort: "quality", limit: 10, offset: 0 });
+  assert.equal(zeroMissing.find((g) => g.repo === "github.com/test/firefly-only")!.quality_score, 20);
+  assert.equal(zeroMissing.find((g) => g.repo === "github.com/test/deep-great")!.quality_score, 55);
+  assert.equal(zeroMissing.find((g) => g.repo === "github.com/test/unrated")!.quality_score, null);
+  assert.equal(zeroMissing.find((g) => g.repo === "github.com/test/unrated")!.quality_factor, 0.5);
 });

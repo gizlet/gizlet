@@ -193,15 +193,23 @@ import {
   heartbeatPullQualityJob,
   isPullTrack,
   QUALITY_RULE_ID_RE,
+  submitDirectQualityReport,
   submitPullQualityResult,
 } from "./quality-jobs.ts";
+import {
+  deleteGizletVideo,
+  listGizletVideos,
+  MAX_VIDEO_BYTES,
+  updateGizletVideo,
+  uploadGizletVideo,
+} from "./videos.ts";
 
 export const VERSION = "2.5.0";
 
 type App = { Bindings: Env };
 type C = Context<App>;
 
-export function apiError(c: C, status: 400 | 401 | 403 | 404 | 409 | 410 | 411 | 413 | 422 | 429 | 502 | 503 | 507, code: string, message: string, extra: Record<string, unknown> = {}) {
+export function apiError(c: C, status: 400 | 401 | 403 | 404 | 409 | 410 | 411 | 413 | 415 | 422 | 429 | 502 | 503 | 507, code: string, message: string, extra: Record<string, unknown> = {}) {
   return c.json({ error: { code, message, ...extra } }, status);
 }
 
@@ -307,7 +315,7 @@ api.use("/api/v1/gateways/*", accountCors);
 api.use("*", async (c, next) => {
   const path = new URL(c.req.url).pathname;
   if (path.startsWith("/api/v1/auth/") || isAccountPath(path)) return next();
-  return cors({ origin: "*", allowMethods: ["GET", "HEAD", "POST", "PUT", "DELETE", "OPTIONS"], maxAge: 86400 })(c, next);
+  return cors({ origin: "*", allowMethods: ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"], maxAge: 86400 })(c, next);
 });
 api.use("*", async (c, next) => {
   await next();
@@ -355,6 +363,9 @@ api.get("/api/v1", (c) =>
       "GET /api/v1/gizlets/{github.com|gizlet.io}/{owner}/{repo}/releases/{tag}/review?target=&tier=&file=",
       "GET /api/v1/gizlets/{github.com|gizlet.io}/{owner}/{repo}/manage/review",
       "POST /api/v1/gizlets/{github.com|gizlet.io}/{owner}/{repo}/manage/review/appeals",
+      "GET, POST /api/v1/gizlets/{github.com|gizlet.io}/{owner}/{repo}/videos",
+      "PATCH, DELETE /api/v1/gizlets/{github.com|gizlet.io}/{owner}/{repo}/videos/{id}",
+      "POST /api/v1/runner/quality/report",
       "GET /api/v1/gizlets/{github.com|gizlet.io}/{owner}/{repo}/manage",
       "GET /api/v1/gizlets/{github.com|gizlet.io}/{owner}/{repo}/builds",
       "POST /api/v1/gizlets/{github.com|gizlet.io}/{owner}/{repo}/builds",
@@ -837,6 +848,318 @@ api.post("/api/v1/runner/quality/submit", async (c) => {
   }
   return c.json(res, 200, noStore);
 });
+
+api.post("/api/v1/runner/quality/report", async (c) => {
+  const denied = await requireRunnerToken(c);
+  if (denied) return denied;
+  if (c.env.READ_ONLY_MAINTENANCE === "1") return apiError(c, 503, "maintenance", "Read-only maintenance");
+  const body = (await jsonBody(c)) ?? {};
+  const rawRepo = typeof body.repo === "string" ? body.repo.trim() : "";
+  const parsedRepo = rawRepo ? refOfKey(rawRepo) : null;
+  const track = body.track;
+  const score = Number(body.score);
+  if (!parsedRepo || !isPullTrack(track) || !Number.isInteger(score) || score < 0 || score > 100) {
+    return apiError(c, 400, "bad_request", "repo, track (deep_ai | device_perf), and integer score (0-100) are required");
+  }
+  const revision = body.revision === undefined || body.revision === null ? undefined : Number(body.revision);
+  const res = await submitDirectQualityReport(c.env, {
+    repo: parsedRepo.key,
+    track,
+    score,
+    grade: typeof body.grade === "string" ? body.grade : undefined,
+    summary: typeof body.summary === "string" ? body.summary : "",
+    findings: body.findings === undefined ? [] : body.findings,
+    meta: body.meta && typeof body.meta === "object" && !Array.isArray(body.meta) ? (body.meta as Record<string, unknown>) : {},
+    judger_name: typeof body.judger_name === "string" ? body.judger_name : undefined,
+    judger_version: typeof body.judger_version === "string" ? body.judger_version : undefined,
+    worker_id: typeof body.worker_id === "string" ? body.worker_id : undefined,
+    tag: typeof body.tag === "string" ? body.tag : undefined,
+    revision,
+    file: typeof body.file === "string" ? body.file : undefined,
+    sha256: typeof body.sha256 === "string" ? body.sha256 : undefined,
+    target: typeof body.target === "string" ? body.target : undefined,
+    tier: typeof body.tier === "string" ? body.tier : undefined,
+    channel: body.channel === "stable" ? "stable" : body.channel === "dev" ? "dev" : undefined,
+    dry_run: Boolean(body.dry_run),
+  });
+  if (!res.applied) {
+    const status = res.status === "not_found" ? 404 : res.status === "stale" ? 409 : 400;
+    return apiError(c, status, res.reason ?? "rejected", "Direct quality report rejected");
+  }
+  return c.json(res, 201, noStore);
+});
+
+function parseOptionalIntParam(raw: unknown): number | null | "invalid" {
+  if (raw === undefined || raw === null || raw === "") return null;
+  if (typeof raw === "number") return Number.isInteger(raw) ? raw : "invalid";
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    if (!/^-?\d+$/.test(trimmed)) return "invalid";
+    const parsed = Number(trimmed);
+    return Number.isSafeInteger(parsed) ? parsed : "invalid";
+  }
+  return "invalid";
+}
+
+class BodyTooLargeError extends Error {
+  constructor() {
+    super("body_too_large");
+  }
+}
+
+function cappedBodyStream(body: ReadableStream<Uint8Array>, maxBytes: number): ReadableStream<Uint8Array> {
+  let total = 0;
+  return body.pipeThrough(
+    new TransformStream<Uint8Array, Uint8Array>({
+      transform(chunk, controller) {
+        total += chunk.byteLength;
+        if (total > maxBytes) {
+          controller.error(new BodyTooLargeError());
+          return;
+        }
+        controller.enqueue(chunk);
+      },
+    }),
+  );
+}
+
+async function readBodyBytesCapped(request: Request, maxBytes: number): Promise<Uint8Array | "too_large"> {
+  const rawLength = request.headers.get("content-length");
+  const contentLength = rawLength !== null && /^\d+$/.test(rawLength.trim()) ? Number(rawLength.trim()) : null;
+  if (contentLength !== null && contentLength > maxBytes) return "too_large";
+  if (!request.body) return new Uint8Array(0);
+  const reader = request.body.getReader();
+  try {
+    // When Content-Length is known, write directly into a single pre-allocated buffer (zero extra copy).
+    if (contentLength !== null) {
+      const out = new Uint8Array(contentLength);
+      let offset = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value || value.byteLength === 0) continue;
+        if (offset + value.byteLength > maxBytes) {
+          await reader.cancel().catch(() => {});
+          return "too_large";
+        }
+        if (offset + value.byteLength > out.byteLength) {
+          // Body exceeded declared Content-Length: fall back to capped chunk growth.
+          const grown = new Uint8Array(Math.min(maxBytes, Math.max(offset + value.byteLength, out.byteLength * 2)));
+          grown.set(out.subarray(0, offset), 0);
+          grown.set(value, offset);
+          offset += value.byteLength;
+          let buf = grown;
+          for (;;) {
+            const next = await reader.read();
+            if (next.done) break;
+            if (!next.value || next.value.byteLength === 0) continue;
+            if (offset + next.value.byteLength > maxBytes) {
+              await reader.cancel().catch(() => {});
+              return "too_large";
+            }
+            if (offset + next.value.byteLength > buf.byteLength) {
+              const resized = new Uint8Array(Math.min(maxBytes, Math.max(offset + next.value.byteLength, buf.byteLength * 2)));
+              resized.set(buf.subarray(0, offset), 0);
+              buf = resized;
+            }
+            buf.set(next.value, offset);
+            offset += next.value.byteLength;
+          }
+          return offset === buf.byteLength ? buf : buf.subarray(0, offset);
+        }
+        out.set(value, offset);
+        offset += value.byteLength;
+      }
+      return offset === out.byteLength ? out : out.subarray(0, offset);
+    }
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value || value.byteLength === 0) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        return "too_large";
+      }
+      chunks.push(value);
+    }
+    if (chunks.length === 1) return chunks[0]!;
+    const out = new Uint8Array(total);
+    let offset = 0;
+    for (let i = 0; i < chunks.length; i++) {
+      const chunk = chunks[i]!;
+      out.set(chunk, offset);
+      offset += chunk.byteLength;
+      chunks[i] = new Uint8Array(0);
+    }
+    return out;
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+async function requireVideoWriter(
+  c: C,
+  fn: (writer: { repo: string; actor: string }) => Promise<Response>,
+): Promise<Response> {
+  if (c.env.READ_ONLY_MAINTENANCE === "1") return apiError(c, 503, "maintenance", "Read-only maintenance");
+  const r = ref(c);
+  if (!r) return apiError(c, 400, "bad_request", "Invalid gizlet address");
+  const runnerSecret = c.env.QUALITY_RUNNER_TOKEN;
+  const supplied = /^Bearer\s+(\S+)$/i.exec(c.req.header("authorization") ?? "")?.[1] ?? "";
+  if (runnerSecret && supplied && (await tokensEqual(supplied, runnerSecret))) {
+    return fn({ repo: r.key, actor: "runner" });
+  }
+  return hostedCall(c, "publish", async (caller) => {
+    const u = userOf(caller);
+    // Restrict staff bypass to first-party browser/desktop sessions; publish API keys and device tokens
+    // must always pass per-gizlet ownership checks.
+    if (u.via === "browser" || u.via === "desktop") {
+      const staffRoles = await rolesOf(u.pool, u.user, c.env.BOOTSTRAP_ADMINS);
+      if (staffRoles.includes("admin") || staffRoles.includes("curator")) {
+        return fn({ repo: r.key, actor: u.user.id });
+      }
+    }
+    const access = await gizletManageAccess(c.env, u.pool, u.user, r);
+    if (!access || (access.kind === "github" && !access.canManage)) {
+      throw new HostedProblem(403, "forbidden", `you do not have access to manage videos for ${r.key}`);
+    }
+    return fn({ repo: r.key, actor: u.user.id });
+  });
+}
+
+api.get(`${GIZLET}/videos`, async (c) => {
+  const r = await gizletOr404(c);
+  if ("error" in r) return r.error;
+  const videos = await listGizletVideos(c.env, r.gizlet.repo);
+  return c.json({ repo: r.gizlet.repo, video_url: videos[0]?.url ?? null, videos }, 200, noStore);
+});
+
+api.post(`${GIZLET}/videos`, (c) =>
+  requireVideoWriter(c, async ({ repo, actor }) => {
+    const ct = (c.req.header("content-type") ?? "").toLowerCase();
+    let bytes: Uint8Array;
+    let title: string | undefined;
+    let tag: string | null | undefined;
+    let source: string | undefined;
+    let replace: string | null | undefined;
+    let rawDuration: unknown;
+    let rawWidth: unknown;
+    let rawHeight: unknown;
+    let rawSortOrder: unknown;
+
+    if (ct.includes("multipart/form-data")) {
+      const maxMultipartBytes = MAX_VIDEO_BYTES + 256 * 1024;
+      const contentLength = Number(c.req.header("content-length") ?? "");
+      if (Number.isFinite(contentLength) && contentLength > maxMultipartBytes) {
+        return apiError(c, 413, "video_too_large", `Video exceeds the ${Math.round(MAX_VIDEO_BYTES / (1024 * 1024))} MiB limit`);
+      }
+      if (!c.req.raw.body) {
+        return apiError(c, 400, "bad_request", "Invalid multipart form body");
+      }
+      let form: FormData;
+      try {
+        // Stream-cap multipart uploads before parsing so chunked requests without Content-Length cannot exceed Worker memory.
+        const boundedReq = new Request(c.req.url, {
+          method: "POST",
+          headers: { "content-type": c.req.header("content-type") ?? "" },
+          body: cappedBodyStream(c.req.raw.body, maxMultipartBytes),
+        });
+        form = await boundedReq.formData();
+      } catch (err) {
+        if (err instanceof BodyTooLargeError || (err instanceof Error && err.message === "body_too_large")) {
+          return apiError(c, 413, "video_too_large", `Video exceeds the ${Math.round(MAX_VIDEO_BYTES / (1024 * 1024))} MiB limit`);
+        }
+        return apiError(c, 400, "bad_request", "Invalid multipart form body");
+      }
+      const entry = form.get("file") ?? form.get("video");
+      if (!entry || typeof entry === "string") {
+        return apiError(c, 400, "bad_request", "Provide a video file in the `file` or `video` form field");
+      }
+      if (entry.size > MAX_VIDEO_BYTES) {
+        return apiError(c, 413, "video_too_large", `Video exceeds the ${Math.round(MAX_VIDEO_BYTES / (1024 * 1024))} MiB limit`);
+      }
+      bytes = new Uint8Array(await entry.arrayBuffer());
+      const str = (key: string) => {
+        const v = form.get(key);
+        return typeof v === "string" ? v : undefined;
+      };
+      title = str("title");
+      tag = str("tag");
+      source = str("source");
+      replace = str("replace");
+      rawDuration = str("duration_ms");
+      rawWidth = str("width");
+      rawHeight = str("height");
+      rawSortOrder = str("sort_order");
+    } else {
+      const read = await readBodyBytesCapped(c.req.raw, MAX_VIDEO_BYTES);
+      if (read === "too_large") {
+        return apiError(c, 413, "video_too_large", `Video exceeds the ${Math.round(MAX_VIDEO_BYTES / (1024 * 1024))} MiB limit`);
+      }
+      bytes = read;
+      title = c.req.query("title");
+      tag = c.req.query("tag");
+      source = c.req.query("source");
+      replace = c.req.query("replace");
+      rawDuration = c.req.query("duration_ms");
+      rawWidth = c.req.query("width");
+      rawHeight = c.req.query("height");
+      rawSortOrder = c.req.query("sort_order");
+    }
+
+    const durationMs = parseOptionalIntParam(rawDuration);
+    const width = parseOptionalIntParam(rawWidth);
+    const height = parseOptionalIntParam(rawHeight);
+    const sortOrder = parseOptionalIntParam(rawSortOrder);
+    if (durationMs === "invalid" || width === "invalid" || height === "invalid" || sortOrder === "invalid") {
+      return apiError(c, 400, "bad_request", "duration_ms, width, height, and sort_order must be valid integers");
+    }
+
+    const res = await uploadGizletVideo(c.env, {
+      repo,
+      bytes,
+      uploadedBy: actor,
+      title,
+      tag: tag ?? null,
+      source,
+      durationMs,
+      width,
+      height,
+      sortOrder,
+      replace: replace ?? null,
+    });
+    if (!res.ok) return apiError(c, res.status, res.code, res.message);
+    return c.json({ video: res.video, video_url: res.video_url, videos: res.videos }, 201, noStore);
+  }),
+);
+
+api.patch(`${GIZLET}/videos/:id`, (c) =>
+  requireVideoWriter(c, async ({ repo }) => {
+    const id = c.req.param("id");
+    const body = (await jsonBody(c)) ?? {};
+    const title = body.title === undefined ? undefined : typeof body.title === "string" ? body.title : null;
+    const rawOrder = body.sort_order === undefined ? undefined : parseOptionalIntParam(body.sort_order);
+    if (title === null || rawOrder === "invalid" || rawOrder === null) {
+      return apiError(c, 400, "bad_request", "title must be a string and sort_order must be an integer");
+    }
+    const res = await updateGizletVideo(c.env, repo, id, { title, sortOrder: rawOrder });
+    if (!res.ok) return apiError(c, res.status, res.code, res.message);
+    return c.json({ video: res.video, video_url: res.video_url, videos: res.videos }, 200, noStore);
+  }),
+);
+
+api.delete(`${GIZLET}/videos/:id`, (c) =>
+  requireVideoWriter(c, async ({ repo }) => {
+    const id = c.req.param("id");
+    const res = await deleteGizletVideo(c.env, repo, id);
+    if (!res.ok) return apiError(c, res.status, res.code, res.message);
+    return c.json({ deleted: res.deleted, video_url: res.video_url, videos: res.videos }, 200, noStore);
+  }),
+);
 
 api.get(`${GIZLET}/review`, async (c) => {
   const r = ref(c);
