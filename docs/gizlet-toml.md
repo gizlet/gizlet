@@ -136,7 +136,7 @@ An app lists what it will ask of Gizlet OS beyond what every app may. Installing
 | `assets.scan` | List mounted storage volumes' L1 file index status, trigger an L1 index refresh, and run stateless read-only rule matching from a rules file inside the app's own package without modifying system asset rules or bindings |
 | `store.install` | Request sequential installation of one or more Store packages through the handheld's `store_jobs` queue, after a single player confirmation |
 
-An app that declares `apps.read` or `apps.launch` can be chosen as a profile's home screen, in place of Gizlet OS's own; give such an app the `launcher` subcategory. The subcategory puts it on the Launchers shelf, of its own beside apps and services: Explore's Launchers category and the Launchers shelf in the handheld's Store and My Pocket, and on no runtime platform (not under Native). An app with the `launcher` subcategory (or a legacy `launchers` or `home-screen` tag) and neither of those two permissions is refused, so everything on the shelf can be a home screen. An app that only reads or starts apps, such as a game collection or installer, leaves the `launcher` subcategory out. Browsing the public Store API at the origin `gizlet network site` prints needs no permission; queuing Store installs through the handheld's `store_jobs` broker uses `store.install`.
+An app that declares `apps.read` or `apps.launch` can be chosen as a profile's home screen, in place of Gizlet OS's own; give such an app the `launcher` subcategory. The subcategory puts it on the Launchers shelf, of its own beside apps and services: Explore's Launchers category and the Launchers shelf in the handheld's Store and My Pocket, and on no runtime platform (not under Native). An app with the `launcher` subcategory (or a legacy `launchers` or `home-screen` tag) and neither of those two permissions is refused, so everything on the shelf can be a home screen. An app that only reads or starts apps, such as a game collection or utility, leaves the `launcher` subcategory out. Browsing the public Store API at the origin `gizlet network site` prints needs no permission; queuing Store installs through the handheld's `store_jobs` broker uses `store.install`.
 
 Only `kind = "app"` may have the field, each permission once. The build copies it into each package's `manifest.json` as the same list, and Gizlet OS refuses a package whose manifest names a permission it does not know or names one twice. The API returns it for every gizlet (`"permissions": ["apps.read", ...]`, or `[]` without one), and the store page lists them before the app is installed. Gizlet OS releases from before permissions ignore the field, so the app gets none of them there.
 
@@ -147,14 +147,12 @@ Choose zero or more IDs from the row for your gizlet. Explore shows them as tag 
 | Main category | Subcategory IDs |
 | --- | --- |
 | `category = "game"` | `action`, `adventure`, `arcade`, `puzzle`, `platformer`, `rpg`, `racing`, `shooter`, `strategy`, `sports`, `simulation`, `casual`, `emulator` |
-| `category = "app"` (default) | `media`, `reading`, `productivity`, `learning`, `utility`, `developer`, `launcher` (needs `apps.read` or `apps.launch` in [`permissions`](#permissions)), `installer` (handheld Store Installers shelf) |
+| `category = "app"` (default) | `media`, `reading`, `productivity`, `learning`, `utility`, `developer`, `launcher` (needs `apps.read` or `apps.launch` in [`permissions`](#permissions)) |
 | `kind = "service"` | `network`, `sync`, `server` |
 
 The registry defines the IDs, their translated names and the legacy tag aliases in [src/categories.ts](../src/categories.ts). For example, the old game tag `logic` maps to `puzzle`. Write `subcategories = ["puzzle"]` for new releases.
 
 Learning apps use `category = "app"` and `subcategories = ["learning"]`. The registry also reads earlier releases that used the category `learning` or the subcategory `education` and returns the canonical app category and learning tag.
-
-Handheld Store installers use `category = "app"` and `subcategories = ["installer"]` (legacy alias `installers`), typically alongside `permissions = ["apps.read", "apps.launch", "assets.scan", "store.install"]`. Like `launcher`, `installer` occupies a disjoint shelf of its own: it is counted separately under `platform_awesome_counts.installer`, queried via `GET /api/v1/gizlets?category=installer` (or `tag=installer`), and excluded from runtime platform filters (`platform=native`, etc.) and ordinary `category=app` / `category=game` queries. Installers are intended only for the handheld Store and are omitted from Web Explore's default views and counts (direct item URLs and explicit API `category=installer` queries remain accessible).
 
 ### Packages
 

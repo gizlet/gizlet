@@ -71,10 +71,13 @@ HTTP 200
 [Asserts]
 jsonpath "$.gizlets" exists
 
-GET https://gizlet.io/api/v1/gizlets?category=installer&limit=1
+GET https://gizlet.io/api/v1/gizlets?category=launcher&limit=1
 HTTP 200
 [Asserts]
 jsonpath "$.gizlets" exists
+
+GET https://gizlet.io/api/v1/gizlets?category=installer&limit=1
+HTTP 400
 
 GET https://gizlet.io/dmca
 HTTP 200

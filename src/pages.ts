@@ -3,7 +3,7 @@
  * a page (src/site.ts), or sends it as JSON to the browser, which renders the same views. Art comes
  * sized for the web (src/device-art.ts, `~web`).
  */
-import { canonicalCategory, findGenre, genrePlace, GENRES, INSTALLER, LAUNCHER, LEARNING, type Genre } from "./categories";
+import { canonicalCategory, findGenre, genrePlace, GENRES, LAUNCHER, LEARNING, type Genre } from "./categories";
 import type { CardData } from "./card";
 import { listComments } from "./community";
 import {
@@ -76,7 +76,7 @@ export function card(env: Env, g: Summary, platformNames?: Record<string, string
 
 export async function homeData(env: Env, badUrl?: string) {
   const [{ hero, sections: all }, total] = await Promise.all([
-    featured(env, {}, undefined, { excludeGenres: [INSTALLER] }),
+    featured(env, {}, undefined),
     exploreTotal(env),
   ]);
   // Skip sections whose top 8 gizlets are identical to an earlier section (small catalogs).
@@ -120,7 +120,7 @@ function exploreFilters(query: Record<string, string | undefined>, platforms: re
   // Launchers have no subcategories of their own; a link to the old launcher tag opens their category.
   const askedGenre = findGenre(query.genre) ?? (query.category === "learning" && kind === "app" ? LEARNING : undefined);
   if (askedGenre === LAUNCHER && kind !== "service") return { q, kind: "app" as Kind, category: LAUNCHER.id as ExploreCategory, platform: undefined, genre: undefined, sort: sortOf(query), picks: query.picks === "1" };
-  const genre = category === LAUNCHER.id || askedGenre === INSTALLER ? undefined : askedGenre;
+  const genre = category === LAUNCHER.id ? undefined : askedGenre;
   return { q, kind, category, platform, genre, sort: sortOf(query), picks: query.picks === "1" };
 }
 
@@ -169,8 +169,8 @@ export async function exploreData(env: Env, lang: Locale, query: Record<string, 
     category: launchers ? LAUNCHER.id : f.category,
     platform: f.platform,
     genres: launchers ? undefined : f.genre ? [f.genre] : undefined,
-    // Launchers are counted only under their own category; installers are handheld Store-only.
-    excludeGenres: launchers ? undefined : f.category === "app" || f.genre ? [LAUNCHER, INSTALLER] : [INSTALLER],
+    // Launchers are counted only under their own category.
+    excludeGenres: launchers ? undefined : f.category === "app" || f.genre ? [LAUNCHER] : undefined,
   };
   // A featured page has its own cursor. Search and subsequent pages of the ordinary list
   // never repeat the preview or accidentally filter out uncurated community submissions.
@@ -213,7 +213,7 @@ export async function exploreData(env: Env, lang: Locale, query: Record<string, 
     return n;
   };
   const genres = (under: Genre["under"]) =>
-    GENRES.filter((g) => g.under === under && g !== LAUNCHER && g !== INSTALLER)
+    GENRES.filter((g) => g.under === under && g !== LAUNCHER)
       .map((g) => ({
         g,
         n: count({
@@ -243,7 +243,7 @@ export async function exploreData(env: Env, lang: Locale, query: Record<string, 
     },
     filters: {
       totals,
-      tags: GENRES.filter((g) => g !== LAUNCHER && g !== INSTALLER && (totals[""]?.[g.id] || g === f.genre)).map((g) => ({ id: g.id, name: g.names[lang] })),
+      tags: GENRES.filter((g) => g !== LAUNCHER && (totals[""]?.[g.id] || g === f.genre)).map((g) => ({ id: g.id, name: g.names[lang] })),
     },
     platformNames,
     platforms: launchers ? [] : enabledPlatforms.map((p) => ({
@@ -496,7 +496,7 @@ export async function gizletData(env: Env, g: GizletRow, lang: Locale, short: st
   const [who, thread, mine, about, history, devPackages, runtimeDeps, allPlatforms] = await Promise.all([
     around(env, g, d, ctx),
     listComments(env, g.repo, null),
-    listGizlets(env, { owner: g.owner, host: isHostedKey(g.repo) ? "gizlet.io" : "github.com", scope: "web", excludeGenres: [INSTALLER], sort: "likes", limit: 5, offset: 0 }),
+    listGizlets(env, { owner: g.owner, host: isHostedKey(g.repo) ? "gizlet.io" : "github.com", scope: "web", sort: "likes", limit: 5, offset: 0 }),
     aboutHtml(env, g, lang),
     gizletHistory(env, g.repo),
     dev ? getPackages(env, g.repo, dev.tag) : Promise.resolve([]),
