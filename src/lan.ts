@@ -36,14 +36,13 @@ export const NONCE = /^[A-Za-z0-9_-]{16,64}$/;
 const HOST = /^[A-Za-z0-9-]{1,63}$/;
 const MAX_ADDRESSES = 8;
 
-/** An address a handheld can be reached at, normalized; null for anything else (loopback, link-local, zones). */
-export function lanAddress(s: string): string | null {
+function normalizeAddress(s: string, allowIpv4LinkLocal: boolean): string | null {
   const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(s);
   if (v4) {
     const parts = v4.slice(1).map((p) => (p.length > 1 && p.startsWith("0") ? NaN : Number(p)));
     if (parts.some((p) => !(p >= 0 && p <= 255))) return null;
     const [a, b] = parts as [number, number];
-    if (a === 0 || a === 127 || a >= 224 || (a === 169 && b === 254)) return null;
+    if (a === 0 || a === 127 || a >= 224 || (!allowIpv4LinkLocal && a === 169 && b === 254)) return null;
     return parts.join(".");
   }
   if (!s.includes(":") || /[%\s/\[\]]/.test(s)) return null;
@@ -56,6 +55,20 @@ export function lanAddress(s: string): string | null {
   const v6 = host.slice(1, -1);
   if (v6 === "::" || v6 === "::1" || /^fe[89ab][0-9a-f]?:/i.test(v6) || /^ff/i.test(v6) || /^::ffff:/i.test(v6) || v6.includes(".")) return null;
   return v6;
+}
+
+/** A routable IPv4 or global IPv6 address, normalized; null for loopback, link-local, multicast, zones and junk. */
+export function routableAddress(s: string): string | null {
+  return normalizeAddress(s, false);
+}
+
+/**
+ * An address a handheld can be reached at, normalized: routable IPv4, direct USB CDC-NCM IPv4
+ * link-local (`169.254.0.0/16`), or global IPv6; null for anything else (loopback, IPv6 link-local,
+ * multicast, zones).
+ */
+export function lanAddress(s: string): string | null {
+  return normalizeAddress(s, true);
 }
 
 /** `lan` as a handheld sends it: the value, null for none, or undefined when it is not valid. */

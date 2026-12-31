@@ -11,7 +11,7 @@
 import type { Pool, PoolClient } from "pg";
 import type { Env } from "./env";
 import { ensureHandle, findHandle } from "./handles.ts";
-import { lanAddress, signGatewayTicket, type GatewayClientKind } from "./lan.ts";
+import { routableAddress, signGatewayTicket, type GatewayClientKind } from "./lan.ts";
 
 /**
  * Returned as `subnet_v4` by the endpoint upsert for compatibility only: released gizlet-lan builds
@@ -185,14 +185,14 @@ export function parseDirectAddr(v: unknown): string | null {
   if (s.startsWith("[")) {
     const close = s.indexOf("]:");
     if (close < 2) return null;
-    const host = lanAddress(s.slice(1, close));
+    const host = routableAddress(s.slice(1, close));
     const port = parsePort(s.slice(close + 2));
     if (!host || !host.includes(":") || port === null) return null;
     return `[${host}]:${port}`;
   }
   const sep = s.lastIndexOf(":");
   if (sep < 1 || s.indexOf(":") !== sep) return null;
-  const host = lanAddress(s.slice(0, sep));
+  const host = routableAddress(s.slice(0, sep));
   const port = parsePort(s.slice(sep + 1));
   if (!host || host.includes(":") || host.startsWith(VIRTUAL_V4_PREFIX) || port === null) return null;
   return `${host}:${port}`;

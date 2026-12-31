@@ -107,14 +107,15 @@ jsonpath "$.error.code" == "not_a_handheld"
 
 PUT {{base}}/api/v1/me/device
 Authorization: Bearer {{os_token}}
-{"name": "gizlet-a1b2", "model": "R36S", "os_version": "0.6.0", "lan": {"key": "9f3c00000000000000000000000000000000000000000000000000000000e21a", "host": "Gizlet-A1B2", "addresses": ["10.0.8.23", "10.0.8.23", "2001:DB8::23"], "access": true}}
+{"name": "gizlet-a1b2", "model": "R36S", "os_version": "0.6.0", "lan": {"key": "9f3c00000000000000000000000000000000000000000000000000000000e21a", "host": "Gizlet-A1B2", "addresses": ["10.0.8.23", "10.0.8.23", "169.254.10.137", "2001:DB8::23"], "access": true}}
 HTTP 200
 [Asserts]
 jsonpath "$.lan.key" == "9f3c00000000000000000000000000000000000000000000000000000000e21a"
 jsonpath "$.lan.host" == "gizlet-a1b2"
-jsonpath "$.lan.addresses" count == 2
+jsonpath "$.lan.addresses" count == 3
 jsonpath "$.lan.addresses[0]" == "10.0.8.23"
-jsonpath "$.lan.addresses[1]" == "2001:db8::23"
+jsonpath "$.lan.addresses[1]" == "169.254.10.137"
+jsonpath "$.lan.addresses[2]" == "2001:db8::23"
 jsonpath "$.lan.access" == true
 
 # The desktop Launcher lists it with how to reach it; itself it has none.
@@ -200,6 +201,19 @@ jsonpath "$.view" == "lan"
 jsonpath "$.data.state" == "ask"
 jsonpath "$.data.origin" == "http://10.0.8.23"
 
+# USB CDC-NCM AutoIP (169.254.x.x) reported by the handheld itself is allowed; unreported ones are rejected.
+GET {{base}}/_data/zh-CN/device/lan?k=9f3c00000000000000000000000000000000000000000000000000000000e21a&n=BBBBBBBBBBBBBBBBBBBBBB&r=http%3A%2F%2F169.254.10.137
+Authorization: Bearer {{web_token}}
+HTTP 200
+[Asserts]
+jsonpath "$.view" == "lan"
+jsonpath "$.data.state" == "ask"
+jsonpath "$.data.origin" == "http://169.254.10.137"
+
+GET {{base}}/device/lan?k=9f3c00000000000000000000000000000000000000000000000000000000e21a&n=BBBBBBBBBBBBBBBBBBBBBB&r=http%3A%2F%2F169.254.99.99
+Authorization: Bearer {{web_token}}
+HTTP 400
+
 # Not one of its addresses, or not http, or with a path: the page sends nowhere.
 GET {{base}}/device/lan?k=9f3c00000000000000000000000000000000000000000000000000000000e21a&n=BBBBBBBBBBBBBBBBBBBBBB&r=http%3A%2F%2Fevil.example
 Authorization: Bearer {{web_token}}
@@ -234,6 +248,17 @@ Authorization: Bearer {{web_token}}
 HTTP 400
 [Asserts]
 jsonpath "$.error.code" == "bad_address"
+
+POST {{base}}/api/v1/me/lan/open
+Authorization: Bearer {{web_token}}
+User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36 Edg/140.0.0.0
+{"k": "9f3c00000000000000000000000000000000000000000000000000000000e21a", "n": "BBBBBBBBBBBBBBBBBBBBBB", "r": "http://169.254.10.137"}
+HTTP 200
+[Asserts]
+jsonpath "$.url" startsWith "http://169.254.10.137/lan/callback#ticket="
+jsonpath "$.url" split "#ticket=" nth 1 split "." nth 1 base64UrlSafeDecode decode "utf-8" jsonpath "$.client.kind" == "browser"
+jsonpath "$.url" split "#ticket=" nth 1 split "." nth 1 base64UrlSafeDecode decode "utf-8" jsonpath "$.client.name" == "Edge"
+jsonpath "$.url" split "#ticket=" nth 1 split "." nth 1 base64UrlSafeDecode decode "utf-8" jsonpath "$.nonce" == "BBBBBBBBBBBBBBBBBBBBBB"
 
 POST {{base}}/api/v1/me/lan/open
 Authorization: Bearer {{web_token}}
