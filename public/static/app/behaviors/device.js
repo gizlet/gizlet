@@ -1,6 +1,8 @@
 // gizlet.io/device (views/device.js): approve or deny the code a console shows, signed in.
 import { call, message, signIn, t } from "../auth.js";
 
+const USER_CODE_LENGTH = 8;
+const INPUT_CLAIM_DELAY_MS = 600;
 const normalize = (value) => value.replace(/[^a-zA-Z0-9]/g, "").toUpperCase();
 
 export function mount(root, signal) {
@@ -61,23 +63,34 @@ export function mount(root, signal) {
   // QR link or the desktop Launcher) while the user reads it, so pressing Allow only needs the
   // approval request.
   const initialCode = normalize(form.user_code.value);
-  if (initialCode) claim(initialCode).catch(() => {});
+  let lastInputCode = initialCode;
+  if (initialCode.length === USER_CODE_LENGTH) claim(initialCode).catch(() => {});
 
   // A code typed in full is claimed too, so the page can say what asks before Allow is pressed.
   let typing = 0;
+  signal.addEventListener("abort", () => clearTimeout(typing), { once: true });
   form.user_code.addEventListener("input", () => {
-    clearTimeout(typing);
-    describe(null);
     const code = normalize(form.user_code.value);
-    if (code.length < 8) return;
+    if (code === lastInputCode) return;
+    lastInputCode = code;
+    clearTimeout(typing);
+    if (code === claimedCode && claimedPromise) {
+      claimedPromise.then((status) => {
+        if (!signal.aborted && normalize(form.user_code.value) === code) describe(status);
+      }, () => {});
+      return;
+    }
+    describe(null);
+    if (code.length !== USER_CODE_LENGTH) return;
     typing = setTimeout(() => {
-      if (!signal.aborted && normalize(form.user_code.value) === code) claim(code).catch(() => {});
-    }, 400);
+      if (!signal.aborted && !busy && normalize(form.user_code.value) === code) claim(code).catch(() => {});
+    }, INPUT_CLAIM_DELAY_MS);
   }, { signal });
 
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     if (busy) return;
+    clearTimeout(typing);
     const action = e.submitter?.value === "deny" ? "deny" : "approve";
     const rawCode = form.user_code.value.trim();
     const userCode = normalize(rawCode);

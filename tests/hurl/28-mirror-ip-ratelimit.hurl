@@ -76,3 +76,40 @@ X-Gizlet-Client-IP: 203.0.113.204
 X-Gizlet-Resolved-IP: 203.0.113.204
 {"email": "spoof-{{run}}@example.com", "password": "wrong password four"}
 HTTP 429
+
+# 4) GET /api/v1/auth/device overrides Better Auth's 5-per-15m plugin limit via customRules (30/60s)
+GET {{base}}/api/v1/auth/device?user_code=NOTACODE
+CF-Connecting-IP: 198.51.100.250
+X-Gizlet-Client-IP: 203.0.113.42
+X-Forwarded-Host: mirror.test
+HTTP 400
+
+GET {{base}}/api/v1/auth/device?user_code=NOTACODE
+CF-Connecting-IP: 198.51.100.250
+X-Gizlet-Client-IP: 203.0.113.42
+X-Forwarded-Host: mirror.test
+HTTP 400
+
+GET {{base}}/api/v1/auth/device?user_code=NOTACODE
+CF-Connecting-IP: 198.51.100.250
+X-Gizlet-Client-IP: 203.0.113.42
+X-Forwarded-Host: mirror.test
+HTTP 400
+
+GET {{base}}/api/v1/auth/device?user_code=NOTACODE
+CF-Connecting-IP: 198.51.100.250
+X-Gizlet-Client-IP: 203.0.113.42
+X-Forwarded-Host: mirror.test
+HTTP 400
+
+GET {{base}}/api/v1/auth/device?user_code=NOTACODE
+CF-Connecting-IP: 198.51.100.250
+X-Gizlet-Client-IP: 203.0.113.42
+X-Forwarded-Host: mirror.test
+HTTP 400
+
+GET {{base}}/api/v1/auth/device?user_code=NOTACODE
+CF-Connecting-IP: 198.51.100.250
+X-Gizlet-Client-IP: 203.0.113.42
+X-Forwarded-Host: mirror.test
+HTTP 400

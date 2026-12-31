@@ -354,3 +354,99 @@ test("/device keeps the user on page on server errors and redirects to /login if
   await expect(page.locator("#login-context")).toBeVisible();
   await expect(problems).toEqual([]);
 });
+
+test("/device displays dynamic X-Retry-After wait times on 429 and falls back cleanly without the header", async ({ page, baseURL, problems }) => {
+  const origin = baseURL!;
+  await page.context().setExtraHTTPHeaders({ "cf-connecting-ip": "192.0.2.96" });
+  await signInBrowser(page, origin, `device-429-${Date.now()}@example.com`);
+  await page.goto("/device");
+  await ready(page, "device");
+
+  const input = page.locator('#device input[name="user_code"]');
+  const allow = page.locator('#device button[value="approve"]');
+
+  let retryHeader: string | null = "45";
+  await page.route("**/api/v1/auth/device?*", (route) =>
+    route.fulfill({
+      status: 429,
+      contentType: "application/json",
+      headers: retryHeader ? { "x-retry-after": retryHeader } : {},
+      body: JSON.stringify({ message: "Too many requests. Please try again later." }),
+    }),
+  );
+
+  await input.fill("ABCDEFGH");
+  await allow.click();
+  await expect(page.locator("#message")).toHaveText("Too many requests. Try again in 45 seconds.");
+  await expect(allow).toBeEnabled();
+
+  retryHeader = "125";
+  await allow.click();
+  await expect(page.locator("#message")).toHaveText("Too many requests. Try again in 3 minutes.");
+
+  retryHeader = null;
+  await allow.click();
+  await expect(page.locator("#message")).toHaveText("Too many requests. Please wait a moment and try again.");
+  await expect(problems).toEqual([]);
+});
+
+test("/device cancels input pre-claim on submit, skips non-8-char pastes, and preserves info across formatting edits", async ({ page, request, baseURL, problems }) => {
+  const origin = baseURL!;
+  await page.context().setExtraHTTPHeaders({ "cf-connecting-ip": "192.0.2.97" });
+  await signInBrowser(page, origin, `device-dedupe-${Date.now()}@example.com`);
+  const code = (await (await request.post("/api/v1/auth/device/code", { data: { client_id: "gizlet-os" } })).json()) as {
+    device_code: string;
+    user_code: string;
+  };
+
+  await page.goto("/device");
+  await ready(page, "device");
+
+  const claimRequests: string[] = [];
+  page.on("request", (req) => {
+    const url = new URL(req.url());
+    if (req.method() === "GET" && url.pathname === "/api/v1/auth/device") {
+      claimRequests.push(url.searchParams.get("user_code") ?? "");
+    }
+  });
+
+  const input = page.locator('#device input[name="user_code"]');
+  const allow = page.locator('#device button[value="approve"]');
+
+  // Pasting an oversized string does not burn GET /device rate-limit quota.
+  await input.fill("https://gizlet.io/device?user_code=TOOLONG");
+  await page.waitForTimeout(750);
+  expect(claimRequests).toEqual([]);
+
+  // Typing an 8-char code and clicking Allow immediately cancels the debounce timer so only one GET fires.
+  await input.fill("NOTACODE");
+  await allow.click();
+  await expect(page.locator("#message")).toHaveText("Invalid user code");
+  await page.waitForTimeout(750);
+  expect(claimRequests).toEqual(["NOTACODE"]);
+
+  // Typing a valid 8-char code pre-claims it once and shows #device-about.
+  await input.fill(code.user_code);
+  await expect(page.locator("#device-about")).toContainText("Virtual LAN");
+  expect(claimRequests).toEqual(["NOTACODE", code.user_code]);
+
+  // Formatting-only edits (adding a hyphen) keep #device-about visible and fire zero extra requests.
+  const hyphenated = `${code.user_code.slice(0, 4)}-${code.user_code.slice(4)}`;
+  await input.fill(hyphenated);
+  await page.waitForTimeout(750);
+  await expect(page.locator("#device-about")).toContainText("Virtual LAN");
+  expect(claimRequests).toEqual(["NOTACODE", code.user_code]);
+
+  // Deleting and re-typing the last character restores #device-about from the cached claim with zero requests.
+  await input.fill(hyphenated.slice(0, -1));
+  await expect(page.locator("#device-about")).toBeHidden();
+  await input.fill(hyphenated);
+  await expect(page.locator("#device-about")).toContainText("Virtual LAN");
+  expect(claimRequests).toEqual(["NOTACODE", code.user_code]);
+
+  await allow.click();
+  await expect(page.locator("#device")).toBeHidden();
+  await expect(page.locator("#message")).toHaveText("Your device is signed in. You can close this page.");
+  expect(claimRequests).toEqual(["NOTACODE", code.user_code]);
+  await expect(problems).toEqual([]);
+});
