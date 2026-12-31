@@ -152,6 +152,15 @@ header "content-type" contains "video/mp4"
 header "accept-ranges" == "bytes"
 header "content-range" startsWith "bytes 0-7/"
 
+# CORS preflight allows PATCH for cross-origin video metadata updates.
+OPTIONS {{base}}/api/v1/gizlets/github.com/fixture-org/hello-gizlet/videos/{{video_id_1}}
+Origin: https://example.test
+Access-Control-Request-Method: PATCH
+Access-Control-Request-Headers: authorization, content-type
+HTTP 204
+[Asserts]
+header "access-control-allow-methods" contains "PATCH"
+
 # Reorder second clip ahead of first via PATCH.
 PATCH {{base}}/api/v1/gizlets/github.com/fixture-org/hello-gizlet/videos/{{video_id_1}}
 Authorization: Bearer {{runner_token}}

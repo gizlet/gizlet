@@ -315,7 +315,7 @@ api.use("/api/v1/gateways/*", accountCors);
 api.use("*", async (c, next) => {
   const path = new URL(c.req.url).pathname;
   if (path.startsWith("/api/v1/auth/") || isAccountPath(path)) return next();
-  return cors({ origin: "*", allowMethods: ["GET", "HEAD", "POST", "PUT", "DELETE", "OPTIONS"], maxAge: 86400 })(c, next);
+  return cors({ origin: "*", allowMethods: ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"], maxAge: 86400 })(c, next);
 });
 api.use("*", async (c, next) => {
   await next();
@@ -1015,7 +1015,9 @@ async function requireVideoWriter(
   }
   return hostedCall(c, "publish", async (caller) => {
     const u = userOf(caller);
-    if (u.via !== "publish") {
+    // Restrict staff bypass to first-party browser/desktop sessions; publish API keys and device tokens
+    // must always pass per-gizlet ownership checks.
+    if (u.via === "browser" || u.via === "desktop") {
       const staffRoles = await rolesOf(u.pool, u.user, c.env.BOOTSTRAP_ADMINS);
       if (staffRoles.includes("admin") || staffRoles.includes("curator")) {
         return fn({ repo: r.key, actor: u.user.id });
