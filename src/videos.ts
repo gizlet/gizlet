@@ -6,7 +6,7 @@ import type { Env } from "./env.ts";
 import { pgRead, pgWrite, queryAll, queryOne, withTransaction, type PgExecutor } from "./pg.ts";
 import { videoKey } from "./r2.ts";
 
-export const MAX_VIDEO_BYTES = 64 * 1024 * 1024;
+export const MAX_VIDEO_BYTES = 32 * 1024 * 1024;
 export const MIN_VIDEO_BYTES = 16;
 export const MAX_VIDEOS_PER_GIZLET = 8;
 export const VIDEO_FILENAME_RE = /^[0-9a-f-]{36}-[0-9a-f]{16}\.(?:mp4|webm)$/;

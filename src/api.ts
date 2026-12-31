@@ -902,14 +902,79 @@ function parseOptionalIntParam(raw: unknown): number | null | "invalid" {
   return "invalid";
 }
 
+class BodyTooLargeError extends Error {
+  constructor() {
+    super("body_too_large");
+  }
+}
+
+function cappedBodyStream(body: ReadableStream<Uint8Array>, maxBytes: number): ReadableStream<Uint8Array> {
+  let total = 0;
+  return body.pipeThrough(
+    new TransformStream<Uint8Array, Uint8Array>({
+      transform(chunk, controller) {
+        total += chunk.byteLength;
+        if (total > maxBytes) {
+          controller.error(new BodyTooLargeError());
+          return;
+        }
+        controller.enqueue(chunk);
+      },
+    }),
+  );
+}
+
 async function readBodyBytesCapped(request: Request, maxBytes: number): Promise<Uint8Array | "too_large"> {
-  const contentLength = Number(request.headers.get("content-length") ?? "");
-  if (Number.isFinite(contentLength) && contentLength > maxBytes) return "too_large";
+  const rawLength = request.headers.get("content-length");
+  const contentLength = rawLength !== null && /^\d+$/.test(rawLength.trim()) ? Number(rawLength.trim()) : null;
+  if (contentLength !== null && contentLength > maxBytes) return "too_large";
   if (!request.body) return new Uint8Array(0);
   const reader = request.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
   try {
+    // When Content-Length is known, write directly into a single pre-allocated buffer (zero extra copy).
+    if (contentLength !== null) {
+      const out = new Uint8Array(contentLength);
+      let offset = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value || value.byteLength === 0) continue;
+        if (offset + value.byteLength > maxBytes) {
+          await reader.cancel().catch(() => {});
+          return "too_large";
+        }
+        if (offset + value.byteLength > out.byteLength) {
+          // Body exceeded declared Content-Length: fall back to capped chunk growth.
+          const grown = new Uint8Array(Math.min(maxBytes, Math.max(offset + value.byteLength, out.byteLength * 2)));
+          grown.set(out.subarray(0, offset), 0);
+          grown.set(value, offset);
+          offset += value.byteLength;
+          let buf = grown;
+          for (;;) {
+            const next = await reader.read();
+            if (next.done) break;
+            if (!next.value || next.value.byteLength === 0) continue;
+            if (offset + next.value.byteLength > maxBytes) {
+              await reader.cancel().catch(() => {});
+              return "too_large";
+            }
+            if (offset + next.value.byteLength > buf.byteLength) {
+              const resized = new Uint8Array(Math.min(maxBytes, Math.max(offset + next.value.byteLength, buf.byteLength * 2)));
+              resized.set(buf.subarray(0, offset), 0);
+              buf = resized;
+            }
+            buf.set(next.value, offset);
+            offset += next.value.byteLength;
+          }
+          return offset === buf.byteLength ? buf : buf.subarray(0, offset);
+        }
+        out.set(value, offset);
+        offset += value.byteLength;
+      }
+      return offset === out.byteLength ? out : out.subarray(0, offset);
+    }
+    const chunks: Uint8Array[] = [];
+    let total = 0;
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
@@ -921,16 +986,19 @@ async function readBodyBytesCapped(request: Request, maxBytes: number): Promise<
       }
       chunks.push(value);
     }
+    if (chunks.length === 1) return chunks[0]!;
+    const out = new Uint8Array(total);
+    let offset = 0;
+    for (let i = 0; i < chunks.length; i++) {
+      const chunk = chunks[i]!;
+      out.set(chunk, offset);
+      offset += chunk.byteLength;
+      chunks[i] = new Uint8Array(0);
+    }
+    return out;
   } finally {
     reader.releaseLock();
   }
-  const out = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    out.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return out;
 }
 
 async function requireVideoWriter(
@@ -982,14 +1050,27 @@ api.post(`${GIZLET}/videos`, (c) =>
     let rawSortOrder: unknown;
 
     if (ct.includes("multipart/form-data")) {
+      const maxMultipartBytes = MAX_VIDEO_BYTES + 256 * 1024;
       const contentLength = Number(c.req.header("content-length") ?? "");
-      if (Number.isFinite(contentLength) && contentLength > MAX_VIDEO_BYTES + 256 * 1024) {
+      if (Number.isFinite(contentLength) && contentLength > maxMultipartBytes) {
         return apiError(c, 413, "video_too_large", `Video exceeds the ${Math.round(MAX_VIDEO_BYTES / (1024 * 1024))} MiB limit`);
+      }
+      if (!c.req.raw.body) {
+        return apiError(c, 400, "bad_request", "Invalid multipart form body");
       }
       let form: FormData;
       try {
-        form = await c.req.raw.formData();
-      } catch {
+        // Stream-cap multipart uploads before parsing so chunked requests without Content-Length cannot exceed Worker memory.
+        const boundedReq = new Request(c.req.url, {
+          method: "POST",
+          headers: { "content-type": c.req.header("content-type") ?? "" },
+          body: cappedBodyStream(c.req.raw.body, maxMultipartBytes),
+        });
+        form = await boundedReq.formData();
+      } catch (err) {
+        if (err instanceof BodyTooLargeError || (err instanceof Error && err.message === "body_too_large")) {
+          return apiError(c, 413, "video_too_large", `Video exceeds the ${Math.round(MAX_VIDEO_BYTES / (1024 * 1024))} MiB limit`);
+        }
         return apiError(c, 400, "bad_request", "Invalid multipart form body");
       }
       const entry = form.get("file") ?? form.get("video");
