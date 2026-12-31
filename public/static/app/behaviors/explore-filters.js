@@ -23,7 +23,15 @@ export function mount(root, signal) {
     button.textContent = link.textContent;
     const { filter, value } = link.dataset;
     button.addEventListener("click", () => {
-      draft[filter] = filter === "picks" ? Boolean(value) : value || undefined;
+      if (filter === "picks") {
+        draft.picks = Boolean(value);
+        if (draft.picks && draft.library === "roms") draft.library = undefined;
+      } else if (filter === "library") {
+        draft.library = value || undefined;
+        if (draft.library === "roms") draft.picks = false;
+      } else {
+        draft[filter] = value || undefined;
+      }
       paint(true);
     });
     link.replaceWith(button);
@@ -33,7 +41,8 @@ export function mount(root, signal) {
   const count = apply.querySelector("[role=status]");
   let draft;
   function paint(changed = false) {
-    const n = (tag) => totals[draft.platform ?? ""]?.[tag ?? ""]?.[Number(draft.picks)] ?? 0;
+    const idx = draft.picks ? 1 : draft.library === "store" ? 2 : draft.library === "roms" ? 3 : 0;
+    const n = (tag) => totals[draft.platform ?? ""]?.[tag ?? ""]?.[idx] ?? 0;
     if (changed && draft.genre && !n(draft.genre)) draft.genre = undefined;
     for (const { button, filter, value } of buttons) {
       const selected = String(draft[filter] || "") === value;
@@ -58,7 +67,7 @@ export function mount(root, signal) {
     open();
   });
   panel.querySelector("[data-reset]").onclick = () => {
-    draft = { ...current, picks: false, genre: undefined, platform: undefined };
+    draft = { ...current, picks: false, library: undefined, genre: undefined, platform: undefined };
     paint();
     choices.scrollTop = 0;
   };

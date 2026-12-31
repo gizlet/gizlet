@@ -1,7 +1,7 @@
 // Parts the pages share: icons, the Gizlet mark, the handheld drawn in CSS and the cartridges.
 // design/README.md describes the look.
 import { html, raw } from "./html.js";
-import { localized } from "./text.js";
+import { localized, safeTruncate } from "./text.js";
 import { lightShell, patternClasses, themeClass } from "./theme.js";
 
 /** Where share pages live. */
@@ -262,6 +262,51 @@ export const shell = (g) => themeClass(g.color) ?? fallbackShell(g.repo);
 
 export const nameOf = (g, lang) => localized(g.names, g.name, lang);
 
+/** Extract a concise slug identifier for clone/variant disambiguation (strips host/owner and redundant `<platform>-` prefix). */
+export function slugLabel(g) {
+  const seg = String(g.repo ?? "").split("/").at(-1) ?? "";
+  if (g.platform && seg.toLowerCase().startsWith(`${String(g.platform).toLowerCase()}-`)) {
+    return seg.slice(g.platform.length + 1) || seg;
+  }
+  return seg;
+}
+
+/** Precompute duplicate display/canonical names across a visible card list so clones get clear distinguishing labels. */
+export function disambiguationContext(gizlets, lang) {
+  const displayCounts = new Map();
+  const canonicalByDisplay = new Map();
+  for (const g of gizlets ?? []) {
+    const displayKey = nameOf(g, lang).trim().toLowerCase();
+    displayCounts.set(displayKey, (displayCounts.get(displayKey) ?? 0) + 1);
+    const canonKey = String(g.name ?? "").trim().toLowerCase();
+    const bucket = canonicalByDisplay.get(displayKey) ?? new Map();
+    bucket.set(canonKey, (bucket.get(canonKey) ?? 0) + 1);
+    canonicalByDisplay.set(displayKey, bucket);
+  }
+  return { displayCounts, canonicalByDisplay };
+}
+
+/** Optional secondary caption for a cartridge: distinguishes clones sharing a localized title and shows clean canonical titles for local-asset ROM entries. */
+export function cartSubtitle(g, lang, ctx = null) {
+  const display = nameOf(g, lang).trim();
+  const displayKey = display.toLowerCase();
+  const canonical = String(g.name ?? "").trim();
+  const canonKey = canonical.toLowerCase();
+  const dupDisplay = (ctx?.displayCounts?.get(displayKey) ?? 0) > 1;
+  if (dupDisplay) {
+    const dupCanonical = (ctx?.canonicalByDisplay?.get(displayKey)?.get(canonKey) ?? 0) > 1;
+    if (canonical && canonKey !== displayKey && !dupCanonical) {
+      return { text: safeTruncate(canonical, 26), full: canonical, variant: true };
+    }
+    const slug = slugLabel(g);
+    if (slug) return { text: safeTruncate(slug, 24), full: slug, variant: true };
+  }
+  if (g.requires_local_assets && canonical && canonKey !== displayKey) {
+    return { text: safeTruncate(canonical, 26), full: canonical, variant: false };
+  }
+  return null;
+}
+
 /** A gizlet's fame as a cartridge shows it: 980, 1.2K, 3.4万. */
 const famed = (lang, n) => new Intl.NumberFormat(lang, { notation: "compact", maximumFractionDigits: 1 }).format(n);
 
@@ -272,24 +317,30 @@ export function art(g, big = false) {
 }
 
 /** Cover cartridges put the caption outside the shell, keeping the artwork unobstructed. */
-export function cart(g, t, lang, { cover = false } = {}) {
+export function cart(g, t, lang, { cover = false, disambiguate = null } = {}) {
+  const displayName = nameOf(g, lang);
+  const romsBadge = !cover && g.requires_local_assets
+    ? html`<span class="cart-roms-badge" title="${t.share.localAssetsRequired}">${icon("folder")}${t.community.explore.romsBadge}</span>`
+    : "";
   const face = html`<span class="grip" aria-hidden="true"></span>
-  <span class="label${cover && !g.cover_url ? " icon-only" : ""}">${art(g, cover)}${g.play_url ? html`<span class="cart-play" role="img" aria-label="${t.community.gizlet.playWeb}" title="${t.community.gizlet.playWeb}">${icon("play")}</span>` : ""}</span>`;
+  <span class="label${cover && !g.cover_url ? " icon-only" : ""}">${art(g, cover)}${romsBadge}${g.play_url ? html`<span class="cart-play" role="img" aria-label="${t.community.gizlet.playWeb}" title="${t.community.gizlet.playWeb}">${icon("play")}</span>` : ""}</span>`;
   const fame = cover || g.fame ? html`<span class="fame" title="${t.community.gizlet.fame}">${icon("fire")}${famed(lang, g.fame ?? 0)}</span>` : "";
   const link = html`href="${pageOf(g.repo)}" data-sheet="${g.repo}"`;
   const colors = `${shell(g)}${patternClasses(g)}`;
   if (cover) return html`<a class="cart cover-cart ${colors}" ${link}>
     <span class="cart-case">${face}</span>
-    <span class="cart-caption"><span class="name">${nameOf(g, lang)}</span>${fame}</span>
+    <span class="cart-caption"><span class="name">${displayName}</span>${fame}</span>
   </a>`;
 
   const platform = g.kind === "app" && g.platform && g.platform !== "native"
     ? (g.platform_name ?? t.community.explore.platformNames[g.platform] ?? g.platform)
     : null;
+  const sub = cartSubtitle(g, lang, disambiguate);
   return html`<a class="cart ${colors}" ${link}${lightShell(g.color) ? html` data-light-shell` : ""}>
   ${face}
-  <span class="name">${nameOf(g, lang)}</span>
-  <span class="repo">${g.repo.replace(/^github\.com\//, "")}</span>
+  <span class="name" title="${displayName}">${displayName}</span>
+  ${sub ? html`<span class="cart-sub${sub.variant ? " is-variant" : ""}" title="${sub.full}">${sub.text}</span>` : ""}
+  <span class="repo" title="${g.repo}">${g.repo.replace(/^github\.com\//, "")}</span>
   <span class="meta"><span class="cart-category">${t.home.category[g.category ?? g.kind] ?? t.home.category.app}</span>${platform ? html`<span class="cart-platform">${platform}</span>` : ""}${g.version ? html`<span class="cart-version">v${g.version}</span>` : ""}${fame}</span>
 </a>`;
 }

@@ -5,7 +5,7 @@
 import { html, raw } from "../html.js";
 import { day, fmt, plural } from "../text.js";
 import { gizletStyles } from "../theme.js";
-import { cart, empty, icon, pageOf, pill } from "../ui.js";
+import { cart, disambiguationContext, empty, icon, pageOf, pill } from "../ui.js";
 
 export const wide = true;
 
@@ -51,6 +51,7 @@ export function render(d, { t, lang }) {
   const card = d.card;
   const tier = c.tiers[card.tier.key];
   const png = (side) => card.png[side];
+  const disambiguate = disambiguationContext(d.works, lang);
   return html`<section class="band card-band tier-${card.tier.key}">
   <div class="wrap card-hero">
     <div class="card-bench" data-side="${d.side}">
@@ -81,7 +82,7 @@ export function render(d, { t, lang }) {
 <div class="wrap card-page">
   <section class="card-works">
     <div class="row-head"><h2>${fmt(c.works, { handle: card.handle })}</h2>${card.github_login && d.works.length ? html`<a href="/github.com/${card.github_login}">${c.allWorks}</a>` : ""}</div>
-    ${d.works.length ? html`<div class="carts">${d.works.map((g) => cart(g, t, lang))}</div>` : empty("game-controller", c.noWorks)}
+    ${d.works.length ? html`<div class="carts">${d.works.map((g) => cart(g, t, lang, { disambiguate }))}</div>` : empty("game-controller", c.noWorks)}
   </section>
   <section class="card-activity">
     <div class="row-head"><h2>${c.recent}</h2></div>

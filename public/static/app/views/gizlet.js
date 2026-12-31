@@ -9,7 +9,7 @@ import { commentsSection, developerCard, developerChip, historySection, likeButt
 import { html, raw } from "../html.js";
 import { day, localized, plural, rich } from "../text.js";
 import { gizletStyles, patternClasses, themeClass } from "../theme.js";
-import { art, cart, copyButton, handheld, icon, pageOf, pill, shell } from "../ui.js";
+import { art, cart, copyButton, disambiguationContext, handheld, icon, pageOf, pill, shell } from "../ui.js";
 import { launcherNotice } from "./launcher-notice.js";
 
 export const wide = true;
@@ -99,11 +99,12 @@ const platformLabel = (d, t) =>
 const gameNotice = (d, t, lang) =>
   d.kind === "app" && d.category === "game" ? launcherNotice(d.platform, t, lang) : "";
 
-/** Listed in the handheld Store, published on the web only and why not listed yet, or kept out of the lists by its developer. */
+/** Listed in the handheld Store, in My ROMs compatibility library, published on the web only, or kept out of lists. */
 function status(d, t) {
   const c = t.community.gizlet;
   if (d.kind === "runtime") return "";
   if (!d.publish) return html`<p class="gz-status">${pill("wait", c.optedOut, "circle")}${c.optedOutText}</p>`;
+  if (d.requires_local_assets) return html`<p class="gz-status gz-roms-status">${pill("roms", c.myRoms, "folder")}${c.myRomsText}</p>`;
   if (d.visibility === "listed") return html`<p class="gz-status">${pill("ok", c.pick, "storefront")}${c.pickText}</p>`;
   const why = d.why ? html` <code>${d.why}</code>` : "";
   return html`<p class="gz-status">${pill("wait", c.published, "circle")}${c.publishedText}${why}</p>`;
@@ -251,10 +252,13 @@ ${d.screenshots.length
 </div>
 
 ${d.more.length
-  ? html`<section class="gz-more">
+  ? (() => {
+      const disambiguate = disambiguationContext(d.more, lang);
+      return html`<section class="gz-more">
   <div class="row-head"><h2>${c.developer.more.replace("{name}", dev.name ?? dev.login)}</h2><a href="${dev.href ?? `/github.com/${dev.login}`}">${c.developer.seeAll}</a></div>
-  <div class="carts">${d.more.map((m) => cart(m, t, lang))}</div>
-</section>`
+  <div class="carts">${d.more.map((m) => cart(m, t, lang, { disambiguate }))}</div>
+</section>`;
+    })()
   : ""}
 </div>
 ${signInDialog(t)}`;
@@ -281,7 +285,7 @@ export function sheet(d, { t, lang }) {
     <div class="sheet-id">
       ${isRuntime ? "" : html`<span class="cart sheet-cart ${shell(d)}${patternClasses(d)}" aria-hidden="true"><span class="label">${art(d)}</span></span>`}
       <div>
-        <p class="kicker">${category}${platform ? html` · ${platform}` : ""}${d.visibility === "listed" ? html` · ${c.gizlet.pick}` : ""}</p>
+        <p class="kicker">${category}${platform ? html` · ${platform}` : ""}${d.requires_local_assets ? html` · ${c.gizlet.myRoms}` : d.visibility === "listed" ? html` · ${c.gizlet.pick}` : ""}</p>
         <h2 id="sheet-title" class="display">${name}</h2>
         <p class="gz-by">${developerChip(dev)}${d.version ? html`<span class="sheet-version">${t.share.version(d.version)}</span>` : ""}</p>
       </div>
