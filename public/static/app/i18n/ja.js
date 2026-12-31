@@ -549,6 +549,8 @@ export default {
     packages: "パッケージ",
     packagesText: "パッケージを携帯機にコピーして `gizlet install` を実行することもできます。",
     screenshots: "スクリーンショット",
+    videos: "プレイ動画",
+    media: "動画・スクリーンショット",
     about: "紹介",
     controls: "操作",
     permissions: "権限",

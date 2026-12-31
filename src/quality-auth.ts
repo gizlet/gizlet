@@ -81,15 +81,15 @@ export async function authorizeQualityRunnerRequest(
 export type VideoApiKeyAuthResult =
   | { kind: "none" }
   | { kind: "staff"; user: AccountUser }
-  | { kind: "check_ownership"; user: AccountUser }
-  | { kind: "error"; status: 401 | 403; code: "unauthorized" | "scope"; message: string };
+  | { kind: "error"; status: 401 | 403; code: "unauthorized" | "scope" | "forbidden"; message: string };
 
 /**
  * Evaluate a Personal API Key (`gzk_...`) on video mutation endpoints:
+ * Store preview videos are curated and uploaded strictly by official staff (`admin`/`curator`),
+ * never by regular users or gizlet developers.
  * - Invalid/revoked key -> 401 (never falls back to cookies).
- * - `account` scope + `admin`/`curator` role -> staff bypass (`kind: "staff"`).
- * - Otherwise requires `publish` scope and per-gizlet ownership (`kind: "check_ownership"`).
- *   Publish-only keys never inherit staff privileges.
+ * - Missing `account` scope (including `publish`-only keys) -> 403 `scope`.
+ * - Missing `admin` or `curator` role -> 403 `forbidden`.
  */
 export async function authorizeVideoPersonalApiKey(
   pool: Pool,
@@ -102,19 +102,22 @@ export async function authorizeVideoPersonalApiKey(
   if (!found) {
     return { kind: "error", status: 401, code: "unauthorized", message: "Invalid Gizlet key." };
   }
-  if (found.scopes.includes("account")) {
-    const staffRoles = await rolesOf(pool, found.user, env.BOOTSTRAP_ADMINS);
-    if (staffRoles.includes("admin") || staffRoles.includes("curator")) {
-      return { kind: "staff", user: found.user };
-    }
-  }
-  if (!found.scopes.includes("publish")) {
+  if (!found.scopes.includes("account")) {
     return {
       kind: "error",
       status: 403,
       code: "scope",
-      message: "this API key cannot manage videos; create one with the publish scope in Account → Security, or use an admin/curator key with the account scope",
+      message: "Store video management requires a staff Personal API Key with the account scope",
     };
   }
-  return { kind: "check_ownership", user: found.user };
+  const staffRoles = await rolesOf(pool, found.user, env.BOOTSTRAP_ADMINS);
+  if (!staffRoles.includes("admin") && !staffRoles.includes("curator")) {
+    return {
+      kind: "error",
+      status: 403,
+      code: "forbidden",
+      message: "Only official staff (admin or curator) may manage store videos",
+    };
+  }
+  return { kind: "staff", user: found.user };
 }

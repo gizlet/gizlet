@@ -712,7 +712,7 @@ export async function gizletDetail(env: Env, g: GizletRow) {
     releaseChannels(env, [g.repo]),
     hosted ? queryOne<{ github_repo: string | null }>(db, "SELECT github_repo FROM hosted_gizlets WHERE repo = $1", [g.repo]) : null,
     queryOne<{ delta: number }>(db, "SELECT COALESCE(SUM(delta), 0)::bigint AS delta FROM download_counters WHERE repo = $1", [g.repo]),
-    listGizletVideos(env, g.repo, db),
+    listGizletVideos(env, g.repo, db, publicStoreArt(g)),
   ]);
   const withLiveDownloads = pendingDl?.delta ? { ...g, downloads: g.downloads + Number(pendingDl.delta) } : g;
   const shots = parse<string[]>(g.screenshots, []);

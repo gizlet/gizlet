@@ -372,6 +372,8 @@ function gizletBasics(env: Env, g: GizletRow, d: Detail, platformNames?: Record<
     dev_only: !d.channels.stable && !!d.channels.dev,
     // Thumbnails sized for the page; the full picture opens when one is pressed.
     screenshots: d.screenshots.map((full, i) => ({ full, src: tag ? storeArtUrl(env, g, tag, `${WEB_DIR}/screenshot-${i + 1}.webp`) : full })),
+    video_url: d.video_url,
+    videos: d.videos,
   };
 }
 

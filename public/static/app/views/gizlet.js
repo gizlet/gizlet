@@ -136,6 +136,8 @@ function runtimeDepsCard(d, t, lang) {
 
 const commentsLink = (t, lang, d, href) => html`<a class="gz-comments" href="${href}">${icon("chat-circle")}${plural(lang, t.community.gizlet.comments, d.comments)}</a>`;
 
+const mp4Videos = (d) => (Array.isArray(d.videos) ? d.videos.filter((v) => v?.url && (!v.content_type || v.content_type === "video/mp4")) : []);
+
 export function render(d, { t, lang }) {
   const s = t.share;
   const c = t.community;
@@ -147,7 +149,13 @@ export function render(d, { t, lang }) {
   const category = t.home.category[d.category ?? d.kind] ?? t.home.category.app;
   const platform = platformLabel(d, t);
   const theme = themeClass(d.color) ? ` ${themeClass(d.color)}` : "";
-  const screen = d.screenshots[0] ? html`<img class="shot" src="${d.screenshots[0].src}" alt="">` : html`<span class="now">${art(d, true)}</span>`;
+  const videos = mp4Videos(d);
+  const poster = d.screenshots[0]?.src ?? d.cover_url ?? "";
+  const screen = videos[0]
+    ? html`<video class="shot gz-hero-video" src="${videos[0].url}"${poster ? html` poster="${poster}"` : ""} autoplay muted loop playsinline preload="metadata"></video>`
+    : d.screenshots[0]
+      ? html`<img class="shot" src="${d.screenshots[0].src}" alt="">`
+      : html`<span class="now">${art(d, true)}</span>`;
   const dev = d.developer;
   const reportEntry = d.quality_available
     ? html`<a class="gz-quality-link" href="${pageOf(d.repo)}/review"><span class="quality-mini-grade">${d.quality_grade && d.quality_score != null ? `${d.quality_grade} · ${d.quality_score}` : "Q"}</span>${lang === "ja" ? "品質レポート" : lang === "en" ? "Quality report" : lang === "zh-TW" ? "品質報告" : "质量报告"}</a>`
@@ -182,9 +190,9 @@ export function render(d, { t, lang }) {
 ${status(d, t)}
 ${gameNotice(d, t, lang)}
 
-${d.screenshots.length
-  ? html`<h2 class="section-title">${s.screenshots}</h2>
-<div class="gz-shots">${d.screenshots.map((u) => html`<a href="${u.full}"><img src="${u.src}" alt="" width="640" height="480" loading="lazy" decoding="async"></a>`)}</div>`
+${videos.length || d.screenshots.length
+  ? html`<h2 class="section-title">${videos.length && d.screenshots.length ? (s.media ?? s.screenshots) : videos.length ? (s.videos ?? s.screenshots) : s.screenshots}</h2>
+<div class="gz-shots">${videos.map((v) => html`<figure class="gz-video-card"><video src="${v.url}"${poster ? html` poster="${poster}"` : ""} controls muted playsinline preload="metadata"></video>${v.title ? html`<figcaption>${v.title}</figcaption>` : ""}</figure>`)}${d.screenshots.map((u) => html`<a href="${u.full}"><img src="${u.src}" alt="" width="640" height="480" loading="lazy" decoding="async"></a>`)}</div>`
   : ""}
 
 <div class="gz-body">
@@ -279,6 +287,9 @@ export function sheet(d, { t, lang }) {
   const dev = d.developer;
   const page = pageOf(d.repo);
   const isRuntime = d.kind === "runtime";
+  const videos = mp4Videos(d);
+  const poster = d.screenshots[0]?.src ?? d.cover_url ?? "";
+  const shotLimit = videos.length ? 2 : 3;
   return html`<article class="sheet-body" data-repo="${d.repo}" aria-labelledby="sheet-title">
   <header class="sheet-head gz-band${theme}${patternClasses(d)}">
     ${d.cover_url ? html`<img class="sheet-cover" src="${d.cover_url}" alt="" loading="lazy" decoding="async">` : ""}
@@ -294,7 +305,7 @@ export function sheet(d, { t, lang }) {
   <div class="sheet-main">
     <div class="sheet-scroll">
       ${description ? html`<p class="sheet-text">${description}</p>` : ""}
-      ${d.screenshots.length ? html`<div class="sheet-shots">${d.screenshots.slice(0, 3).map((u) => html`<img src="${u.src}" alt="" width="640" height="480" loading="lazy" decoding="async">`)}</div>` : ""}
+      ${videos.length || d.screenshots.length ? html`<div class="sheet-shots">${videos[0] ? html`<video class="sheet-video" src="${videos[0].url}"${poster ? html` poster="${poster}"` : ""} autoplay muted loop playsinline controls preload="metadata"></video>` : ""}${d.screenshots.slice(0, shotLimit).map((u) => html`<img src="${u.src}" alt="" width="640" height="480" loading="lazy" decoding="async">`)}</div>` : ""}
       <div class="sheet-social">${likeButton(t, lang, d.repo, name, d.likes, true)}${commentsLink(t, lang, d, `${page}?view=page#comments`)}</div>
       ${heroAction(d, t)}
       ${devRow(d, t)}

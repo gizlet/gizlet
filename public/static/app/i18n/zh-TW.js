@@ -549,6 +549,8 @@ export default {
     packages: "安裝包",
     packagesText: "也可以把安裝包複製到掌機上，執行 `gizlet install`。",
     screenshots: "截圖",
+    videos: "實機影片",
+    media: "影片與截圖",
     about: "介紹",
     controls: "操作",
     permissions: "權限",

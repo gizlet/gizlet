@@ -41,10 +41,18 @@ export function mount(root, signal) {
   let opener = null;
   let request = 0;
   let leaving = false;
+  const stopMedia = () => {
+    for (const v of content.querySelectorAll("video")) {
+      v.pause();
+      v.removeAttribute("src");
+      v.load();
+    }
+  };
   signal.addEventListener("abort", () => {
     // Another page is replacing this one (router.js): the sheet goes with it, history stays as it is.
     leaving = true;
     request++;
+    stopMedia();
     sheet.remove();
   });
 
@@ -104,6 +112,7 @@ export function mount(root, signal) {
   async function show(path) {
     clearTimeout(hover);
     const n = ++request;
+    stopMedia();
     content.replaceChildren(note(t.loading ?? "…"));
     sheet.setAttribute("aria-busy", "true");
     if (!sheet.open) sheet.showModal();
@@ -158,6 +167,7 @@ export function mount(root, signal) {
     // A rapid Forward can reopen this dialog before the queued close event is delivered.
     if (sheet.open) return;
     request++;
+    stopMedia();
     content.replaceChildren();
     if (leaving) return;
     if (history.state?.sheet) history.back();

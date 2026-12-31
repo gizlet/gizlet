@@ -51,9 +51,9 @@ function memoryBucket() {
   return { bucket: bucket as unknown as R2Bucket, store };
 }
 
-test("detectVideoFormat accepts MP4 and WebM and rejects images and arbitrary bytes", () => {
+test("detectVideoFormat accepts MP4 only and rejects WebM, still images, and arbitrary bytes", () => {
   assert.deepEqual(detectVideoFormat(fakeMp4("clip1")), { ext: "mp4", contentType: "video/mp4" });
-  assert.deepEqual(detectVideoFormat(fakeWebm("clip2")), { ext: "webm", contentType: "video/webm" });
+  assert.equal(detectVideoFormat(fakeWebm("clip2")), null);
 
   // Reject AVIF/HEIC still-image ISO-BMFF containers.
   const avif = fakeMp4("still");
@@ -83,7 +83,15 @@ test("gizlet videos support upload, multi-clip ordering, replace modes, detail e
   const { bucket, store } = memoryBucket();
   const env = testEnv(db.pool, { BUCKET: bucket }) as unknown as Env;
 
-  // Upload two clips (MP4 + WebM).
+  // Upload two MP4 clips and reject WebM uploads.
+  const webmRejected = await uploadGizletVideo(env, {
+    repo,
+    bytes: fakeWebm("rejected-webm"),
+    uploadedBy: "runner",
+  });
+  assert.equal(webmRejected.ok, false);
+  if (!webmRejected.ok) assert.equal(webmRejected.status, 415);
+
   const first = await uploadGizletVideo(env, {
     repo,
     bytes: fakeMp4("gameplay-1"),
@@ -104,7 +112,7 @@ test("gizlet videos support upload, multi-clip ordering, replace modes, detail e
 
   const second = await uploadGizletVideo(env, {
     repo,
-    bytes: fakeWebm("boss-fight"),
+    bytes: fakeMp4("boss-fight"),
     uploadedBy: "runner",
     title: "Boss Fight",
     source: "deep_ai",
@@ -112,7 +120,7 @@ test("gizlet videos support upload, multi-clip ordering, replace modes, detail e
   });
   assert.equal(second.ok, true);
   if (!second.ok) return;
-  assert.equal(second.video.content_type, "video/webm");
+  assert.equal(second.video.content_type, "video/mp4");
   assert.equal(second.video.sort_order, 1);
   assert.equal(second.videos.length, 2);
   assert.equal(second.video_url, first.video.url);
@@ -125,6 +133,17 @@ test("gizlet videos support upload, multi-clip ordering, replace modes, detail e
   assert.equal(detail.videos.length, 2);
   assert.equal(detail.videos[0]!.title, "Gameplay Intro");
   assert.equal(detail.videos[1]!.title, "Boss Fight");
+
+  // When STORE_ART_ORIGIN is configured (mirror CDN such as dl.gizway.com), public gizlets emit direct CDN URLs.
+  const cdnEnv = testEnv(db.pool, { BUCKET: bucket, STORE_ART_ORIGIN: "https://dl.gizway.com/assets" }) as unknown as Env;
+  const cdnDetail = await gizletDetail(cdnEnv, row);
+  assert.equal(
+    cdnDetail.video_url,
+    `https://dl.gizway.com/assets/${repo}/~videos/${encodeURIComponent(first.video.filename)}`,
+  );
+  // Private gizlets never leak onto the public CDN origin.
+  const privateCdnDetail = await gizletDetail(cdnEnv, { ...row, private: true });
+  assert.equal(privateCdnDetail.video_url, first.video.url);
 
   // Reordering second clip ahead of first updates primary video_url.
   const reordered = await updateGizletVideo(env, repo, first.video.id, { sortOrder: 5, title: "Intro Updated" });

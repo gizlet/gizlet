@@ -86,7 +86,7 @@ test("quality runner auth works with staff Personal API Keys even when QUALITY_R
   if (!fallbackBad.ok) assert.equal(fallbackBad.status, 401);
 });
 
-test("video Personal API Key auth isolates publish-only keys from staff bypass", async (t) => {
+test("video Personal API Key auth strictly allows official staff (admin/curator + account scope) only", async (t) => {
   const db = await createTestPg();
   t.after(() => db.close());
 
@@ -102,7 +102,7 @@ test("video Personal API Key auth isolates publish-only keys from staff bypass",
   const devAccount = (await createApiKey(db.pool, "u-dev", "Dev Account", ["account"]))!;
   const devPublish = (await createApiKey(db.pool, "u-dev", "Dev Publish", ["publish"]))!;
 
-  // Non-gzk header yields kind: "none" so caller can fall back to runner token / hostedCall.
+  // Non-gzk header yields kind: "none" so caller can fall back to runner token / staff browser session.
   assert.deepEqual(await authorizeVideoPersonalApiKey(db.pool, {}, bearer()), { kind: "none" });
   assert.deepEqual(await authorizeVideoPersonalApiKey(db.pool, {}, bearer("not-a-personal-key")), { kind: "none" });
 
@@ -111,26 +111,32 @@ test("video Personal API Key auth isolates publish-only keys from staff bypass",
   assert.equal(invalid.kind, "error");
   if (invalid.kind === "error") assert.equal(invalid.status, 401);
 
-  // Curator with account scope gets staff bypass.
+  // Curator with account scope is permitted.
   const staffOk = await authorizeVideoPersonalApiKey(db.pool, {}, bearer(curatorAccount.key));
   assert.equal(staffOk.kind, "staff");
   if (staffOk.kind === "staff") assert.equal(staffOk.user.id, "u-curator");
 
-  // Curator with publish-only scope must go through per-gizlet ownership check (never staff bypass!).
+  // Curator with publish-only scope is rejected with 403 scope.
   const staffPublish = await authorizeVideoPersonalApiKey(db.pool, {}, bearer(curatorPublishOnly.key));
-  assert.equal(staffPublish.kind, "check_ownership");
-  if (staffPublish.kind === "check_ownership") assert.equal(staffPublish.user.id, "u-curator");
+  assert.equal(staffPublish.kind, "error");
+  if (staffPublish.kind === "error") {
+    assert.equal(staffPublish.status, 403);
+    assert.equal(staffPublish.code, "scope");
+  }
 
-  // Non-staff with account-only key is rejected with 403 scope.
+  // Non-staff developer with account scope is rejected with 403 forbidden.
   const nonStaffAccount = await authorizeVideoPersonalApiKey(db.pool, {}, bearer(devAccount.key));
   assert.equal(nonStaffAccount.kind, "error");
   if (nonStaffAccount.kind === "error") {
     assert.equal(nonStaffAccount.status, 403);
-    assert.equal(nonStaffAccount.code, "scope");
+    assert.equal(nonStaffAccount.code, "forbidden");
   }
 
-  // Non-staff with publish scope proceeds to per-gizlet ownership check.
+  // Non-staff developer with publish scope is rejected with 403 scope (no self-serve user video uploads).
   const nonStaffPublish = await authorizeVideoPersonalApiKey(db.pool, {}, bearer(devPublish.key));
-  assert.equal(nonStaffPublish.kind, "check_ownership");
-  if (nonStaffPublish.kind === "check_ownership") assert.equal(nonStaffPublish.user.id, "u-dev");
+  assert.equal(nonStaffPublish.kind, "error");
+  if (nonStaffPublish.kind === "error") {
+    assert.equal(nonStaffPublish.status, 403);
+    assert.equal(nonStaffPublish.code, "scope");
+  }
 });
