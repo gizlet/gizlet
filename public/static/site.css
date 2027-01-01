@@ -120,7 +120,7 @@ code { font-family: var(--mono); font-size: .88em; background: #10111410; paddin
 :lang(zh) .row-head h2, :lang(ja) .row-head h2, :lang(zh) .section-title, :lang(ja) .section-title { letter-spacing: 0; }
 
 /* Header and footer */
-header.wrap { display: flex; align-items: center; gap: 28px; height: 72px; }
+header.wrap { display: flex; align-items: center; gap: 20px; height: 72px; }
 #site-menu { display: contents; color: inherit; }
 .site-section, .site-toggle, .login .ph-user, .mobile-only { display: none; }
 .brand { display: flex; align-items: center; gap: 10px; font-weight: 900; font-size: 23px; letter-spacing: -0.02em; text-decoration: none; }
@@ -128,18 +128,19 @@ header.wrap { display: flex; align-items: center; gap: 28px; height: 72px; }
 a.brand:hover .mark { transform: rotate(-4deg) translateY(-2px); }
 a.brand:hover .mark .cur, .handheld .boot .cur { animation: blink 1.06s steps(1) infinite; }
 @keyframes blink { 50% { opacity: 0; } }
-.header-nav { display: flex; align-items: center; gap: 8px; min-width: 0; margin-inline-start: auto; }
+.header-nav { display: flex; align-items: center; gap: 6px; min-width: 0; margin-inline-start: auto; }
 /* The nav scrolls sideways rather than pushing Account off the screen (long Japanese labels). */
-header nav { display: flex; gap: 4px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+header nav { display: flex; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 header nav::-webkit-scrollbar { display: none; }
 header nav a:focus-visible { outline-offset: -3px; }
-header nav a { padding: 8px 14px; font-weight: 600; font-size: 15px; border-radius: 10px; }
+header nav a { padding: 8px 11px; font-weight: 600; font-size: 15px; border-radius: 10px; }
 .login { padding: 9px 16px; font-weight: 700; font-size: 15px; text-decoration: none; white-space: nowrap; color: #fff; background: var(--cobalt); border-radius: 10px; }
 .login:hover { background: var(--cobalt-deep); }
-.shop-link { display: grid; place-items: center; flex: none; width: 44px; height: 44px; color: var(--cobalt); font-size: 23px; text-decoration: none; border-radius: 10px; }
+.shop-link { display: grid; place-items: center; flex: none; width: 40px; height: 40px; color: var(--cobalt); font-size: 22px; text-decoration: none; border-radius: 10px; }
 .shop-link:hover, .shop-link[aria-current="page"] { background: var(--cobalt); color: white; }
-.header-social { display: flex; flex: none; }
-.header-social .social-link { display: grid; place-items: center; width: 36px; height: 40px; padding: 0; font-size: 23px; background: transparent; border: 0; border-radius: 10px; text-decoration: none; transition: color .12s; }
+.header-social { display: flex; flex: none; align-items: center; }
+.header-social .social-link { display: grid; place-items: center; width: 30px; height: 38px; padding: 0; font-size: 21px; background: transparent; border: 0; border-radius: 9px; text-decoration: none; transition: color .12s, transform .12s; }
+.header-social .social-link:hover { transform: translateY(-1px); }
 .header-social .social-link:focus-visible { outline-color: currentColor; outline-offset: 0; }
 .fame-link { color: #f2541b; }
 .fame-link:hover { color: #c93e0e; }
@@ -147,12 +148,21 @@ header nav a { padding: 8px 14px; font-weight: 600; font-size: 15px; border-radi
 .discord-link:hover { color: var(--discord-deep); }
 .qq-link { color: var(--qq); }
 .qq-link:hover { color: var(--qq-deep); }
+.bilibili-link { color: var(--bilibili); }
+.bilibili-link:hover { color: #df527c; }
+.xiaohongshu-link { color: var(--xiaohongshu); }
+.xiaohongshu-link:hover { color: #d61935; }
+.douyin-link { color: var(--douyin); }
+.douyin-link:hover { color: #000; }
+.weibo-link { color: var(--weibo); }
+.weibo-link:hover { color: #be1024; }
 .x-link, .github-link, .tiktok-link { color: var(--ink); }
 .x-link:hover, .github-link:hover, .tiktok-link:hover { color: var(--dim); }
 .youtube-link { color: var(--youtube); }
 .youtube-link:hover { color: var(--youtube-deep); }
 .qq-icon, .social-svg { width: 1em; height: 1em; flex: none; display: inline-block; vertical-align: -.125em; }
-.header-social .qq-icon { font-size: 26px; }
+.header-social .qq-icon { font-size: 24px; }
+.header-social .social-svg-xiaohongshu { font-size: 22px; }
 /* The language switcher: a disclosure, so it opens without scripts (menu.js closes it on Escape and
    outside it); its list is a .menu (below, "Menus"), dropping below it, flush right. */
 .menu-host { position: relative; }
@@ -420,7 +430,7 @@ a.rig-cart:hover { transform: rotate(var(--cart-tilt)); }
 .ticker .cycle { flex: none; }
 .ticker i { display: inline-block; width: 9px; height: 9px; margin: 0 30px; vertical-align: 2px; background: var(--cobalt); }
 @keyframes ticker { to { transform: translateX(var(--ticker-step, 0px)); } }
-@media (prefers-reduced-motion: reduce) { .ticker .run, .cur { animation: none !important; } a.brand:hover .mark { transform: none; } }
+@media (prefers-reduced-motion: reduce) { .ticker .run, .cur { animation: none !important; } a.brand:hover .mark, .header-social .social-link:hover { transform: none; } }
 
 /* Home: shelves, how it works, developers, principles */
 .shelf { padding-top: clamp(36px, 5vw, 64px); padding-bottom: 8px; }
@@ -619,10 +629,14 @@ html:has(.modal[open]) { overflow: hidden; }
 .social-modal { width: min(500px, calc(100vw - 36px)); overflow-y: auto; overscroll-behavior: contain; }
 .social-head { display: flex; align-items: center; gap: 14px; padding: 22px 28px; color: #fff; background: var(--discord); }
 .social-head h2 { margin: 0; color: #fff; font-size: 22px; }
-.social-head .ph-icon, .social-head .qq-icon { font-size: 34px; }
+.social-head .ph-icon, .social-head .qq-icon, .social-head .social-svg { font-size: 34px; }
 .fame-head { background: var(--cobalt); }
 .fame-head .ph-fire { color: var(--sun); }
 .qq-head { background: var(--qq); }
+.bilibili-head { background: var(--bilibili); }
+.xiaohongshu-head { background: var(--xiaohongshu); }
+.douyin-head { background: var(--douyin); }
+.weibo-head { background: var(--weibo); }
 .youtube-head { background: var(--youtube); }
 .x-head, .github-head, .tiktok-head { background: var(--ink); }
 .qq-badge { display: inline-grid; place-items: center; flex: none; padding: 2px 5px; font: 900 11px/1.2 var(--sans); letter-spacing: .02em; color: var(--qq); background: #fff; border-radius: 5px; }
@@ -1667,13 +1681,15 @@ a.gz-rt-badge:hover { background: #fff; border-color: var(--ink); }
 .shop-partner .btns { margin-top: 6px; }
 
 /* Small screens */
-@media (max-width: 1100px) {
-  .make-grid { grid-template-columns: minmax(0, 1fr); gap: 36px; }
+@media (max-width: 1180px) {
   header.wrap { flex-wrap: wrap; gap: 6px 18px; height: auto; padding-top: 12px; padding-bottom: 6px; }
   .header-nav { order: 3; flex: 1 0 100%; margin-inline-start: 0; }
   .header-social { margin-inline-start: auto; }
   header nav { flex: 1; justify-content: space-between; }
   header nav a { padding-inline: 10px; }
+}
+@media (max-width: 1100px) {
+  .make-grid { grid-template-columns: minmax(0, 1fr); gap: 36px; }
 }
 @media (max-width: 1000px) {
   .stage-grid, .device-hero, .gz-hero, .gz-body { grid-template-columns: minmax(0, 1fr); }
@@ -1707,6 +1723,7 @@ a.gz-rt-badge:hover { background: #fff; border-color: var(--ink); }
 @media (max-width: 720px) {
   .wrap { padding-left: 18px; padding-right: 18px; }
   header.wrap { column-gap: 10px; }
+  .header-social { flex-wrap: wrap; }
   header nav a { padding: 7px 9px; font-size: 14px; }
   .login { padding: 8px 12px; font-size: 14px; }
   .langs summary { padding: 7px 8px; }
@@ -1800,8 +1817,10 @@ a.gz-rt-badge:hover { background: #fff; border-color: var(--ink); }
     header .langs .ph-caret-down { display: inline-block; margin-left: auto; }
     header .langs .menu { position: static; max-height: none; border: 0; box-shadow: none; }
     header .langs .menu-item { min-height: 44px; }
-    .header-social { order: 3; flex-wrap: wrap; justify-content: space-between; margin: 0; padding-top: 8px; border-top: 1px solid var(--line); }
-    .header-social .social-link { width: 44px; height: 44px; }
+    .header-social { order: 3; display: grid; grid-template-columns: repeat(auto-fill, minmax(44px, 1fr)); justify-items: center; gap: 4px; margin: 0; padding-top: 8px; border-top: 1px solid var(--line); }
+    .header-social .social-link { width: 44px; height: 44px; font-size: 23px; }
+    .header-social .qq-icon { font-size: 26px; }
+    .header-social .social-svg-xiaohongshu { font-size: 24px; }
   }
 }
 

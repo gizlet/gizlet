@@ -43,10 +43,14 @@ const qqIcon = html`<svg class="qq-icon" viewBox="0 0 24 24" fill="currentColor"
 </svg>`;
 
 const socialNetworks = [
-  { id: "x", name: "X", ranked: true },
-  { id: "github", name: "GitHub", ranked: true, official: GITHUB_URL },
-  { id: "youtube", name: "YouTube", ranked: true },
-  { id: "tiktok", name: "TikTok", ranked: true },
+  { id: "bilibili", ranked: true },
+  { id: "xiaohongshu", ranked: true },
+  { id: "douyin", ranked: true },
+  { id: "weibo", ranked: true },
+  { id: "x", ranked: true },
+  { id: "github", ranked: true, official: GITHUB_URL },
+  { id: "youtube", ranked: true },
+  { id: "tiktok", ranked: true },
 ];
 
 export function header(ctx) {
@@ -70,7 +74,10 @@ export function header(ctx) {
     <button type="button" class="social-link fame-link dialog-opener" data-dialog="fame-dialog" aria-haspopup="dialog" aria-label="${t.social.fame.title}" title="${t.social.fame.label}">${icon("fire")}</button>
     <a class="social-link discord-link dialog-opener" href="${DISCORD_URL}" data-dialog="discord-dialog" aria-haspopup="dialog" aria-label="${t.nav.discordTitle}" title="${t.nav.discord}">${icon("discord-logo")}</a>
     <button type="button" class="social-link qq-link dialog-opener" data-dialog="qq-dialog" aria-haspopup="dialog" aria-label="${t.social.qq.title}" title="${t.social.qq.label}">${qqIcon}</button>
-    ${socialNetworks.map((network) => html`<button type="button" class="social-link ${network.id}-link dialog-opener" data-dialog="${network.id}-dialog" aria-haspopup="dialog" aria-label="${network.name}" title="${network.name}">${icon(`${network.id}-logo`)}</button>`)}
+    ${socialNetworks.map((network) => {
+      const name = platformLabel(t, network.id);
+      return html`<button type="button" class="social-link ${network.id}-link dialog-opener" data-dialog="${network.id}-dialog" aria-haspopup="dialog" aria-label="${name}" title="${name}">${socialIcon(network.id)}</button>`;
+    })}
   </div>
   </div>
   <a class="login" href="/account" aria-label="${t.nav.account}">${icon("user")}<span>${t.nav.account}</span></a>
@@ -98,11 +105,12 @@ function contributorList(s, platform, network, officialUrl = "") {
 
 function networkDialog(t, network) {
   const s = t.social;
+  const name = platformLabel(t, network.id);
   return html`<dialog id="${network.id}-dialog" class="modal social-modal" aria-labelledby="${network.id}-title" closedby="any">
-  <div class="social-head ${network.id}-head">${icon(`${network.id}-logo`)}<h2 id="${network.id}-title">${network.name}</h2></div>
+  <div class="social-head ${network.id}-head">${socialIcon(network.id)}<h2 id="${network.id}-title">${name}</h2></div>
   <div class="modal-body">
     <p>${s[network.id].what}</p>
-    ${contributorList(s, network.id, network.name, network.official)}
+    ${contributorList(s, network.id, name, network.official)}
     <form method="dialog" class="btns social-actions"><button class="link">${s.close}</button></form>
   </div>
 </dialog>`;
