@@ -276,7 +276,7 @@ fn open_file_contained_nofollow(root: &Path, target: &Path) -> Result<File, Stri
         libc::openat(
             dir_fd,
             cleaf.as_ptr(),
-            libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+            libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC,
         )
     };
     unsafe { libc::close(dir_fd) };
@@ -316,14 +316,19 @@ fn open_file_contained_nofollow(root: &Path, target: &Path) -> Result<File, Stri
         .map_err(|e| format!("cannot open {}: {e}", target.display()))
 }
 
-fn read_file_bounded(file: File, path: &Path, max_bytes: u64) -> Result<Vec<u8>, String> {
+fn read_file_bounded(
+    file: File,
+    path: &Path,
+    max_bytes: u64,
+    allow_empty: bool,
+) -> Result<Vec<u8>, String> {
     let meta = file
         .metadata()
         .map_err(|e| format!("cannot fstat {}: {e}", path.display()))?;
     if !meta.is_file() {
         return Err(format!("not a regular file: {}", path.display()));
     }
-    if meta.len() == 0 {
+    if !allow_empty && meta.len() == 0 {
         return Err(format!("empty save file: {}", path.display()));
     }
     if meta.len() > max_bytes {
@@ -339,7 +344,7 @@ fn read_file_bounded(file: File, path: &Path, max_bytes: u64) -> Result<Vec<u8>,
     file.take(max_bytes.saturating_add(1))
         .read_to_end(&mut buf)
         .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-    if buf.is_empty() {
+    if !allow_empty && buf.is_empty() {
         return Err(format!("empty save file: {}", path.display()));
     }
     if (buf.len() as u64) > max_bytes {
@@ -354,7 +359,7 @@ fn read_file_bounded(file: File, path: &Path, max_bytes: u64) -> Result<Vec<u8>,
 
 fn read_contained_nofollow(root: &Path, path: &Path, max_bytes: u64) -> Result<Vec<u8>, String> {
     let file = open_file_contained_nofollow(root, path)?;
-    read_file_bounded(file, path, max_bytes)
+    read_file_bounded(file, path, max_bytes, false)
 }
 
 fn read_regular_nofollow(path: &Path, max_bytes: u64) -> Result<Vec<u8>, String> {
@@ -371,12 +376,12 @@ fn read_regular_nofollow(path: &Path, max_bytes: u64) -> Result<Vec<u8>, String>
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt as _;
-        opts.custom_flags(libc::O_NOFOLLOW);
+        opts.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
     }
     let file = opts
         .open(path)
         .map_err(|e| format!("cannot open {}: {e}", path.display()))?;
-    read_file_bounded(file, path, max_bytes)
+    read_file_bounded(file, path, max_bytes, false)
 }
 
 fn files_identical_with_source(vol_root: &Path, src: &Path, dst: &Path, max_bytes: u64) -> bool {
@@ -809,7 +814,7 @@ impl SafeSaveDir {
             libc::openat(
                 self.fd.as_raw_fd(),
                 cname.as_ptr(),
-                libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+                libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC,
             )
         };
         if raw < 0 {
@@ -824,7 +829,7 @@ impl SafeSaveDir {
         }
         let file = unsafe { File::from_raw_fd(raw) };
         let full = self.display_path.join(name);
-        let bytes = read_file_bounded(file, &full, max_bytes)?;
+        let bytes = read_file_bounded(file, &full, max_bytes, true)?;
         Ok(Some(bytes))
     }
 
@@ -2183,6 +2188,67 @@ mod tests {
             assert!(
                 !r_saves.join("game.srm").exists(),
                 "already-published game.srm must be rolled back on companion error"
+            );
+
+            // Empty 0-byte truncated destination save can be recovered via AllWithBackup.
+            let empty_saves = profile.join("apps/io.gizlet.gba.empty/saves");
+            fs::create_dir_all(&empty_saves).unwrap();
+            fs::write(empty_saves.join("game.srm"), b"").unwrap();
+            let mut cache3 = DirCache::default();
+            let empty_cand = discover_save_for_rom(
+                policy,
+                hints,
+                &vol,
+                "roms/gba/game.gba",
+                None,
+                "io.gizlet.gba.empty",
+                "Empty",
+                "gba",
+                "game",
+                &profile,
+                &mut cache3,
+            )
+            .unwrap();
+            assert_eq!(empty_cand.state, SaveImportState::Conflict);
+            assert_eq!(
+                import_save_candidate(&empty_cand, SaveImportMode::AllWithBackup, 1_700_000_063)
+                    .unwrap(),
+                SaveImportAction::ImportedWithBackup
+            );
+            assert_eq!(
+                fs::read(empty_saves.join("game.srm")).unwrap(),
+                b"INCOMING_SAVE"
+            );
+            assert_eq!(
+                fs::read(empty_saves.join("game.srm.bak.1700000063")).unwrap(),
+                b""
+            );
+
+            // Existing FIFO at destination must be rejected immediately without blocking.
+            let fifo_saves = profile.join("apps/io.gizlet.gba.fifo/saves");
+            fs::create_dir_all(&fifo_saves).unwrap();
+            let fifo_path = fifo_saves.join("game.srm");
+            let fifo_c = std::ffi::CString::new(fifo_path.to_str().unwrap()).unwrap();
+            assert_eq!(unsafe { libc::mkfifo(fifo_c.as_ptr(), 0o600) }, 0);
+            let fifo_cand = SaveCandidate {
+                app_id: "io.gizlet.gba.fifo".into(),
+                game_title: "Fifo".into(),
+                platform: "gba".into(),
+                source_vol_root: vol.clone(),
+                target_profile_root: profile.clone(),
+                source_path: vol.join("roms/gba/game.sav"),
+                source_size: 13,
+                companion_sources: vec![],
+                target_path: fifo_path,
+                companion_targets: vec![],
+                max_bytes: 1024,
+                state: SaveImportState::Conflict,
+                existing_target_size: None,
+            };
+            assert!(
+                import_save_candidate(&fifo_cand, SaveImportMode::AllWithBackup, 1_700_000_064)
+                    .is_err(),
+                "FIFO destination must fail immediately without blocking"
             );
         }
 
