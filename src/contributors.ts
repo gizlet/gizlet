@@ -216,9 +216,13 @@ async function hydrateFameUsers(
     const meta = userIdByHandle.get(u.handle.toLowerCase());
     const info = meta ? infoById.get(meta.user_id) : undefined;
     const rows = meta ? (socialMap.get(meta.user_id) ?? []) : [];
-    const githubLogin = info?.github_login ?? meta?.github_login ?? null;
+    // Treat an existing live user row's null github_login as authoritative so unlinking GitHub
+    // immediately removes the verified GitHub badge before mv_fame_leaderboard refreshes.
+    const githubLogin = info ? info.github_login : (meta?.github_login ?? null);
+    const verified = info ? Boolean(githubLogin && u.handle.toLowerCase() === githubLogin.toLowerCase()) : u.verified;
     return {
       ...u,
+      verified,
       avatar_url: safeHttpsImage(info?.image),
       socials: buildPublicSocials(githubLogin, rows),
     };

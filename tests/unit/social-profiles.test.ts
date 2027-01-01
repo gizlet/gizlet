@@ -355,3 +355,50 @@ test("0043_user_social_links.sql backfills legacy xLogin and discordUsername wit
     await db.close();
   }
 });
+
+test("fameLeaderboard MV hydration respects live GitHub unlink instead of restoring stale MV github_login", async () => {
+  const { fameLeaderboard } = await import("../../src/contributors.ts");
+  const { refreshFameLeaderboardView } = await import("../../src/pg.ts");
+  const db = await createTestPg();
+  try {
+    const { pool } = db;
+    const env = testEnv(pool, { DEV_HOST_OVERRIDE: "0" }) as unknown as Env;
+    await seedUser(pool, { id: "u-unlinked", name: "Ex GitHub", handle: "exgh", githubLogin: "exgh", githubId: "777", createdAt: 10 });
+    await upsertUserSocialLink(pool, "u-unlinked", "bilibili", { url: "https://space.bilibili.com/777", handle: "ExBili" });
+    await pool.query(
+      `INSERT INTO gizlets (
+         repo, owner, name_repo, app_id, name, kind, category, tags,
+         latest_tag, stable_tag, version, visibility, publish,
+         created_at, updated_at, checked_at
+       ) VALUES (
+         'github.com/exgh/demo', 'exgh', 'demo', 'dev.exgh.demo', 'Demo', 'app', 'game', ARRAY[]::text[],
+         'v1.0.0', 'v1.0.0', '1.0.0', 'listed', true,
+         now(), now(), now()
+       )`,
+    );
+    await pool.query(
+      `INSERT INTO fame_records (key, season, kind, repo, owner, user_id, user_points, gizlet_points, day, created_at)
+       VALUES ('r-mv-unlink', 0, 'list', 'github.com/exgh/demo', 'exgh', NULL, 0, 80, '2026-12-18', now())`,
+    );
+    await refreshFameLeaderboardView(env);
+
+    // Before unlinking: MV path shows verified GitHub + Bilibili.
+    const before = await fameLeaderboard(env, pool, "season");
+    const rowBefore = before.users.find((u) => u.handle === "exgh");
+    assert.ok(rowBefore);
+    assert.equal(rowBefore.verified, true);
+    assert.deepEqual(rowBefore.socials?.map((s) => s.platform), ["github", "bilibili"]);
+
+    // Unlink GitHub WITHOUT refreshing mv_fame_leaderboard: live row's null github_login is authoritative!
+    await pool.query(`DELETE FROM account WHERE "userId" = 'u-unlinked' AND "providerId" = 'github'`);
+    await pool.query(`UPDATE "user" SET "githubLogin" = NULL WHERE id = 'u-unlinked'`);
+
+    const after = await fameLeaderboard(env, pool, "season");
+    const rowAfter = after.users.find((u) => u.handle === "exgh");
+    assert.ok(rowAfter);
+    assert.equal(rowAfter.verified, false);
+    assert.deepEqual(rowAfter.socials?.map((s) => s.platform), ["bilibili"]);
+  } finally {
+    await db.close();
+  }
+});

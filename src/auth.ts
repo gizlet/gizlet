@@ -290,6 +290,10 @@ export function authOptions(
         disableDefaultScope: true,
         scope: ["identify"],
         prompt: "consent",
+        mapProfileToUser(profile) {
+          if (!/^\d{17,20}$/.test(profile.id)) throw new Error("Invalid Discord user id");
+          return { email: `${profile.id}@discord.placeholder.invalid`, emailVerified: false };
+        },
       }
     : undefined;
   return {

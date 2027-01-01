@@ -274,6 +274,72 @@ test("legacy X/Discord sign-in stays opt-in with disableSignUp, blocks new link-
       }),
     );
     assert.equal(unlinkAllowed.status, 200);
+
+    // 4. Callback-level regression test for legacy Discord sign-in (`identify` scope, no email returned):
+    //    existing linked Discord account completes callback with session; unknown Discord user is rejected by disableSignUp.
+    await pool.query(
+      `INSERT INTO "user" (id, name, email, "emailVerified", "createdAt", "updatedAt")
+       VALUES ('u-dc-legacy', 'Legacy Discord', 'legacy-dc@example.test', true, $1, $1)`,
+      [now],
+    );
+    await pool.query(
+      `INSERT INTO account (id, "accountId", "providerId", "userId", "createdAt", "updatedAt")
+       VALUES ('acc-dc-legacy', '123456789012345678', 'discord', 'u-dc-legacy', $1, $1)`,
+      [now],
+    );
+    const prevFetch = globalThis.fetch;
+    let mockDiscordId = "123456789012345678";
+    try {
+      globalThis.fetch = (async (input: RequestInfo | URL) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (url === "https://discord.com/api/oauth2/token") {
+          return new Response(JSON.stringify({ access_token: "dc-access", token_type: "Bearer", expires_in: 3600, scope: "identify" }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          });
+        }
+        if (url === "https://discord.com/api/users/@me" || url === "https://discord.com/api/users/%40me") {
+          // Discord `identify`-only response intentionally omits `email`.
+          return new Response(JSON.stringify({ id: mockDiscordId, username: "legacy.dc", global_name: "Legacy Discord", discriminator: "0", avatar: null }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          });
+        }
+        throw new Error(`unexpected fetch: ${url}`);
+      }) as typeof fetch;
+
+      const runDiscordSignIn = async () => {
+        const start = await authWithLegacy.handler(
+          new Request("https://gizlet.io/api/v1/auth/sign-in/social", {
+            method: "POST",
+            headers: { "content-type": "application/json", origin: "https://gizlet.io" },
+            body: JSON.stringify({ provider: "discord", callbackURL: "/account#security", errorCallbackURL: "/login" }),
+          }),
+        );
+        assert.equal(start.status, 200);
+        const startJson = (await start.json()) as { url: string };
+        const state = new URL(startJson.url).searchParams.get("state")!;
+        const stateCookie = start.headers.getSetCookie().map((c) => c.split(";")[0]).join("; ");
+        return authWithLegacy.handler(
+          new Request(`https://gizlet.io/api/v1/auth/callback/discord?code=test-code&state=${encodeURIComponent(state)}`, {
+            headers: { cookie: stateCookie },
+          }),
+        );
+      };
+
+      const existingRes = await runDiscordSignIn();
+      assert.equal(existingRes.status, 302);
+      assert.equal(existingRes.headers.get("location"), "/account#security");
+      assert.ok(existingRes.headers.getSetCookie().some((c) => c.includes("session_token=")), "legacy Discord sign-in sets session cookie");
+
+      // Unlinked Discord account cannot create a new account (`disableSignUp: true`).
+      mockDiscordId = "987654321098765432";
+      const unknownRes = await runDiscordSignIn();
+      assert.equal(unknownRes.status, 302);
+      assert.match(unknownRes.headers.get("location") ?? "", /error=signup_disabled/);
+    } finally {
+      globalThis.fetch = prevFetch;
+    }
   } finally {
     await db.close();
   }
