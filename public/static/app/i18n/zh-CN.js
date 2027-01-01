@@ -23,6 +23,7 @@ export default {
     official: "官方",
     openOn: "在 {network} 上打开 {name}",
     searchOn: "在 {network} 上搜索 {name}",
+    qr: { profile: "扫码打开主页关注", qq: "QQ 扫码直接加好友", search: "扫码搜索该创作者" },
     earnFame: "获得声望上榜",
     fullBoard: "查看完整总榜",
     joinBoard: "填写主页加入榜单",
@@ -1451,6 +1452,8 @@ export default {
     socialSaved: "已保存 {platform}（{mention}）。",
     socialRemoved: "已清除 {platform}。",
     socialNotSet: "未填写",
+    socialQrProfile: "扫码打开主页关注",
+    socialQrQq: "QQ 扫码直接加好友",
     socialAdd: "填写",
     socialEdit: "编辑",
     gateways: {

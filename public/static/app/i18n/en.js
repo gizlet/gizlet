@@ -23,6 +23,7 @@ export default {
     official: "Official",
     openOn: "Open {name} on {network}",
     searchOn: "Search {name} on {network}",
+    qr: { profile: "Scan to open & follow", qq: "Scan with QQ to add friend", search: "Scan to search creator" },
     earnFame: "Earn Fame to join the leaderboard",
     fullBoard: "Full leaderboard",
     joinBoard: "Add your profile",
@@ -1454,6 +1455,8 @@ export default {
     socialSaved: "{platform} saved ({mention}).",
     socialRemoved: "Removed {platform}.",
     socialNotSet: "Not set",
+    socialQrProfile: "Scan to open & follow",
+    socialQrQq: "Scan with QQ to add friend",
     socialAdd: "Add",
     socialEdit: "Edit",
     gateways: {

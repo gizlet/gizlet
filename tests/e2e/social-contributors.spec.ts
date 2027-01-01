@@ -107,14 +107,22 @@ test("self-declared social profiles (Bilibili, Xiaohongshu, Douyin, X, Discord) 
   const discordEntry = (await board("discord")).contributors.find((entry: { login: string }) => entry.login === "fixture.discord");
   expect(discordEntry).toMatchObject({ url: "https://discord.com/users/123456789012345678", page: `/@${handle}`, fame: total });
 
-  // Header QQ dialog keeps official QQ group visible and lists ranked QQ creators with direct add-friend link.
+  // Header QQ dialog keeps official QQ group visible and lists ranked QQ creators with direct add-friend link & hover QR.
   await page.locator("header .qq-link").click();
   const qqDialog = page.locator("#qq-dialog");
   await expect(qqDialog.getByText("1139381995", { exact: true })).toBeVisible();
   await expect(qqDialog.locator(".contributor-list")).toHaveAttribute("aria-busy", "false");
-  await expect(qqDialog.locator('a.contributor-social[href="https://wpa.qq.com/msgrd?v=3&uin=123456789&site=qq&menu=yes"]')).toBeVisible();
+  const qqAction = qqDialog.locator('a.contributor-social[href="https://wpa.qq.com/msgrd?v=3&uin=123456789&site=qq&menu=yes"]');
+  await expect(qqAction).toBeVisible();
   await expect(qqDialog.locator(".social-links")).toContainText("QQ 123456789");
+  await qqAction.hover();
+  const qrPop = page.locator("#social-qr-popover");
+  await expect(qrPop).toBeVisible();
+  await expect(qrPop.locator(".qr-svg path")).toHaveCount(1);
+  await expect(qrPop).toContainText("QQ 123456789");
   await page.keyboard.press("Escape");
+  await expect(qrPop).toBeHidden();
+  if (await qqDialog.isVisible()) await page.keyboard.press("Escape");
 
   // Header X dialog shows the saved X profile, centered action icon, and links straight to /fame/x.
   await page.locator("header .x-link").click();
@@ -177,13 +185,22 @@ test("self-declared social profiles (Bilibili, Xiaohongshu, Douyin, X, Discord) 
   await expect(page.locator('.lb-stage a[href="https://wpa.qq.com/msgrd?v=3&uin=123456789&site=qq&menu=yes"]').first()).toBeVisible();
   await expect(page.locator('.lb-stage button.copy-btn[data-copy="123456789"]').first()).toBeVisible();
 
-  // Creator's /@handle card displays social pills, QQ add-friend + copy, and clickable search + copy pills.
+  // Creator's /@handle card displays social pills, QQ add-friend + copy, clickable search + copy pills, and hover QR popover.
   await page.goto(`/@${handle}`);
   await ready(page, "card");
   await expect(page.locator('.card-socials a[href="https://space.bilibili.com/946974"]')).toBeVisible();
-  await expect(page.locator('.card-socials a[href="https://wpa.qq.com/msgrd?v=3&uin=123456789&site=qq&menu=yes"]')).toContainText("QQ 123456789");
+  const qqPill = page.locator('.card-socials a[href="https://wpa.qq.com/msgrd?v=3&uin=123456789&site=qq&menu=yes"]');
+  await expect(qqPill).toContainText("QQ 123456789");
+  await qqPill.hover();
+  await expect(page.locator("#social-qr-popover .qr-svg")).toBeVisible();
+  await expect(page.locator("#social-qr-popover")).toContainText("QQ 123456789");
   await expect(page.locator('.card-socials button.copy-btn[data-copy="123456789"]')).toBeVisible();
-  await expect(page.locator('.card-socials a[href^="https://www.xiaohongshu.com/search_result/?keyword="]')).toBeVisible();
+  const xhsPill = page.locator('.card-socials a[href^="https://www.xiaohongshu.com/search_result/?keyword="]');
+  await expect(xhsPill).toBeVisible();
+  await xhsPill.hover();
+  await expect(page.locator("#social-qr-popover")).toContainText("@小红书创作者");
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#social-qr-popover")).toBeHidden();
   await expect(page.locator('.card-socials button.copy-btn[data-copy="小红书创作者"]')).toBeVisible();
   await expect(page.locator('.card-socials a[href="https://x.com/fixturedev"]')).toBeVisible();
 

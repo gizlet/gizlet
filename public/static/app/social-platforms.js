@@ -103,6 +103,18 @@ export function socialActionTarget(platform, handle, url) {
   return { href: "", isSearch: false };
 }
 
+/** Build `data-qr*` HTML attributes for a clickable HTTPS social link so hovering shows its QR card. */
+export function socialQrAttrs(t, platform, mention, target) {
+  if (!target?.href || !target.href.startsWith("https://")) return "";
+  const qr = t?.social?.qr;
+  const note = platform === "qq"
+    ? (qr?.qq ?? "Scan with QQ to add friend")
+    : target.isSearch
+      ? (qr?.search ?? "Scan to search creator")
+      : (qr?.profile ?? "Scan to open & follow");
+  return html` data-qr="${target.href}" data-qr-platform="${platform}" data-qr-title="${platformLabel(t, platform)}" data-qr-sub="${mention}" data-qr-note="${note}"`;
+}
+
 /** Render a platform's brand icon (Phosphor font glyph or inline brand SVG). */
 export function socialIcon(platform) {
   const svg = BRAND_SVGS[platform];

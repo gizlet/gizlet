@@ -8,7 +8,7 @@ import { html, raw } from "../html.js";
 import { bytes, day, fmt, localized, moment, rich } from "../text.js";
 import { gizletStyles, patternClasses } from "../theme.js";
 import { art, copyButton, count, empty, ghostCart, handheld, icon, pageOf, pill, setFold, setFoot, setGroup, setRow, shell, tablist } from "../ui.js";
-import { EDITABLE_SOCIAL_PLATFORMS, formatSocialMention, platformLabel, SOCIAL_META, socialIcon } from "../social-platforms.js";
+import { EDITABLE_SOCIAL_PLATFORMS, formatSocialMention, platformLabel, SOCIAL_META, socialIcon, socialQrAttrs } from "../social-platforms.js";
 import { amount, madeBy } from "./cloud.js";
 
 export const wide = true;
@@ -109,7 +109,7 @@ export function render(d, { t: all, lang }) {
       <p class="social-form-hint">${hint}</p>
       <div class="set-acts">
         <button type="submit" class="small">${sp.save}</button>
-        <a class="set-link social-profile-open" href="${current?.url || "#"}" target="_blank" rel="noopener noreferrer"${current?.url ? "" : raw(" hidden")}>${openLabel}${icon("arrow-square-out")}</a>
+        <a class="set-link social-profile-open" href="${current?.url || "#"}" target="_blank" rel="noopener noreferrer"${current?.url ? socialQrAttrs(all, platform, formatSocialMention(platform, current.handle), { href: current.url, isSearch: false }) : raw(" hidden")}>${openLabel}${icon("arrow-square-out")}</a>
         ${isQq ? html`<span class="social-profile-copy-wrap"${current?.handle ? "" : raw(" hidden")}>${copyButton(current?.handle ?? "", all.social.copy, all.social.copied)}</span>` : ""}
         <button type="button" class="secondary small social-profile-remove" data-platform="${platform}" data-platform-name="${label}"${current ? "" : raw(" hidden")}>${sp.remove}</button>
       </div>

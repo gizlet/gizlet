@@ -22,8 +22,14 @@ export function contributorRow(entry, labels, numbers) {
   const actionLabel = target.isSearch
     ? fmt(labels.search || labels.open, { name: entry.login || entry.name, network: labels.network })
     : fmt(labels.open, { name: entry.name, network: labels.network });
+  const qrNote = labels.platform === "qq"
+    ? (labels.qrQq || "")
+    : target.isSearch
+      ? (labels.qrSearch || "")
+      : (labels.qrProfile || "");
+  const qrSub = entry.official ? entry.name : sub;
   const action = target.href
-    ? html`<a class="contributor-social" href="${target.href}" target="_blank" rel="noopener noreferrer" aria-label="${actionLabel}" title="${actionLabel}">${icon(target.isSearch ? "magnifying-glass" : "arrow-square-out")}</a>`
+    ? html`<a class="contributor-social" href="${target.href}" target="_blank" rel="noopener noreferrer" aria-label="${actionLabel}" title="${actionLabel}" data-qr="${target.href}" data-qr-platform="${labels.platform || ""}" data-qr-title="${labels.network || ""}" data-qr-sub="${qrSub}" data-qr-note="${qrNote}">${icon(target.isSearch ? "magnifying-glass" : "arrow-square-out")}</a>`
     : html`<button type="button" class="contributor-social contributor-copy" data-copy="${entry.login}" data-done="${labels.copied || "Copied"}" aria-label="${copyLabel}" title="${copyLabel}">${COPY_SVG}</button>`;
   return html`<li${entry.official ? html` class="official-contributor"` : ""}><a class="contributor-page" href="${entry.page}">
       <span class="contributor-rank">${entry.official ? 0 : entry.rank}</span>

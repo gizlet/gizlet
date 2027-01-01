@@ -83,10 +83,10 @@ const steps = (list) => html`<ol class="social-steps">${list.map((step) => html`
  */
 function contributorList(s, platform, network, officialUrl = "") {
   return html`<p class="social-ranking-note"><a href="/blog/earn-fame">${s.earnFame}</a> · <a class="fame-board-link" href="/fame/${platform}">${s.fullBoard}<span aria-hidden="true"> →</span></a></p>
-  <div class="contributor-list" data-platform="${platform}" data-network="${network}" data-official-url="${officialUrl}" data-official="${s.official}" data-open="${s.openOn}" data-search="${s.searchOn}" data-copy="${s.copy}" data-copied="${s.copied}" data-loading="${s.loading}" data-empty="${s.empty}" data-error="${s.failed}" data-one="${s.gizletOne}" data-many="${s.gizletMany}" data-fame="${s.fameHelp}">
+  <div class="contributor-list" data-platform="${platform}" data-network="${network}" data-official-url="${officialUrl}" data-official="${s.official}" data-open="${s.openOn}" data-search="${s.searchOn}" data-qr-profile="${s.qr.profile}" data-qr-qq="${s.qr.qq}" data-qr-search="${s.qr.search}" data-copy="${s.copy}" data-copied="${s.copied}" data-loading="${s.loading}" data-empty="${s.empty}" data-error="${s.failed}" data-one="${s.gizletOne}" data-many="${s.gizletMany}" data-fame="${s.fameHelp}">
     <div class="contributor-scope" role="group" aria-label="${s.scope.label}"><button type="button" class="small" data-scope="season" aria-pressed="true">${s.scope.season}</button><button type="button" class="small secondary" data-scope="total" aria-pressed="false">${s.scope.total}</button></div>
     <ol class="social-links contributor-links" aria-label="${s.ranking}"${officialUrl ? "" : raw(" hidden")}>
-      ${officialUrl ? contributorRow({ official: true, name: "Gizlet", url: officialUrl, page: GIZLET_PAGE }, { official: s.official, open: s.openOn, search: s.searchOn, platform, network }) : ""}
+      ${officialUrl ? contributorRow({ official: true, name: "Gizlet", url: officialUrl, page: GIZLET_PAGE }, { official: s.official, open: s.openOn, search: s.searchOn, qrProfile: s.qr.profile, qrQq: s.qr.qq, qrSearch: s.qr.search, platform, network }) : ""}
     </ol>
     <p role="status">${s.loading}</p>
     <button type="button" class="link contributor-retry" hidden>${s.retry}</button>
@@ -115,7 +115,7 @@ function fameDialog(t) {
   <div class="modal-body">
     <p>${f.what}</p>
     <p class="social-ranking-note"><a href="/blog/earn-fame">${s.earnFame}</a> · <a href="/account#profile">${s.joinBoard}</a> · <a class="fame-board-link" href="/fame">${s.fullBoard}<span aria-hidden="true"> →</span></a></p>
-    <div class="contributor-list" data-platform="gizlet" data-network="Gizlet" data-official="${s.official}" data-open="${s.openOn}" data-search="${s.searchOn}" data-copy="${s.copy}" data-copied="${s.copied}" data-loading="${f.loading}" data-empty="${f.empty}" data-platform-empty="${s.empty}" data-error="${f.failed}" data-one="${s.gizletOne}" data-many="${s.gizletMany}" data-fame="${s.fameHelp}" data-tiers="${tiers}">
+    <div class="contributor-list" data-platform="gizlet" data-network="Gizlet" data-official="${s.official}" data-open="${s.openOn}" data-search="${s.searchOn}" data-qr-profile="${s.qr.profile}" data-qr-qq="${s.qr.qq}" data-qr-search="${s.qr.search}" data-copy="${s.copy}" data-copied="${s.copied}" data-loading="${f.loading}" data-empty="${f.empty}" data-platform-empty="${s.empty}" data-error="${f.failed}" data-one="${s.gizletOne}" data-many="${s.gizletMany}" data-fame="${s.fameHelp}" data-tiers="${tiers}">
       <div class="fame-platform-bar" role="group" aria-label="${s.leaderboard.switcherLabel}">
         <button type="button" class="fame-plat-chip" data-pick-platform="gizlet" data-pick-name="Gizlet" aria-pressed="true">${icon("fire")}<span>${s.allPlatforms}</span></button>
         ${SOCIAL_PLATFORMS.map((p) => html`<button type="button" class="fame-plat-chip" data-pick-platform="${p}" data-pick-name="${platformLabel(t, p)}" aria-pressed="false">${socialIcon(p)}<span>${platformLabel(t, p)}</span></button>`)}
