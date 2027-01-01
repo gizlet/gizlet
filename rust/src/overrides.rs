@@ -61,9 +61,9 @@ pub fn legacy_zip_entry_anchor(
 /// and `manual_rom_synthetic_id()`.
 ///
 /// - When `zip_entry_b64` decodes to valid UTF-8, normalizes `\` -> `/` and ASCII lowercase.
-/// - When `zip_entry_b64` contains non-UTF-8 bytes (e.g. GBK/Shift-JIS), normalizes
-///   ASCII uppercase and `\` bytewise and encodes losslessly as `raw:<hex>` so two
-///   distinct invalid-UTF-8 member names (e.g. `B0 A1 .gba` vs `B0 A2 .gba`) never collide.
+/// - When `zip_entry_b64` contains non-UTF-8 bytes (e.g. GBK/Shift-JIS), preserves the
+///   exact raw bytes losslessly as `raw:<hex>` (never lowercasing or rewriting bytes that
+///   may be multibyte trail bytes such as `0x41..=0x5A` or `0x5C` in GBK/Shift-JIS).
 pub fn canonical_zip_entry_anchor(
     zip_entry: Option<&str>,
     zip_entry_b64: Option<&str>,
@@ -77,12 +77,7 @@ pub fn canonical_zip_entry_anchor(
         let mut hex = String::with_capacity(4 + raw.len() * 2);
         hex.push_str("raw:");
         for b in raw {
-            let norm = if b == b'\\' {
-                b'/'
-            } else {
-                b.to_ascii_lowercase()
-            };
-            let _ = write!(&mut hex, "{norm:02x}");
+            let _ = write!(&mut hex, "{b:02x}");
         }
         return Some(hex);
     }
@@ -455,6 +450,47 @@ mod tests {
             Some(&raw_b),
         );
         assert_ne!(ma, mb);
+
+        // GBK/Shift-JIS multibyte trail bytes in the ASCII uppercase/backslash range
+        // (e.g. `B0 41` = `癆` vs `B0 61` = `癮`) must NOT be lowercased or rewritten.
+        let gbk_upper_trail = base64::engine::general_purpose::STANDARD
+            .encode([0xb0u8, 0x41, b'.', b'g', b'b', b'a']);
+        let gbk_lower_trail = base64::engine::general_purpose::STANDARD
+            .encode([0xb0u8, 0x61, b'.', b'g', b'b', b'a']);
+        let k_gbk_a = rom_file_key(
+            "uuid:6b27-56b2",
+            "roms/gba/pack.zip",
+            None,
+            Some(&gbk_upper_trail),
+        );
+        let k_gbk_b = rom_file_key(
+            "uuid:6b27-56b2",
+            "roms/gba/pack.zip",
+            None,
+            Some(&gbk_lower_trail),
+        );
+        assert_ne!(k_gbk_a, k_gbk_b);
+        assert!(k_gbk_a.ends_with("raw:b0412e676261"));
+        assert!(k_gbk_b.ends_with("raw:b0612e676261"));
+        let m_gbk_a = manual_rom_synthetic_id(
+            "gba",
+            "github.com/gizlet/runtime-rag",
+            &[],
+            "uuid:6b27-56b2",
+            "roms/gba/pack.zip",
+            None,
+            Some(&gbk_upper_trail),
+        );
+        let m_gbk_b = manual_rom_synthetic_id(
+            "gba",
+            "github.com/gizlet/runtime-rag",
+            &[],
+            "uuid:6b27-56b2",
+            "roms/gba/pack.zip",
+            None,
+            Some(&gbk_lower_trail),
+        );
+        assert_ne!(m_gbk_a, m_gbk_b);
     }
 
     #[test]

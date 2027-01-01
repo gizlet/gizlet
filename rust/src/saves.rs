@@ -945,14 +945,32 @@ pub fn import_save_candidates(
 
 /// Migrates battery saves (`.srm` / `.rtc`) from a previously played generic shell's
 /// `saves/` directory into a newly attached Store shell's `saves/` directory.
+/// When both `src_entry_stem` and `dst_entry_stem` are provided (e.g. `"game"` ->
+/// `"castlevania-aria-of-sorrow"`), files whose stem matches `src_entry_stem`
+/// (case-insensitively) are renamed to `<dst_entry_stem>.<ext>` so the destination
+/// runtime loads the migrated progress immediately.
 /// Existing files at the destination are never clobbered: identical files are skipped,
 /// differing files are preserved and the migrated file is saved under `.migrated.<ts>`.
 pub fn migrate_profile_saves(
     src_saves_dir: &Path,
     dst_saves_dir: &Path,
+    src_entry_stem: Option<&str>,
+    dst_entry_stem: Option<&str>,
     now_unix_secs: u64,
 ) -> Result<usize, String> {
-    if !src_saves_dir.is_dir() || src_saves_dir == dst_saves_dir {
+    if !src_saves_dir.is_dir() {
+        return Ok(0);
+    }
+    fn clean_stem(s: Option<&str>) -> Option<&str> {
+        s.map(str::trim).filter(|st| {
+            !st.is_empty() && !st.contains('/') && !st.contains('\\') && *st != "." && *st != ".."
+        })
+    }
+    let src_stem_opt = clean_stem(src_entry_stem);
+    let dst_stem_opt = clean_stem(dst_entry_stem);
+    if src_saves_dir == dst_saves_dir
+        && src_stem_opt.map(str::to_ascii_lowercase) == dst_stem_opt.map(str::to_ascii_lowercase)
+    {
         return Ok(0);
     }
     let _lock = SaveDirLock::acquire(dst_saves_dir)?;
@@ -971,12 +989,24 @@ pub fn migrate_profile_saves(
         let Some(fname) = entry.file_name().to_str().map(str::to_string) else {
             continue;
         };
-        let low = fname.to_ascii_lowercase();
-        if !low.ends_with(".srm") && !low.ends_with(".rtc") {
+        let Some((stem, ext)) = fname.rsplit_once('.') else {
+            continue;
+        };
+        let ext_low = ext.to_ascii_lowercase();
+        if ext_low != "srm" && ext_low != "rtc" {
+            continue;
+        }
+        let dst_fname = match (src_stem_opt, dst_stem_opt) {
+            (Some(s_stem), Some(d_stem)) if stem.eq_ignore_ascii_case(s_stem) => {
+                format!("{d_stem}.{ext_low}")
+            }
+            _ => fname.clone(),
+        };
+        if src_saves_dir == dst_saves_dir && dst_fname == fname {
             continue;
         }
         let bytes = read_regular_nofollow(&src, max_bytes)?;
-        let dst = dst_saves_dir.join(&fname);
+        let dst = dst_saves_dir.join(&dst_fname);
         if write_atomic_no_replace(&dst, &bytes)? {
             migrated += 1;
             continue;
@@ -988,9 +1018,9 @@ pub fn migrate_profile_saves(
         let mut suffix = 0u32;
         loop {
             let bak = if suffix == 0 {
-                dst_saves_dir.join(format!("{fname}.migrated.{now_unix_secs}"))
+                dst_saves_dir.join(format!("{dst_fname}.migrated.{now_unix_secs}"))
             } else {
-                dst_saves_dir.join(format!("{fname}.migrated.{now_unix_secs}.{suffix}"))
+                dst_saves_dir.join(format!("{dst_fname}.migrated.{now_unix_secs}.{suffix}"))
             };
             if write_atomic_no_replace(&bak, &bytes)? {
                 migrated += 1;
@@ -1301,6 +1331,67 @@ mod tests {
             // Direct read through the symlinked parent must also fail!
             assert!(read_contained_nofollow(&vol, &vol.join("saves/gba/leak.sav"), 1024).is_err());
         }
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn migrate_profile_saves_renames_main_and_companion_between_entry_stems() {
+        let root = temp_dir("migrate-stem");
+        let src = root.join("src/saves");
+        let dst = root.join("dst/saves");
+        fs::create_dir_all(&src).unwrap();
+        fs::write(src.join("game.srm"), b"GENERIC_SRM_DATA").unwrap();
+        fs::write(src.join("game.rtc"), b"GENERIC_RTC_DATA").unwrap();
+
+        let count = migrate_profile_saves(
+            &src,
+            &dst,
+            Some("game"),
+            Some("castlevania-aria-of-sorrow"),
+            1_700_000_050,
+        )
+        .unwrap();
+        assert_eq!(count, 2);
+        assert_eq!(
+            fs::read(dst.join("castlevania-aria-of-sorrow.srm")).unwrap(),
+            b"GENERIC_SRM_DATA"
+        );
+        assert_eq!(
+            fs::read(dst.join("castlevania-aria-of-sorrow.rtc")).unwrap(),
+            b"GENERIC_RTC_DATA"
+        );
+        assert!(!dst.join("game.srm").exists());
+
+        // Re-running with identical bytes is a no-op; differing bytes go to `.migrated.<ts>`.
+        let count_dup = migrate_profile_saves(
+            &src,
+            &dst,
+            Some("game"),
+            Some("castlevania-aria-of-sorrow"),
+            1_700_000_051,
+        )
+        .unwrap();
+        assert_eq!(count_dup, 0);
+
+        fs::write(src.join("game.srm"), b"UPDATED_GENERIC_SRM").unwrap();
+        let count_diff = migrate_profile_saves(
+            &src,
+            &dst,
+            Some("game"),
+            Some("castlevania-aria-of-sorrow"),
+            1_700_000_052,
+        )
+        .unwrap();
+        assert_eq!(count_diff, 1);
+        assert_eq!(
+            fs::read(dst.join("castlevania-aria-of-sorrow.srm")).unwrap(),
+            b"GENERIC_SRM_DATA"
+        );
+        assert_eq!(
+            fs::read(dst.join("castlevania-aria-of-sorrow.srm.migrated.1700000052")).unwrap(),
+            b"UPDATED_GENERIC_SRM"
+        );
 
         let _ = fs::remove_dir_all(&root);
     }
