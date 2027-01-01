@@ -144,10 +144,11 @@ export function mount(root, signal) {
       });
     }, { signal });
     onSubmit(form, async () => {
-      const url = urlInput ? extractUrlFromPaste(urlInput.value) : "";
       const rawHandle = handleInput ? handleInput.value.trim() : "";
-      const handle = mode === "handle_or_url" ? extractUrlFromPaste(rawHandle) : rawHandle;
-      const res = await api("PUT", `/api/v1/me/socials/${encodeURIComponent(platform)}`, { url, handle });
+      const payload = mode === "handle_or_url"
+        ? { url: extractUrlFromPaste(rawHandle), handle: "" }
+        : { url: urlInput ? extractUrlFromPaste(urlInput.value) : "", handle: rawHandle };
+      const res = await api("PUT", `/api/v1/me/socials/${encodeURIComponent(platform)}`, payload);
       if (urlInput) urlInput.value = res.social.url;
       if (handleInput) handleInput.value = res.social.handle;
       if (fold) {

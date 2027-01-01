@@ -384,9 +384,15 @@ export function normalizeSocialInput(
       message: `platform must be one of ${EDITABLE_SOCIAL_PLATFORMS.join(", ")}`,
     };
   }
-  const handleCheck = cleanHandle(input.handle);
+  const rawUrlInput = typeof input.url === "string" ? input.url.trim() : "";
+  const rawHandleInput = typeof input.handle === "string" ? input.handle.trim() : "";
+  const extractedFromHandle = !rawUrlInput && (platform === "x" || platform === "tiktok" || platform === "qq") && rawHandleInput
+    ? extractUrlFromPaste(rawHandleInput)
+    : "";
+  const handleAsUrl = Boolean(extractedFromHandle && /^https?:\/\//i.test(extractedFromHandle));
+  const handleCheck = handleAsUrl ? ({ ok: true as const, value: null }) : cleanHandle(input.handle);
   if (!handleCheck.ok) return { ok: false, problem: "bad_handle", message: handleCheck.message };
-  const rawUrl = typeof input.url === "string" ? input.url.trim() : "";
+  const rawUrl = handleAsUrl ? extractedFromHandle : rawUrlInput;
   const rule = PLATFORM_RULES[platform];
 
   // App-first platforms allow handle-only submissions (empty URL) without forcing users to find a web link.

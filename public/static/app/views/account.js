@@ -85,6 +85,14 @@ export function render(d, { t: all, lang }) {
         : (sp.handleLabels?.[platform] ?? sp.handleLabel);
     const urlFieldLabel = sp.urlOptionalLabels?.[platform] ?? sp.urlOptionalLabel;
     const openLabel = isQq ? sp.openFriend : sp.open;
+    const urlSlugMatchesHandle = (u, h) => {
+      if (!u || !h) return true;
+      const tail = u.replace(/\/$/, "").split("/").pop()?.replace(/^@/, "") ?? "";
+      return tail.toLowerCase() === h.toLowerCase();
+    };
+    const handleInitial = meta.mode === "handle_or_url" && current?.url && !urlSlugMatchesHandle(current.url, current.handle)
+      ? current.url
+      : (current?.handle ?? "");
     return setFold({
       id: `social-fold-${platform}`,
       icon: html`<span class="set-icon social-set-icon social-tone-${platform}">${socialIcon(platform)}</span>`,
@@ -93,7 +101,7 @@ export function render(d, { t: all, lang }) {
       button: current ? sp.edit : sp.add,
     }, html`<form class="set-form social-profile-form" data-platform="${platform}" data-platform-name="${label}" data-mode="${meta.mode}" method="post">
       <div class="set-fields">
-        <label class="set-field${isSingle ? " wide" : ""}">${handleFieldLabel}<input name="handle" type="text"${isQq ? raw(' inputmode="numeric"') : ""} value="${current?.handle ?? ""}" maxlength="${isSingle && !isQq ? "300" : "80"}" autocomplete="off" placeholder="${ph.handle}" required></label>
+        <label class="set-field${isSingle ? " wide" : ""}">${handleFieldLabel}<input name="handle" type="text"${isQq ? raw(' inputmode="numeric"') : ""} value="${handleInitial}" maxlength="${isSingle && !isQq ? "300" : "80"}" autocomplete="off" placeholder="${ph.handle}" required></label>
         ${isSingle
           ? ""
           : html`<label class="set-field">${urlFieldLabel}<input name="url" type="text" value="${current?.url ?? ""}" maxlength="300" autocomplete="url" placeholder="${ph.url}"></label>`}

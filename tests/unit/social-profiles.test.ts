@@ -14,6 +14,8 @@ import {
 import { LOCALES, MESSAGES } from "../../src/i18n.ts";
 import { SOCIAL_PLATFORMS } from "../../public/static/app/social-platforms.js";
 // @ts-expect-error: browser view module has no type declarations.
+import * as accountView from "../../public/static/app/views/account.js";
+// @ts-expect-error: browser view module has no type declarations.
 import * as leaderboardView from "../../public/static/app/views/leaderboard.js";
 import { createTestPg, seedUser, testEnv } from "./pg-test.ts";
 
@@ -178,7 +180,7 @@ test("normalizeSocialInput validates, strips tracking params, supports QQ and ha
     { ok: true, platform: "youtube", handle: "Channel Name", mention: "@Channel Name", url: "https://www.youtube.com/channel/UC1234567890123456789012" },
   );
 
-  // TikTok (bare handle + full URL)
+  // TikTok (bare handle + full URL + >80-char tracking URL via single-field handle or url)
   assert.deepEqual(
     normalizeSocialInput("tiktok", { handle: "@pocket_coder" }),
     { ok: true, platform: "tiktok", handle: "pocket_coder", mention: "@pocket_coder", url: "https://www.tiktok.com/@pocket_coder" },
@@ -186,6 +188,18 @@ test("normalizeSocialInput validates, strips tracking params, supports QQ and ha
   assert.deepEqual(
     normalizeSocialInput("tiktok", { url: "https://www.tiktok.com/@pocket_coder?lang=en" }),
     { ok: true, platform: "tiktok", handle: "pocket_coder", mention: "@pocket_coder", url: "https://www.tiktok.com/@pocket_coder" },
+  );
+  const longTiktokUrl = "https://www.tiktok.com/@pocket_coder?is_from_webapp=1&sender_device=pc&utm_source=copy&utm_medium=social_share_profile_2027";
+  assert.ok(longTiktokUrl.length > 80);
+  assert.deepEqual(
+    normalizeSocialInput("tiktok", { handle: longTiktokUrl }),
+    { ok: true, platform: "tiktok", handle: "pocket_coder", mention: "@pocket_coder", url: "https://www.tiktok.com/@pocket_coder" },
+  );
+  const longXUrl = "https://x.com/GizletDev?s=21&t=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+  assert.ok(longXUrl.length > 80);
+  assert.deepEqual(
+    normalizeSocialInput("x", { handle: longXUrl }),
+    { ok: true, platform: "x", handle: "GizletDev", mention: "@GizletDev", url: "https://x.com/GizletDev" },
   );
 
   // Discord (username-only, bare Snowflake ID, user URL, and invite)
@@ -486,4 +500,33 @@ test("fameLeaderboard MV hydration respects live GitHub unlink instead of restor
   } finally {
     await db.close();
   }
+});
+
+test("accountView preserves saved canonical URL on single-field X/TikTok records whose display handle differs from URL username", () => {
+  const html = String(accountView.render({
+    user: { id: "u1", name: "Maker", email: "m@example.test", emailVerified: true, image: null, createdAt: "2027-01-01T00:00:00Z" },
+    methods: [{ provider: "email", subject: "m@example.test" }],
+    mine: { gizlets: [], github_login: null },
+    socials: [
+      { platform: "tiktok", handle: "Maker", url: "https://www.tiktok.com/@pocket_coder" },
+      { platform: "x", handle: "idy0013", url: "https://x.com/idy0013" },
+      { platform: "qq", handle: "123456789", url: "https://wpa.qq.com/msgrd?v=3&uin=123456789&site=qq&menu=yes" },
+    ],
+    devices: [],
+    wants: [],
+    fame: { handle: "maker", next_change_at: null, card: { fame: 0, season: 0, tier: { key: "graphite" }, next: null }, history: { events: [] } },
+    contribution: { gizlets: 0, fame: 0 },
+    cloud: { used_bytes: 0, quota_bytes: 1024, keep_revisions: 5, max_profiles: 3, profiles: [] },
+    gateways: { gateways: [], invites: [], applications: [] },
+    host: "gizlet.io",
+    githubEnabled: false,
+    openrouter: false,
+    keys: [],
+    shortLinks: [],
+    sessions: [],
+    isStaff: false,
+  }, { t: MESSAGES.en, lang: "en" }));
+  assert.match(html, /data-platform="tiktok"[\s\S]*?name="handle"[^>]*value="https:\/\/www\.tiktok\.com\/@pocket_coder"/);
+  assert.match(html, /data-platform="x"[\s\S]*?name="handle"[^>]*value="idy0013"/);
+  assert.match(html, /data-platform="qq"[\s\S]*?name="handle"[^>]*value="123456789"/);
 });
