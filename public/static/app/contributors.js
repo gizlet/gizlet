@@ -1,13 +1,16 @@
-// The leaderboards in the header's Fame, X, GitHub and Discord dialogs (layout.js): loaded when a
-// dialog opens, ranked by this season's Fame or, with the toggle, every season's (src/contributors.ts).
+// The leaderboards in the header's Fame and social dialogs (layout.js): loaded when a dialog
+// opens, ranked by this season's Fame or, with the toggle, every season's (src/contributors.ts).
+// Inside #fame-dialog, platform filter chips switch seamlessly between All accounts and all 9
+// social creator leaderboards, keeping the "Full leaderboard" link synced to /fame or /fame/<id>.
 import { html } from "./html.js";
 import { fmt } from "./text.js";
-import { GIZLET_PAGE, icon } from "./ui.js";
+import { DISCORD_URL, GITHUB_URL, GIZLET_PAGE, icon } from "./ui.js";
+
+const OFFICIAL_FALLBACK = { github: GITHUB_URL, discord: DISCORD_URL };
 
 /**
  * One entry on a social network's board: a link to its page on the site (`page`), then an icon
- * that opens its profile on the network (`url`) in a new tab. `labels`: `official`, `one`, `many`,
- * `fame` and `open`, the strings the list's data attributes carry, and `network`, its name.
+ * that opens its profile on the network (`url`) in a new tab.
  */
 export function contributorRow(entry, labels, numbers) {
   const count = !entry.official && typeof entry.gizlets === "number" ? ` · ${(entry.gizlets === 1 ? labels.one : labels.many).replace("{count}", numbers.format(entry.gizlets))}` : "";
@@ -44,22 +47,37 @@ export function contributors(node) {
   const list = node.querySelector("ol");
   const retry = node.querySelector(".contributor-retry");
   const scopes = [...node.querySelectorAll("[data-scope]")];
+  const platformChips = [...node.querySelectorAll("[data-pick-platform]")];
+  const boardLink = dialog?.querySelector(".fame-board-link");
   const numbers = new Intl.NumberFormat(node.ownerDocument.documentElement.lang);
-  const isGizlet = node.dataset.platform === "gizlet";
   let tiers = {};
   if (node.dataset.tiers) {
     try {
       tiers = JSON.parse(node.dataset.tiers);
     } catch {}
   }
-  const fallback = node.dataset.officialUrl ? { official: true, name: "Gizlet", url: node.dataset.officialUrl, page: GIZLET_PAGE } : null;
+
+  let platform = node.dataset.platform || "gizlet";
+  let network = node.dataset.network || "Gizlet";
   let controller;
   let scope = "season";
 
-  function render(official, contributors) {
-    const rows = contributors.filter((entry) => !official || entry.url.toLowerCase().replace(/\/$/, "") !== official.url.toLowerCase().replace(/\/$/, ""));
+  const fallbackOfficial = () => {
+    const url = (platform === node.dataset.platform ? node.dataset.officialUrl : "") || OFFICIAL_FALLBACK[platform] || "";
+    return url ? { official: true, name: "Gizlet", url, page: GIZLET_PAGE } : null;
+  };
+
+  function syncBoardLink() {
+    if (!boardLink) return;
+    const base = platform === "gizlet" ? "/fame" : `/fame/${platform}`;
+    boardLink.setAttribute("href", scope === "total" ? `${base}?scope=total` : base);
+  }
+
+  function render(official, rowsData) {
+    const rows = rowsData.filter((entry) => !official || entry.url.toLowerCase().replace(/\/$/, "") !== official.url.toLowerCase().replace(/\/$/, ""));
     const entries = [...(official ? [official] : []), ...rows.map((entry, index) => ({ ...entry, rank: index + 1 }))];
-    list.innerHTML = String(html`${entries.map((entry) => contributorRow(entry, node.dataset, numbers))}`);
+    const labels = { ...node.dataset, network };
+    list.innerHTML = String(html`${entries.map((entry) => contributorRow(entry, labels, numbers))}`);
     list.hidden = entries.length === 0;
     return entries.length;
   }
@@ -74,6 +92,9 @@ export function contributors(node) {
     controller?.abort();
     const request = new AbortController();
     controller = request;
+    syncBoardLink();
+    const isGizlet = platform === "gizlet";
+    const fallback = isGizlet ? null : fallbackOfficial();
     node.setAttribute("aria-busy", "true");
     status.textContent = node.dataset.loading;
     status.hidden = false;
@@ -82,7 +103,7 @@ export function contributors(node) {
     retry.hidden = true;
     try {
       const query = scope === "season" ? "" : `?scope=${scope}`;
-      const endpoint = isGizlet ? `/api/v1/fame/leaderboard${query}` : `/api/v1/social/contributors/${node.dataset.platform}${query}`;
+      const endpoint = isGizlet ? `/api/v1/fame/leaderboard${query}` : `/api/v1/social/contributors/${platform}${query}`;
       const response = await fetch(endpoint, { signal: request.signal, cache: "no-store" });
       if (!response.ok) throw new Error("leaderboard unavailable");
       const data = await response.json();
@@ -90,12 +111,13 @@ export function contributors(node) {
       if (isGizlet) {
         if (!Array.isArray(data.users)) throw new Error("invalid leaderboard");
         status.hidden = renderUsers(data.users) > 0;
+        status.textContent = node.dataset.empty;
       } else {
         if (!Array.isArray(data.contributors)) throw new Error("invalid contributors");
         status.hidden = render(data.official ?? fallback, data.contributors) > 0;
+        status.textContent = node.dataset.platformEmpty || node.dataset.empty;
       }
-      status.textContent = node.dataset.empty;
-    } catch (error) {
+    } catch {
       if (request.signal.aborted || !node.isConnected) return;
       status.textContent = node.dataset.error;
       retry.hidden = false;
@@ -116,6 +138,16 @@ export function contributors(node) {
         b.setAttribute("aria-pressed", String(on));
         b.classList.toggle("secondary", !on);
       }
+      load();
+    });
+  }
+  for (const chip of platformChips) {
+    chip.addEventListener("click", () => {
+      const nextPlatform = chip.dataset.pickPlatform || "gizlet";
+      if (nextPlatform === platform) return;
+      platform = nextPlatform;
+      network = chip.dataset.pickName || nextPlatform;
+      for (const c of platformChips) c.setAttribute("aria-pressed", String(c === chip));
       load();
     });
   }

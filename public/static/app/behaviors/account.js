@@ -3,6 +3,7 @@
 import { api, call, fmt, message, t } from "../auth.js";
 import { router } from "../nav.js";
 import { caller, el } from "../client.js";
+import { extractUrlFromPaste } from "../social-platforms.js";
 import { selectTab } from "../tabs.js";
 import { manageKeys } from "./api-keys.js";
 
@@ -105,6 +106,70 @@ export function mount(root, signal) {
     emailForm.reset();
     say(fmt(t.emailSent, { email: newEmail }));
   });
+
+  // --- Creator social profiles (PUT / DELETE /api/v1/me/socials/:platform) -------------------------
+
+  function syncSocialRow(fold, entry) {
+    const sub = fold.querySelector("summary .set-lab small");
+    if (sub) sub.textContent = entry ? `@${entry.handle}` : t.socialNotSet;
+    const toggle = fold.querySelector("summary .set-toggle");
+    if (toggle?.firstChild?.nodeType === 3) toggle.firstChild.textContent = entry ? t.socialEdit : t.socialAdd;
+    const openLink = fold.querySelector(".social-profile-open");
+    if (openLink) {
+      openLink.href = entry ? entry.url : "#";
+      openLink.hidden = !entry;
+    }
+    const removeBtn = fold.querySelector(".social-profile-remove");
+    if (removeBtn) removeBtn.hidden = !entry;
+  }
+
+  for (const form of root.querySelectorAll(".social-profile-form")) {
+    const platform = form.dataset.platform;
+    const platformName = form.dataset.platformName || platform;
+    const fold = form.closest("details");
+    const urlInput = form.elements.url;
+    urlInput?.addEventListener("paste", () => {
+      queueMicrotask(() => {
+        const cleaned = extractUrlFromPaste(urlInput.value);
+        if (cleaned && cleaned !== urlInput.value) urlInput.value = cleaned;
+      });
+    }, { signal });
+    onSubmit(form, async () => {
+      const url = extractUrlFromPaste(form.elements.url.value);
+      const handle = form.elements.handle.value.trim();
+      const res = await api("PUT", `/api/v1/me/socials/${encodeURIComponent(platform)}`, { url, handle });
+      form.elements.url.value = res.social.url;
+      form.elements.handle.value = res.social.handle;
+      if (fold) {
+        syncSocialRow(fold, res.social);
+        fold.open = false;
+      }
+      await router.forget();
+      say(fmt(t.socialSaved, { platform: platformName, handle: res.social.handle }));
+    });
+  }
+
+  for (const button of root.querySelectorAll(".social-profile-remove")) {
+    const platform = button.dataset.platform;
+    const platformName = button.dataset.platformName || platform;
+    const fold = button.closest("details");
+    const form = fold?.querySelector(".social-profile-form");
+    button.addEventListener("click", () =>
+      busy(button, async () => {
+        await api("DELETE", `/api/v1/me/socials/${encodeURIComponent(platform)}`);
+        if (form) {
+          form.elements.url.value = "";
+          form.elements.handle.value = "";
+        }
+        if (fold) {
+          syncSocialRow(fold, null);
+          fold.open = false;
+        }
+        await router.forget();
+        say(fmt(t.socialRemoved, { platform: platformName }));
+      }), { signal },
+    );
+  }
 
   // --- Fame: the handle the account's page and card go by (PUT /api/v1/me/handle) -------------------
 
@@ -403,24 +468,6 @@ export function mount(root, signal) {
       router.reload();
     }),
   );
-
-  for (const [network, provider] of [["x", "twitter"], ["discord", "discord"]]) {
-    for (const button of document.querySelectorAll(`.link-${network}`)) {
-      button.addEventListener("click", () =>
-        busy(button, async () => {
-          const { url } = await call("/link-social", { provider, callbackURL: "/account#security", errorCallbackURL: "/account#security" });
-          location.assign(url);
-        }),
-      );
-    }
-    const unlinkSocial = document.querySelector(`#unlink-${network}`);
-    unlinkSocial?.addEventListener("click", () =>
-      busy(unlinkSocial, async () => {
-        await call("/unlink-account", { accountId: unlinkSocial.dataset.account, providerId: provider });
-        router.reload();
-      }),
-    );
-  }
 
   // --- Create Gizlet modal -------------------------------------------------------------------------
 

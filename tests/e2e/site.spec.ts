@@ -601,7 +601,7 @@ test("a page opened directly arrives whole, without running a script", async ({ 
 });
 
 test("the browser renders a page exactly as the server did", async ({ page, problems }) => {
-  for (const path of ["/", "/explore", SNAIL, "/blog/gizlet-os", "/install?status=voting", "/install/r36s", "/install/r36max2", "/github.com/fixture-org", "/login"]) {
+  for (const path of ["/", "/explore", SNAIL, "/blog/gizlet-os", "/install?status=voting", "/install/r36s", "/install/r36max2", "/github.com/fixture-org", "/fame", "/fame/bilibili", "/login"]) {
     await page.goto(path);
     const view = (await page.locator("main").getAttribute("data-view"))!;
     await ready(page, view);
@@ -1656,10 +1656,13 @@ test.describe("offline", () => {
       await page.setViewportSize({ width, height: 720 });
       await page.route("**/api/v1/social/contributors/*", async (route) => {
         const platform = new URL(route.request().url()).pathname.split("/").pop();
-        const contributors = platform === "x"
-          ? [{ rank: 1, login: "idy0013", name: "idy", url: "https://x.com/idy0013", page: "/@idy", gizlets: 2, fame: 50 }]
-          : [{ rank: 1, login: "gizlet", name: "Gizlet", url: "https://github.com/gizlet", page: "/github.com/gizlet", gizlets: 4, fame: 100 }, { rank: 2, login: "idy", name: "idy", url: "https://github.com/idy", page: "/@idy", gizlets: 2, fame: 50 }];
-        await route.fulfill({ json: { platform, contributors } });
+        const byPlatform: Record<string, unknown[]> = {
+          x: [{ rank: 1, login: "idy0013", name: "idy", url: "https://x.com/idy0013", page: "/@idy", gizlets: 2, fame: 50 }],
+          github: [{ rank: 1, login: "gizlet", name: "Gizlet", url: "https://github.com/gizlet", page: "/github.com/gizlet", gizlets: 4, fame: 100 }, { rank: 2, login: "idy", name: "idy", url: "https://github.com/idy", page: "/@idy", gizlets: 2, fame: 50 }],
+          youtube: [{ rank: 1, login: "GizletTube", name: "idy", url: "https://www.youtube.com/@GizletTube", page: "/@idy", gizlets: 2, fame: 50 }],
+          tiktok: [],
+        };
+        await route.fulfill({ json: { platform, contributors: byPlatform[platform ?? ""] ?? [] } });
       });
       await page.goto("/");
       await ready(page, "home");
@@ -1668,10 +1671,10 @@ test.describe("offline", () => {
       await expect(page.locator('footer > .wrap a:not([href="/dmca"]), footer > .wrap .dialog-opener')).toHaveCount(0);
       await expect(page.locator('a[href="https://x.com/idy0013"], a[href="https://github.com/idy"]')).toHaveCount(0);
       const platforms = [
-        { name: "X", introduction: "Twitter", urls: ["https://x.com/idy0013"], pages: ["/@idy"] },
-        { name: "GitHub", introduction: "sharing code", urls: ["https://github.com/gizlet", "https://github.com/idy"], pages: ["/github.com/gizlet", "/@idy"] },
-        { name: "YouTube", introduction: "video platform", urls: [], pages: [] },
-        { name: "TikTok", introduction: "short videos", urls: [], pages: [] },
+        { id: "x", name: "X", introduction: "Twitter", urls: ["https://x.com/idy0013"], pages: ["/@idy"] },
+        { id: "github", name: "GitHub", introduction: "sharing code", urls: ["https://github.com/gizlet", "https://github.com/idy"], pages: ["/github.com/gizlet", "/@idy"] },
+        { id: "youtube", name: "YouTube", introduction: "video platform", urls: ["https://www.youtube.com/@GizletTube"], pages: ["/@idy"] },
+        { id: "tiktok", name: "TikTok", introduction: "short videos", urls: [], pages: [] },
       ];
       for (const network of platforms) {
         if (width <= 720) await header.locator(".site-toggle").click();
@@ -1682,6 +1685,7 @@ test.describe("offline", () => {
         await expect(dialog).toBeVisible();
         expect(page.url()).toBe(before);
         await expect(dialog.locator(".modal-body > p").first()).toContainText(network.introduction);
+        await expect(dialog.locator(`a.fame-board-link[href="/fame/${network.id}"]`)).toBeVisible();
         // Each entry opens its page on Gizlet in place; its icon, the profile on the network in a new tab.
         const pages = dialog.locator(".social-links .contributor-page");
         await expect(pages).toHaveCount(network.pages.length);
@@ -1697,7 +1701,7 @@ test.describe("offline", () => {
           await expect(links.nth(index)).toHaveAttribute("rel", "noopener noreferrer");
           await expect(links.nth(index)).toBeVisible();
         }
-        if (!network.urls.length) await expect(dialog.getByText("Coming soon", { exact: true })).toBeVisible();
+        if (!network.urls.length) await expect(dialog.getByText("No contributors to show yet.", { exact: true })).toBeVisible();
         await dialog.getByRole("button", { name: "Close", exact: true }).click();
         await expect(dialog).toBeHidden();
         await expect(width <= 720 ? header.locator(".site-toggle") : opener).toBeFocused();
@@ -1715,7 +1719,7 @@ test.describe("offline", () => {
         const dialog = page.getByRole("dialog", { name: network.name, exact: true });
         await expect(dialog.locator(".modal-body > p").first()).toContainText("平台");
         if (network.urls.length) await expect(dialog.locator(".social-links .contributor-social")).toHaveCount(network.urls.length);
-        else await expect(dialog.getByText("即将上线", { exact: true })).toBeVisible();
+        else await expect(dialog.getByText("暂时还没有符合条件的贡献者。", { exact: true })).toBeVisible();
         await page.keyboard.press("Escape");
         await expect(dialog).toBeHidden();
       }

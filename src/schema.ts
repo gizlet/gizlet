@@ -412,6 +412,8 @@ export const LINK_KINDS: readonly { key: string; name: string; hosts?: string[] 
   { key: "bilibili", name: "Bilibili", hosts: ["bilibili.com", "b23.tv"] },
   { key: "weibo", name: "Weibo", hosts: ["weibo.com"] },
   { key: "xiaohongshu", name: "小红书", hosts: ["xiaohongshu.com", "xhslink.com"] },
+  { key: "douyin", name: "抖音", hosts: ["douyin.com", "iesdouyin.com"] },
+  { key: "tiktok", name: "TikTok", hosts: ["tiktok.com"] },
   { key: "itch", name: "itch.io", hosts: ["itch.io"] },
   { key: "steam", name: "Steam", hosts: ["store.steampowered.com", "steamcommunity.com"] },
   { key: "patreon", name: "Patreon", hosts: ["patreon.com"] },

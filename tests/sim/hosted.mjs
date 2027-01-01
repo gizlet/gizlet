@@ -460,7 +460,29 @@ if (fameBefore.users.some((u) => u.handle.toLowerCase() === OWNER.toLowerCase())
   if (!hostedEntry || hostedEntry.page !== `/@${OWNER}` || hostedEntry.gizlets < 1 || hostedEntry.fame < 50 || hostedEntry.verified !== false) {
     fail(`listed hosted-only owner missing or wrong on Gizlet Fame leaderboard: ${JSON.stringify(fameAfter.users)}`);
   }
-  log("admin", `listed hosted-only owner @${OWNER} appeared on Gizlet Fame leaderboard (${hostedEntry.fame} Fame) while staying off GitHub board`);
+  // Hosted-only creator links Bilibili (no GitHub required): appears on /api/v1/social/contributors/bilibili
+  // AND exposes developer.socials on GET /api/v1/gizlets/gizlet.io/<owner>/<slug>.
+  await json(
+    await call("PUT", "/api/v1/me/socials/bilibili", {
+      token: web,
+      origin: SITE,
+      body: { url: "https://space.bilibili.com/77889900", handle: "HostedBili" },
+    }),
+    200,
+    "setting Bilibili social link for hosted-only creator",
+  );
+  const biliBoard = await json(await call("GET", "/api/v1/social/contributors/bilibili"), 200);
+  const biliEntry = biliBoard.contributors.find((e) => e.login === "HostedBili");
+  if (!biliEntry || biliEntry.page !== `/@${OWNER}` || biliEntry.mention !== "@HostedBili" || biliEntry.verified !== false || biliEntry.fame < 50) {
+    fail(`hosted-only creator missing from Bilibili leaderboard: ${JSON.stringify(biliBoard)}`);
+  }
+  const hostedDetail = await json(await call("GET", H), 200);
+  const detailBili = hostedDetail.developer?.socials?.find((s) => s.platform === "bilibili");
+  if (!hostedDetail.developer || hostedDetail.developer.handle?.toLowerCase() !== OWNER.toLowerCase() || detailBili?.mention !== "@HostedBili") {
+    fail(`hosted gizlet detail missing creator socials: ${JSON.stringify(hostedDetail.developer)}`);
+  }
+  await call("DELETE", "/api/v1/me/socials/bilibili", { token: web, origin: SITE });
+  log("admin", `listed hosted-only owner @${OWNER} appeared on Gizlet Fame & Bilibili leaderboards (${hostedEntry.fame} Fame) and exposed developer.socials while staying off GitHub board`);
 }
 
 // --- GitHub Actions of unbound repo --------------------------------------------------------------

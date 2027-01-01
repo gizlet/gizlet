@@ -4,6 +4,7 @@
 import { contributorRow } from "./contributors.js";
 import { html, raw } from "./html.js";
 import { LOCALE_NAMES, LOCALES } from "./locales.js";
+import { platformLabel, SOCIAL_PLATFORMS, socialIcon } from "./social-platforms.js";
 import { rich } from "./text.js";
 import { copyButton, DISCORD_URL, GITHUB_URL, GIZLET_PAGE, icon, mark, navLink, QQ_GROUP } from "./ui.js";
 
@@ -44,8 +45,8 @@ const qqIcon = html`<svg class="qq-icon" viewBox="0 0 24 24" fill="currentColor"
 const socialNetworks = [
   { id: "x", name: "X", ranked: true },
   { id: "github", name: "GitHub", ranked: true, official: GITHUB_URL },
-  { id: "youtube", name: "YouTube", ranked: false },
-  { id: "tiktok", name: "TikTok", ranked: false },
+  { id: "youtube", name: "YouTube", ranked: true },
+  { id: "tiktok", name: "TikTok", ranked: true },
 ];
 
 export function header(ctx) {
@@ -53,7 +54,7 @@ export function header(ctx) {
   const section = ctx.path.split("/")[1];
   const current = new Map([
     ["explore", t.nav.explore], ["install", t.nav.devices], ["create", t.nav.create], ["blog", t.nav.blog],
-    ["shop", t.shop.nav], ["account", t.nav.account], ["github.com", t.nav.explore], ["gizlet.io", t.nav.explore],
+    ["shop", t.shop.nav], ["account", t.nav.account], ["fame", t.social.fame.label], ["github.com", t.nav.explore], ["gizlet.io", t.nav.explore],
   ]).get(section) ?? "Gizlet";
   return html`<header class="wrap">
   <a class="brand" href="/" aria-label="${t.nav.brand}">${mark}<span class="brand-name">Gizlet</span></a>
@@ -84,7 +85,7 @@ const steps = (list) => html`<ol class="social-steps">${list.map((step) => html`
  * icon its profile on the network.
  */
 function contributorList(s, platform, network, officialUrl = "") {
-  return html`<p class="social-ranking-note"><a href="/blog/earn-fame">${s.earnFame}</a></p>
+  return html`<p class="social-ranking-note"><a href="/blog/earn-fame">${s.earnFame}</a> · <a class="fame-board-link" href="/fame/${platform}">${s.fullBoard}<span aria-hidden="true"> →</span></a></p>
   <div class="contributor-list" data-platform="${platform}" data-network="${network}" data-official-url="${officialUrl}" data-official="${s.official}" data-open="${s.openOn}" data-loading="${s.loading}" data-empty="${s.empty}" data-error="${s.failed}" data-one="${s.gizletOne}" data-many="${s.gizletMany}" data-fame="${s.fameHelp}">
     <div class="contributor-scope" role="group" aria-label="${s.scope.label}"><button type="button" class="small" data-scope="season" aria-pressed="true">${s.scope.season}</button><button type="button" class="small secondary" data-scope="total" aria-pressed="false">${s.scope.total}</button></div>
     <ol class="social-links contributor-links" aria-label="${s.ranking}"${officialUrl ? "" : raw(" hidden")}>
@@ -101,7 +102,7 @@ function networkDialog(t, network) {
   <div class="social-head ${network.id}-head">${icon(`${network.id}-logo`)}<h2 id="${network.id}-title">${network.name}</h2></div>
   <div class="modal-body">
     <p>${s[network.id].what}</p>
-    ${network.ranked ? contributorList(s, network.id, network.name, network.official) : html`<p>${s.comingSoon}</p>`}
+    ${contributorList(s, network.id, network.name, network.official)}
     <form method="dialog" class="btns social-actions"><button class="link">${s.close}</button></form>
   </div>
 </dialog>`;
@@ -115,8 +116,12 @@ function fameDialog(t) {
   <div class="social-head fame-head">${icon("fire")}<h2 id="fame-title">${f.title}</h2></div>
   <div class="modal-body">
     <p>${f.what}</p>
-    <p class="social-ranking-note"><a href="/blog/earn-fame">${s.earnFame}</a> · <a href="/account#fame">${f.setHandle}</a></p>
-    <div class="contributor-list" data-platform="gizlet" data-loading="${f.loading}" data-empty="${f.empty}" data-error="${f.failed}" data-one="${s.gizletOne}" data-many="${s.gizletMany}" data-fame="${s.fameHelp}" data-tiers="${tiers}">
+    <p class="social-ranking-note"><a href="/blog/earn-fame">${s.earnFame}</a> · <a href="/account#profile">${s.joinBoard}</a> · <a class="fame-board-link" href="/fame">${s.fullBoard}<span aria-hidden="true"> →</span></a></p>
+    <div class="contributor-list" data-platform="gizlet" data-network="Gizlet" data-official="${s.official}" data-open="${s.openOn}" data-loading="${f.loading}" data-empty="${f.empty}" data-platform-empty="${s.empty}" data-error="${f.failed}" data-one="${s.gizletOne}" data-many="${s.gizletMany}" data-fame="${s.fameHelp}" data-tiers="${tiers}">
+      <div class="fame-platform-bar" role="group" aria-label="${s.leaderboard.switcherLabel}">
+        <button type="button" class="fame-plat-chip" data-pick-platform="gizlet" data-pick-name="Gizlet" aria-pressed="true">${icon("fire")}<span>${s.allPlatforms}</span></button>
+        ${SOCIAL_PLATFORMS.map((p) => html`<button type="button" class="fame-plat-chip" data-pick-platform="${p}" data-pick-name="${platformLabel(t, p)}" aria-pressed="false">${socialIcon(p)}<span>${platformLabel(t, p)}</span></button>`)}
+      </div>
       <div class="contributor-scope" role="group" aria-label="${s.scope.label}"><button type="button" class="small" data-scope="season" aria-pressed="true">${s.scope.season}</button><button type="button" class="small secondary" data-scope="total" aria-pressed="false">${s.scope.total}</button></div>
       <ol class="social-links contributor-links" aria-label="${f.title}" hidden></ol>
       <p role="status">${f.loading}</p>
@@ -212,9 +217,11 @@ export function syncAlternates(view, data, t) {
 export const staticRoot = (version) => `/static/v-${version}`;
 
 /** These static sheets are independent of a gizlet's dynamically generated theme. */
-export const viewSheets = (name, version) => name === "explore"
-  ? ["explore", "platform-gallery", "game-box"].map((file) => `${staticRoot(version)}/${file}.css`)
-  : [];
+export const viewSheets = (name, version) => {
+  if (name === "explore") return ["explore", "platform-gallery", "game-box"].map((file) => `${staticRoot(version)}/${file}.css`);
+  if (name === "leaderboard") return [`${staticRoot(version)}/leaderboard.css`];
+  return [];
+};
 
 /**
  * A whole page, as the Worker sends it. `view` is the page's module from views/, `name` its name,

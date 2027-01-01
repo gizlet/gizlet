@@ -8,6 +8,7 @@ import { html, raw } from "../html.js";
 import { bytes, day, fmt, localized, moment, rich } from "../text.js";
 import { gizletStyles, patternClasses } from "../theme.js";
 import { art, count, empty, ghostCart, handheld, icon, pageOf, pill, setFold, setFoot, setGroup, setRow, shell, tablist } from "../ui.js";
+import { EDITABLE_SOCIAL_PLATFORMS, platformLabel, SOCIAL_META, socialIcon } from "../social-platforms.js";
 import { amount, madeBy } from "./cloud.js";
 
 export const wide = true;
@@ -50,13 +51,9 @@ export function render(d, { t: all, lang }) {
   const t = all.account;
   const { user, mine, host } = d;
   const github = d.methods.find((m) => m.provider === "github");
-  const x = d.methods.find((m) => m.provider === "twitter");
-  const discord = d.methods.find((m) => m.provider === "discord");
   const hasPassword = d.methods.some((m) => m.provider === "email");
   const linked = {
     github: ["GitHub", mine.github_login, d.githubEnabled],
-    twitter: ["X", user.x_login, d.xEnabled],
-    discord: ["Discord", user.discord_username, d.discordEnabled],
   };
   const socialMethods = d.methods.filter((method) => linked[method.provider]);
   const socialLabel = (method) => {
@@ -67,6 +64,34 @@ export function render(d, { t: all, lang }) {
   const linkButton = (label, cls = "btn cobalt") =>
     d.githubEnabled ? html`<button type="button" class="${cls} link-github">${label}</button>` : html`<p class="note">${t.githubOff}</p>`;
   const nameOf = (g) => localized(g.names, g.name, lang);
+  const socialByPlatform = new Map((d.socials ?? []).map((entry) => [entry.platform, entry]));
+  const sp = t.socials;
+
+  const socialRows = EDITABLE_SOCIAL_PLATFORMS.map((platform) => {
+    const current = socialByPlatform.get(platform);
+    const meta = SOCIAL_META[platform];
+    const label = platformLabel(all, platform);
+    const ph = sp.placeholders[platform];
+    const hint = sp.hints[platform];
+    return setFold({
+      id: `social-fold-${platform}`,
+      icon: html`<span class="set-icon social-set-icon social-tone-${platform}">${socialIcon(platform)}</span>`,
+      title: label,
+      sub: current ? `@${current.handle}` : sp.notSet,
+      button: current ? sp.edit : sp.add,
+    }, html`<form class="set-form social-profile-form" data-platform="${platform}" data-platform-name="${label}" method="post">
+      <div class="set-fields">
+        <label class="set-field">${meta.handleOnlyUrl ? sp.urlOrHandleLabel : sp.urlLabel}<input name="url" type="text" value="${current?.url ?? ""}" maxlength="300" autocomplete="url" placeholder="${ph.url}" required></label>
+        <label class="set-field">${meta.autoHandle ? sp.handleOptional : sp.handleLabel}<input name="handle" type="text" value="${current?.handle ?? ""}" maxlength="80" autocomplete="off" placeholder="${ph.handle}"${meta.autoHandle ? "" : raw(" required")}></label>
+      </div>
+      <p class="social-form-hint">${hint}</p>
+      <div class="set-acts">
+        <button type="submit" class="small">${sp.save}</button>
+        <a class="set-link social-profile-open" href="${current?.url ?? "#"}" target="_blank" rel="noopener noreferrer"${current ? "" : raw(" hidden")}>${sp.open}${icon("arrow-square-out")}</a>
+        <button type="button" class="secondary small social-profile-remove" data-platform="${platform}" data-platform-name="${label}"${current ? "" : raw(" hidden")}>${sp.remove}</button>
+      </div>
+    </form>`);
+  });
 
   const profile = html`${setGroup(t.tabs.profile, {}, html`${setRow({
     icon: avatar(user, "small"),
@@ -76,7 +101,7 @@ export function render(d, { t: all, lang }) {
     icon: ["user", "grey"],
     title: t.name,
     end: html`<form id="name-form" class="set-inline" method="post"><input name="name" value="${user.name}" maxlength="80" autocomplete="nickname" aria-label="${t.name}" required><button type="submit" class="small">${t.save}</button></form>`,
-  })}`)}${setGroup(t.email, {}, html`${setRow({
+  })}`)}${setGroup(sp.title, { id: "social-profiles", lede: sp.lede }, html`${socialRows}`)}${setGroup(t.email, {}, html`${setRow({
     icon: ["envelope-simple", "sun"],
     title: html`${user.email}${user.emailVerified ? html` ${pill("ok", t.confirmed, "circle")}` : ""}`,
   })}${setFold({
@@ -313,12 +338,6 @@ ${store.profiles.length < store.max_profiles
     : ""}${methodRow({
       glyph: "github-logo", title: "GitHub", connected: github, handle: mine.github_login, enabled: d.githubEnabled,
       unlinkId: "unlink-github", unlinkText: t.unlinkGithub, linkCls: "link-github", linkText: t.linkGithub, note: t.unlinkText,
-    })}${methodRow({
-      glyph: "x-logo", title: "X", connected: x, handle: user.x_login, enabled: d.xEnabled,
-      unlinkId: "unlink-x", unlinkText: t.unlinkX, linkCls: "link-x", linkText: t.linkX,
-    })}${methodRow({
-      glyph: "discord-logo", title: "Discord", connected: discord, handle: user.discord_username, enabled: d.discordEnabled,
-      unlinkId: "unlink-discord", unlinkText: t.unlinkDiscord, linkCls: "link-discord", linkText: t.linkDiscord,
     })}`)}${setGroup(t.sessions, { lede: t.devicesText }, html`${setRow({
     icon: ["globe", "grey"],
     title: t.thisBrowser,

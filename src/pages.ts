@@ -3,9 +3,11 @@
  * a page (src/site.ts), or sends it as JSON to the browser, which renders the same views. Art comes
  * sized for the web (src/device-art.ts, `~web`).
  */
+import type { Pool } from "pg";
 import { canonicalCategory, findGenre, genrePlace, GENRES, LAUNCHER, LEARNING, type Genre } from "./categories";
 import type { CardData } from "./card";
 import { listComments } from "./community";
+import { fameLeaderboard, socialContributors, type RankingScope } from "./contributors";
 import {
   BROWSE_DEVICES,
   encodeListCursor,
@@ -29,11 +31,12 @@ import {
   type ListSort,
 } from "./db";
 import { WEB_DIR } from "./device-art";
-import { developerFor, developerJson, gizletLinks, mergeLinks, type Developer } from "./developers";
+import { resolveGithubDeveloper, resolveGizletCreator } from "./developers";
 import { DMCA_EMAIL } from "./dmca";
 import { getQualityReport } from "./quality-report";
 import type { Env, Waiter } from "./env";
-import { gizletHistory, publicActivity } from "./fame";
+import { currentSeason, gizletHistory, publicActivity } from "./fame";
+import type { SocialPlatform } from "./social-profiles";
 import type { Locale } from "./i18n";
 import { artKey } from "./mirror";
 import { renderMarkdown } from "./markdown";
@@ -306,30 +309,9 @@ async function aboutHtml(env: Env, g: GizletRow, lang: Locale): Promise<string |
   return renderMarkdown(await obj.text());
 }
 
-/** Who made a gizlet, and the gizlet's links then theirs. */
+/** Who made a gizlet (GitHub or hosted), and the gizlet's links merged with theirs. */
 async function around(env: Env, g: GizletRow, d: Detail, ctx: Waiter) {
-  const developer = isHostedKey(g.repo) ? hostedDeveloper(env, g) : developerJson(env, g.owner, await developerFor(env, g.owner, ctx), Boolean(g.private));
-  return { developer, links: mergeLinks(gizletLinks(d.links), developer.links) };
-}
-
-/**
- * Who made a hosted gizlet: the Gizlet account whose handle is its owner, whose page is
- * gizlet.io/@<handle>. Never a GitHub profile, which a GitHub user of the same name has.
- */
-function hostedDeveloper(env: Env, g: GizletRow): Developer & { href: string } {
-  return {
-    login: g.owner,
-    kind: "user",
-    name: null,
-    bio: null,
-    location: null,
-    followers: null,
-    github_url: null as unknown as string,
-    page_url: `${env.SITE_ORIGIN}/@${g.owner}`,
-    href: `/@${g.owner}`,
-    avatar_url: null,
-    links: [],
-  };
+  return resolveGizletCreator(env, g, d.links, ctx);
 }
 
 /** Unique asset slots across a gizlet's shown release packages, in declaration order. */
@@ -625,13 +607,45 @@ export async function cardPageData(env: Env, shown: CardData & { png: Record<str
   return { card: shown, side, seasons: shown.seasons, works: [...hosted, ...rows].slice(0, 12).map((g) => card(env, summary(env, g))), activity };
 }
 
-/** A developer's page: their GitHub profile and links, and their gizlets; null for one without a gizlet on the site. */
+/** A developer's page: their GitHub profile, linked Gizlet socials, and their gizlets; null for one without a gizlet on the site. */
 export async function developerData(env: Env, owner: string, ctx: Waiter) {
   if (!/^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(owner)) return null;
   const rows = await listGizlets(env, { owner, host: "github.com", scope: "developer", sort: "likes", limit: 96, offset: 0 });
   if (!rows.length) return null;
-  const developer = developerJson(env, rows[0]!.owner, await developerFor(env, rows[0]!.owner, ctx));
+  const developer = await resolveGithubDeveloper(env, rows[0]!.owner, ctx);
   return { developer, gizlets: rows.map((g) => card(env, summary(env, g))) };
+}
+
+/** Standalone full leaderboard page (/fame and /fame/:platform), up to Top 100 entries. */
+export async function leaderboardData(
+  env: Env,
+  pool: Pool,
+  platform: "all" | SocialPlatform,
+  scope: RankingScope,
+) {
+  if (platform === "all") {
+    const board = await fameLeaderboard(env, pool, scope, { limit: 100 });
+    return {
+      platform: "all" as const,
+      scope,
+      season: board.season,
+      official: null,
+      users: board.users,
+      contributors: [],
+    };
+  }
+  const [board, cur] = await Promise.all([
+    socialContributors(env, platform, pool, scope, 100),
+    scope === "season" ? currentSeason(env) : Promise.resolve(null),
+  ]);
+  return {
+    platform,
+    scope,
+    season: cur?.number ?? null,
+    official: board.official,
+    users: [],
+    contributors: board.contributors,
+  };
 }
 
 /** Public DMCA policy and designated agent contact information (views/dmca.js). */

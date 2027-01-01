@@ -65,7 +65,7 @@ export async function apiKeyAccount(pool: Pool, key: string): Promise<{ user: Ac
   if (!/^gzk_[A-Za-z0-9_-]{43}$/.test(key)) return null;
   // A locking read bypasses Hyperdrive's query cache, so revocation takes effect on the next request.
   const { rows } = await pool.query<AccountUser & { scopes: KeyScope[] }>(`SELECT u.id, u.name, u.email, u."emailVerified", u.image, u."createdAt", u."githubLogin",
-      u."discordUsername", u."xLogin", u."linkMinLength", u.handle, k.scopes FROM personal_api_key k JOIN "user" u ON u.id=k.user_id
+      u."linkMinLength", u.handle, k.scopes FROM personal_api_key k JOIN "user" u ON u.id=k.user_id
       WHERE k.digest=$1 FOR SHARE OF k`, [digest(key)]);
   const row = rows[0];
   if (!row) return null;

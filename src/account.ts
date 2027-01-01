@@ -23,6 +23,7 @@ import { getHosted, hostedState, repoManageState, type HostedRow } from "./hoste
 import { adoptRepositoryId, currentLinks, minLengthOf, shortUrl } from "./links";
 import { card } from "./pages";
 import { isHostedKey, pagePath, type RepoRef } from "./repo";
+import { buildPublicSocials, listUserSocialLinks, type PublicSocialLink, type UserSocialRow } from "./social-profiles";
 
 /** The Better Auth user with our fields (src/auth.ts). */
 export interface AccountUser {
@@ -32,8 +33,6 @@ export interface AccountUser {
   emailVerified: boolean;
   image?: string | null;
   githubLogin?: string | null;
-  xLogin?: string | null;
-  discordUsername?: string | null;
   linkMinLength?: number | null;
   /** The account's page and card, gizlet.io/@<handle> (src/handles.ts). */
   handle?: string | null;
@@ -444,6 +443,8 @@ export interface AccountData {
   mine: Awaited<ReturnType<typeof myGizlets>>;
   roles: Role[];
   contribution: Awaited<ReturnType<typeof myContributions>>;
+  socials: UserSocialRow[];
+  publicSocials: PublicSocialLink[];
   /** This season's card, its handle (null until it has one) and when it may change again, and the account's history of the last 30 days. */
   fame: { handle: string | null; card: CardData; next_change_at: string | null; history: Awaited<ReturnType<typeof accountHistory>> };
 }
@@ -458,7 +459,7 @@ async function accountFame(env: Env, pool: Pool, user: AccountUser): Promise<Acc
 }
 
 export async function accountData(env: Env, pool: Pool, user: AccountUser): Promise<AccountData> {
-  const [methods, wants, devices, cloud, gateways, mine, role, contribution, openrouter, fame] = await Promise.all([
+  const [methods, wants, devices, cloud, gateways, mine, role, contribution, openrouter, fame, socials] = await Promise.all([
     signInMethods(pool, user.id),
     myWants(env, user.id),
     myDevices(pool, user.id),
@@ -469,15 +470,18 @@ export async function accountData(env: Env, pool: Pool, user: AccountUser): Prom
     myContributions(env, user),
     connectionDate(pool, user.id),
     accountFame(env, pool, user),
+    listUserSocialLinks(pool, user.id),
   ]);
-  return { user, methods, wants, devices, cloud, gateways, mine, roles: role, contribution, openrouter, fame };
+  const publicSocials = buildPublicSocials(user.githubLogin ?? null, socials);
+  return { user, methods, wants, devices, cloud, gateways, mine, roles: role, contribution, openrouter, fame, socials, publicSocials };
 }
 
 /** The account page's data (public/static/app/views/account.js), as JSON: art sized for the web, dates as strings. */
 export function accountPageData(env: Env, d: AccountData, githubEnabled: boolean) {
   const { user, mine } = d;
   return {
-    user: { id: user.id, name: user.name, email: user.email, emailVerified: user.emailVerified, image: user.image ?? null, x_login: user.xLogin ?? null, discord_username: user.discordUsername ?? null, createdAt: new Date(user.createdAt).toISOString() },
+    user: { id: user.id, name: user.name, email: user.email, emailVerified: user.emailVerified, image: user.image ?? null, createdAt: new Date(user.createdAt).toISOString() },
+    socials: d.socials,
     contribution: d.contribution,
     openrouter: d.openrouter?.toISOString() ?? null,
     fame: { ...d.fame, page_url: d.fame.handle ? cardUrl(env.SITE_ORIGIN, d.fame.handle, {}) : null },
@@ -507,8 +511,6 @@ export function accountPageData(env: Env, d: AccountData, githubEnabled: boolean
     },
     host: new URL(env.SITE_ORIGIN).host,
     githubEnabled,
-    xEnabled: Boolean(env.X_CLIENT_ID && env.X_CLIENT_SECRET),
-    discordEnabled: Boolean(env.DISCORD_CLIENT_ID && env.DISCORD_CLIENT_SECRET),
     /** The user's staff roles (src/roles.ts) and the standalone Staff Dashboard origin. */
     staff: { roles: d.roles, dashboardUrl: env.DASHBOARD_ORIGIN || null },
   };

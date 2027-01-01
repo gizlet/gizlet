@@ -85,6 +85,7 @@
   --mint: #2fd39a; --coral: #ff6b57; --sky: #5cc6ff; --pink: #ff8bc6; --danger: #c3321f;
   --discord: #5865f2; --discord-deep: #4752c4; --qq: #0b7fc0; --qq-deep: #08689f;
   --youtube: #e62222; --youtube-deep: #b71c1c;
+  --bilibili: #fb7299; --xiaohongshu: #ff2442; --douyin: #161823; --weibo: #e6162d;
   --sans: "Schibsted Grotesk", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
 }
@@ -150,7 +151,7 @@ header nav a { padding: 8px 14px; font-weight: 600; font-size: 15px; border-radi
 .x-link:hover, .github-link:hover, .tiktok-link:hover { color: var(--dim); }
 .youtube-link { color: var(--youtube); }
 .youtube-link:hover { color: var(--youtube-deep); }
-.qq-icon { width: 1em; height: 1em; flex: none; }
+.qq-icon, .social-svg { width: 1em; height: 1em; flex: none; display: inline-block; vertical-align: -.125em; }
 .header-social .qq-icon { font-size: 26px; }
 /* The language switcher: a disclosure, so it opens without scripts (menu.js closes it on Escape and
    outside it); its list is a .menu (below, "Menus"), dropping below it, flush right. */
@@ -638,6 +639,28 @@ html:has(.modal[open]) { overflow: hidden; }
 .social-modal p.social-ranking-note { font-size: 13px; }
 .social-ranking-note a { color: var(--dim); }
 .social-ranking-note a:hover { color: var(--ink); }
+.social-ranking-note .fame-board-link { color: var(--cobalt); font-weight: 700; text-decoration: none; white-space: nowrap; }
+.social-ranking-note .fame-board-link:hover { color: var(--cobalt-deep); text-decoration: underline; }
+.fame-platform-bar { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
+.fame-plat-chip { display: inline-flex; align-items: center; gap: 5px; padding: 5px 10px; border: 1px solid var(--field-line); border-radius: 999px; background: var(--bg); color: var(--ink); font: 700 12.5px/1.2 var(--sans); cursor: pointer; transition: background .12s, color .12s, border-color .12s; }
+.fame-plat-chip .ph-icon, .fame-plat-chip .social-svg { font-size: 14px; width: 14px; height: 14px; }
+.fame-plat-chip:hover { border-color: var(--ink); }
+.fame-plat-chip[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: #fff; }
+.social-set-icon { color: #fff; }
+.social-set-icon .social-svg, .social-set-icon .ph-icon { font-size: 18px; width: 18px; height: 18px; }
+.social-tone-bilibili { background: var(--bilibili); }
+.social-tone-xiaohongshu { background: var(--xiaohongshu); }
+.social-tone-douyin { background: var(--douyin); }
+.social-tone-x { background: #101114; }
+.social-tone-youtube { background: var(--youtube); }
+.social-tone-tiktok { background: #121212; }
+.social-tone-discord { background: var(--discord); }
+.social-tone-weibo { background: var(--weibo); }
+.social-form-hint { margin: 0; font-size: 13px; color: var(--dim); }
+.card-socials { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 4px; padding: 0; list-style: none; }
+.card-social-pill { display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px; border-radius: 999px; background: rgba(255, 255, 255, .14); border: 1px solid rgba(255, 255, 255, .24); color: inherit; font: 700 13px/1.25 var(--sans); text-decoration: none; transition: background .14s, transform .14s; }
+.card-social-pill:hover { background: rgba(255, 255, 255, .24); transform: translateY(-1px); }
+.card-social-pill .ph-icon, .card-social-pill .social-svg { font-size: 15px; width: 15px; height: 15px; }
 /* Each entry: its page on the site, then an icon opening its profile on the network. */
 .contributor-links li { display: flex; align-items: center; gap: 4px; }
 .contributor-links a { gap: 12px; }
@@ -1816,7 +1839,7 @@ a.gz-rt-badge:hover { background: #fff; border-color: var(--ink); }
 .dev-links { display: grid; margin: 0; padding: 0; list-style: none; }
 .dev-links li + li { border-top: 1px solid var(--line); }
 .dev-links a { display: grid; grid-template-columns: 22px minmax(0, 1fr); align-items: center; column-gap: 10px; padding: 8px 0; text-decoration: none; }
-.dev-links .ph-icon { grid-row: span 2; font-size: 20px; }
+.dev-links .ph-icon, .dev-links .social-svg { grid-row: span 2; font-size: 20px; width: 20px; height: 20px; }
 .dev-links b { font-weight: 700; font-size: 15px; }
 .dev-links small { overflow: hidden; font-size: 13px; color: var(--dim); text-overflow: ellipsis; white-space: nowrap; }
 .dev-links a:hover b { text-decoration: underline; }

@@ -5,6 +5,7 @@ import {
   officialProfile,
   userFameRanking,
   type Account,
+  type AccountSocialEntry,
   type FameUserAccount,
   type GitHubOwner,
   type RankedFameUser,
@@ -14,6 +15,12 @@ import type { Env } from "./env";
 import { currentSeason, fameCandidatePage, fameParts, seasonStats, type FameCandidateSource, type RankingScope, type SeasonRow } from "./fame.ts";
 import { parseThresholds, TIERS, tierIndex } from "./fame-rules.ts";
 import { pgRead, pgWrite, queryAll, queryOne } from "./pg.ts";
+import {
+  buildPublicSocials,
+  loadSocialLinksByUsers,
+  safeHttpsImage,
+  type EditableSocialPlatform,
+} from "./social-profiles.ts";
 
 export type { RankingScope };
 
@@ -23,10 +30,11 @@ export type { RankingScope };
  */
 async function listedOwners(env: Env): Promise<{ owners: GitHubOwner[]; hosted: Map<string, number> }> {
   const db = pgRead(env);
-  const [owners, hosted] = await Promise.all([
-    queryAll<GitHubOwner>(
+  const avatarBase = env.STORE_ART_ORIGIN ?? env.DL_ORIGIN;
+  const [ownersRaw, hosted] = await Promise.all([
+    queryAll<{ login: string; name: string | null; github_id: number | null; avatar: string | null; gizlets: number }>(
       db,
-      `SELECT lower(g.owner) AS login, MAX(d.name) AS name, MAX(d.github_id) AS github_id, count(*) AS gizlets
+      `SELECT lower(g.owner) AS login, MAX(d.name) AS name, MAX(d.github_id) AS github_id, MAX(d.avatar) AS avatar, count(*) AS gizlets
        FROM gizlets g LEFT JOIN developers d ON lower(d.login) = lower(g.owner)
        WHERE g.private = false AND g.repo LIKE 'github.com/%' AND ${webListed("g")}
        GROUP BY lower(g.owner)`,
@@ -39,31 +47,58 @@ async function listedOwners(env: Env): Promise<{ owners: GitHubOwner[]; hosted: 
        GROUP BY h.owner_user_id`,
     ),
   ]);
+  const owners: GitHubOwner[] = ownersRaw.map((o) => ({
+    login: o.login,
+    name: o.name,
+    github_id: o.github_id,
+    gizlets: o.gizlets,
+    avatar_url: o.avatar ? `${avatarBase}/developers/github.com/${o.login}/${o.avatar.split("/").pop()}` : null,
+  }));
   return { owners, hosted: new Map(hosted.map((r) => [r.user_id, r.gizlets])) };
 }
 
 /**
  * The accounts that may stand behind a leaderboard row: those with GitHub linked to one of these
- * logins, and those owning hosted gizlets, with their linked GitHub, X and Discord accounts.
+ * logins, and those owning hosted gizlets, along with their self-declared `user_social_links`.
  */
 async function accountsBehind(pool: Pool, logins: string[], hosted: Map<string, number>): Promise<Account[]> {
   const ids = [...hosted.keys()];
   if (!logins.length && !ids.length) return [];
-  const linked = (provider: string) =>
-    `LEFT JOIN LATERAL (SELECT a."accountId" FROM account a WHERE a."userId" = u.id AND a."providerId" = '${provider}' ORDER BY a."updatedAt" DESC LIMIT 1) ${provider} ON true`;
-  const { rows } = await pool.query<Omit<Account, "hosted">>(
-    `SELECT u.id AS user_id, u.name, u.handle,
-       CASE WHEN github."accountId" IS NOT NULL THEN u."githubLogin" END AS github_login, github."accountId" AS github_id,
-       u."xLogin" AS x_login, twitter."accountId" AS x_id,
-       u."discordUsername" AS discord_username, discord."accountId" AS discord_id
+  const { rows } = await pool.query<{
+    user_id: string;
+    name: string | null;
+    handle: string | null;
+    image: string | null;
+    github_login: string | null;
+    github_id: string | null;
+  }>(
+    `SELECT u.id AS user_id, u.name, u.handle, u.image,
+       CASE WHEN github."accountId" IS NOT NULL THEN u."githubLogin" END AS github_login,
+       github."accountId" AS github_id
      FROM "user" u
-     ${linked("github")}
-     ${linked("twitter")}
-     ${linked("discord")}
+     LEFT JOIN LATERAL (
+       SELECT a."accountId" FROM account a WHERE a."userId" = u.id AND a."providerId" = 'github' ORDER BY a."updatedAt" DESC LIMIT 1
+     ) github ON true
      WHERE (github."accountId" IS NOT NULL AND lower(u."githubLogin") = ANY($1::text[])) OR u.id = ANY($2::text[])`,
     [logins, ids],
   );
-  return rows.map((a) => ({ ...a, hosted: hosted.get(a.user_id) ?? 0 }));
+  const socialMap = await loadSocialLinksByUsers(pool, rows.map((r) => r.user_id));
+  return rows.map((a) => {
+    const socials: Partial<Record<EditableSocialPlatform, AccountSocialEntry>> = {};
+    for (const s of socialMap.get(a.user_id) ?? []) {
+      socials[s.platform] = { handle: s.handle, url: s.url };
+    }
+    return {
+      user_id: a.user_id,
+      name: a.name,
+      handle: a.handle,
+      github_login: a.github_login,
+      github_id: a.github_id,
+      avatar_url: safeHttpsImage(a.image),
+      socials,
+      hosted: hosted.get(a.user_id) ?? 0,
+    };
+  });
 }
 
 /** The signed-in account's public gizlets, in its GitHub login's repositories and hosted, and its Fame this season, as its card shows it. */
@@ -86,15 +121,21 @@ export async function myContributions(env: Env, user: { id: string; githubLogin?
  * A network's contributor leaderboard (src/contributor-ranking.ts): its accounts, ranked by their
  * Fame this season or over every season, the numbers their cards show.
  */
-export async function socialContributors(env: Env, platform: SocialPlatform, pool: Pool | null, scope: RankingScope = "season") {
-  const official = officialProfile(platform, env.GIZLET_X_URL);
+export async function socialContributors(
+  env: Env,
+  platform: SocialPlatform,
+  pool: Pool | null,
+  scope: RankingScope = "season",
+  limit = 20,
+) {
+  const official = officialProfile(platform, env);
   const excluded = official ? [official.url] : [];
   if (platform !== "github" && !pool) throw new Error("Social contributions require linked accounts");
   const { owners, hosted } = await listedOwners(env);
   const accounts = pool ? await accountsBehind(pool, owners.map((o) => o.login), hosted) : [];
   const logins = [...new Set([...owners.map((o) => o.login), ...accounts.flatMap((a) => (a.github_login ? [a.github_login.toLowerCase()] : []))])];
   const fame = await fameParts(env, logins, accounts.map((a) => a.user_id), scope);
-  return { official, contributors: contributorRanking(platform, owners, accounts, fame, excluded) };
+  return { official, contributors: contributorRanking(platform, owners, accounts, fame, excluded, limit) };
 }
 
 /**
@@ -144,25 +185,66 @@ async function ownerDetails(env: Env, logins: string[], userIds: string[]): Prom
   return { owners: [...ownersMap.values()], hosted: new Map(hostedCounts.map((r) => [r.user_id, r.gizlets])) };
 }
 
+/**
+ * Hydrate the top-N Fame leaderboard rows with live `socials` and `avatar_url` in one batch query.
+ * Called identically from both the MV path and the live path so `mv_fame_leaderboard` parity holds
+ * and social edits show up immediately without waiting for an MV refresh.
+ */
+async function hydrateFameUsers(
+  pool: Pool,
+  users: RankedFameUser[],
+  userIdByHandle: Map<string, { user_id: string; github_login: string | null }>,
+): Promise<RankedFameUser[]> {
+  if (!users.length) return users;
+  const ids = users.map((u) => userIdByHandle.get(u.handle.toLowerCase())?.user_id).filter((id): id is string => Boolean(id));
+  if (!ids.length) return users.map((u) => ({ ...u, avatar_url: null, socials: [] }));
+  const [socialMap, imagesRes] = await Promise.all([
+    loadSocialLinksByUsers(pool, ids),
+    pool.query<{ id: string; image: string | null; github_login: string | null }>(
+      `SELECT u.id, u.image,
+         CASE WHEN gh."accountId" IS NOT NULL THEN u."githubLogin" END AS github_login
+       FROM "user" u
+       LEFT JOIN LATERAL (
+         SELECT a."accountId" FROM account a WHERE a."userId" = u.id AND a."providerId" = 'github' ORDER BY a."updatedAt" DESC LIMIT 1
+       ) gh ON true
+       WHERE u.id = ANY($1::text[])`,
+      [ids],
+    ),
+  ]);
+  const infoById = new Map(imagesRes.rows.map((r) => [r.id, r]));
+  return users.map((u) => {
+    const meta = userIdByHandle.get(u.handle.toLowerCase());
+    const info = meta ? infoById.get(meta.user_id) : undefined;
+    const rows = meta ? (socialMap.get(meta.user_id) ?? []) : [];
+    const githubLogin = info?.github_login ?? meta?.github_login ?? null;
+    return {
+      ...u,
+      avatar_url: safeHttpsImage(info?.image),
+      socials: buildPublicSocials(githubLogin, rows),
+    };
+  });
+}
+
 const FAME_LEADERBOARD_LIMIT = 20;
 const FAME_CANDIDATE_PAGE = 200;
 const FAME_CANDIDATE_MAX_PAGES = 50;
 const FAME_SOURCES: readonly FameCandidateSource[] = ["own", "hosted", "github"];
 
 /**
- * The Gizlet user Fame leaderboard: top 20 Gizlet accounts (with a public handle and Fame > 0),
- * ranked by this season's or all-time Fame, matching the numbers on their /@<handle> cards.
- * Pages through the three sorted D1 candidate streams (`own`, `hosted`, `github`) until the 20th
- * eligible account strictly exceeds the sum of unseen per-source floors (or all sources exhaust),
- * so ineligible accounts (no handle or unregistered GitHub owners) can never crowd out eligible
- * users and combined scores across sources are never truncated prematurely.
+ * The Gizlet user Fame leaderboard: top `limit` (default 20, max 100) Gizlet accounts with a
+ * public handle and Fame > 0, ranked by this season's or all-time Fame, with live social badges.
  */
 export async function fameLeaderboard(
   env: Env,
   pool: Pool,
   scope: RankingScope = "season",
-  { pageSize = FAME_CANDIDATE_PAGE, maxPages = FAME_CANDIDATE_MAX_PAGES }: { pageSize?: number; maxPages?: number } = {},
+  {
+    limit = FAME_LEADERBOARD_LIMIT,
+    pageSize = FAME_CANDIDATE_PAGE,
+    maxPages = FAME_CANDIDATE_MAX_PAGES,
+  }: { limit?: number; pageSize?: number; maxPages?: number } = {},
 ) {
+  const cap = Math.max(1, Math.min(100, Math.floor(limit)));
   // Fast O(1) materialized view path in production (refreshed periodically by cron & cutover).
   if (env.DEV_HOST_OVERRIDE !== "1" && pageSize === FAME_CANDIDATE_PAGE && maxPages === FAME_CANDIDATE_MAX_PAGES) {
     const db = pgRead(env);
@@ -181,11 +263,12 @@ export async function fameLeaderboard(
             WHERE scope = $1
             ORDER BY fame DESC, gizlets DESC, created_at ASC, user_id ASC
             LIMIT $2`,
-          [mvScope, FAME_LEADERBOARD_LIMIT],
+          [mvScope, cap],
         ),
       ]);
       const thresholds = cur ? parseThresholds(cur.tiers) : null;
-      const users: RankedFameUser[] = rows.map((r, i) => ({
+      const metaByHandle = new Map(rows.map((r) => [r.handle.toLowerCase(), { user_id: r.user_id, github_login: r.github_login }]));
+      const baseUsers: RankedFameUser[] = rows.map((r, i) => ({
         rank: i + 1,
         handle: r.handle,
         name: r.name?.trim() || r.handle,
@@ -195,6 +278,7 @@ export async function fameLeaderboard(
         gizlets: r.gizlets,
         verified: Boolean(r.github_login && r.handle.toLowerCase() === r.github_login.toLowerCase()),
       }));
+      const users = await hydrateFameUsers(pool, baseUsers, metaByHandle);
       return { season: cur?.number ?? null, users };
     }
   }
@@ -298,14 +382,19 @@ export async function fameLeaderboard(
       .sort((a, b) => a.created_at - b.created_at || a.user_id.localeCompare(b.user_id, "en"))
       .map(({ created_at: _, ...a }) => ({ ...a, hosted: hostedMap.get(a.user_id) ?? 0 }));
     const thresholds = scope === "season" ? parseThresholds(current.tiers) : null;
-    ranked = userFameRanking([...ownersMap.values()], orderedAccounts, fame, thresholds);
+    ranked = userFameRanking([...ownersMap.values()], orderedAccounts, fame, thresholds, cap);
 
     const upperBound = floor.own + floor.hosted + floor.github;
-    if (FAME_SOURCES.every((s) => exhausted[s]) || (ranked.length >= FAME_LEADERBOARD_LIMIT && ranked[FAME_LEADERBOARD_LIMIT - 1]!.fame > upperBound)) {
+    if (FAME_SOURCES.every((s) => exhausted[s]) || (ranked.length >= cap && ranked[cap - 1]!.fame > upperBound)) {
       break;
     }
   }
 
+  const metaByHandle = new Map<string, { user_id: string; github_login: string | null }>();
+  for (const r of resolved.values()) {
+    if (r.handle) metaByHandle.set(r.handle.toLowerCase(), { user_id: r.user_id, github_login: r.github_login });
+  }
+  const users = await hydrateFameUsers(pool, ranked, metaByHandle);
   const season = scope === "season" ? (currentSeasonRow?.number ?? (await currentSeason(env)).number) : null;
-  return { season, users: ranked };
+  return { season, users };
 }

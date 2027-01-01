@@ -22,8 +22,6 @@ ${d.forDevice ? html`<p class="note" id="login-context">${t.forDevice}</p>` : ""
 </form>
 <div class="btns">
   ${d.github ? html`<button type="button" id="github" class="btn">${icon("github-logo")}${t.github}</button>` : ""}
-  ${d.x ? html`<button type="button" id="x-login" class="btn">${icon("x-logo")}${t.x}</button>` : ""}
-  ${d.discord ? html`<button type="button" id="discord-login" class="btn">${icon("discord-logo")}${t.discord}</button>` : ""}
 </div>
 <p id="message" role="status"></p>`;
 }
