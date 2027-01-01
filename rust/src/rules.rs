@@ -26,7 +26,9 @@ fn null_as_empty<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D
 }
 
 /// Whether an asset slot binds a directory or a single file.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
 #[serde(rename_all = "lowercase")]
 pub enum AssetKind {
     #[default]
@@ -87,38 +89,39 @@ impl<'de> Deserialize<'de> for StringOrVec {
     }
 }
 
-/// One byte/header/hash check inside `detect[].checks[]`.
+/// One constant-cost read-only check inside a `[[assets.detect]]` rule.
+/// Matches `gizlet/gizlet/src/schema.ts` and `gizlet/os` Schema 5 `manifest.json` field-for-field.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DetectCheck {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_bytes: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_bytes: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub offset: Option<u64>,
-    #[serde(default, skip_serializing_if = "StringOrVec::is_empty")]
-    pub equals: StringOrVec,
-    #[serde(default, skip_serializing_if = "StringOrVec::is_empty")]
-    pub contains: StringOrVec,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub head_sha256: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub equals: Option<StringOrVec>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contains: Option<StringOrVec>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub head_bytes: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub size: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub min_size: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max_size: Option<u64>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub zip_entries: Vec<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub encoding: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub head_sha256: Vec<String>,
 }
 
-/// One detection rule inside an asset slot's `detect[]` array.
+/// One declarative local detection rule for a Schema 5 asset slot.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DetectRule {
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub files: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub steam_app_id: Option<u64>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub dirs: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub exclude: Vec<String>,
     #[serde(

@@ -119,4 +119,40 @@ mod contract_tests {
             );
         }
     }
+
+    #[test]
+    fn api_detect_rule_roundtrips_without_losing_schema5_fields() {
+        let payload = serde_json::json!({
+            "steam_app_id": 220,
+            "dirs": ["hl2"],
+            "files": ["hl2/gameinfo.txt"],
+            "exclude": ["hl2/demo.txt"],
+            "root": "hl2",
+            "extensions": [".gba"],
+            "sha256": ["a".repeat(64)],
+            "checks": [{
+                "file": "hl2/gameinfo.txt",
+                "min_bytes": 1024,
+                "max_bytes": 33554432,
+                "offset": 172,
+                "equals": ["BPRE", "BPRJ"],
+                "contains": "GameInfo",
+                "head_bytes": 4096,
+                "zip_entries": ["rom.bin"],
+                "head_sha256": ["b".repeat(64)]
+            }]
+        });
+        let parsed: rules::DetectRule = serde_json::from_value(payload.clone()).unwrap();
+        assert_eq!(parsed.steam_app_id, Some(220));
+        assert!(parsed.has_hash_check());
+        let chk = &parsed.checks[0];
+        assert_eq!(chk.file.as_deref(), Some("hl2/gameinfo.txt"));
+        assert_eq!(chk.min_bytes, Some(1024));
+        assert_eq!(chk.max_bytes, Some(33_554_432));
+        assert_eq!(chk.offset, Some(172));
+        assert_eq!(chk.head_bytes, Some(4096));
+        assert_eq!(chk.equals.as_ref().unwrap().as_slice(), &["BPRE", "BPRJ"]);
+        assert_eq!(chk.contains.as_ref().unwrap().as_slice(), &["GameInfo"]);
+        assert_eq!(serde_json::to_value(&parsed).unwrap(), payload);
+    }
 }

@@ -4,17 +4,19 @@
 //! (and `GET /api/v1/platforms`), with zero hardcoded platform `match` tables.
 //!
 //! Safety guarantees:
-//! - Only reads non-symlink regular files inside the mounted storage card volume
-//!   (using `O_NOFOLLOW` on Unix + bounded reads up to `policy.max_bytes`, default 16 MiB).
+//! - Rejects symlinks at EVERY path component between `vol_root` and the source
+//!   save file (traversing component-by-component with `openat(..., O_NOFOLLOW)`
+//!   on Unix + bounded reads up to `policy.max_bytes`, default 16 MiB).
 //! - Never scans or touches savestates (`.state`, `.ss*`).
-//! - Never overwrites an existing differing save without first creating an atomic
-//!   `.bak.<unix_ts>` backup.
-//! - Uses `tmp + sync_all + rename` atomic writes.
+//! - Serializes destination writes per `saves/` directory with an advisory lock
+//!   (`.save-import.lock`), publishes `NewOnly` saves via atomic no-replace
+//!   (`hard_link` -> `AlreadyExists` treated as `Conflict`), and backs up every
+//!   replaced conflict save to `.bak.<unix_ts>` before atomic rename.
 
 use crate::platforms::SaveImportPolicy;
 use std::collections::HashMap;
-use std::fs::{self, OpenOptions};
-use std::io::{Read, Write};
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -55,6 +57,8 @@ pub struct SaveCandidate {
     pub app_id: String,
     pub game_title: String,
     pub platform: String,
+    /// Mounted storage volume root used to enforce no-symlink containment during reads.
+    pub source_vol_root: PathBuf,
     pub source_path: PathBuf,
     pub source_size: u64,
     pub companion_sources: Vec<(String, PathBuf)>,
@@ -89,35 +93,43 @@ struct CachedFileEntry {
 }
 
 /// Per-directory `read_dir` cache so batch scanning hundreds of ROMs reads each
-/// directory at most once without traversing the full card.
+/// directory at most once without traversing the full card or following symlinks.
 #[derive(Default)]
 pub struct DirCache {
     dirs: HashMap<PathBuf, HashMap<String, CachedFileEntry>>,
 }
 
 impl DirCache {
-    fn lookup(&mut self, dir: &Path, filename_lower: &str) -> Option<CachedFileEntry> {
+    fn lookup(
+        &mut self,
+        vol_root: &Path,
+        dir: &Path,
+        filename_lower: &str,
+    ) -> Option<CachedFileEntry> {
         if !self.dirs.contains_key(dir) {
             let mut map = HashMap::new();
-            if let Ok(rd) = fs::read_dir(dir) {
-                for entry in rd.flatten() {
-                    let path = entry.path();
-                    let Ok(meta) = fs::symlink_metadata(&path) else {
-                        continue;
-                    };
-                    if meta.file_type().is_symlink() || !meta.file_type().is_file() {
-                        continue;
+            if is_dir_contained_without_symlinks(vol_root, dir) {
+                if let Ok(rd) = fs::read_dir(dir) {
+                    for entry in rd.flatten() {
+                        let path = entry.path();
+                        let Ok(meta) = fs::symlink_metadata(&path) else {
+                            continue;
+                        };
+                        if meta.file_type().is_symlink() || !meta.file_type().is_file() {
+                            continue;
+                        }
+                        let Some(name) = entry.file_name().to_str().map(str::to_ascii_lowercase)
+                        else {
+                            continue;
+                        };
+                        map.insert(
+                            name,
+                            CachedFileEntry {
+                                path,
+                                size: meta.len(),
+                            },
+                        );
                     }
-                    let Some(name) = entry.file_name().to_str().map(str::to_ascii_lowercase) else {
-                        continue;
-                    };
-                    map.insert(
-                        name,
-                        CachedFileEntry {
-                            path,
-                            size: meta.len(),
-                        },
-                    );
                 }
             }
             self.dirs.insert(dir.to_path_buf(), map);
@@ -163,47 +175,163 @@ fn is_safe_rel_path(rel: &str) -> bool {
         .all(|c| matches!(c, Component::Normal(_)))
 }
 
-fn read_regular_nofollow(path: &Path, max_bytes: u64) -> Result<Vec<u8>, String> {
-    let sym =
-        fs::symlink_metadata(path).map_err(|e| format!("cannot stat {}: {e}", path.display()))?;
-    if sym.file_type().is_symlink() {
-        return Err(format!("refusing symlink save file: {}", path.display()));
+/// Verifies `dir` is equal to or strictly inside `vol_root` with ZERO symlinked
+/// path components anywhere below `vol_root`.
+fn is_dir_contained_without_symlinks(vol_root: &Path, dir: &Path) -> bool {
+    let Ok(rel) = dir.strip_prefix(vol_root) else {
+        return false;
+    };
+    let mut cur = vol_root.to_path_buf();
+    for comp in rel.components() {
+        let Component::Normal(seg) = comp else {
+            return false;
+        };
+        cur.push(seg);
+        let Ok(meta) = fs::symlink_metadata(&cur) else {
+            return false;
+        };
+        if meta.file_type().is_symlink() || !meta.file_type().is_dir() {
+            return false;
+        }
     }
-    if !sym.file_type().is_file() {
-        return Err(format!("not a regular file: {}", path.display()));
+    match (fs::canonicalize(vol_root), fs::canonicalize(dir)) {
+        (Ok(root_c), Ok(dir_c)) => dir_c.starts_with(&root_c),
+        _ => false,
     }
-    if sym.len() == 0 {
-        return Err(format!("empty save file: {}", path.display()));
+}
+
+/// Opens `target` strictly beneath `root` without following symlinks on ANY
+/// intermediate directory component OR the final file component.
+#[cfg(unix)]
+fn open_file_contained_nofollow(root: &Path, target: &Path) -> Result<File, String> {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt as _;
+    use std::os::unix::io::FromRawFd as _;
+
+    let rel = target.strip_prefix(root).map_err(|_| {
+        format!(
+            "source path {} escapes volume root {}",
+            target.display(),
+            root.display()
+        )
+    })?;
+    let comps: Vec<&std::ffi::OsStr> = rel
+        .components()
+        .map(|c| match c {
+            Component::Normal(seg) => Ok(seg),
+            _ => Err(format!("unsafe path component in {}", target.display())),
+        })
+        .collect::<Result<_, _>>()?;
+    if comps.is_empty() {
+        return Err(format!("source path {} is a directory", target.display()));
     }
-    if sym.len() > max_bytes {
+
+    let root_c = CString::new(root.as_os_str().as_bytes())
+        .map_err(|_| format!("invalid root path {}", root.display()))?;
+    let mut dir_fd = unsafe {
+        libc::open(
+            root_c.as_ptr(),
+            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC,
+        )
+    };
+    if dir_fd < 0 {
         return Err(format!(
-            "save file exceeds limit ({} > {} bytes): {}",
-            sym.len(),
-            max_bytes,
-            path.display()
+            "cannot open volume root {}: {}",
+            root.display(),
+            io::Error::last_os_error()
         ));
     }
 
-    let mut opts = OpenOptions::new();
-    opts.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt as _;
-        opts.custom_flags(libc::O_NOFOLLOW);
+    for seg in &comps[..comps.len() - 1] {
+        let Ok(cseg) = CString::new(seg.as_bytes()) else {
+            unsafe { libc::close(dir_fd) };
+            return Err(format!("invalid path component in {}", target.display()));
+        };
+        let next_fd = unsafe {
+            libc::openat(
+                dir_fd,
+                cseg.as_ptr(),
+                libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+            )
+        };
+        unsafe { libc::close(dir_fd) };
+        if next_fd < 0 {
+            return Err(format!(
+                "refusing symlinked or inaccessible parent dir for {}: {}",
+                target.display(),
+                io::Error::last_os_error()
+            ));
+        }
+        dir_fd = next_fd;
     }
-    let file = opts
-        .open(path)
-        .map_err(|e| format!("cannot open {}: {e}", path.display()))?;
+
+    let leaf = comps[comps.len() - 1];
+    let Ok(cleaf) = CString::new(leaf.as_bytes()) else {
+        unsafe { libc::close(dir_fd) };
+        return Err(format!("invalid filename in {}", target.display()));
+    };
+    let file_fd = unsafe {
+        libc::openat(
+            dir_fd,
+            cleaf.as_ptr(),
+            libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+        )
+    };
+    unsafe { libc::close(dir_fd) };
+    if file_fd < 0 {
+        return Err(format!(
+            "cannot open {} without following symlinks: {}",
+            target.display(),
+            io::Error::last_os_error()
+        ));
+    }
+    Ok(unsafe { File::from_raw_fd(file_fd) })
+}
+
+#[cfg(not(unix))]
+fn open_file_contained_nofollow(root: &Path, target: &Path) -> Result<File, String> {
+    let parent = target
+        .parent()
+        .ok_or_else(|| format!("missing parent for {}", target.display()))?;
+    if !is_dir_contained_without_symlinks(root, parent) {
+        return Err(format!(
+            "source path {} escapes volume root {} or traverses symlink",
+            target.display(),
+            root.display()
+        ));
+    }
+    let sym = fs::symlink_metadata(target)
+        .map_err(|e| format!("cannot stat {}: {e}", target.display()))?;
+    if sym.file_type().is_symlink() || !sym.file_type().is_file() {
+        return Err(format!(
+            "not a regular non-symlink file: {}",
+            target.display()
+        ));
+    }
+    OpenOptions::new()
+        .read(true)
+        .open(target)
+        .map_err(|e| format!("cannot open {}: {e}", target.display()))
+}
+
+fn read_file_bounded(file: File, path: &Path, max_bytes: u64) -> Result<Vec<u8>, String> {
     let meta = file
         .metadata()
         .map_err(|e| format!("cannot fstat {}: {e}", path.display()))?;
     if !meta.is_file() {
+        return Err(format!("not a regular file: {}", path.display()));
+    }
+    if meta.len() == 0 {
+        return Err(format!("empty save file: {}", path.display()));
+    }
+    if meta.len() > max_bytes {
         return Err(format!(
-            "opened target is not a regular file: {}",
+            "save file exceeds limit ({} > {} bytes): {}",
+            meta.len(),
+            max_bytes,
             path.display()
         ));
     }
-
     let cap = meta.len().min(max_bytes) as usize;
     let mut buf = Vec::with_capacity(cap);
     file.take(max_bytes.saturating_add(1))
@@ -222,20 +350,86 @@ fn read_regular_nofollow(path: &Path, max_bytes: u64) -> Result<Vec<u8>, String>
     Ok(buf)
 }
 
-fn files_identical(a: &Path, b: &Path, max_bytes: u64) -> bool {
-    let Ok(bytes_a) = read_regular_nofollow(a, max_bytes) else {
+fn read_contained_nofollow(root: &Path, path: &Path, max_bytes: u64) -> Result<Vec<u8>, String> {
+    let file = open_file_contained_nofollow(root, path)?;
+    read_file_bounded(file, path, max_bytes)
+}
+
+fn read_regular_nofollow(path: &Path, max_bytes: u64) -> Result<Vec<u8>, String> {
+    let sym =
+        fs::symlink_metadata(path).map_err(|e| format!("cannot stat {}: {e}", path.display()))?;
+    if sym.file_type().is_symlink() || !sym.file_type().is_file() {
+        return Err(format!(
+            "not a regular non-symlink file: {}",
+            path.display()
+        ));
+    }
+    let mut opts = OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        opts.custom_flags(libc::O_NOFOLLOW);
+    }
+    let file = opts
+        .open(path)
+        .map_err(|e| format!("cannot open {}: {e}", path.display()))?;
+    read_file_bounded(file, path, max_bytes)
+}
+
+fn files_identical_with_source(vol_root: &Path, src: &Path, dst: &Path, max_bytes: u64) -> bool {
+    let Ok(bytes_a) = read_contained_nofollow(vol_root, src, max_bytes) else {
         return false;
     };
-    let Ok(bytes_b) = read_regular_nofollow(b, max_bytes) else {
+    let Ok(bytes_b) = read_regular_nofollow(dst, max_bytes) else {
         return false;
     };
     bytes_a == bytes_b
 }
 
+/// Advisory per-directory lock serializing concurrent save imports for the same app.
+struct SaveDirLock {
+    #[cfg(unix)]
+    _file: File,
+}
+
+impl SaveDirLock {
+    #[cfg(unix)]
+    fn acquire(saves_dir: &Path) -> Result<Self, String> {
+        use std::os::fd::AsRawFd as _;
+        fs::create_dir_all(saves_dir)
+            .map_err(|e| format!("cannot create {}: {e}", saves_dir.display()))?;
+        let lock_path = saves_dir.join(".save-import.lock");
+        let file = OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .truncate(false)
+            .open(&lock_path)
+            .map_err(|e| format!("cannot open save lock {}: {e}", lock_path.display()))?;
+        let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) };
+        if rc != 0 {
+            return Err(format!(
+                "cannot lock {}: {}",
+                lock_path.display(),
+                io::Error::last_os_error()
+            ));
+        }
+        Ok(Self { _file: file })
+    }
+
+    #[cfg(not(unix))]
+    fn acquire(saves_dir: &Path) -> Result<Self, String> {
+        fs::create_dir_all(saves_dir)
+            .map_err(|e| format!("cannot create {}: {e}", saves_dir.display()))?;
+        Ok(Self {})
+    }
+}
+
 /// Discovers the highest-priority legacy battery save on `vol_root` for one ROM,
 /// using the platform's declarative [`SaveImportPolicy`].
 ///
-/// Search order (bounded to `vol_root`, zero full-disk recursion):
+/// Search order (bounded to `vol_root`, zero symlink traversal, zero full-disk recursion):
 /// 1. `<rom_dir>/<stem>.<ext>` (outer stem first, then `.zip` inner `zip_entry` stem)
 /// 2. `<rom_dir>/saves/<stem>.<ext>`
 /// 3. Volume-level per-platform `saves/`:
@@ -277,7 +471,6 @@ pub fn discover_save_for_rom(
     let rom_dir_rel = rom_rel.parent().unwrap_or_else(|| Path::new(""));
     let rom_dir = vol_root.join(rom_dir_rel);
 
-    // Stem candidates: outer ROM filename first; if single-ROM .zip, inner member stem second.
     let mut stems: Vec<String> = Vec::new();
     if let Some(outer) = rom_filename_stem(rom_rel_path) {
         stems.push(outer);
@@ -293,7 +486,6 @@ pub fn discover_save_for_rom(
         return None;
     }
 
-    // Build ordered, deduplicated candidate directories strictly inside `vol_root`.
     let mut search_dirs: Vec<PathBuf> = Vec::new();
     let mut push_dir = |p: PathBuf| {
         if p.starts_with(vol_root) && !search_dirs.contains(&p) {
@@ -346,7 +538,7 @@ pub fn discover_save_for_rom(
             for ext in &policy.extensions {
                 let ext_lower = ext.to_ascii_lowercase();
                 let want = format!("{stem_lower}{ext_lower}");
-                if let Some(entry) = dir_cache.lookup(dir, &want) {
+                if let Some(entry) = dir_cache.lookup(vol_root, dir, &want) {
                     if entry.size > 0 && entry.size <= max_bytes {
                         matched = Some((dir.clone(), stem_lower, entry));
                         break 'outer;
@@ -371,7 +563,7 @@ pub fn discover_save_for_rom(
     for cext in &policy.companion_extensions {
         let cext_lower = cext.to_ascii_lowercase();
         let want = format!("{matched_stem_lower}{cext_lower}");
-        if let Some(centry) = dir_cache.lookup(&found_dir, &want) {
+        if let Some(centry) = dir_cache.lookup(vol_root, &found_dir, &want) {
             if centry.size > 0 && centry.size <= max_bytes {
                 companion_sources.push((cext_lower.clone(), centry.path));
                 companion_targets.push((
@@ -390,11 +582,11 @@ pub fn discover_save_for_rom(
     let state = if existing_target_size.is_none() {
         SaveImportState::New
     } else {
-        let main_same = files_identical(&entry.path, &target_path, max_bytes);
+        let main_same = files_identical_with_source(vol_root, &entry.path, &target_path, max_bytes);
         let companions_same = companion_sources
             .iter()
             .zip(companion_targets.iter())
-            .all(|((_, src), (_, dst))| files_identical(src, dst, max_bytes));
+            .all(|((_, src), (_, dst))| files_identical_with_source(vol_root, src, dst, max_bytes));
         if main_same && companions_same {
             SaveImportState::AlreadySynced
         } else {
@@ -406,6 +598,7 @@ pub fn discover_save_for_rom(
         app_id: app_id.to_string(),
         game_title: game_title.to_string(),
         platform: platform.to_string(),
+        source_vol_root: vol_root.to_path_buf(),
         source_path: entry.path,
         source_size: entry.size,
         companion_sources,
@@ -417,7 +610,7 @@ pub fn discover_save_for_rom(
     })
 }
 
-fn write_atomic_bytes(dest: &Path, bytes: &[u8]) -> Result<(), String> {
+fn write_temp_file(dest: &Path, bytes: &[u8]) -> Result<PathBuf, String> {
     let parent = dest
         .parent()
         .ok_or_else(|| format!("destination has no parent directory: {}", dest.display()))?;
@@ -427,7 +620,7 @@ fn write_atomic_bytes(dest: &Path, bytes: &[u8]) -> Result<(), String> {
     let fname = dest.file_name().and_then(|n| n.to_str()).unwrap_or("save");
     let tmp = parent.join(format!(".{fname}.tmp.{}.{seq}", std::process::id()));
 
-    let write_res = (|| -> Result<(), String> {
+    let res = (|| -> Result<(), String> {
         let mut f = OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -437,16 +630,53 @@ fn write_atomic_bytes(dest: &Path, bytes: &[u8]) -> Result<(), String> {
             .map_err(|e| format!("cannot write temp {}: {e}", tmp.display()))?;
         f.sync_all()
             .map_err(|e| format!("cannot fsync temp {}: {e}", tmp.display()))?;
-        drop(f);
-        fs::rename(&tmp, dest)
-            .map_err(|e| format!("cannot rename temp to {}: {e}", dest.display()))?;
         Ok(())
     })();
-
-    if write_res.is_err() {
+    if let Err(err) = res {
         let _ = fs::remove_file(&tmp);
+        return Err(err);
     }
-    write_res
+    Ok(tmp)
+}
+
+fn write_atomic_replace(dest: &Path, bytes: &[u8]) -> Result<(), String> {
+    let tmp = write_temp_file(dest, bytes)?;
+    if let Err(err) = fs::rename(&tmp, dest) {
+        let _ = fs::remove_file(&tmp);
+        return Err(format!("cannot rename temp to {}: {err}", dest.display()));
+    }
+    Ok(())
+}
+
+/// Atomically publishes `bytes` to `dest` ONLY if `dest` does not exist.
+/// Returns `Ok(true)` if published, `Ok(false)` if `dest` already existed concurrently.
+fn write_atomic_no_replace(dest: &Path, bytes: &[u8]) -> Result<bool, String> {
+    let tmp = write_temp_file(dest, bytes)?;
+    match fs::hard_link(&tmp, dest) {
+        Ok(()) => {
+            let _ = fs::remove_file(&tmp);
+            Ok(true)
+        }
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+            let _ = fs::remove_file(&tmp);
+            Ok(false)
+        }
+        Err(_) => {
+            // Fallback for filesystems without hard_link support (e.g. FAT):
+            // `create_new(true)` still guarantees O_EXCL no-replace semantics.
+            let _ = fs::remove_file(&tmp);
+            match OpenOptions::new().write(true).create_new(true).open(dest) {
+                Ok(mut f) => {
+                    f.write_all(bytes)
+                        .and_then(|()| f.sync_all())
+                        .map_err(|e| format!("cannot write {}: {e}", dest.display()))?;
+                    Ok(true)
+                }
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(false),
+                Err(e) => Err(format!("cannot create {}: {e}", dest.display())),
+            }
+        }
+    }
 }
 
 fn backup_existing_file(dest: &Path, max_bytes: u64, now_unix_secs: u64) -> Result<bool, String> {
@@ -465,14 +695,18 @@ fn backup_existing_file(dest: &Path, max_bytes: u64, now_unix_secs: u64) -> Resu
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or("game.srm");
-    let mut bak = parent.join(format!("{fname}.bak.{now_unix_secs}"));
-    let mut suffix = 1u32;
-    while bak.exists() {
-        bak = parent.join(format!("{fname}.bak.{now_unix_secs}.{suffix}"));
-        suffix += 1;
+    let mut suffix = 0u32;
+    loop {
+        let bak = if suffix == 0 {
+            parent.join(format!("{fname}.bak.{now_unix_secs}"))
+        } else {
+            parent.join(format!("{fname}.bak.{now_unix_secs}.{suffix}"))
+        };
+        if write_atomic_no_replace(&bak, &old_bytes)? {
+            return Ok(true);
+        }
+        suffix = suffix.saturating_add(1);
     }
-    write_atomic_bytes(&bak, &old_bytes)?;
-    Ok(true)
 }
 
 /// Imports one discovered [`SaveCandidate`] atomically according to `mode`.
@@ -484,53 +718,64 @@ pub fn import_save_candidate(
     mode: SaveImportMode,
     now_unix_secs: u64,
 ) -> Result<SaveImportAction, String> {
-    if candidate.state == SaveImportState::AlreadySynced {
-        return Ok(SaveImportAction::SkippedAlreadySynced);
-    }
-    if candidate.state == SaveImportState::Conflict && mode == SaveImportMode::NewOnly {
-        return Ok(SaveImportAction::SkippedConflict);
-    }
+    let saves_dir = candidate.target_path.parent().ok_or_else(|| {
+        format!(
+            "target path has no parent: {}",
+            candidate.target_path.display()
+        )
+    })?;
+    let _lock = SaveDirLock::acquire(saves_dir)?;
 
-    let bytes = read_regular_nofollow(&candidate.source_path, candidate.max_bytes)?;
+    let bytes = read_contained_nofollow(
+        &candidate.source_vol_root,
+        &candidate.source_path,
+        candidate.max_bytes,
+    )?;
+
+    let mut wrote_any = false;
     let mut backed_up = false;
 
-    if candidate.target_path.exists() {
-        if files_identical(
-            &candidate.source_path,
-            &candidate.target_path,
-            candidate.max_bytes,
-        ) {
-            // Target converged concurrently; still check companions below.
-        } else {
+    // Publish main save atomically without racing concurrent creation.
+    if write_atomic_no_replace(&candidate.target_path, &bytes)? {
+        wrote_any = true;
+    } else {
+        let existing = read_regular_nofollow(&candidate.target_path, candidate.max_bytes)?;
+        if existing != bytes {
             if mode == SaveImportMode::NewOnly {
                 return Ok(SaveImportAction::SkippedConflict);
             }
             backed_up |=
                 backup_existing_file(&candidate.target_path, candidate.max_bytes, now_unix_secs)?;
-            write_atomic_bytes(&candidate.target_path, &bytes)?;
+            write_atomic_replace(&candidate.target_path, &bytes)?;
+            wrote_any = true;
         }
-    } else {
-        write_atomic_bytes(&candidate.target_path, &bytes)?;
     }
 
+    // Publish companion files (e.g. `.rtc`) with the same no-replace / backup safety.
     for ((_, src), (_, dst)) in candidate
         .companion_sources
         .iter()
         .zip(candidate.companion_targets.iter())
     {
-        let cbytes = read_regular_nofollow(src, candidate.max_bytes)?;
-        if dst.exists() {
-            if files_identical(src, dst, candidate.max_bytes) {
-                continue;
+        let cbytes = read_contained_nofollow(&candidate.source_vol_root, src, candidate.max_bytes)?;
+        if write_atomic_no_replace(dst, &cbytes)? {
+            wrote_any = true;
+        } else {
+            let existing = read_regular_nofollow(dst, candidate.max_bytes)?;
+            if existing != cbytes {
+                if mode == SaveImportMode::NewOnly {
+                    continue;
+                }
+                backed_up |= backup_existing_file(dst, candidate.max_bytes, now_unix_secs)?;
+                write_atomic_replace(dst, &cbytes)?;
+                wrote_any = true;
             }
-            if mode == SaveImportMode::NewOnly {
-                continue;
-            }
-            backed_up |= backup_existing_file(dst, candidate.max_bytes, now_unix_secs)?;
         }
-        write_atomic_bytes(dst, &cbytes)?;
     }
 
+    if !wrote_any {
+        return Ok(SaveImportAction::SkippedAlreadySynced);
+    }
     Ok(if backed_up {
         SaveImportAction::ImportedWithBackup
     } else {
@@ -576,7 +821,7 @@ pub fn import_save_candidates(
 /// Migrates battery saves (`.srm` / `.rtc`) from a previously played generic shell's
 /// `saves/` directory into a newly attached Store shell's `saves/` directory.
 /// Existing files at the destination are never clobbered: identical files are skipped,
-/// differing files are preserved and the migrated file is backed up safely or skipped.
+/// differing files are preserved and the migrated file is saved under `.migrated.<ts>`.
 pub fn migrate_profile_saves(
     src_saves_dir: &Path,
     dst_saves_dir: &Path,
@@ -585,6 +830,7 @@ pub fn migrate_profile_saves(
     if !src_saves_dir.is_dir() || src_saves_dir == dst_saves_dir {
         return Ok(0);
     }
+    let _lock = SaveDirLock::acquire(dst_saves_dir)?;
     let max_bytes = crate::platforms::DEFAULT_MAX_SAVE_BYTES;
     let mut migrated = 0usize;
     let entries = fs::read_dir(src_saves_dir)
@@ -606,17 +852,26 @@ pub fn migrate_profile_saves(
         }
         let bytes = read_regular_nofollow(&src, max_bytes)?;
         let dst = dst_saves_dir.join(&fname);
-        if dst.exists() {
-            if files_identical(&src, &dst, max_bytes) {
-                continue;
+        if write_atomic_no_replace(&dst, &bytes)? {
+            migrated += 1;
+            continue;
+        }
+        let existing = read_regular_nofollow(&dst, max_bytes)?;
+        if existing == bytes {
+            continue;
+        }
+        let mut suffix = 0u32;
+        loop {
+            let bak = if suffix == 0 {
+                dst_saves_dir.join(format!("{fname}.migrated.{now_unix_secs}"))
+            } else {
+                dst_saves_dir.join(format!("{fname}.migrated.{now_unix_secs}.{suffix}"))
+            };
+            if write_atomic_no_replace(&bak, &bytes)? {
+                migrated += 1;
+                break;
             }
-            // Target already has a different save: keep it intact and preserve source as a .bak copy.
-            let bak = dst_saves_dir.join(format!("{fname}.migrated.{now_unix_secs}"));
-            write_atomic_bytes(&bak, &bytes)?;
-            migrated += 1;
-        } else {
-            write_atomic_bytes(&dst, &bytes)?;
-            migrated += 1;
+            suffix = suffix.saturating_add(1);
         }
     }
     Ok(migrated)
@@ -742,13 +997,56 @@ mod tests {
     }
 
     #[test]
-    fn prefers_srm_over_sav_and_rejects_dsv_and_n64_sav_and_symlinks() {
+    fn concurrent_creation_before_new_only_import_is_never_overwritten() {
+        let root = temp_dir("race");
+        let vol = root.join("tf2");
+        let profile = root.join("profile");
+        fs::create_dir_all(vol.join("roms/gba")).unwrap();
+        fs::write(vol.join("roms/gba/fire.gba"), b"ROM").unwrap();
+        fs::write(vol.join("roms/gba/fire.sav"), b"IMPORTED_SAVE").unwrap();
+
+        let reg = PlatformRegistry::default_builtin();
+        let mut cache = DirCache::default();
+        let cand = discover_save_for_rom(
+            reg.save_import_policy("gba").unwrap(),
+            reg.folder_hints("gba"),
+            &vol,
+            "roms/gba/fire.gba",
+            None,
+            "io.gizlet.gba.fire",
+            "Fire",
+            "gba",
+            "game",
+            &profile,
+            &mut cache,
+        )
+        .unwrap();
+        assert_eq!(cand.state, SaveImportState::New);
+
+        // Simulate emulator concurrently creating target save before import runs.
+        fs::create_dir_all(cand.target_path.parent().unwrap()).unwrap();
+        fs::write(&cand.target_path, b"CONCURRENT_EMULATOR_SAVE").unwrap();
+
+        let act = import_save_candidate(&cand, SaveImportMode::NewOnly, 1_700_000_010).unwrap();
+        assert_eq!(act, SaveImportAction::SkippedConflict);
+        assert_eq!(
+            fs::read(&cand.target_path).unwrap(),
+            b"CONCURRENT_EMULATOR_SAVE"
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn rejects_dsv_n64_sav_symlink_files_and_symlinked_parent_directories() {
         let root = temp_dir("policy");
         let vol = root.join("tf2");
         let profile = root.join("profile");
+        let outside = root.join("outside");
         fs::create_dir_all(vol.join("roms/nds")).unwrap();
         fs::create_dir_all(vol.join("roms/n64")).unwrap();
-        fs::create_dir_all(vol.join("saves/gba")).unwrap();
+        fs::create_dir_all(vol.join("saves")).unwrap();
+        fs::create_dir_all(&outside).unwrap();
 
         fs::write(vol.join("roms/nds/dq9.nds"), b"NDS").unwrap();
         fs::write(vol.join("roms/nds/dq9.dsv"), b"DRASTIC").unwrap();
@@ -786,12 +1084,11 @@ mod tests {
         )
         .is_none());
 
-        // Symlink save must never be discovered or read.
+        // Symlinked parent directory (<vol>/saves/gba -> outside) must be rejected in BOTH discovery and read.
         #[cfg(unix)]
         {
-            fs::write(root.join("secret.txt"), b"SECRET").unwrap();
-            std::os::unix::fs::symlink(root.join("secret.txt"), vol.join("saves/gba/leak.sav"))
-                .unwrap();
+            fs::write(outside.join("leak.sav"), b"OUTSIDE_SECRET").unwrap();
+            std::os::unix::fs::symlink(&outside, vol.join("saves/gba")).unwrap();
             let mut cache2 = DirCache::default();
             assert!(discover_save_for_rom(
                 reg.save_import_policy("gba").unwrap(),
@@ -807,6 +1104,8 @@ mod tests {
                 &mut cache2,
             )
             .is_none());
+            // Direct read through the symlinked parent must also fail!
+            assert!(read_contained_nofollow(&vol, &vol.join("saves/gba/leak.sav"), 1024).is_err());
         }
 
         let _ = fs::remove_dir_all(&root);

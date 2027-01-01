@@ -42,11 +42,10 @@ pub fn normalize_platform_segment(platform: &str) -> String {
     }
 }
 
-/// Canonical anchor for a `.zip` member name: prefers decoding `zip_entry_b64`
-/// (raw central-directory bytes via `from_utf8_lossy`) over decoded display
-/// text so GBK / Shift-JIS / 0x7075 entries keep stable keys and synthetic IDs
-/// across rescans and decoder updates.
-pub fn canonical_zip_entry_anchor(
+/// Canonical anchor for legacy `generic_rom_synthetic_id()` compatibility:
+/// decodes `zip_entry_b64` via `from_utf8_lossy` so existing GBK / Shift-JIS /
+/// 0x7075 entries keep their exact pre-OTA synthetic IDs and per-profile saves.
+pub fn legacy_zip_entry_anchor(
     zip_entry: Option<&str>,
     zip_entry_b64: Option<&str>,
 ) -> Option<String> {
@@ -58,8 +57,40 @@ pub fn canonical_zip_entry_anchor(
         .map(|s| s.replace('\\', "/").to_ascii_lowercase())
 }
 
+/// Lossless canonical anchor for a `.zip` member name used by `rom_file_key()`
+/// and `manual_rom_synthetic_id()`.
+///
+/// - When `zip_entry_b64` decodes to valid UTF-8, normalizes `\` -> `/` and ASCII lowercase.
+/// - When `zip_entry_b64` contains non-UTF-8 bytes (e.g. GBK/Shift-JIS), normalizes
+///   ASCII uppercase and `\` bytewise and encodes losslessly as `raw:<hex>` so two
+///   distinct invalid-UTF-8 member names (e.g. `B0 A1 .gba` vs `B0 A2 .gba`) never collide.
+pub fn canonical_zip_entry_anchor(
+    zip_entry: Option<&str>,
+    zip_entry_b64: Option<&str>,
+) -> Option<String> {
+    if let Some(raw) =
+        zip_entry_b64.and_then(|b64| base64::engine::general_purpose::STANDARD.decode(b64).ok())
+    {
+        if let Ok(utf8) = std::str::from_utf8(&raw) {
+            return Some(utf8.replace('\\', "/").to_ascii_lowercase());
+        }
+        let mut hex = String::with_capacity(4 + raw.len() * 2);
+        hex.push_str("raw:");
+        for b in raw {
+            let norm = if b == b'\\' {
+                b'/'
+            } else {
+                b.to_ascii_lowercase()
+            };
+            let _ = write!(&mut hex, "{norm:02x}");
+        }
+        return Some(hex);
+    }
+    zip_entry.map(|s| s.replace('\\', "/").to_ascii_lowercase())
+}
+
 /// Canonical persistence key identifying one local ROM file (or single-ROM ZIP member)
-/// on a specific storage volume: `"<vol_lower>\0<rel_posix_lower>\0<zip_anchor_lower>"`.
+/// on a specific storage volume: `"<vol_lower>\0<rel_posix_lower>\0<zip_anchor>"`.
 pub fn rom_file_key(
     volume_key: &str,
     display_path: &str,
@@ -117,7 +148,7 @@ pub fn generic_rom_synthetic_id(
     let plat_seg = normalize_platform_segment(platform);
     let vol_norm = volume_key.trim().to_ascii_lowercase();
     let rel_norm = display_path.replace('\\', "/").to_ascii_lowercase();
-    let entry_id_key = canonical_zip_entry_anchor(zip_entry, zip_entry_b64);
+    let entry_id_key = legacy_zip_entry_anchor(zip_entry, zip_entry_b64);
     let key = match entry_id_key {
         Some(ze) => format!("{plat_seg}\0{vol_norm}\0{rel_norm}\0{ze}"),
         None => format!("{plat_seg}\0{vol_norm}\0{rel_norm}"),
@@ -370,6 +401,44 @@ mod tests {
         );
         assert!(mid.starts_with("io.gizlet.manual.gba."));
         assert_ne!(id1, mid);
+
+        // Distinct non-UTF-8 raw ZIP entry names must never collide in rom_file_key or manual IDs.
+        let raw_a = base64::engine::general_purpose::STANDARD
+            .encode([0xb0u8, 0xa1, b'.', b'g', b'b', b'a']);
+        let raw_b = base64::engine::general_purpose::STANDARD
+            .encode([0xb0u8, 0xa2, b'.', b'g', b'b', b'a']);
+        let ka = rom_file_key(
+            "uuid:6b27-56b2",
+            "roms/gba/pack.zip",
+            Some("a.gba"),
+            Some(&raw_a),
+        );
+        let kb = rom_file_key(
+            "uuid:6b27-56b2",
+            "roms/gba/pack.zip",
+            Some("b.gba"),
+            Some(&raw_b),
+        );
+        assert_ne!(ka, kb);
+        let ma = manual_rom_synthetic_id(
+            "gba",
+            "github.com/gizlet/runtime-rag",
+            &[],
+            "uuid:6b27-56b2",
+            "roms/gba/pack.zip",
+            Some("a.gba"),
+            Some(&raw_a),
+        );
+        let mb = manual_rom_synthetic_id(
+            "gba",
+            "github.com/gizlet/runtime-rag",
+            &[],
+            "uuid:6b27-56b2",
+            "roms/gba/pack.zip",
+            Some("b.gba"),
+            Some(&raw_b),
+        );
+        assert_ne!(ma, mb);
     }
 
     #[test]
