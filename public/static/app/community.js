@@ -2,8 +2,8 @@
 // with their links, comments and a gizlet's recent activity. behaviors/community.js makes them work:
 // liking, commenting and signing in; behaviors/rating.js, rating.
 import { html } from "./html.js";
-import { day, plural } from "./text.js";
-import { isSocialPlatform, socialIcon } from "./social-platforms.js";
+import { day, fmt, plural } from "./text.js";
+import { isSocialPlatform, socialActionTarget, socialIcon } from "./social-platforms.js";
 import { copyButton, icon, pageOf } from "./ui.js";
 
 const LINK_ICONS = {
@@ -102,13 +102,18 @@ export function linkList(t, links) {
   return html`<ul class="dev-links">${links.map((l) => {
     const label = l.kind === "website" ? c.developer.website : l.name;
     const copyVal = l.copy || l.shown.replace(/^@/, "");
-    if (!l.url) {
+    const target = l.url ? { href: l.url, isSearch: false } : socialActionTarget(l.kind, copyVal, "");
+    if (!target.href) {
       return html`<li><div class="dev-link-static link-${l.kind}">${linkIcon(l.kind)}<b>${label}</b><small>${l.shown}</small>${copyButton(copyVal, t.social.copy, t.social.copied)}</div></li>`;
     }
     if (l.kind === "qq") {
-      return html`<li class="dev-link-qq"><a href="${l.url}" rel="me nofollow noopener" target="_blank" class="link-qq" title="${t.social.qqAddFriend}">${linkIcon("qq")}<b>${label} · ${t.social.qqAddFriend}</b><small>${l.shown}</small></a>${copyButton(copyVal, t.social.copy, t.social.copied)}</li>`;
+      return html`<li class="dev-link-qq"><a href="${target.href}" rel="me nofollow noopener" target="_blank" class="link-qq" title="${t.social.qqAddFriend}">${linkIcon("qq")}<b>${label} · ${t.social.qqAddFriend}</b><small>${l.shown}</small></a>${copyButton(copyVal, t.social.copy, t.social.copied)}</li>`;
     }
-    return html`<li><a href="${l.url}" rel="me nofollow noopener" target="_blank" class="link-${l.kind}">${linkIcon(l.kind)}<b>${label}</b><small>${l.shown}</small></a></li>`;
+    if (target.isSearch) {
+      const searchTitle = fmt(t.social.searchOn, { name: copyVal, network: label });
+      return html`<li class="dev-link-search"><a href="${target.href}" rel="me nofollow noopener" target="_blank" class="link-${l.kind}" title="${searchTitle}">${linkIcon(l.kind)}<b>${label}</b><small>${l.shown}</small></a>${copyButton(copyVal, t.social.copy, t.social.copied)}</li>`;
+    }
+    return html`<li><a href="${target.href}" rel="me nofollow noopener" target="_blank" class="link-${l.kind}">${linkIcon(l.kind)}<b>${label}</b><small>${l.shown}</small></a></li>`;
   })}</ul>`;
 }
 

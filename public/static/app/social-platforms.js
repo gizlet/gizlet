@@ -82,6 +82,27 @@ export function formatSocialMention(platform, handle) {
   return platform === "qq" ? `QQ ${handle}` : `@${handle}`;
 }
 
+/**
+ * Resolve the clickable HTTPS destination for a creator social profile.
+ * - Exact canonical `url` -> `{ href: url, isSearch: false }`
+ * - Handle-only on platforms with official public user-search pages (Bilibili, Xiaohongshu, Douyin,
+ *   YouTube) -> `{ href: <user search URL>, isSearch: true }`
+ * - Platforms with no public web user lookup (e.g. Discord username-only) -> `{ href: "", isSearch: false }`
+ */
+export function socialActionTarget(platform, handle, url) {
+  if (url && typeof url === "string" && url.startsWith("https://")) {
+    return { href: url, isSearch: false };
+  }
+  const q = String(handle ?? "").trim();
+  if (!q) return { href: "", isSearch: false };
+  const enc = encodeURIComponent(q);
+  if (platform === "bilibili") return { href: `https://search.bilibili.com/upuser?keyword=${enc}`, isSearch: true };
+  if (platform === "xiaohongshu") return { href: `https://www.xiaohongshu.com/search_result/?keyword=${enc}&type=51`, isSearch: true };
+  if (platform === "douyin") return { href: `https://www.douyin.com/search/${enc}?type=user`, isSearch: true };
+  if (platform === "youtube") return { href: `https://www.youtube.com/results?search_query=${enc}&sp=EgIQAg%3D%3D`, isSearch: true };
+  return { href: "", isSearch: false };
+}
+
 /** Render a platform's brand icon (Phosphor font glyph or inline brand SVG). */
 export function socialIcon(platform) {
   const svg = BRAND_SVGS[platform];
