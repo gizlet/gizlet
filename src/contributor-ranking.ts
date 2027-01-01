@@ -4,6 +4,7 @@
  * unit-tested directly in `tests/unit/contributor-ranking.test.ts`.
  */
 import { DISCORD_URL, GITHUB_URL, GIZLET_PAGE } from "../public/static/app/ui.js";
+import { formatSocialMention } from "../public/static/app/social-platforms.js";
 import { TIERS, tierIndex, type TierKey } from "./fame-rules.ts";
 import {
   normalizeOfficialPlatformUrl,
@@ -185,7 +186,8 @@ export function contributorRanking(
   } else {
     for (const a of accounts) {
       const profile = a.socials?.[platform];
-      if (!profile || !profile.handle || !profile.url || !profile.url.startsWith("https://")) continue;
+      if (!profile || !profile.handle) continue;
+      if (profile.url && !profile.url.startsWith("https://")) continue;
       if (entries.has(a.user_id)) continue;
       const login = loginOf(a);
       const owner = login ? ownerOf.get(login) : undefined;
@@ -193,7 +195,7 @@ export function contributorRanking(
       if (!gizlets) continue;
       entries.set(a.user_id, {
         login: profile.handle,
-        mention: `@${profile.handle}`,
+        mention: formatSocialMention(platform, profile.handle),
         name: owner?.name || a.name || profile.handle,
         url: profile.url,
         page: pageOf(a, login),
@@ -207,7 +209,7 @@ export function contributorRanking(
 
   const excluded = new Set(excludedUrls.map((url) => url.toLowerCase().replace(/\/$/, "")));
   return [...entries.values()]
-    .filter((entry) => !excluded.has(entry.url.toLowerCase().replace(/\/$/, "")))
+    .filter((entry) => !entry.url || !excluded.has(entry.url.toLowerCase().replace(/\/$/, "")))
     .sort((left, right) => right.fame - left.fame || right.gizlets - left.gizlets || left.login.toLowerCase().localeCompare(right.login.toLowerCase(), "en"))
     .slice(0, cap)
     .map((entry, index) => ({ rank: index + 1, ...entry }));

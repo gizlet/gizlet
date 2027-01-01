@@ -333,7 +333,8 @@ test("schema check constraints, Schema 5 defaults, and cross-domain user FK casc
       INSERT INTO bookmarks (user_id, repo, created_at) VALUES ('u-del', 'github.com/o/app', now());
       INSERT INTO wants (handheld, user_id, created_at) VALUES ('r36s', 'u-del', now());
       INSERT INTO input_mappings (user_id, mapping, updated_at) VALUES ('u-del', '{}'::jsonb, now());
-      INSERT INTO user_social_links (user_id, platform, handle, url) VALUES ('u-del', 'bilibili', 'UP', 'https://space.bilibili.com/123');
+      INSERT INTO user_social_links (user_id, platform, handle, url) VALUES ('u-del', 'bilibili', 'UP', '');
+      INSERT INTO user_social_links (user_id, platform, handle, url) VALUES ('u-del', 'qq', '123456789', 'https://wpa.qq.com/msgrd?v=3&uin=123456789&site=qq&menu=yes');
       INSERT INTO comments (repo, user_id, author_name, body, created_at) VALUES ('github.com/o/app', 'u-del', 'U', 'hi', now());
       INSERT INTO hosted_gizlets (repo, owner_user_id, owner, slug, app_id, name, repository_id, version, created_at)
         VALUES ('gizlet.io/u-del/app', 'u-del', 'u-del', 'app', 'io.gizlet.app', 'App', 900001, '1.0.0', now());

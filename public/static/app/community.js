@@ -4,7 +4,7 @@
 import { html } from "./html.js";
 import { day, plural } from "./text.js";
 import { isSocialPlatform, socialIcon } from "./social-platforms.js";
-import { icon, pageOf } from "./ui.js";
+import { copyButton, icon, pageOf } from "./ui.js";
 
 const LINK_ICONS = {
   website: "globe",
@@ -99,9 +99,17 @@ export function historySection(t, lang, days) {
 
 export function linkList(t, links) {
   const c = t.community;
-  return html`<ul class="dev-links">${links.map(
-    (l) => html`<li><a href="${l.url}" rel="me nofollow noopener" target="_blank" class="link-${l.kind}">${linkIcon(l.kind)}<b>${l.kind === "website" ? c.developer.website : l.name}</b><small>${l.shown}</small></a></li>`,
-  )}</ul>`;
+  return html`<ul class="dev-links">${links.map((l) => {
+    const label = l.kind === "website" ? c.developer.website : l.name;
+    const copyVal = l.copy || l.shown.replace(/^@/, "");
+    if (!l.url) {
+      return html`<li><div class="dev-link-static link-${l.kind}">${linkIcon(l.kind)}<b>${label}</b><small>${l.shown}</small>${copyButton(copyVal, t.social.copy, t.social.copied)}</div></li>`;
+    }
+    if (l.kind === "qq") {
+      return html`<li class="dev-link-qq"><a href="${l.url}" rel="me nofollow noopener" target="_blank" class="link-qq" title="${t.social.qqAddFriend}">${linkIcon("qq")}<b>${label} · ${t.social.qqAddFriend}</b><small>${l.shown}</small></a>${copyButton(copyVal, t.social.copy, t.social.copied)}</li>`;
+    }
+    return html`<li><a href="${l.url}" rel="me nofollow noopener" target="_blank" class="link-${l.kind}">${linkIcon(l.kind)}<b>${label}</b><small>${l.shown}</small></a></li>`;
+  })}</ul>`;
 }
 
 /**

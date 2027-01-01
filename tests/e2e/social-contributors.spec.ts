@@ -9,18 +9,22 @@ async function githubSignIn(page: Page, login: string, next = "/account#profile"
   await ready(page, "account");
 }
 
-async function setSocial(page: Page, platform: string, url: string, handle?: string) {
+async function setSocial(page: Page, platform: string, handle: string, url?: string) {
   await page.locator("#tab-profile").click();
   const fold = page.locator(`#social-fold-${platform}`);
   if (!(await fold.evaluate((el) => (el as HTMLDetailsElement).open))) {
     await fold.locator("> summary").click();
   }
   const form = fold.locator(`form.social-profile-form[data-platform="${platform}"]`);
-  await form.locator('input[name="url"]').fill(url);
-  if (handle !== undefined) await form.locator('input[name="handle"]').fill(handle);
+  await form.locator('input[name="handle"]').fill(handle);
+  if (url !== undefined) await form.locator('input[name="url"]').fill(url);
   await form.locator('button[type="submit"]').click();
   await expect(fold).not.toHaveAttribute("open", "");
-  if (handle) await expect(fold.locator("> summary")).toContainText(`@${handle}`);
+  if (platform === "qq") {
+    await expect(fold.locator("> summary")).toContainText(`QQ ${handle}`);
+  } else if (!/^https?:\/\//i.test(handle)) {
+    await expect(fold.locator("> summary")).toContainText(`@${handle.replace(/^@/, "")}`);
+  }
 }
 
 async function removeSocial(page: Page, platform: string) {
@@ -75,14 +79,20 @@ test("self-declared social profiles (Bilibili, Xiaohongshu, Douyin, X, Discord) 
   const total = original.fame + 15;
   await expect.poll(async () => (await board("github")).contributors.find((entry: { login: string }) => entry.login === "fixture-dev")?.fame).toBe(total);
 
-  // Fill Bilibili (with share text), Xiaohongshu, Douyin, X, and Discord in /account#profile.
+  // Fill Bilibili (nickname-only first, then with share URL), Xiaohongshu & Douyin (nickname-only),
+  // QQ (5-12 digit number), X (URL in single field), and Discord (username-only, then with user URL).
   await page.reload();
   await ready(page, "account");
-  await setSocial(page, "bilibili", "欢迎关注 https://space.bilibili.com/946974?spm_id_from=333", "掌机UP主");
-  await setSocial(page, "xiaohongshu", "https://www.xiaohongshu.com/user/profile/5f8a9b0c0000000001001234", "小红书创作者");
-  await setSocial(page, "douyin", "https://www.douyin.com/user/MS4wLjABAAAA_e2e_douyin", "抖音掌机君");
+  await setSocial(page, "bilibili", "毛毛多了就是草原");
+  expect((await board("bilibili")).contributors.find((entry: { login: string }) => entry.login === "毛毛多了就是草原")).toMatchObject({ url: "", mention: "@毛毛多了就是草原" });
+  await setSocial(page, "bilibili", "掌机UP主", "欢迎关注 https://space.bilibili.com/946974?spm_id_from=333");
+  await setSocial(page, "xiaohongshu", "小红书创作者");
+  await setSocial(page, "douyin", "抖音掌机君");
+  await setSocial(page, "qq", "123456789");
   await setSocial(page, "x", "https://twitter.com/fixturedev?s=20");
-  await setSocial(page, "discord", "https://discord.com/users/123456789012345678", "fixture.discord");
+  await setSocial(page, "discord", "fixture.discord");
+  expect((await board("discord")).contributors.find((entry: { login: string }) => entry.login === "fixture.discord")).toMatchObject({ url: "", mention: "@fixture.discord" });
+  await setSocial(page, "discord", "fixture.discord", "https://discord.com/users/123456789012345678");
 
   const handle = (await me()).user.handle;
   expect(handle).toBeTruthy();
@@ -92,8 +102,19 @@ test("self-declared social profiles (Bilibili, Xiaohongshu, Douyin, X, Discord) 
   expect(xEntry).toMatchObject({ url: "https://x.com/fixturedev", mention: "@fixturedev", verified: false, gizlets: 2, fame: total, page: `/@${handle}` });
   const biliEntry = (await board("bilibili")).contributors.find((entry: { login: string }) => entry.login === "掌机UP主");
   expect(biliEntry).toMatchObject({ url: "https://space.bilibili.com/946974", mention: "@掌机UP主", verified: false, gizlets: 2, fame: total, page: `/@${handle}` });
+  const qqEntry = (await board("qq")).contributors.find((entry: { login: string }) => entry.login === "123456789");
+  expect(qqEntry).toMatchObject({ url: "https://wpa.qq.com/msgrd?v=3&uin=123456789&site=qq&menu=yes", mention: "QQ 123456789", verified: false, gizlets: 2, fame: total, page: `/@${handle}` });
   const discordEntry = (await board("discord")).contributors.find((entry: { login: string }) => entry.login === "fixture.discord");
   expect(discordEntry).toMatchObject({ url: "https://discord.com/users/123456789012345678", page: `/@${handle}`, fame: total });
+
+  // Header QQ dialog keeps official QQ group visible and lists ranked QQ creators with direct add-friend link.
+  await page.locator("header .qq-link").click();
+  const qqDialog = page.locator("#qq-dialog");
+  await expect(qqDialog.getByText("1139381995", { exact: true })).toBeVisible();
+  await expect(qqDialog.locator(".contributor-list")).toHaveAttribute("aria-busy", "false");
+  await expect(qqDialog.locator('a.contributor-social[href="https://wpa.qq.com/msgrd?v=3&uin=123456789&site=qq&menu=yes"]')).toBeVisible();
+  await expect(qqDialog.locator(".social-links")).toContainText("QQ 123456789");
+  await page.keyboard.press("Escape");
 
   // Header X dialog shows the saved X profile and links straight to /fame/x.
   await page.locator("header .x-link").click();
@@ -128,20 +149,29 @@ test("self-declared social profiles (Bilibili, Xiaohongshu, Douyin, X, Discord) 
   await expect(page.locator(".lb-stage.lb-theme-bilibili")).toBeVisible();
   await expect(page.locator(".lb-stage")).toContainText("掌机UP主");
 
-  // Switch through another standalone themed board (Xiaohongshu & Douyin) via the platform switcher bar.
+  // Switch through standalone themed boards (Xiaohongshu handle-only copy, Douyin, QQ add-friend).
   await page.locator('.lb-switcher a[href="/fame/xiaohongshu"]').click();
   await ready(page, "leaderboard");
   await expect(page.locator(".lb-stage.lb-theme-xiaohongshu")).toBeVisible();
   await expect(page.locator(".lb-stage")).toContainText("小红书创作者");
+  await expect(page.locator('.lb-stage button.copy-btn[data-copy="小红书创作者"]').first()).toBeVisible();
   await page.locator('.lb-switcher a[href="/fame/douyin"]').click();
   await ready(page, "leaderboard");
   await expect(page.locator(".lb-stage.lb-theme-douyin")).toBeVisible();
   await expect(page.locator(".lb-stage")).toContainText("抖音掌机君");
+  await page.locator('.lb-switcher a[href="/fame/qq"]').click();
+  await ready(page, "leaderboard");
+  await expect(page.locator(".lb-stage.lb-theme-qq")).toBeVisible();
+  await expect(page.locator('.lb-stage a[href="https://wpa.qq.com/msgrd?v=3&uin=123456789&site=qq&menu=yes"]').first()).toBeVisible();
+  await expect(page.locator('.lb-stage button.copy-btn[data-copy="123456789"]').first()).toBeVisible();
 
-  // Creator's /@handle card displays their social pills.
+  // Creator's /@handle card displays social pills, QQ add-friend + copy, and handle-only copy pills.
   await page.goto(`/@${handle}`);
   await ready(page, "card");
   await expect(page.locator('.card-socials a[href="https://space.bilibili.com/946974"]')).toBeVisible();
+  await expect(page.locator('.card-socials a[href="https://wpa.qq.com/msgrd?v=3&uin=123456789&site=qq&menu=yes"]')).toContainText("QQ 123456789");
+  await expect(page.locator('.card-socials button.copy-btn[data-copy="123456789"]')).toBeVisible();
+  await expect(page.locator('.card-socials button.copy-btn[data-copy="小红书创作者"]')).toBeVisible();
   await expect(page.locator('.card-socials a[href="https://x.com/fixturedev"]')).toBeVisible();
 
   // Taking down gizlets drops Fame on social boards immediately.
@@ -155,10 +185,11 @@ test("self-declared social profiles (Bilibili, Xiaohongshu, Douyin, X, Discord) 
   // Removing social links takes them off the boards immediately.
   await page.goto("/account#profile");
   await ready(page, "account");
-  for (const platform of ["bilibili", "xiaohongshu", "douyin", "x", "discord"]) {
+  for (const platform of ["bilibili", "xiaohongshu", "douyin", "qq", "x", "discord"]) {
     await removeSocial(page, platform);
   }
   expect((await board("bilibili")).contributors.some((entry: { login: string }) => entry.login === "掌机UP主")).toBe(false);
+  expect((await board("qq")).contributors.some((entry: { login: string }) => entry.login === "123456789")).toBe(false);
   expect((await board("x")).contributors.some((entry: { login: string }) => entry.login === "fixturedev")).toBe(false);
   expect((await board("discord")).contributors.some((entry: { login: string }) => entry.login === "fixture.discord")).toBe(false);
   expect((await board("discord")).official.url).toBe("https://discord.gg/G4yxaAPPfa");
@@ -226,7 +257,7 @@ test("the Fame guide opens in place from each ranked dialog and keeps the chosen
     ["ja", "Fame を獲得する：シーズン、カード、貢献ランキング"],
   ];
   for (const [locale, title] of titles) {
-    for (const platform of ["github", "bilibili", "xiaohongshu", "douyin", "weibo", "x", "discord", "youtube", "tiktok"]) {
+    for (const platform of ["github", "bilibili", "xiaohongshu", "douyin", "qq", "weibo", "x", "discord", "youtube", "tiktok"]) {
       await page.goto(`/?lang=${locale}`);
       await ready(page, "home");
       await markDocument(page);
@@ -387,13 +418,14 @@ test("clicking a Gizlet Fame leaderboard row opens the user's card page in place
   await expect(page).toHaveURL(new RegExp(`/@${handle}$`));
 });
 
-test("all 9 standalone themed leaderboards and /fame hub render cleanly with zero horizontal overflow", async ({ page, problems }) => {
+test("all 10 standalone themed leaderboards and /fame hub render cleanly with zero horizontal overflow", async ({ page, problems }) => {
   const routes = [
     ["/fame", "lb-theme-all"],
     ["/fame/github", "lb-theme-github"],
     ["/fame/bilibili", "lb-theme-bilibili"],
     ["/fame/xiaohongshu", "lb-theme-xiaohongshu"],
     ["/fame/douyin", "lb-theme-douyin"],
+    ["/fame/qq", "lb-theme-qq"],
     ["/fame/x", "lb-theme-x"],
     ["/fame/youtube", "lb-theme-youtube"],
     ["/fame/tiktok", "lb-theme-tiktok"],

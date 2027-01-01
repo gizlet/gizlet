@@ -665,23 +665,30 @@ html:has(.modal[open]) { overflow: hidden; }
 .social-tone-bilibili { background: var(--bilibili); }
 .social-tone-xiaohongshu { background: var(--xiaohongshu); }
 .social-tone-douyin { background: var(--douyin); }
+.social-tone-qq { background: var(--qq); }
 .social-tone-x { background: #101114; }
 .social-tone-youtube { background: var(--youtube); }
 .social-tone-tiktok { background: #121212; }
 .social-tone-discord { background: var(--discord); }
 .social-tone-weibo { background: var(--weibo); }
 .social-form-hint { margin: 0; font-size: 13px; color: var(--dim); }
+.social-profile-copy-wrap { display: inline-flex; align-items: center; }
 .card-socials { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 4px; padding: 0; list-style: none; }
+.card-social-group { display: inline-flex; align-items: center; gap: 4px; }
 .card-social-pill { display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px; border-radius: 999px; background: rgba(255, 255, 255, .14); border: 1px solid rgba(255, 255, 255, .24); color: inherit; font: 700 13px/1.25 var(--sans); text-decoration: none; transition: background .14s, transform .14s; }
-.card-social-pill:hover { background: rgba(255, 255, 255, .24); transform: translateY(-1px); }
+a.card-social-pill:hover { background: rgba(255, 255, 255, .24); transform: translateY(-1px); }
 .card-social-pill .ph-icon, .card-social-pill .social-svg { font-size: 15px; width: 15px; height: 15px; }
+.card-social-act { padding-inline-start: 6px; margin-inline-start: 2px; border-inline-start: 1px solid rgba(255, 255, 255, .3); font-size: 12px; opacity: .92; }
+.card-social-group .copy-btn { padding: 5px 9px; font-size: 12px; border-radius: 999px; color: inherit; background: rgba(255, 255, 255, .14); border: 1px solid rgba(255, 255, 255, .24); }
+.card-social-group .copy-btn:hover { background: rgba(255, 255, 255, .26); }
 /* Each entry: its page on the site, then an icon opening its profile on the network. */
 .contributor-links li { display: flex; align-items: center; gap: 4px; }
 .contributor-links a { gap: 12px; }
 .contributor-links .contributor-page { flex: 1; min-width: 0; }
-.contributor-links .contributor-social { flex: none; justify-content: center; width: 40px; margin-inline-end: -10px; border-radius: 8px; }
+.contributor-links .contributor-social { flex: none; display: inline-grid; place-items: center; width: 40px; height: 40px; padding: 0; margin-inline-end: -10px; border: 0; background: transparent; color: var(--dim); border-radius: 8px; cursor: pointer; }
 .contributor-links .contributor-social:hover { background: var(--line); }
 .contributor-links .contributor-social:hover .ph-icon { color: var(--ink); }
+.contributor-links .contributor-copy[data-copied="true"] { color: var(--cobalt); }
 .contributor-links .contributor-rank { flex: none; min-width: 18px; font-variant-numeric: tabular-nums; color: var(--dim); }
 .contributor-links .contributor-identity { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .contributor-identity b, .contributor-identity small { display: inline; }
@@ -1857,7 +1864,11 @@ a.gz-rt-badge:hover { background: #fff; border-color: var(--ink); }
 :lang(zh) .dev-card h4, :lang(ja) .dev-card h4 { letter-spacing: 0; }
 .dev-links { display: grid; margin: 0; padding: 0; list-style: none; }
 .dev-links li + li { border-top: 1px solid var(--line); }
-.dev-links a { display: grid; grid-template-columns: 22px minmax(0, 1fr); align-items: center; column-gap: 10px; padding: 8px 0; text-decoration: none; }
+.dev-links a, .dev-link-static { display: grid; grid-template-columns: 22px minmax(0, 1fr); align-items: center; column-gap: 10px; padding: 8px 0; text-decoration: none; }
+.dev-link-static { grid-template-columns: 22px minmax(0, 1fr) auto; }
+.dev-link-static .copy-btn { grid-row: 1 / span 2; grid-column: 3; }
+.dev-links li.dev-link-qq { display: flex; align-items: center; gap: 8px; }
+.dev-links li.dev-link-qq a { flex: 1; min-width: 0; }
 .dev-links .ph-icon, .dev-links .social-svg { grid-row: span 2; font-size: 20px; width: 20px; height: 20px; }
 .dev-links b { font-weight: 700; font-size: 15px; }
 .dev-links small { overflow: hidden; font-size: 13px; color: var(--dim); text-overflow: ellipsis; white-space: nowrap; }
@@ -1869,10 +1880,12 @@ a.gz-rt-badge:hover { background: #fff; border-color: var(--ink); }
 .dev-hero .btns { margin-top: 24px; }
 .dev-hero .dev-links { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; }
 .dev-hero .dev-links li + li { border: 0; }
-.dev-hero .dev-links a { display: inline-flex; gap: 8px; padding: 8px 14px; background: #ffffff1f; border-radius: 10px; }
+.dev-hero .dev-links a, .dev-hero .dev-link-static { display: inline-flex; align-items: center; gap: 8px; padding: 8px 14px; background: #ffffff1f; border-radius: 10px; }
 .dev-hero .dev-links a:hover { background: #ffffff33; }
-.dev-hero .dev-links .ph-icon { font-size: 17px; }
+.dev-hero .dev-links .ph-icon, .dev-hero .dev-links .social-svg { font-size: 17px; width: 17px; height: 17px; }
 .dev-hero .dev-links small { display: none; }
+.dev-hero .dev-link-static small, .dev-hero .dev-link-qq small { display: inline; color: inherit; opacity: .88; }
+.dev-hero .dev-links .copy-btn { padding: 4px 9px; font-size: 12px; color: inherit; background: #ffffff24; border: 1px solid #ffffff38; }
 .dev-gizlets { padding-top: 64px; padding-bottom: 88px; }
 
 /* Comments on a gizlet's page (community.js). */

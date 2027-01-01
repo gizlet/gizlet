@@ -231,6 +231,8 @@
 .lb-portal-xiaohongshu .lb-portal-ic { background: #ff2442; color: #fff; }
 .lb-portal-douyin { background: #141520; color: #fff; border-color: #2c2f46; }
 .lb-portal-douyin .lb-portal-ic { background: linear-gradient(135deg, #25f4ee, #fe2c55); color: #111; }
+.lb-portal-qq { background: #eef9ff; color: #0b2438; border-color: #bfe8ff; }
+.lb-portal-qq .lb-portal-ic { background: #12b7f5; color: #fff; }
 .lb-portal-x { background: #000000; color: #e7e9ea; border-color: #2f3336; }
 .lb-portal-x .lb-portal-ic { background: #16181c; color: #fff; }
 .lb-portal-youtube { background: #181818; color: #f1f1f1; border-color: #303030; }
@@ -415,6 +417,19 @@
 .lb-ext-btn .social-svg, .lb-ext-btn .ph-icon { width: 16px; height: 16px; font-size: 16px; }
 .lb-ext-btn:hover { transform: translateY(-1px); filter: brightness(1.06); }
 .lb-ext-sm { padding: 7px 13px; font-size: 13px; }
+.lb-pod-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; }
+.lb-official-acts, .lb-copy-wrap { display: inline-flex; align-items: center; }
+.lb-copy-wrap .copy-btn, .lb-official-acts .copy-btn {
+  padding: 7px 12px;
+  border-radius: var(--lb-btn-radius);
+  border: 1px solid var(--lb-border);
+  background: var(--lb-surface-2);
+  color: var(--lb-ink);
+  font: 700 13px/1.2 var(--sans);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.lb-copy-wrap .copy-btn:hover, .lb-official-acts .copy-btn:hover { border-color: var(--lb-accent); color: var(--lb-accent); }
 
 /* Full Ranked Board */
 .lb-board {
@@ -879,6 +894,32 @@
 .lb-theme-weibo .lb-row-2 .lb-col-rank, .lb-theme-weibo .lb-row-3 .lb-col-rank { color: #ff6b00; font-style: italic; }
 .lb-theme-weibo .lb-ext-btn { background: linear-gradient(135deg, #fa7d3c, #e6162d); }
 .lb-theme-weibo .lb-fame-val .ph-fire, .lb-theme-weibo .lb-fame-num .ph-fire { color: #e6162d; }
+
+/* =================================================================================================
+ * 10. QQ — 企鹅畅聊榜 (QQ Sky Blue #12B7F5 + Crisp Azure #0089E8 + Add-Friend Cards)
+ * ================================================================================================= */
+.lb-theme-qq {
+  --lb-bg: #eef7fd;
+  --lb-surface: #ffffff;
+  --lb-surface-2: #f2faff;
+  --lb-ink: #0f2438;
+  --lb-dim: #52708a;
+  --lb-border: #cce8fa;
+  --lb-accent: #12b7f5;
+  --lb-accent-2: #0089e8;
+  --lb-accent-ink: #ffffff;
+  --lb-hero-bg: linear-gradient(125deg, #0089e8 0%, #12b7f5 58%, #3fd1ff 100%);
+  --lb-hero-ink: #ffffff;
+  --lb-hero-dim: rgba(255, 255, 255, .92);
+  --lb-radius: 18px;
+  --lb-btn-radius: 999px;
+  --lb-meter-bg: #d9f1fe;
+  --lb-meter-fill: linear-gradient(90deg, #12b7f5, #0089e8);
+}
+.lb-theme-qq .lb-pod-1 { border: 2px solid #12b7f5; background: linear-gradient(180deg, #effaff 0%, #ffffff 48%); }
+.lb-theme-qq .lb-pod .lb-avatar { border: 2.5px solid #12b7f5; }
+.lb-theme-qq .lb-ext-btn { background: linear-gradient(135deg, #12b7f5, #0089e8); }
+.lb-theme-qq .lb-fame-val .ph-fire, .lb-theme-qq .lb-fame-num .ph-fire { color: #0089e8; }
 
 /* Responsive adjustments */
 @media (max-width: 960px) {

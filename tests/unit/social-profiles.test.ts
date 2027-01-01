@@ -14,11 +14,21 @@ import {
 import { LOCALES, MESSAGES } from "../../src/i18n.ts";
 import { SOCIAL_PLATFORMS } from "../../public/static/app/social-platforms.js";
 // @ts-expect-error: browser view module has no type declarations.
+import * as accountView from "../../public/static/app/views/account.js";
+// @ts-expect-error: browser view module has no type declarations.
 import * as leaderboardView from "../../public/static/app/views/leaderboard.js";
 import { createTestPg, seedUser, testEnv } from "./pg-test.ts";
 
-test("normalizeSocialInput validates, strips tracking params, extracts share URLs, and derives handles across all 8 platforms", () => {
-  // Bilibili (incl. mobile share text + tracking query)
+test("normalizeSocialInput validates, strips tracking params, supports QQ and handle-only entries across all 9 platforms", () => {
+  // Bilibili: nickname-only (no web URL required), bare numeric UID, and share text URL
+  assert.deepEqual(
+    normalizeSocialInput("bilibili", { handle: "毛毛多了就是草原" }),
+    { ok: true, platform: "bilibili", handle: "毛毛多了就是草原", mention: "@毛毛多了就是草原", url: "" },
+  );
+  assert.deepEqual(
+    normalizeSocialInput("bilibili", { url: "12345678", handle: "毛毛多了就是草原" }),
+    { ok: true, platform: "bilibili", handle: "毛毛多了就是草原", mention: "@毛毛多了就是草原", url: "https://space.bilibili.com/12345678" },
+  );
   assert.deepEqual(
     normalizeSocialInput("bilibili", {
       url: "快来关注UP主 https://space.bilibili.com/12345678/dynamic?spm_id_from=333.999.0.0",
@@ -31,7 +41,11 @@ test("normalizeSocialInput validates, strips tracking params, extracts share URL
     { ok: true, platform: "bilibili", handle: "B站玩家", mention: "@B站玩家", url: "https://space.bilibili.com/987654" },
   );
 
-  // Xiaohongshu
+  // Xiaohongshu: nickname-only + canonical profile URL
+  assert.deepEqual(
+    normalizeSocialInput("xiaohongshu", { handle: "掌机种草姬" }),
+    { ok: true, platform: "xiaohongshu", handle: "掌机种草姬", mention: "@掌机种草姬", url: "" },
+  );
   assert.deepEqual(
     normalizeSocialInput("xiaohongshu", {
       url: "https://www.xiaohongshu.com/user/profile/5f1234567890abcdef123456?xsec_token=abc&app_platform=ios",
@@ -46,7 +60,11 @@ test("normalizeSocialInput validates, strips tracking params, extracts share URL
     },
   );
 
-  // Douyin (desktop + mobile iesdouyin share)
+  // Douyin: nickname-only + desktop & mobile iesdouyin share
+  assert.deepEqual(
+    normalizeSocialInput("douyin", { handle: "掌机大玩家" }),
+    { ok: true, platform: "douyin", handle: "掌机大玩家", mention: "@掌机大玩家", url: "" },
+  );
   assert.deepEqual(
     normalizeSocialInput("douyin", {
       url: "复制此链接打开抖音 https://www.iesdouyin.com/share/user/MS4wLjABAAAA12345678?sec_uid=xyz",
@@ -55,9 +73,45 @@ test("normalizeSocialInput validates, strips tracking params, extracts share URL
     { ok: true, platform: "douyin", handle: "掌机大玩家", mention: "@掌机大玩家", url: "https://www.douyin.com/user/MS4wLjABAAAA12345678" },
   );
 
-  // X (handle-only, twitter.com URL, auto-derived handle)
+  // QQ: 5-12 digits (bare, prefixed, or official wpa.qq.com add-friend URL)
+  assert.deepEqual(
+    normalizeSocialInput("qq", { handle: "123456789" }),
+    {
+      ok: true,
+      platform: "qq",
+      handle: "123456789",
+      mention: "QQ 123456789",
+      url: "https://wpa.qq.com/msgrd?v=3&uin=123456789&site=qq&menu=yes",
+    },
+  );
+  assert.deepEqual(
+    normalizeSocialInput("qq", { url: "QQ：987654321" }),
+    {
+      ok: true,
+      platform: "qq",
+      handle: "987654321",
+      mention: "QQ 987654321",
+      url: "https://wpa.qq.com/msgrd?v=3&uin=987654321&site=qq&menu=yes",
+    },
+  );
+  assert.deepEqual(
+    normalizeSocialInput("qq", { url: "https://wpa.qq.com/msgrd?v=3&uin=10001&site=qq&menu=yes" }),
+    {
+      ok: true,
+      platform: "qq",
+      handle: "10001",
+      mention: "QQ 10001",
+      url: "https://wpa.qq.com/msgrd?v=3&uin=10001&site=qq&menu=yes",
+    },
+  );
+
+  // X (handle-only in handle or url, bare domain, twitter.com URL)
   assert.deepEqual(
     normalizeSocialInput("x", { url: "@idy0013" }),
+    { ok: true, platform: "x", handle: "idy0013", mention: "@idy0013", url: "https://x.com/idy0013" },
+  );
+  assert.deepEqual(
+    normalizeSocialInput("x", { handle: "x.com/idy0013" }),
     { ok: true, platform: "x", handle: "idy0013", mention: "@idy0013", url: "https://x.com/idy0013" },
   );
   assert.deepEqual(
@@ -65,7 +119,20 @@ test("normalizeSocialInput validates, strips tracking params, extracts share URL
     { ok: true, platform: "x", handle: "GizletDev", mention: "@GizletDev", url: "https://x.com/GizletDev" },
   );
 
-  // YouTube (@handle auto-derived — ASCII & Unicode literal/percent-encoded — plus /c/ & /channel/UC...)
+  // YouTube (@handle auto-derived from handle or URL, plain channel name without URL, plus /c/ & /channel/UC...)
+  assert.deepEqual(
+    normalizeSocialInput("youtube", { handle: "@GizletChannel" }),
+    { ok: true, platform: "youtube", handle: "GizletChannel", mention: "@GizletChannel", url: "https://www.youtube.com/@GizletChannel" },
+  );
+  // Display name without leading '@' stays handle-only so it never points to another creator's @handle.
+  assert.deepEqual(
+    normalizeSocialInput("youtube", { handle: "PocketLab" }),
+    { ok: true, platform: "youtube", handle: "PocketLab", mention: "@PocketLab", url: "" },
+  );
+  assert.deepEqual(
+    normalizeSocialInput("youtube", { handle: "Retro Pocket Lab" }),
+    { ok: true, platform: "youtube", handle: "Retro Pocket Lab", mention: "@Retro Pocket Lab", url: "" },
+  );
   assert.deepEqual(
     normalizeSocialInput("youtube", { url: "https://youtube.com/@GizletChannel/?si=abc" }),
     { ok: true, platform: "youtube", handle: "GizletChannel", mention: "@GizletChannel", url: "https://www.youtube.com/@GizletChannel" },
@@ -118,13 +185,37 @@ test("normalizeSocialInput validates, strips tracking params, extracts share URL
     { ok: true, platform: "youtube", handle: "Channel Name", mention: "@Channel Name", url: "https://www.youtube.com/channel/UC1234567890123456789012" },
   );
 
-  // TikTok
+  // TikTok (bare handle + full URL + >80-char tracking URL via single-field handle or url)
+  assert.deepEqual(
+    normalizeSocialInput("tiktok", { handle: "@pocket_coder" }),
+    { ok: true, platform: "tiktok", handle: "pocket_coder", mention: "@pocket_coder", url: "https://www.tiktok.com/@pocket_coder" },
+  );
   assert.deepEqual(
     normalizeSocialInput("tiktok", { url: "https://www.tiktok.com/@pocket_coder?lang=en" }),
     { ok: true, platform: "tiktok", handle: "pocket_coder", mention: "@pocket_coder", url: "https://www.tiktok.com/@pocket_coder" },
   );
+  const longTiktokUrl = "https://www.tiktok.com/@pocket_coder?is_from_webapp=1&sender_device=pc&utm_source=copy&utm_medium=social_share_profile_2027";
+  assert.ok(longTiktokUrl.length > 80);
+  assert.deepEqual(
+    normalizeSocialInput("tiktok", { handle: longTiktokUrl }),
+    { ok: true, platform: "tiktok", handle: "pocket_coder", mention: "@pocket_coder", url: "https://www.tiktok.com/@pocket_coder" },
+  );
+  const longXUrl = "https://x.com/GizletDev?s=21&t=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+  assert.ok(longXUrl.length > 80);
+  assert.deepEqual(
+    normalizeSocialInput("x", { handle: longXUrl }),
+    { ok: true, platform: "x", handle: "GizletDev", mention: "@GizletDev", url: "https://x.com/GizletDev" },
+  );
 
-  // Discord (user ID and invite)
+  // Discord (username-only, bare Snowflake ID, user URL, and invite)
+  assert.deepEqual(
+    normalizeSocialInput("discord", { handle: "maker.dc" }),
+    { ok: true, platform: "discord", handle: "maker.dc", mention: "@maker.dc", url: "" },
+  );
+  assert.deepEqual(
+    normalizeSocialInput("discord", { url: "123456789012345678", handle: "maker.dc" }),
+    { ok: true, platform: "discord", handle: "maker.dc", mention: "@maker.dc", url: "https://discord.com/users/123456789012345678" },
+  );
   assert.deepEqual(
     normalizeSocialInput("discord", { url: "https://discord.com/users/123456789012345678", handle: "maker.dc" }),
     { ok: true, platform: "discord", handle: "maker.dc", mention: "@maker.dc", url: "https://discord.com/users/123456789012345678" },
@@ -134,10 +225,40 @@ test("normalizeSocialInput validates, strips tracking params, extracts share URL
     { ok: true, platform: "discord", handle: "Gizlet Club", mention: "@Gizlet Club", url: "https://discord.gg/gizlet-club" },
   );
 
-  // Weibo
+  // Weibo (nickname-only auto URL, bare numeric UID, and mobile URL)
+  assert.deepEqual(
+    normalizeSocialInput("weibo", { handle: "质子掌机" }),
+    { ok: true, platform: "weibo", handle: "质子掌机", mention: "@质子掌机", url: "https://weibo.com/n/%E8%B4%A8%E5%AD%90%E6%8E%8C%E6%9C%BA" },
+  );
+  assert.deepEqual(
+    normalizeSocialInput("weibo", { url: "1234567890", handle: "质子掌机" }),
+    { ok: true, platform: "weibo", handle: "质子掌机", mention: "@质子掌机", url: "https://weibo.com/u/1234567890" },
+  );
   assert.deepEqual(
     normalizeSocialInput("weibo", { url: "https://m.weibo.cn/u/1234567890?from=1", handle: "质子掌机" }),
     { ok: true, platform: "weibo", handle: "质子掌机", mention: "@质子掌机", url: "https://weibo.com/u/1234567890" },
+  );
+  // Long CJK YouTube (@handle) & Weibo handles round-trip cleanly through generated URLs without failing re-save.
+  const longCjkYt = "掌机开源游戏实机测试与复古开发记录频道二十五个字";
+  assert.equal([...longCjkYt].length, 24);
+  const ytGen = normalizeSocialInput("youtube", { handle: `@${longCjkYt}` });
+  assert.equal(ytGen.ok, true);
+  if (ytGen.ok) {
+    assert.ok(ytGen.url.startsWith("https://www.youtube.com/@"));
+    assert.deepEqual(normalizeSocialInput("youtube", { handle: ytGen.handle, url: ytGen.url }), ytGen);
+  }
+  const longCjkWeibo = "开源掌机复古游戏制作与实机开发分享站二十个汉字";
+  const wbGen = normalizeSocialInput("weibo", { handle: longCjkWeibo });
+  assert.equal(wbGen.ok, true);
+  if (wbGen.ok) {
+    assert.ok(wbGen.url.startsWith("https://weibo.com/n/"));
+    assert.deepEqual(normalizeSocialInput("weibo", { handle: wbGen.handle, url: wbGen.url }), wbGen);
+  }
+  // Overlong CJK Weibo handle (>300 encoded URL) gracefully falls back to handle-only instead of a broken URL.
+  const hugeWeibo = "掌".repeat(40);
+  assert.deepEqual(
+    normalizeSocialInput("weibo", { handle: hugeWeibo }),
+    { ok: true, platform: "weibo", handle: hugeWeibo, mention: `@${hugeWeibo}`, url: "" },
   );
 });
 
@@ -150,6 +271,11 @@ test("normalizeSocialInput strictly rejects spoofed domains, unsafe schemes, non
     ["bilibili", { url: "https://space.bilibili.com/123", handle: "" }, "missing_handle"],
     ["xiaohongshu", { url: "https://www.xiaohongshu.com/explore/123456", handle: "u" }, "bad_url"],
     ["douyin", { url: "https://www.douyin.com/video/123456", handle: "u" }, "bad_url"],
+    ["qq", { handle: "012345" }, "bad_url"],
+    ["qq", { handle: "1234" }, "bad_url"],
+    ["qq", { handle: "1234567890123" }, "bad_url"],
+    ["qq", { url: "https://evil.test/msgrd?uin=123456789" }, "bad_url"],
+    ["qq", { url: "123456789", handle: "987654321" }, "bad_handle"],
     ["x", { url: "https://x.com/home" }, "bad_url"],
     ["x", { url: "https://x.com/user/status/12345" }, "bad_url"],
     ["x", { url: "https://user:pass@x.com/abc" }, "bad_url"],
@@ -401,4 +527,33 @@ test("fameLeaderboard MV hydration respects live GitHub unlink instead of restor
   } finally {
     await db.close();
   }
+});
+
+test("accountView preserves saved canonical URL on single-field X/TikTok records whose display handle differs from URL username", () => {
+  const html = String(accountView.render({
+    user: { id: "u1", name: "Maker", email: "m@example.test", emailVerified: true, image: null, createdAt: "2027-01-01T00:00:00Z" },
+    methods: [{ provider: "email", subject: "m@example.test" }],
+    mine: { gizlets: [], github_login: null },
+    socials: [
+      { platform: "tiktok", handle: "Maker", url: "https://www.tiktok.com/@pocket_coder" },
+      { platform: "x", handle: "idy0013", url: "https://x.com/idy0013" },
+      { platform: "qq", handle: "123456789", url: "https://wpa.qq.com/msgrd?v=3&uin=123456789&site=qq&menu=yes" },
+    ],
+    devices: [],
+    wants: [],
+    fame: { handle: "maker", next_change_at: null, card: { fame: 0, season: 0, tier: { key: "graphite" }, next: null }, history: { events: [] } },
+    contribution: { gizlets: 0, fame: 0 },
+    cloud: { used_bytes: 0, quota_bytes: 1024, keep_revisions: 5, max_profiles: 3, profiles: [] },
+    gateways: { gateways: [], invites: [], applications: [] },
+    host: "gizlet.io",
+    githubEnabled: false,
+    openrouter: false,
+    keys: [],
+    shortLinks: [],
+    sessions: [],
+    isStaff: false,
+  }, { t: MESSAGES.en, lang: "en" }));
+  assert.match(html, /data-platform="tiktok"[\s\S]*?name="handle"[^>]*value="https:\/\/www\.tiktok\.com\/@pocket_coder"/);
+  assert.match(html, /data-platform="x"[\s\S]*?name="handle"[^>]*value="idy0013"/);
+  assert.match(html, /data-platform="qq"[\s\S]*?name="handle"[^>]*value="123456789"/);
 });

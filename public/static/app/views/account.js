@@ -7,8 +7,8 @@
 import { html, raw } from "../html.js";
 import { bytes, day, fmt, localized, moment, rich } from "../text.js";
 import { gizletStyles, patternClasses } from "../theme.js";
-import { art, count, empty, ghostCart, handheld, icon, pageOf, pill, setFold, setFoot, setGroup, setRow, shell, tablist } from "../ui.js";
-import { EDITABLE_SOCIAL_PLATFORMS, platformLabel, SOCIAL_META, socialIcon } from "../social-platforms.js";
+import { art, copyButton, count, empty, ghostCart, handheld, icon, pageOf, pill, setFold, setFoot, setGroup, setRow, shell, tablist } from "../ui.js";
+import { EDITABLE_SOCIAL_PLATFORMS, formatSocialMention, platformLabel, SOCIAL_META, socialIcon } from "../social-platforms.js";
 import { amount, madeBy } from "./cloud.js";
 
 export const wide = true;
@@ -76,21 +76,41 @@ export function render(d, { t: all, lang }) {
     const label = platformLabel(all, platform);
     const ph = sp.placeholders[platform];
     const hint = sp.hints[platform];
+    const isQq = meta.mode === "qq_number";
+    const isSingle = isQq || meta.mode === "handle_or_url";
+    const handleFieldLabel = isQq
+      ? sp.qqLabel
+      : meta.mode === "handle_or_url"
+        ? sp.handleOrUrlLabel
+        : (sp.handleLabels?.[platform] ?? sp.handleLabel);
+    const urlFieldLabel = sp.urlOptionalLabels?.[platform] ?? sp.urlOptionalLabel;
+    const openLabel = isQq ? sp.openFriend : sp.open;
+    const urlSlugMatchesHandle = (u, h) => {
+      if (!u || !h) return true;
+      const tail = u.replace(/\/$/, "").split("/").pop()?.replace(/^@/, "") ?? "";
+      return tail.toLowerCase() === h.toLowerCase();
+    };
+    const handleInitial = meta.mode === "handle_or_url" && current?.url && !urlSlugMatchesHandle(current.url, current.handle)
+      ? current.url
+      : (current?.handle ?? "");
     return setFold({
       id: `social-fold-${platform}`,
       icon: html`<span class="set-icon social-set-icon social-tone-${platform}">${socialIcon(platform)}</span>`,
       title: label,
-      sub: current ? `@${current.handle}` : sp.notSet,
+      sub: current ? formatSocialMention(platform, current.handle) : sp.notSet,
       button: current ? sp.edit : sp.add,
-    }, html`<form class="set-form social-profile-form" data-platform="${platform}" data-platform-name="${label}" method="post">
+    }, html`<form class="set-form social-profile-form" data-platform="${platform}" data-platform-name="${label}" data-mode="${meta.mode}" method="post">
       <div class="set-fields">
-        <label class="set-field">${meta.handleOnlyUrl ? sp.urlOrHandleLabel : sp.urlLabel}<input name="url" type="text" value="${current?.url ?? ""}" maxlength="300" autocomplete="url" placeholder="${ph.url}" required></label>
-        <label class="set-field">${meta.autoHandle ? sp.handleOptional : sp.handleLabel}<input name="handle" type="text" value="${current?.handle ?? ""}" maxlength="80" autocomplete="off" placeholder="${ph.handle}"${meta.autoHandle ? "" : raw(" required")}></label>
+        <label class="set-field${isSingle ? " wide" : ""}">${handleFieldLabel}<input name="handle" type="text"${isQq ? raw(' inputmode="numeric"') : ""} value="${handleInitial}" maxlength="${isSingle && !isQq ? "300" : "80"}" autocomplete="off" placeholder="${ph.handle}" required></label>
+        ${isSingle
+          ? ""
+          : html`<label class="set-field">${urlFieldLabel}<input name="url" type="text" value="${current?.url ?? ""}" maxlength="300" autocomplete="url" placeholder="${ph.url}"></label>`}
       </div>
       <p class="social-form-hint">${hint}</p>
       <div class="set-acts">
         <button type="submit" class="small">${sp.save}</button>
-        <a class="set-link social-profile-open" href="${current?.url ?? "#"}" target="_blank" rel="noopener noreferrer"${current ? "" : raw(" hidden")}>${sp.open}${icon("arrow-square-out")}</a>
+        <a class="set-link social-profile-open" href="${current?.url || "#"}" target="_blank" rel="noopener noreferrer"${current?.url ? "" : raw(" hidden")}>${openLabel}${icon("arrow-square-out")}</a>
+        ${isQq ? html`<span class="social-profile-copy-wrap"${current?.handle ? "" : raw(" hidden")}>${copyButton(current?.handle ?? "", all.social.copy, all.social.copied)}</span>` : ""}
         <button type="button" class="secondary small social-profile-remove" data-platform="${platform}" data-platform-name="${label}"${current ? "" : raw(" hidden")}>${sp.remove}</button>
       </div>
     </form>`);
