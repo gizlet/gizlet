@@ -2,7 +2,7 @@ import { compareVersions, type Channel } from "./schema.ts";
 
 /** A stable Gizlet OS release, tagged on main; the macOS and Windows Launchers tag theirs the same way. */
 export const OS_TAG = /^v(?:0|[1-9][0-9]{0,8})(?:\.(?:0|[1-9][0-9]{0,8})){2}$/;
-/** A development release of Gizlet OS's launcher and runtime, uploaded on every merge to main (no card image). */
+/** A development release of Gizlet OS (card images + OTA artifacts), uploaded on every merge to main. */
 export const OS_DEV_TAG = /^v(?:0|[1-9][0-9]{0,8})(?:\.(?:0|[1-9][0-9]{0,8})){2}-dev\.(?:0|[1-9][0-9]{0,8})$/;
 export const OS_FILE = /^[A-Za-z0-9_-][A-Za-z0-9_.-]*(?:\/[A-Za-z0-9_-][A-Za-z0-9_.-]*)*$/;
 const BOARD_PART = /^[a-z0-9_-]{1,64}$/;
