@@ -59,6 +59,8 @@ pub struct SaveCandidate {
     pub platform: String,
     /// Mounted storage volume root used to enforce no-symlink containment during reads.
     pub source_vol_root: PathBuf,
+    /// Trusted profile root used to enforce no-symlink containment on destination writes.
+    pub target_profile_root: PathBuf,
     pub source_path: PathBuf,
     pub source_size: u64,
     pub companion_sources: Vec<(String, PathBuf)>,
@@ -556,6 +558,9 @@ pub fn discover_save_for_rom(
         ".srm"
     };
     let saves_dir = profile_root.join("apps").join(app_id).join("saves");
+    if !is_existing_prefix_without_symlinks(profile_root, &saves_dir) {
+        return None;
+    }
     let target_path = saves_dir.join(format!("{clean_entry_stem}{target_ext}"));
 
     let mut companion_sources = Vec::new();
@@ -599,6 +604,7 @@ pub fn discover_save_for_rom(
         game_title: game_title.to_string(),
         platform: platform.to_string(),
         source_vol_root: vol_root.to_path_buf(),
+        target_profile_root: profile_root.to_path_buf(),
         source_path: entry.path,
         source_size: entry.size,
         companion_sources,
@@ -608,6 +614,107 @@ pub fn discover_save_for_rom(
         state,
         existing_target_size,
     })
+}
+
+/// Checks that every EXISTING component from `root` to `dir` is a real directory
+/// (not a symlink or file). Missing trailing components are allowed (for discovery
+/// before the app's `saves/` directory has been created).
+fn is_existing_prefix_without_symlinks(root: &Path, dir: &Path) -> bool {
+    let Ok(rel) = dir.strip_prefix(root) else {
+        return false;
+    };
+    let mut cur = root.to_path_buf();
+    if let Ok(meta) = fs::symlink_metadata(&cur) {
+        if meta.file_type().is_symlink() || !meta.file_type().is_dir() {
+            return false;
+        }
+    }
+    for comp in rel.components() {
+        match comp {
+            Component::Normal(seg) => {
+                cur.push(seg);
+                match fs::symlink_metadata(&cur) {
+                    Ok(meta) => {
+                        if meta.file_type().is_symlink() || !meta.file_type().is_dir() {
+                            return false;
+                        }
+                    }
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => return true,
+                    Err(_) => return false,
+                }
+            }
+            Component::CurDir => {}
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => return false,
+        }
+    }
+    true
+}
+
+/// Creates `dir` strictly beneath `root`, verifying component-by-component that NO
+/// intermediate or leaf directory is a symlink (preventing symlinked app `saves/`
+/// directories from redirecting writes outside the app's sandbox).
+fn ensure_dir_contained_without_symlinks(root: &Path, dir: &Path) -> Result<(), String> {
+    let rel = dir.strip_prefix(root).map_err(|_| {
+        format!(
+            "destination {} is outside trusted profile root {}",
+            dir.display(),
+            root.display()
+        )
+    })?;
+    let mut cur = root.to_path_buf();
+    if !cur.exists() {
+        fs::create_dir_all(&cur)
+            .map_err(|e| format!("cannot create profile root {}: {e}", cur.display()))?;
+    }
+    let root_meta = fs::symlink_metadata(&cur)
+        .map_err(|e| format!("cannot stat profile root {}: {e}", cur.display()))?;
+    if root_meta.file_type().is_symlink() || !root_meta.file_type().is_dir() {
+        return Err(format!(
+            "refusing to write under non-directory profile root {}",
+            cur.display()
+        ));
+    }
+    for comp in rel.components() {
+        match comp {
+            Component::Normal(seg) => {
+                cur.push(seg);
+                match fs::symlink_metadata(&cur) {
+                    Ok(meta) => {
+                        if meta.file_type().is_symlink() || !meta.file_type().is_dir() {
+                            return Err(format!(
+                                "refusing to traverse symlinked destination directory {}",
+                                cur.display()
+                            ));
+                        }
+                    }
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                        if let Err(ce) = fs::create_dir(&cur) {
+                            if ce.kind() != io::ErrorKind::AlreadyExists {
+                                return Err(format!("cannot create {}: {ce}", cur.display()));
+                            }
+                        }
+                        let meta = fs::symlink_metadata(&cur)
+                            .map_err(|e| format!("cannot stat {}: {e}", cur.display()))?;
+                        if meta.file_type().is_symlink() || !meta.file_type().is_dir() {
+                            return Err(format!(
+                                "refusing to traverse symlinked destination directory {}",
+                                cur.display()
+                            ));
+                        }
+                    }
+                    Err(e) => return Err(format!("cannot stat {}: {e}", cur.display())),
+                }
+            }
+            Component::CurDir => {}
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
+                return Err(format!(
+                    "invalid destination path component in {}",
+                    dir.display()
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn write_temp_file(dest: &Path, bytes: &[u8]) -> Result<PathBuf, String> {
@@ -655,20 +762,19 @@ fn write_atomic_replace(dest: &Path, bytes: &[u8]) -> Result<(), String> {
 /// no-replace semantics (`hard_link`, falling back to `renameat2(RENAME_NOREPLACE)`
 /// on Linux or `renamex_np(RENAME_EXCL)` on macOS for filesystems without hard links
 /// such as FAT) so a failed write can never leave a partial file at `dest`.
-fn write_atomic_no_replace(dest: &Path, bytes: &[u8]) -> Result<bool, String> {
-    let tmp = write_temp_file(dest, bytes)?;
-    match fs::hard_link(&tmp, dest) {
+fn publish_temp_no_replace(tmp: &Path, dest: &Path) -> Result<bool, String> {
+    match fs::hard_link(tmp, dest) {
         Ok(()) => {
-            let _ = fs::remove_file(&tmp);
+            let _ = fs::remove_file(tmp);
             Ok(true)
         }
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
-            let _ = fs::remove_file(&tmp);
+            let _ = fs::remove_file(tmp);
             Ok(false)
         }
         Err(link_err) => {
-            let fallback = rename_noreplace(&tmp, dest);
-            let _ = fs::remove_file(&tmp);
+            let fallback = rename_noreplace(tmp, dest);
+            let _ = fs::remove_file(tmp);
             match fallback {
                 Ok(published) => Ok(published),
                 Err(rename_err) => Err(format!(
@@ -678,6 +784,11 @@ fn write_atomic_no_replace(dest: &Path, bytes: &[u8]) -> Result<bool, String> {
             }
         }
     }
+}
+
+fn write_atomic_no_replace(dest: &Path, bytes: &[u8]) -> Result<bool, String> {
+    let tmp = write_temp_file(dest, bytes)?;
+    publish_temp_no_replace(&tmp, dest)
 }
 
 #[cfg(target_os = "linux")]
@@ -777,6 +888,32 @@ fn backup_existing_file(dest: &Path, max_bytes: u64, now_unix_secs: u64) -> Resu
     }
 }
 
+struct StagedPublish {
+    dest: PathBuf,
+    tmp: PathBuf,
+    state: SaveImportState,
+    previous_bytes: Option<Vec<u8>>,
+    incoming: Vec<u8>,
+}
+
+struct PublishedUndo {
+    dest: PathBuf,
+    previous_bytes: Option<Vec<u8>>,
+}
+
+fn rollback_published(published: &[PublishedUndo]) {
+    for item in published.iter().rev() {
+        match &item.previous_bytes {
+            Some(old) => {
+                let _ = write_atomic_replace(&item.dest, old);
+            }
+            None => {
+                let _ = fs::remove_file(&item.dest);
+            }
+        }
+    }
+}
+
 /// Imports one discovered [`SaveCandidate`] atomically according to `mode`.
 ///
 /// NOTE: On Gizlet OS, the caller should also check `DATA_RESERVE` before calling
@@ -792,31 +929,49 @@ pub fn import_save_candidate(
             candidate.target_path.display()
         )
     })?;
+    ensure_dir_contained_without_symlinks(&candidate.target_profile_root, saves_dir)?;
     let _lock = SaveDirLock::acquire(saves_dir)?;
+    // Re-verify containment after acquiring the directory lock (defeats TOCTOU).
+    ensure_dir_contained_without_symlinks(&candidate.target_profile_root, saves_dir)?;
 
     let bytes = read_contained_nofollow(
         &candidate.source_vol_root,
         &candidate.source_path,
         candidate.max_bytes,
     )?;
-    let mut companion_payloads: Vec<(&Path, Vec<u8>)> =
-        Vec::with_capacity(candidate.companion_sources.len());
+    let mut all_targets: Vec<(PathBuf, Vec<u8>)> =
+        Vec::with_capacity(1 + candidate.companion_sources.len());
+    all_targets.push((candidate.target_path.clone(), bytes));
     for ((_, src), (_, dst)) in candidate
         .companion_sources
         .iter()
         .zip(candidate.companion_targets.iter())
     {
+        if dst.parent() != Some(saves_dir) {
+            return Err(format!(
+                "companion target {} escapes saves directory {}",
+                dst.display(),
+                saves_dir.display()
+            ));
+        }
         let cbytes = read_contained_nofollow(&candidate.source_vol_root, src, candidate.max_bytes)?;
-        companion_payloads.push((dst.as_path(), cbytes));
+        all_targets.push((dst.clone(), cbytes));
     }
 
-    // Pre-check main save AND all companion files under the directory lock before
-    // publishing anything so `NewOnly` never partially imports when a companion
-    // (such as `.rtc`) conflicts.
-    let inspect_target = |dst: &Path, incoming: &[u8]| -> Result<SaveImportState, String> {
-        match fs::symlink_metadata(dst) {
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(SaveImportState::New),
-            Err(e) => Err(format!("cannot stat destination {}: {e}", dst.display())),
+    struct InspectedTarget {
+        dest: PathBuf,
+        incoming: Vec<u8>,
+        state: SaveImportState,
+        previous_bytes: Option<Vec<u8>>,
+    }
+
+    // Phase 1: Inspect main save AND all companion files under the lock before
+    // writing anything so `NewOnly` never partially imports when any file conflicts.
+    let mut inspected: Vec<InspectedTarget> = Vec::with_capacity(all_targets.len());
+    for (dst, incoming) in all_targets {
+        let (st, prev) = match fs::symlink_metadata(&dst) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => (SaveImportState::New, None),
+            Err(e) => return Err(format!("cannot stat destination {}: {e}", dst.display())),
             Ok(meta) => {
                 if meta.file_type().is_symlink() || !meta.file_type().is_file() {
                     return Err(format!(
@@ -824,28 +979,28 @@ pub fn import_save_candidate(
                         dst.display()
                     ));
                 }
-                let existing = read_regular_nofollow(dst, candidate.max_bytes)?;
+                let existing = read_regular_nofollow(&dst, candidate.max_bytes)?;
                 if existing == incoming {
-                    Ok(SaveImportState::AlreadySynced)
+                    (SaveImportState::AlreadySynced, Some(existing))
                 } else {
-                    Ok(SaveImportState::Conflict)
+                    (SaveImportState::Conflict, Some(existing))
                 }
             }
-        }
-    };
-
-    let main_state = inspect_target(&candidate.target_path, &bytes)?;
-    let mut companion_states = Vec::with_capacity(companion_payloads.len());
-    for (dst, cbytes) in &companion_payloads {
-        companion_states.push(inspect_target(dst, cbytes)?);
+        };
+        inspected.push(InspectedTarget {
+            dest: dst,
+            incoming,
+            state: st,
+            previous_bytes: prev,
+        });
     }
 
-    let any_conflict = main_state == SaveImportState::Conflict
-        || companion_states.contains(&SaveImportState::Conflict);
-    let all_synced = main_state == SaveImportState::AlreadySynced
-        && companion_states
-            .iter()
-            .all(|&s| s == SaveImportState::AlreadySynced);
+    let any_conflict = inspected
+        .iter()
+        .any(|t| t.state == SaveImportState::Conflict);
+    let all_synced = inspected
+        .iter()
+        .all(|t| t.state == SaveImportState::AlreadySynced);
 
     if all_synced {
         return Ok(SaveImportAction::SkippedAlreadySynced);
@@ -854,47 +1009,110 @@ pub fn import_save_candidate(
         return Ok(SaveImportAction::SkippedConflict);
     }
 
-    let mut wrote_any = false;
+    // Phase 2: Stage ALL payloads into fsynced sibling temp files and write ALL
+    // conflict backups BEFORE modifying any live destination file.
+    let mut staged: Vec<StagedPublish> = Vec::with_capacity(inspected.len());
     let mut backed_up = false;
+    let stage_res: Result<(), String> = (|| {
+        for item in inspected {
+            if item.state == SaveImportState::AlreadySynced {
+                continue;
+            }
+            if item.state == SaveImportState::Conflict {
+                backed_up |= backup_existing_file(&item.dest, candidate.max_bytes, now_unix_secs)?;
+            }
+            let tmp = write_temp_file(&item.dest, &item.incoming)?;
+            staged.push(StagedPublish {
+                dest: item.dest,
+                tmp,
+                state: item.state,
+                previous_bytes: item.previous_bytes,
+                incoming: item.incoming,
+            });
+        }
+        Ok(())
+    })();
+    if let Err(err) = stage_res {
+        for item in &staged {
+            let _ = fs::remove_file(&item.tmp);
+        }
+        return Err(err);
+    }
 
-    let mut publish_one =
-        |dst: &Path, incoming: &[u8], st: SaveImportState| -> Result<bool, String> {
-            match st {
-                SaveImportState::AlreadySynced => Ok(true),
-                SaveImportState::New => {
-                    if write_atomic_no_replace(dst, incoming)? {
-                        wrote_any = true;
-                        Ok(true)
-                    } else {
-                        let existing = read_regular_nofollow(dst, candidate.max_bytes)?;
-                        if existing == incoming {
-                            Ok(true)
-                        } else if mode == SaveImportMode::NewOnly {
-                            Ok(false)
-                        } else {
-                            backed_up |=
-                                backup_existing_file(dst, candidate.max_bytes, now_unix_secs)?;
-                            write_atomic_replace(dst, incoming)?;
-                            wrote_any = true;
-                            Ok(true)
-                        }
-                    }
-                }
-                SaveImportState::Conflict => {
-                    backed_up |= backup_existing_file(dst, candidate.max_bytes, now_unix_secs)?;
-                    write_atomic_replace(dst, incoming)?;
+    // Phase 3: Publish all staged files; if any companion fails or hits a concurrent
+    // `NewOnly` conflict, clean up remaining temp files and roll back earlier writes.
+    let mut published: Vec<PublishedUndo> = Vec::with_capacity(staged.len());
+    let mut wrote_any = false;
+    let mut idx = 0usize;
+    while idx < staged.len() {
+        let item = &staged[idx];
+        let pub_res: Result<bool, String> = match item.state {
+            SaveImportState::AlreadySynced => Ok(true),
+            SaveImportState::New => match publish_temp_no_replace(&item.tmp, &item.dest) {
+                Ok(true) => {
+                    published.push(PublishedUndo {
+                        dest: item.dest.clone(),
+                        previous_bytes: None,
+                    });
                     wrote_any = true;
                     Ok(true)
                 }
-            }
+                Ok(false) => {
+                    let existing = read_regular_nofollow(&item.dest, candidate.max_bytes)?;
+                    if existing == item.incoming {
+                        Ok(true)
+                    } else if mode == SaveImportMode::NewOnly {
+                        Ok(false)
+                    } else {
+                        backed_up |=
+                            backup_existing_file(&item.dest, candidate.max_bytes, now_unix_secs)?;
+                        write_atomic_replace(&item.dest, &item.incoming)?;
+                        published.push(PublishedUndo {
+                            dest: item.dest.clone(),
+                            previous_bytes: Some(existing),
+                        });
+                        wrote_any = true;
+                        Ok(true)
+                    }
+                }
+                Err(err) => Err(err),
+            },
+            SaveImportState::Conflict => match fs::rename(&item.tmp, &item.dest) {
+                Ok(()) => {
+                    published.push(PublishedUndo {
+                        dest: item.dest.clone(),
+                        previous_bytes: item.previous_bytes.clone(),
+                    });
+                    wrote_any = true;
+                    Ok(true)
+                }
+                Err(err) => {
+                    let _ = fs::remove_file(&item.tmp);
+                    Err(format!(
+                        "cannot rename temp to {}: {err}",
+                        item.dest.display()
+                    ))
+                }
+            },
         };
-
-    if !publish_one(&candidate.target_path, &bytes, main_state)? {
-        return Ok(SaveImportAction::SkippedConflict);
-    }
-    for ((dst, cbytes), st) in companion_payloads.iter().zip(companion_states) {
-        if !publish_one(dst, cbytes, st)? {
-            return Ok(SaveImportAction::SkippedConflict);
+        match pub_res {
+            Ok(true) => {
+                idx += 1;
+            }
+            Ok(false) => {
+                for rem in &staged[idx + 1..] {
+                    let _ = fs::remove_file(&rem.tmp);
+                }
+                rollback_published(&published);
+                return Ok(SaveImportAction::SkippedConflict);
+            }
+            Err(err) => {
+                for rem in &staged[idx + 1..] {
+                    let _ = fs::remove_file(&rem.tmp);
+                }
+                rollback_published(&published);
+                return Err(err);
+            }
         }
     }
 
@@ -960,6 +1178,32 @@ pub fn migrate_profile_saves(
 ) -> Result<usize, String> {
     if !src_saves_dir.is_dir() {
         return Ok(0);
+    }
+    if let Ok(meta) = fs::symlink_metadata(src_saves_dir) {
+        if meta.file_type().is_symlink() {
+            return Err(format!(
+                "refusing to read symlinked saves directory {}",
+                src_saves_dir.display()
+            ));
+        }
+    }
+    if let Ok(meta) = fs::symlink_metadata(dst_saves_dir) {
+        if meta.file_type().is_symlink() || !meta.file_type().is_dir() {
+            return Err(format!(
+                "refusing to write symlinked saves directory {}",
+                dst_saves_dir.display()
+            ));
+        }
+    }
+    if let Some(parent) = dst_saves_dir.parent() {
+        if let Ok(meta) = fs::symlink_metadata(parent) {
+            if meta.file_type().is_symlink() {
+                return Err(format!(
+                    "refusing to traverse symlinked parent directory {}",
+                    parent.display()
+                ));
+            }
+        }
     }
     fn clean_stem(s: Option<&str>) -> Option<&str> {
         s.map(str::trim).filter(|st| {
@@ -1392,6 +1636,119 @@ mod tests {
             fs::read(dst.join("castlevania-aria-of-sorrow.srm.migrated.1700000052")).unwrap(),
             b"UPDATED_GENERIC_SRM"
         );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn rejects_symlinked_destination_saves_directory_and_rolls_back_on_companion_failure() {
+        let root = temp_dir("dst-safety");
+        let vol = root.join("tf2");
+        let profile = root.join("profile");
+        let victim = root.join("victim-app/saves");
+        fs::create_dir_all(vol.join("roms/gba")).unwrap();
+        fs::create_dir_all(&victim).unwrap();
+        fs::write(vol.join("roms/gba/game.gba"), b"ROM").unwrap();
+        fs::write(vol.join("roms/gba/game.sav"), b"INCOMING_SAVE").unwrap();
+        fs::write(vol.join("roms/gba/game.rtc"), b"INCOMING_RTC").unwrap();
+        fs::write(victim.join("game.srm"), b"VICTIM_PROGRESS").unwrap();
+
+        let reg = PlatformRegistry::default_builtin();
+        let policy = reg.save_import_policy("gba").unwrap();
+        let hints = reg.folder_hints("gba");
+
+        #[cfg(unix)]
+        {
+            fs::create_dir_all(profile.join("apps/io.gizlet.gba.evil")).unwrap();
+            std::os::unix::fs::symlink(&victim, profile.join("apps/io.gizlet.gba.evil/saves"))
+                .unwrap();
+
+            // Discovery must ignore symlinked destination `saves/`.
+            let mut cache = DirCache::default();
+            assert!(discover_save_for_rom(
+                policy,
+                hints,
+                &vol,
+                "roms/gba/game.gba",
+                None,
+                "io.gizlet.gba.evil",
+                "Evil",
+                "gba",
+                "game",
+                &profile,
+                &mut cache,
+            )
+            .is_none());
+
+            // Direct import against a symlinked destination `saves/` must also fail cleanly.
+            let forged = SaveCandidate {
+                app_id: "io.gizlet.gba.evil".into(),
+                game_title: "Evil".into(),
+                platform: "gba".into(),
+                source_vol_root: vol.clone(),
+                target_profile_root: profile.clone(),
+                source_path: vol.join("roms/gba/game.sav"),
+                source_size: 13,
+                companion_sources: vec![],
+                target_path: profile.join("apps/io.gizlet.gba.evil/saves/game.srm"),
+                companion_targets: vec![],
+                max_bytes: 1024,
+                state: SaveImportState::Conflict,
+                existing_target_size: Some(15),
+            };
+            assert!(
+                import_save_candidate(&forged, SaveImportMode::AllWithBackup, 1_700_000_060)
+                    .is_err()
+            );
+            assert_eq!(
+                fs::read(victim.join("game.srm")).unwrap(),
+                b"VICTIM_PROGRESS"
+            );
+        }
+
+        // Companion failure after staging/publishing: if companion target is a non-regular dir
+        // (or escapes saves_dir), the main save must NOT be left published on disk.
+        let mut cache2 = DirCache::default();
+        let cand = discover_save_for_rom(
+            policy,
+            hints,
+            &vol,
+            "roms/gba/game.gba",
+            None,
+            "io.gizlet.gba.good",
+            "Good",
+            "gba",
+            "game",
+            &profile,
+            &mut cache2,
+        )
+        .unwrap();
+        let saves_dir = profile.join("apps/io.gizlet.gba.good/saves");
+        fs::create_dir_all(saves_dir.join("game.rtc")).unwrap(); // non-regular dir blocks companion
+        assert!(
+            import_save_candidate(&cand, SaveImportMode::AllWithBackup, 1_700_000_061).is_err()
+        );
+        assert!(!saves_dir.join("game.srm").exists());
+
+        // Rollback helper itself restores overwritten main file and removes newly created main file.
+        let r_dir = root.join("rollback-test");
+        fs::create_dir_all(&r_dir).unwrap();
+        let new_file = r_dir.join("new.srm");
+        let old_file = r_dir.join("old.srm");
+        fs::write(&new_file, b"NEW_DATA").unwrap();
+        fs::write(&old_file, b"OVERWRITTEN_DATA").unwrap();
+        rollback_published(&[
+            PublishedUndo {
+                dest: new_file.clone(),
+                previous_bytes: None,
+            },
+            PublishedUndo {
+                dest: old_file.clone(),
+                previous_bytes: Some(b"ORIGINAL_DATA".to_vec()),
+            },
+        ]);
+        assert!(!new_file.exists());
+        assert_eq!(fs::read(&old_file).unwrap(), b"ORIGINAL_DATA");
 
         let _ = fs::remove_dir_all(&root);
     }
