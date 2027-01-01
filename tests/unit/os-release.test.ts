@@ -111,3 +111,22 @@ test("latestOsReleases parses multi-SoC boards with bytes and pickBoardRelease s
   assert.equal(pickBoardRelease(set, ["rockchip.rk3566"])?.filename, "gizlet-os-rk3566.img.gz");
   assert.equal(pickBoardRelease(set, ["unknown.soc"]), null);
 });
+
+test("latestOsReleases ignores newer dev releases with boards so web /install stays stable-only", async () => {
+  const devWithBoards = {
+    schema_version: 1,
+    tag: "v0.22.2-dev.7",
+    channel: "dev",
+    boards: {
+      rockchip: {
+        rk3326: { image: { path: "soc/rockchip/rk3326/gizlet-os-rk3326.img.gz", checksum: "soc/rockchip/rk3326/SHA256SUMS", bytes: 204352768 } },
+      },
+    },
+  };
+  const set = await latestOsReleases(
+    bucket({ "v0.22.1": socManifest("v0.22.1", "rockchip", "rk3326"), "v0.22.2-dev.7": devWithBoards }),
+    origin,
+  );
+  assert.ok(set);
+  assert.equal(set.tag, "v0.22.1");
+});

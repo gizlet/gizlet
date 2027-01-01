@@ -475,7 +475,7 @@ function channelQuery(c: C): Channel | null | Response {
   return channel as Channel;
 }
 
-/** With `?channel=dev`, the newest launcher and runtime of every merge to main (no card image). */
+/** With `?channel=dev`, the newest Gizlet OS development release (card images + OTA) of every merge to main. */
 api.get("/api/v1/os/releases/latest", async (c) => {
   const channel = channelQuery(c);
   if (channel instanceof Response) return channel;

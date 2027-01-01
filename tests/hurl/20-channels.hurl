@@ -460,9 +460,26 @@ HTTP 400
 
 GET {{base}}/assets/releases/v0.2.11-dev.5/manifest.json
 HTTP 200
+[Asserts]
+jsonpath "$.tag" == "v0.2.11-dev.5"
+jsonpath "$.channel" == "dev"
+jsonpath "$.boards.rockchip.rk3326.image.path" == "soc/rockchip/rk3326/gizlet-os-rk3326.img.gz"
 
 GET {{base}}/assets/releases/v0.2.11-dev.5/manifest.json.sig
 HTTP 200
+
+GET {{base}}/assets/releases/v0.2.11-dev.5/soc/rockchip/rk3326/gizlet-os-rk3326.img.gz
+HTTP 200
+
+GET {{base}}/assets/releases/v0.2.11-dev.5/soc/rockchip/rk3326/SHA256SUMS
+HTTP 200
+
+# Web /install stays on the latest stable release even when a newer dev release has card images.
+GET {{base}}/install/r36s?lang=en
+HTTP 200
+[Asserts]
+body contains "v0.2.10"
+body not contains "v0.2.11-dev.5"
 
 GET {{base}}/assets/releases/v0.2.11-dev.6/manifest.json.sig
 HTTP 404
