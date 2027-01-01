@@ -169,6 +169,9 @@ header "cache-control" == "public, max-age=60"
 jsonpath "$.platforms[?(@.id == 'native')].system" == true
 jsonpath "$.platforms[?(@.id == 'portmaster')].enabled" == false
 jsonpath "$.platforms[?(@.id == 'gba')].folder_hints" exists
+jsonpath "$.platforms[?(@.id == 'fbneo')].preserves_rom_stem" == true
+jsonpath "$.platforms[?(@.id == 'gba')].save_import.target_ext" == ".srm"
+jsonpath "$.platforms[?(@.id == 'psp')].save_import" == null
 
 GET {{base}}/api/v1/platforms
 If-None-Match: {{platforms_etag}}
