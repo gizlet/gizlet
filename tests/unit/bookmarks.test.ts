@@ -111,7 +111,11 @@ test("parseLocalBookmarks, readLocalBookmarks and writeLocalBookmarks normalize 
   try {
     assert.deepEqual(readLocalBookmarks(), { keys: [], unreadable: true });
     assert.equal(writeLocalBookmarks(["github.com/fixture-org/rocket-snail"]), false);
-    assert.deepEqual(pruneLocalBookmarks(["github.com/fixture-org/rocket-snail"]), { remaining: [], pruned: false });
+    assert.deepEqual(pruneLocalBookmarks(["github.com/fixture-org/rocket-snail"]), {
+      remaining: [],
+      pruned: false,
+      failed: false,
+    });
   } finally {
     if (originalDesc) Object.defineProperty(globalThis, "localStorage", originalDesc);
     else delete (globalThis as { localStorage?: unknown }).localStorage;
@@ -122,13 +126,27 @@ test("parseLocalBookmarks, readLocalBookmarks and writeLocalBookmarks normalize 
   assert.deepEqual(pruneLocalBookmarks(["github.com/fixture-org/rocket-snail"], memoryStorage), {
     remaining: ["github.com/fixture-org/hello-gizlet"],
     pruned: true,
+    failed: false,
   });
   assert.equal(store.get(SAVED_KEY), JSON.stringify(["github.com/fixture-org/hello-gizlet"]));
   assert.deepEqual(pruneLocalBookmarks(["github.com/fixture-org/hello-gizlet"], memoryStorage), {
     remaining: [],
     pruned: true,
+    failed: false,
   });
   assert.equal(store.has(SAVED_KEY), false);
+
+  // Readable-but-unwritable storage reports prune failure instead of claiming the key was cleared.
+  const readOnlyStorage = {
+    getItem: (k: string) => (k === SAVED_KEY ? JSON.stringify(["github.com/fixture-org/rocket-snail"]) : null),
+    setItem: () => { throw new Error("SecurityError"); },
+    removeItem: () => { throw new Error("SecurityError"); },
+  };
+  assert.deepEqual(pruneLocalBookmarks(["github.com/fixture-org/rocket-snail"], readOnlyStorage), {
+    remaining: ["github.com/fixture-org/rocket-snail"],
+    pruned: false,
+    failed: true,
+  });
 
   // Concurrent cross-tab deltas merge additively instead of clobbering each other's bookmarks.
   const tabA = new Set(["github.com/o/a"]);
