@@ -110,11 +110,20 @@ function positionPopover(el, anchor) {
 }
 
 function showFor(anchor) {
-  if (!anchor || !anchor.isConnected) return;
+  if (!anchor || !anchor.isConnected) {
+    hideNow();
+    return;
+  }
   const url = anchor.dataset.qr || "";
-  if (!url.startsWith("https://")) return;
+  if (!url.startsWith("https://")) {
+    hideNow();
+    return;
+  }
   const svg = getQrSvg(url);
-  if (!svg) return;
+  if (!svg) {
+    hideNow();
+    return;
+  }
 
   const platform = isSocialPlatform(anchor.dataset.qrPlatform) ? anchor.dataset.qrPlatform : "";
   const title = anchor.dataset.qrTitle || platform || "Link";

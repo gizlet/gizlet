@@ -199,8 +199,19 @@ test("self-declared social profiles (Bilibili, Xiaohongshu, Douyin, X, Discord) 
   await expect(xhsPill).toBeVisible();
   await xhsPill.hover();
   await expect(page.locator("#social-qr-popover")).toContainText("@小红书创作者");
-  await page.keyboard.press("Escape");
+  // Moving directly to a link whose URL exceeds QR capacity hides the previous creator's QR instead of keeping it stale.
+  await page.evaluate(() => {
+    const overs = document.createElement("a");
+    overs.id = "oversized-qr-test";
+    overs.href = `https://search.bilibili.com/upuser?keyword=${encodeURIComponent("掌".repeat(60))}`;
+    overs.dataset.qr = overs.href;
+    overs.dataset.qrPlatform = "bilibili";
+    overs.textContent = "Oversized";
+    document.querySelector(".card-socials")!.append(overs);
+  });
+  await page.locator("#oversized-qr-test").hover();
   await expect(page.locator("#social-qr-popover")).toBeHidden();
+  await page.evaluate(() => document.getElementById("oversized-qr-test")?.remove());
   await expect(page.locator('.card-socials button.copy-btn[data-copy="小红书创作者"]')).toBeVisible();
   await expect(page.locator('.card-socials a[href="https://x.com/fixturedev"]')).toBeVisible();
 
