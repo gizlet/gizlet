@@ -233,6 +233,28 @@ test("normalizeSocialInput validates, strips tracking params, supports QQ and ha
     normalizeSocialInput("weibo", { url: "https://m.weibo.cn/u/1234567890?from=1", handle: "质子掌机" }),
     { ok: true, platform: "weibo", handle: "质子掌机", mention: "@质子掌机", url: "https://weibo.com/u/1234567890" },
   );
+  // Long CJK YouTube & Weibo handles round-trip cleanly through generated URLs without failing re-save.
+  const longCjkYt = "掌机开源游戏实机测试与复古开发记录频道二十五个字";
+  assert.equal([...longCjkYt].length, 24);
+  const ytGen = normalizeSocialInput("youtube", { handle: longCjkYt });
+  assert.equal(ytGen.ok, true);
+  if (ytGen.ok) {
+    assert.ok(ytGen.url.startsWith("https://www.youtube.com/@"));
+    assert.deepEqual(normalizeSocialInput("youtube", { handle: ytGen.handle, url: ytGen.url }), ytGen);
+  }
+  const longCjkWeibo = "开源掌机复古游戏制作与实机开发分享站二十个汉字";
+  const wbGen = normalizeSocialInput("weibo", { handle: longCjkWeibo });
+  assert.equal(wbGen.ok, true);
+  if (wbGen.ok) {
+    assert.ok(wbGen.url.startsWith("https://weibo.com/n/"));
+    assert.deepEqual(normalizeSocialInput("weibo", { handle: wbGen.handle, url: wbGen.url }), wbGen);
+  }
+  // Overlong CJK Weibo handle (>300 encoded URL) gracefully falls back to handle-only instead of a broken URL.
+  const hugeWeibo = "掌".repeat(40);
+  assert.deepEqual(
+    normalizeSocialInput("weibo", { handle: hugeWeibo }),
+    { ok: true, platform: "weibo", handle: hugeWeibo, mention: `@${hugeWeibo}`, url: "" },
+  );
 });
 
 test("normalizeSocialInput strictly rejects spoofed domains, unsafe schemes, non-profile URLs, and bad handles", () => {

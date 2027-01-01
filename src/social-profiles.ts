@@ -266,7 +266,7 @@ const PLATFORM_RULES: Record<EditableSocialPlatform, PlatformRule> = {
         }
       };
       // YouTube handles support ASCII (3..30 chars) as well as Unicode scripts such as CJK/Kana/Hangul (1..30 chars).
-      let m = /^\/@([^/?#]{1,180})\/?$/.exec(u.pathname);
+      let m = /^\/@([^/?#]{1,275})\/?$/.exec(u.pathname);
       if (m) {
         const decoded = decodeSegment(m[1]!);
         if (!decoded || !isValidYoutubeHandle(decoded)) return null;
@@ -351,7 +351,7 @@ const PLATFORM_RULES: Record<EditableSocialPlatform, PlatformRule> = {
       if (host === "weibo.com" || host === "www.weibo.com") {
         let m = /^\/u\/(\d{5,16})\/?$/.exec(u.pathname);
         if (m) return { url: `https://weibo.com/u/${m[1]}` };
-        m = /^\/n\/([^/?#]{1,120})\/?$/.exec(u.pathname);
+        m = /^\/n\/([^/?#]{1,275})\/?$/.exec(u.pathname);
         if (m) {
           let decoded = "";
           try {
@@ -401,8 +401,11 @@ export function normalizeSocialInput(
       return { ok: false, problem: "missing_handle", message: `${platform} requires a profile handle / display name` };
     }
     const derived = rule.parse("", handleCheck.value);
-    const derivedUrl = derived?.url && derived.url.startsWith("https://") && derived.url.length >= 12 && derived.url.length <= MAX_URL_LEN
+    const candidateUrl = derived?.url && derived.url.startsWith("https://") && derived.url.length >= 12 && derived.url.length <= MAX_URL_LEN
       ? derived.url
+      : "";
+    const derivedUrl = candidateUrl && rule.parse(candidateUrl, handleCheck.value)?.url === candidateUrl
+      ? candidateUrl
       : "";
     return {
       ok: true,
