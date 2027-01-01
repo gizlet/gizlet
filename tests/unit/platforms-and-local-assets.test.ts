@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { exploreFacets, featured, getGizlet, launcherSummary, listGizlets, platformAwesomeCounts, summary } from "../../src/db.ts";
 import { MESSAGES } from "../../src/i18n.ts";
-import { getPlatformIds, listPlatforms, resolvePlatformFromList } from "../../src/platforms.ts";
+import { DEFAULT_PLATFORMS, getPlatformIds, listPlatforms, resolvePlatformFromList } from "../../src/platforms.ts";
 import { GAME_PLATFORMS, parseGizletToml, specRequiresLocalAssets } from "../../src/schema.ts";
 import { checkInstalledUpdates } from "../../src/updates.ts";
 import { render as renderExplore } from "../../public/static/app/views/explore.js";
@@ -83,6 +83,26 @@ test("migration 0036 seeds all 36 platforms and dynamic DB platforms flow into T
     assert.equal(all.find((p) => p.id === "native")?.system, true);
     assert.equal(all.find((p) => p.id === "port")?.system, true);
     assert.equal(all.find((p) => p.id === "portmaster")?.enabled, false);
+    assert.equal(all.find((p) => p.id === "fbneo")?.preserves_rom_stem, true);
+    assert.equal(all.find((p) => p.id === "gba")?.preserves_rom_stem, false);
+    assert.deepEqual(all.find((p) => p.id === "gba")?.save_import, {
+      extensions: [".srm", ".sav"],
+      companion_extensions: [".rtc"],
+      target_ext: ".srm",
+      max_bytes: 16 * 1024 * 1024,
+    });
+    assert.deepEqual(all.find((p) => p.id === "n64")?.save_import, {
+      extensions: [".srm"],
+      companion_extensions: [],
+      target_ext: ".srm",
+      max_bytes: 16 * 1024 * 1024,
+    });
+    assert.equal(all.find((p) => p.id === "psp")?.save_import, null);
+    assert.deepEqual(
+      all,
+      [...DEFAULT_PLATFORMS],
+      "DB platforms after migration 0045 must match spec/platforms.json (single source of truth)",
+    );
 
     const enabled = await listPlatforms(env);
     assert.equal(enabled.length, GAME_PLATFORMS.length - 1);

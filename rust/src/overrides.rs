@@ -1,0 +1,402 @@
+//! Pure positive per-ROM overrides (`device/store/rom-overrides.json`, schema v1).
+//!
+//! Design invariant: ZERO negative/exclude rules.
+//! - `additional_bindings`: pure positive attachment of an unmatched local ROM
+//!   file to an unclaimed Store shell on the same platform. Removing a binding
+//!   simply deletes the entry.
+//! - `titles`: optional user-entered display titles keyed by canonical `RomFileKey`.
+//! - `manual_games`: completely orthogonal user-created ROM entries in the
+//!   dedicated "Manual Add" tab (`io.gizlet.manual.<plat>.<hash12>`), never
+//!   interfering with automatic scanning.
+
+use base64::Engine as _;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+
+pub const ROM_OVERRIDES_SCHEMA: u32 = 1;
+
+fn default_schema() -> u32 {
+    ROM_OVERRIDES_SCHEMA
+}
+
+/// Normalizes a platform slug into an app-ID-safe lowercase segment.
+pub fn normalize_platform_segment(platform: &str) -> String {
+    let seg: String = platform
+        .bytes()
+        .map(|b| {
+            if b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'_') {
+                b as char
+            } else if b.is_ascii_uppercase() {
+                b.to_ascii_lowercase() as char
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    if seg.is_empty() {
+        "rom".into()
+    } else {
+        seg
+    }
+}
+
+/// Canonical anchor for a `.zip` member name: prefers decoding `zip_entry_b64`
+/// (raw central-directory bytes via `from_utf8_lossy`) over decoded display
+/// text so GBK / Shift-JIS / 0x7075 entries keep stable keys and synthetic IDs
+/// across rescans and decoder updates.
+pub fn canonical_zip_entry_anchor(
+    zip_entry: Option<&str>,
+    zip_entry_b64: Option<&str>,
+) -> Option<String> {
+    let raw_entry_lossy = zip_entry_b64
+        .and_then(|b64| base64::engine::general_purpose::STANDARD.decode(b64).ok())
+        .map(|raw| String::from_utf8_lossy(&raw).into_owned());
+    raw_entry_lossy
+        .or_else(|| zip_entry.map(str::to_string))
+        .map(|s| s.replace('\\', "/").to_ascii_lowercase())
+}
+
+/// Canonical persistence key identifying one local ROM file (or single-ROM ZIP member)
+/// on a specific storage volume: `"<vol_lower>\0<rel_posix_lower>\0<zip_anchor_lower>"`.
+pub fn rom_file_key(
+    volume_key: &str,
+    display_path: &str,
+    zip_entry: Option<&str>,
+    zip_entry_b64: Option<&str>,
+) -> String {
+    let vol_norm = volume_key.trim().to_ascii_lowercase();
+    let rel_norm = display_path.replace('\\', "/").to_ascii_lowercase();
+    let entry_norm = canonical_zip_entry_anchor(zip_entry, zip_entry_b64).unwrap_or_default();
+    format!("{vol_norm}\0{rel_norm}\0{entry_norm}")
+}
+
+/// Derives a clean default display title from a relative ROM path.
+pub fn generic_rom_title(display_path: &str) -> String {
+    let fname = display_path
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(display_path);
+    let lower = fname.to_ascii_lowercase();
+    let stem = if lower.ends_with(".p8.png") && fname.len() > 7 {
+        &fname[..fname.len() - 7]
+    } else if let Some(dot) = fname.rfind('.') {
+        if dot > 0 {
+            &fname[..dot]
+        } else {
+            fname
+        }
+    } else {
+        fname
+    };
+    let cleaned: String = stem
+        .replace('_', " ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if cleaned.is_empty() {
+        fname.to_string()
+    } else {
+        cleaned
+    }
+}
+
+/// Deterministic synthetic app ID for an auto-discovered or collision-spilled
+/// generic ROM: `io.gizlet.rom.<plat>.<hash12>`.
+///
+/// Byte-for-byte compatible with legacy `gizlet/os` generic synthetic IDs so
+/// existing per-profile saves are preserved seamlessly across OTA updates.
+pub fn generic_rom_synthetic_id(
+    platform: &str,
+    volume_key: &str,
+    display_path: &str,
+    zip_entry: Option<&str>,
+    zip_entry_b64: Option<&str>,
+) -> String {
+    let plat_seg = normalize_platform_segment(platform);
+    let vol_norm = volume_key.trim().to_ascii_lowercase();
+    let rel_norm = display_path.replace('\\', "/").to_ascii_lowercase();
+    let entry_id_key = canonical_zip_entry_anchor(zip_entry, zip_entry_b64);
+    let key = match entry_id_key {
+        Some(ze) => format!("{plat_seg}\0{vol_norm}\0{rel_norm}\0{ze}"),
+        None => format!("{plat_seg}\0{vol_norm}\0{rel_norm}"),
+    };
+    let digest = Sha256::digest(key.as_bytes());
+    let mut hash_hex = String::with_capacity(12);
+    for b in &digest[..6] {
+        let _ = write!(&mut hash_hex, "{b:02x}");
+    }
+    format!("io.gizlet.rom.{plat_seg}.{hash_hex}")
+}
+
+/// Deterministic synthetic app ID in the exclusive manual-tab namespace:
+/// `io.gizlet.manual.<plat>.<hash12>`.
+///
+/// Completely disjoint from both official Store IDs and automatic `io.gizlet.rom.*`
+/// spillover IDs so manually created games and future automatic scans coexist cleanly.
+pub fn manual_rom_synthetic_id(
+    platform: &str,
+    runner: &str,
+    args: &[String],
+    volume_key: &str,
+    display_path: &str,
+    zip_entry: Option<&str>,
+    zip_entry_b64: Option<&str>,
+) -> String {
+    let plat_seg = normalize_platform_segment(platform);
+    let runner_norm = runner.trim().to_ascii_lowercase();
+    let args_norm = args.join("\x1f").to_ascii_lowercase();
+    let file_key = rom_file_key(volume_key, display_path, zip_entry, zip_entry_b64);
+    let key = format!("manual\0{plat_seg}\0{runner_norm}\0{args_norm}\0{file_key}");
+    let digest = Sha256::digest(key.as_bytes());
+    let mut hash_hex = String::with_capacity(12);
+    for b in &digest[..6] {
+        let _ = write!(&mut hash_hex, "{b:02x}");
+    }
+    format!("io.gizlet.manual.{plat_seg}.{hash_hex}")
+}
+
+/// Pure positive binding attaching one unmatched local ROM file to an unclaimed Store shell.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AdditionalBinding {
+    pub repo: String,
+    pub id: String,
+}
+
+/// User-created local ROM entry belonging exclusively to the dedicated "Manual Add" tab.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ManualRomEntry {
+    pub id: String,
+    pub platform: String,
+    pub runner: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runner_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub args: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entry: Option<String>,
+    pub volume_key: String,
+    pub display_path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zip_entry: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zip_entry_b64: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+}
+
+impl ManualRomEntry {
+    pub fn file_key(&self) -> String {
+        rom_file_key(
+            &self.volume_key,
+            &self.display_path,
+            self.zip_entry.as_deref(),
+            self.zip_entry_b64.as_deref(),
+        )
+    }
+
+    pub fn display_title(&self) -> String {
+        self.title
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| generic_rom_title(&self.display_path))
+    }
+}
+
+/// Persisted `device/store/rom-overrides.json` (schema v1).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RomOverridesFile {
+    #[serde(default = "default_schema")]
+    pub schema: u32,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub additional_bindings: BTreeMap<String, AdditionalBinding>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub titles: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub manual_games: Vec<ManualRomEntry>,
+}
+
+impl Default for RomOverridesFile {
+    fn default() -> Self {
+        Self {
+            schema: ROM_OVERRIDES_SCHEMA,
+            additional_bindings: BTreeMap::new(),
+            titles: BTreeMap::new(),
+            manual_games: Vec::new(),
+        }
+    }
+}
+
+impl RomOverridesFile {
+    pub fn from_json_bytes(bytes: &[u8]) -> Option<Self> {
+        let parsed = serde_json::from_slice::<Self>(bytes).ok()?;
+        if parsed.schema == ROM_OVERRIDES_SCHEMA {
+            Some(parsed)
+        } else {
+            None
+        }
+    }
+
+    pub fn to_json_bytes(&self) -> Result<Vec<u8>, serde_json::Error> {
+        serde_json::to_vec_pretty(self)
+    }
+
+    /// Attaches `file_key` to an unclaimed Store shell `(repo, id)`.
+    /// Maintains 1-to-1 among additional bindings by evicting any older
+    /// additional binding that pointed to the same target `id`.
+    pub fn set_additional_binding(&mut self, file_key: String, repo: String, id: String) {
+        self.additional_bindings
+            .retain(|k, v| k == &file_key || !v.id.eq_ignore_ascii_case(&id));
+        self.additional_bindings
+            .insert(file_key, AdditionalBinding { repo, id });
+    }
+
+    pub fn remove_additional_binding(&mut self, file_key: &str) -> Option<AdditionalBinding> {
+        self.additional_bindings.remove(file_key)
+    }
+
+    pub fn remove_additional_binding_by_id(&mut self, game_id: &str) -> Option<String> {
+        let key = self
+            .additional_bindings
+            .iter()
+            .find(|(_, v)| v.id.eq_ignore_ascii_case(game_id))
+            .map(|(k, _)| k.clone())?;
+        self.additional_bindings.remove(&key);
+        Some(key)
+    }
+
+    pub fn additional_binding_for(&self, file_key: &str) -> Option<&AdditionalBinding> {
+        self.additional_bindings.get(file_key)
+    }
+
+    /// Sets or clears (when trimmed empty) a custom display title for `file_key`.
+    pub fn set_title(&mut self, file_key: String, title: String) {
+        let trimmed = title.trim();
+        if trimmed.is_empty() {
+            self.titles.remove(&file_key);
+        } else {
+            self.titles.insert(file_key, trimmed.to_string());
+        }
+    }
+
+    pub fn title_for(&self, file_key: &str) -> Option<&str> {
+        self.titles
+            .get(file_key)
+            .map(String::as_str)
+            .filter(|s| !s.trim().is_empty())
+    }
+
+    /// Inserts or updates a manual game entry (deduplicated by `id`).
+    pub fn upsert_manual_game(&mut self, entry: ManualRomEntry) -> &ManualRomEntry {
+        if let Some(pos) = self.manual_games.iter().position(|g| g.id == entry.id) {
+            self.manual_games[pos] = entry;
+            &self.manual_games[pos]
+        } else {
+            self.manual_games.push(entry);
+            self.manual_games.last().unwrap()
+        }
+    }
+
+    pub fn remove_manual_game(&mut self, id: &str) -> Option<ManualRomEntry> {
+        let pos = self.manual_games.iter().position(|g| g.id == id)?;
+        Some(self.manual_games.remove(pos))
+    }
+
+    pub fn manual_game(&self, id: &str) -> Option<&ManualRomEntry> {
+        self.manual_games.iter().find(|g| g.id == id)
+    }
+
+    pub fn set_manual_title(&mut self, id: &str, title: String) -> bool {
+        let Some(entry) = self.manual_games.iter_mut().find(|g| g.id == id) else {
+            return false;
+        };
+        let trimmed = title.trim();
+        entry.title = (!trimmed.is_empty()).then(|| trimmed.to_string());
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rom_file_key_and_synthetic_ids_anchor_to_raw_zip_bytes() {
+        let raw_gbk = vec![0xc9u8, 0xa5, b'.', b'g', b'b', b'a'];
+        let b64 = base64::engine::general_purpose::STANDARD.encode(&raw_gbk);
+        let k1 = rom_file_key(
+            "uuid:6B27-56B2",
+            "roms\\gba\\pack.zip",
+            Some("圣.gba"),
+            Some(&b64),
+        );
+        let k2 = rom_file_key(
+            "uuid:6b27-56b2",
+            "roms/gba/pack.zip",
+            Some("renamed_display.gba"),
+            Some(&b64),
+        );
+        assert_eq!(k1, k2);
+
+        let id1 = generic_rom_synthetic_id(
+            "GBA",
+            "uuid:6B27-56B2",
+            "roms/gba/pack.zip",
+            Some("圣.gba"),
+            Some(&b64),
+        );
+        let id2 = generic_rom_synthetic_id(
+            "gba",
+            "uuid:6b27-56b2",
+            "roms/gba/pack.zip",
+            Some("other.gba"),
+            Some(&b64),
+        );
+        assert_eq!(id1, id2);
+        assert!(id1.starts_with("io.gizlet.rom.gba."));
+        assert_eq!(id1.len(), "io.gizlet.rom.gba.".len() + 12);
+
+        let mid = manual_rom_synthetic_id(
+            "gba",
+            "github.com/gizlet/runtime-rag",
+            &["--core".into(), "mgba".into()],
+            "uuid:6b27-56b2",
+            "roms/gba/pack.zip",
+            Some("圣.gba"),
+            Some(&b64),
+        );
+        assert!(mid.starts_with("io.gizlet.manual.gba."));
+        assert_ne!(id1, mid);
+    }
+
+    #[test]
+    fn additional_bindings_stay_one_to_one_and_roundtrip_json() {
+        let mut ov = RomOverridesFile::default();
+        ov.set_additional_binding(
+            "k1".into(),
+            "gizlet.io/idy/gba-a".into(),
+            "io.gizlet.gba.a".into(),
+        );
+        ov.set_additional_binding(
+            "k2".into(),
+            "gizlet.io/idy/gba-a".into(),
+            "io.gizlet.gba.a".into(),
+        );
+        assert_eq!(ov.additional_bindings.len(), 1);
+        assert!(ov.additional_binding_for("k1").is_none());
+        assert_eq!(
+            ov.additional_binding_for("k2").unwrap().id,
+            "io.gizlet.gba.a"
+        );
+
+        ov.set_title("k2".into(), "  Custom Title  ".into());
+        assert_eq!(ov.title_for("k2"), Some("Custom Title"));
+
+        let bytes = ov.to_json_bytes().unwrap();
+        let reloaded = RomOverridesFile::from_json_bytes(&bytes).unwrap();
+        assert_eq!(ov, reloaded);
+    }
+}

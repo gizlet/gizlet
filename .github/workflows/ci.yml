@@ -80,6 +80,15 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
       - run: pnpm test:unit
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
+        with:
+          toolchain: 1.100.0
+          components: clippy,rustfmt
+      - name: Test Rust gizlet-rom crate
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
       # The site's scripts, stylesheet and page templates as they are deployed (scripts/minify.ts): the
       # bundle and the Hurl suite below run on them.
       - name: Minify the site

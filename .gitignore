@@ -8,3 +8,4 @@ public/static/vendor/swagger-ui/
 worker-configuration.d.ts
 test-results/
 playwright-report/
+/target/
