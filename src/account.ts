@@ -5,6 +5,7 @@
  * The page is public/static/app/views/account.js; the API (src/api.ts) serves the same data under /v1/me.
  */
 import type { Pool } from "pg";
+import { activeSignInProviders } from "./auth";
 import { cardData, cardUrl, type CardData } from "./card";
 import { cloudSummary } from "./cloud";
 import { connectionDate } from "./openrouter";
@@ -55,11 +56,17 @@ export async function githubAccount(pool: Pool, userId: string): Promise<{ token
   return a?.accessToken ? { token: a.accessToken, githubId: a.accountId } : null;
 }
 
-/** Sign-in methods and the Better Auth account ids, which unlinking needs. */
-export async function signInMethods(pool: Pool, userId: string) {
-  const { rows } = await pool.query<{ id: string; providerId: string; accountId: string }>(
-    `SELECT id, "providerId", "accountId" FROM account WHERE "userId"=$1 ORDER BY "createdAt"`, [userId],
-  );
+/** Active sign-in methods and the Better Auth account ids, which unlinking needs. */
+export async function signInMethods(pool: Pool, userId: string, activeProviders?: readonly string[]) {
+  const { rows } = activeProviders
+    ? await pool.query<{ id: string; providerId: string; accountId: string }>(
+        `SELECT id, "providerId", "accountId" FROM account WHERE "userId"=$1 AND "providerId" = ANY($2::text[]) ORDER BY "createdAt"`,
+        [userId, [...activeProviders]],
+      )
+    : await pool.query<{ id: string; providerId: string; accountId: string }>(
+        `SELECT id, "providerId", "accountId" FROM account WHERE "userId"=$1 ORDER BY "createdAt"`,
+        [userId],
+      );
   return rows.map((method) => method.providerId === "credential"
     ? { id: method.id, provider: "email" }
     : { id: method.id, provider: method.providerId, subject: method.accountId });
@@ -460,7 +467,7 @@ async function accountFame(env: Env, pool: Pool, user: AccountUser): Promise<Acc
 
 export async function accountData(env: Env, pool: Pool, user: AccountUser): Promise<AccountData> {
   const [methods, wants, devices, cloud, gateways, mine, role, contribution, openrouter, fame, socials] = await Promise.all([
-    signInMethods(pool, user.id),
+    signInMethods(pool, user.id, activeSignInProviders(env)),
     myWants(env, user.id),
     myDevices(pool, user.id),
     cloudSummary(env, pool, user.id),
@@ -511,6 +518,8 @@ export function accountPageData(env: Env, d: AccountData, githubEnabled: boolean
     },
     host: new URL(env.SITE_ORIGIN).host,
     githubEnabled,
+    xEnabled: Boolean(env.X_CLIENT_ID && env.X_CLIENT_SECRET),
+    discordEnabled: Boolean(env.DISCORD_CLIENT_ID && env.DISCORD_CLIENT_SECRET),
     /** The user's staff roles (src/roles.ts) and the standalone Staff Dashboard origin. */
     staff: { roles: d.roles, dashboardUrl: env.DASHBOARD_ORIGIN || null },
   };

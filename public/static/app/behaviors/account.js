@@ -460,14 +460,15 @@ export function mount(root, signal) {
     }
   }), { signal });
 
-  const unlink = document.querySelector("#unlink-github");
-  unlink?.addEventListener("click", () =>
-    busy(unlink, async () => {
-      // Better Auth 1.7 takes its own account id; providerId is what other versions take instead.
-      await call("/unlink-account", { accountId: unlink.dataset.account, providerId: "github" });
-      router.reload();
-    }),
-  );
+  for (const unlink of root.querySelectorAll(".unlink-method")) {
+    unlink.addEventListener("click", () =>
+      busy(unlink, async () => {
+        // Better Auth 1.7 takes its own account id; providerId is what other versions take instead.
+        await call("/unlink-account", { accountId: unlink.dataset.account, providerId: unlink.dataset.provider || "github" });
+        router.reload();
+      }), { signal },
+    );
+  }
 
   // --- Create Gizlet modal -------------------------------------------------------------------------
 

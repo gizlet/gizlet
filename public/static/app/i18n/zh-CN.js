@@ -683,7 +683,7 @@ export default {
       onlyText: "还没有稳定版：Gizlet 设备安装的是它最新的开发版。",
     },
   },
-  login: { title: "登录", forDevice: "请先登录以连接设备，登录后会返回授权页面。", email: "邮箱", password: "密码", name: "昵称", submit: "登录", toggle: "改为创建账号", forgotPassword: "忘记密码？", github: "使用 GitHub 继续" },
+  login: { title: "登录", forDevice: "请先登录以连接设备，登录后会返回授权页面。", email: "邮箱", password: "密码", name: "昵称", submit: "登录", toggle: "改为创建账号", forgotPassword: "忘记密码？", github: "使用 GitHub 继续", x: "使用 X 继续", discord: "使用 Discord 继续" },
   resetPassword: {
     title: "重置密码",
     requestText: "输入账号邮箱，我们会发送一个用于设置新密码的链接。",

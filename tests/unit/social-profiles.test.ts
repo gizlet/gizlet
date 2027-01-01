@@ -65,10 +65,50 @@ test("normalizeSocialInput validates, strips tracking params, extracts share URL
     { ok: true, platform: "x", handle: "GizletDev", mention: "@GizletDev", url: "https://x.com/GizletDev" },
   );
 
-  // YouTube (@handle auto-derived + /channel/UC... requires handle)
+  // YouTube (@handle auto-derived — ASCII & Unicode literal/percent-encoded — plus /c/ & /channel/UC...)
   assert.deepEqual(
     normalizeSocialInput("youtube", { url: "https://youtube.com/@GizletChannel/?si=abc" }),
     { ok: true, platform: "youtube", handle: "GizletChannel", mention: "@GizletChannel", url: "https://www.youtube.com/@GizletChannel" },
+  );
+  assert.deepEqual(
+    normalizeSocialInput("youtube", { url: "https://www.youtube.com/@掌机游戏" }),
+    {
+      ok: true,
+      platform: "youtube",
+      handle: "掌机游戏",
+      mention: "@掌机游戏",
+      url: "https://www.youtube.com/@%E6%8E%8C%E6%9C%BA%E6%B8%B8%E6%88%8F",
+    },
+  );
+  assert.deepEqual(
+    normalizeSocialInput("youtube", { url: "https://www.youtube.com/@%E6%8E%8C%E6%9C%BA%E6%B8%B8%E6%88%8F?si=xyz" }),
+    {
+      ok: true,
+      platform: "youtube",
+      handle: "掌机游戏",
+      mention: "@掌机游戏",
+      url: "https://www.youtube.com/@%E6%8E%8C%E6%9C%BA%E6%B8%B8%E6%88%8F",
+    },
+  );
+  assert.deepEqual(
+    normalizeSocialInput("youtube", { url: "https://www.youtube.com/@ポケットゲーム", handle: "ポケットゲーム" }),
+    {
+      ok: true,
+      platform: "youtube",
+      handle: "ポケットゲーム",
+      mention: "@ポケットゲーム",
+      url: "https://www.youtube.com/@%E3%83%9D%E3%82%B1%E3%83%83%E3%83%88%E3%82%B2%E3%83%BC%E3%83%A0",
+    },
+  );
+  assert.deepEqual(
+    normalizeSocialInput("youtube", { url: "https://www.youtube.com/c/质子掌机" }),
+    {
+      ok: true,
+      platform: "youtube",
+      handle: "质子掌机",
+      mention: "@质子掌机",
+      url: "https://www.youtube.com/c/%E8%B4%A8%E5%AD%90%E6%8E%8C%E6%9C%BA",
+    },
   );
   const ytNoHandle = normalizeSocialInput("youtube", { url: "https://www.youtube.com/channel/UC1234567890123456789012" });
   assert.equal(ytNoHandle.ok, false);
@@ -115,6 +155,12 @@ test("normalizeSocialInput strictly rejects spoofed domains, unsafe schemes, non
     ["x", { url: "https://user:pass@x.com/abc" }, "bad_url"],
     ["x", { url: "https://x.com:8443/abc" }, "bad_url"],
     ["youtube", { url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ", handle: "yt" }, "bad_url"],
+    ["youtube", { url: "https://www.youtube.com/@ab" }, "bad_url"],
+    ["youtube", { url: "https://www.youtube.com/@%E0%A4%A" }, "bad_url"],
+    ["youtube", { url: "https://www.youtube.com/@.leadingdot" }, "bad_url"],
+    ["youtube", { url: "https://www.youtube.com/@two..dots" }, "bad_url"],
+    ["youtube", { url: "https://www.youtube.com/@---" }, "bad_url"],
+    ["youtube", { url: "https://www.youtube.com/@掌机%20游戏" }, "bad_url"],
     ["tiktok", { url: "https://www.tiktok.com/@u/video/12345" }, "bad_url"],
     ["discord", { url: "https://discord.com/users/123", handle: "short" }, "bad_url"],
     ["weibo", { url: "https://weibo.com/login", handle: "wb" }, "bad_url"],
@@ -271,5 +317,41 @@ test("leaderboard view renders all 9 social themes and the overall /fame hub acr
       assert.doesNotMatch(html, /\bstyle="/i, `${lang} ${p} view must not use inline styles`);
       assert.ok(html.includes("@creator_one"), `${lang} ${p} view missing creator mention`);
     }
+  }
+});
+
+test("0043_user_social_links.sql backfills legacy xLogin and discordUsername without clobbering manual rows", async () => {
+  const { readFileSync } = await import("node:fs");
+  const sql = readFileSync(new URL("../../migrations/pg/0043_user_social_links.sql", import.meta.url), "utf8");
+  const db = await createTestPg();
+  try {
+    const { pool } = db;
+    const now = new Date();
+    await pool.query(
+      `INSERT INTO "user" (id, name, email, "emailVerified", "xLogin", "discordUsername", "createdAt", "updatedAt")
+       VALUES ('u-legacy', 'Legacy Creator', 'legacy@example.test', true, 'legacyX_99', 'legacy.dc', $1, $1)`,
+      [now],
+    );
+    await pool.query(
+      `INSERT INTO account (id, "accountId", "providerId", "userId", "createdAt", "updatedAt")
+       VALUES ('acc-dc', '123456789012345678', 'discord', 'u-legacy', $1, $1)`,
+      [now],
+    );
+    await db.pglite.exec(sql);
+    const rows = await listUserSocialLinks(pool, "u-legacy");
+    assert.deepEqual(
+      rows.map((r) => [r.platform, r.handle, r.url]),
+      [
+        ["x", "legacyX_99", "https://x.com/legacyX_99"],
+        ["discord", "legacy.dc", "https://discord.com/users/123456789012345678"],
+      ],
+    );
+    // Manual update is preserved if migration SQL is re-applied.
+    await upsertUserSocialLink(pool, "u-legacy", "x", { url: "https://x.com/updatedX" });
+    await db.pglite.exec(sql);
+    const after = await listUserSocialLinks(pool, "u-legacy");
+    assert.equal(after.find((r) => r.platform === "x")?.handle, "updatedX");
+  } finally {
+    await db.close();
   }
 });

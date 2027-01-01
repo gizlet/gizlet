@@ -29,7 +29,7 @@ import {
   upsertGatewayEndpoint,
   upsertGatewayPeerEndpoint,
 } from "./gateways";
-import { createAuth, DEVICE_CLIENTS, DEVICE_ID, devGithubUrl, devOutbox, linkOrigin, PUBLISH_CLIENT, PUBLISH_IDLE_MS, siteDomains } from "./auth";
+import { activeSignInProviders, createAuth, DEVICE_CLIENTS, DEVICE_ID, devGithubUrl, devOutbox, linkOrigin, PUBLISH_CLIENT, PUBLISH_IDLE_MS, siteDomains } from "./auth";
 import { resolveClient, withResolvedIp } from "./client-ip.ts";
 import { apiKeyAccount, apiKeyName, apiKeyScopes, apiKeyUser, createApiKey, listApiKeys, personalBearer, revokeApiKey } from "./api-keys";
 import { authorizeQualityRunnerRequest, authorizeVideoPersonalApiKey, timingSafeTokensEqual } from "./quality-auth.ts";
@@ -2210,7 +2210,7 @@ api.get("/api/v1/me", (c) =>
   signedIn(c, async (u, pool, session) => {
     const handle = await ensureHandle(c.env, pool, { id: u.id, githubLogin: u.githubLogin ?? null, handle: u.handle ?? null });
     const [accounts, roles, contribution, socialRows] = await Promise.all([
-      signInMethods(pool, u.id),
+      signInMethods(pool, u.id, activeSignInProviders(c.env)),
       rolesOf(pool, { id: u.id, email: u.email, emailVerified: u.emailVerified }, c.env.BOOTSTRAP_ADMINS),
       myContributions(c.env, u),
       listUserSocialLinks(pool, u.id),

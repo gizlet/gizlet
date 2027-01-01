@@ -51,9 +51,12 @@ export function render(d, { t: all, lang }) {
   const t = all.account;
   const { user, mine, host } = d;
   const github = d.methods.find((m) => m.provider === "github");
+  const legacyMethods = d.methods.filter((m) => m.provider === "twitter" || m.provider === "discord");
   const hasPassword = d.methods.some((m) => m.provider === "email");
   const linked = {
     github: ["GitHub", mine.github_login, d.githubEnabled],
+    twitter: ["X", null, Boolean(d.xEnabled)],
+    discord: ["Discord", null, Boolean(d.discordEnabled)],
   };
   const socialMethods = d.methods.filter((method) => linked[method.provider]);
   const socialLabel = (method) => {
@@ -309,7 +312,7 @@ ${store.profiles.length < store.max_profiles
         title: label,
         sub: handle ? `@${handle}` : "—",
         note,
-        end: html`<button type="button" class="secondary small" id="${unlinkId}" data-account="${connected.id}">${unlinkText}</button>`,
+        end: html`<button type="button" class="secondary small unlink-method" id="${unlinkId}" data-account="${connected.id}" data-provider="${connected.provider}">${unlinkText}</button>`,
       });
     }
     if (enabled) {
@@ -338,7 +341,12 @@ ${store.profiles.length < store.max_profiles
     : ""}${methodRow({
       glyph: "github-logo", title: "GitHub", connected: github, handle: mine.github_login, enabled: d.githubEnabled,
       unlinkId: "unlink-github", unlinkText: t.unlinkGithub, linkCls: "link-github", linkText: t.linkGithub, note: t.unlinkText,
-    })}`)}${setGroup(t.sessions, { lede: t.devicesText }, html`${setRow({
+    })}${legacyMethods.map((m) => setRow({
+      icon: [m.provider === "twitter" ? "x-logo" : "discord-logo", "ink"],
+      title: m.provider === "twitter" ? "X" : "Discord",
+      sub: m.subject,
+      end: html`<button type="button" class="secondary small unlink-method" id="unlink-${m.provider === "twitter" ? "x" : "discord"}" data-account="${m.id}" data-provider="${m.provider}">${t.unlinkGithub}</button>`,
+    }))}`)}${setGroup(t.sessions, { lede: t.devicesText }, html`${setRow({
     icon: ["globe", "grey"],
     title: t.thisBrowser,
     sub: t.inUse,

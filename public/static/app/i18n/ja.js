@@ -683,7 +683,7 @@ export default {
       onlyText: "まだ安定版がありません。Gizlet デバイスには最新の開発版がインストールされます。",
     },
   },
-  login: { title: "ログイン", forDevice: "デバイスを接続するにはログインしてください。ログイン後、コードの許可画面に戻ります。", email: "メールアドレス", password: "パスワード", name: "名前", submit: "ログイン", toggle: "アカウントを作成する", forgotPassword: "パスワードを忘れた方", github: "GitHub で続ける" },
+  login: { title: "ログイン", forDevice: "デバイスを接続するにはログインしてください。ログイン後、コードの許可画面に戻ります。", email: "メールアドレス", password: "パスワード", name: "名前", submit: "ログイン", toggle: "アカウントを作成する", forgotPassword: "パスワードを忘れた方", github: "GitHub で続ける", x: "X で続ける", discord: "Discord で続ける" },
   resetPassword: {
     title: "パスワードの再設定",
     requestText: "アカウントのメールアドレスを入力してください。新しいパスワードを設定するリンクを送ります。",

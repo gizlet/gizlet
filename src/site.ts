@@ -305,7 +305,9 @@ site.get("/login", (c) => {
   const forDevice = isDeviceNext(c.req.query("next"));
   if (forDevice) c.header("cache-control", "no-store");
   return respond(c, "login", {
-    github: Boolean(c.env.GITHUB_CLIENT_ID),
+    github: Boolean(c.env.GITHUB_CLIENT_ID && c.env.GITHUB_CLIENT_SECRET),
+    x: Boolean(c.env.X_CLIENT_ID && c.env.X_CLIENT_SECRET),
+    discord: Boolean(c.env.DISCORD_CLIENT_ID && c.env.DISCORD_CLIENT_SECRET),
     forDevice,
     dashboardOrigin: c.env.DASHBOARD_ORIGIN ?? "",
   });

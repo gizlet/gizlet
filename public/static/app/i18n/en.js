@@ -683,7 +683,7 @@ export default {
       onlyText: "No stable release yet: Gizlet devices install its newest development build.",
     },
   },
-  login: { title: "Sign in", forDevice: "Sign in to connect your device. You will return to approve the code.", email: "Email", password: "Password", name: "Name", submit: "Sign in", toggle: "Create an account instead", forgotPassword: "Forgot password?", github: "Continue with GitHub" },
+  login: { title: "Sign in", forDevice: "Sign in to connect your device. You will return to approve the code.", email: "Email", password: "Password", name: "Name", submit: "Sign in", toggle: "Create an account instead", forgotPassword: "Forgot password?", github: "Continue with GitHub", x: "Continue with X", discord: "Continue with Discord" },
   resetPassword: {
     title: "Reset password",
     requestText: "Enter your account email and we will send you a link to choose a new password.",

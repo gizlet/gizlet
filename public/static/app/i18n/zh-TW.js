@@ -683,7 +683,7 @@ export default {
       onlyText: "還沒有穩定版：Gizlet 裝置安裝的是它最新的開發版。",
     },
   },
-  login: { title: "登入", forDevice: "請先登入以連接裝置，登入後會返回授權頁面。", email: "電子郵件", password: "密碼", name: "名稱", submit: "登入", toggle: "改為建立帳號", forgotPassword: "忘記密碼？", github: "使用 GitHub 繼續" },
+  login: { title: "登入", forDevice: "請先登入以連接裝置，登入後會返回授權頁面。", email: "電子郵件", password: "密碼", name: "名稱", submit: "登入", toggle: "改為建立帳號", forgotPassword: "忘記密碼？", github: "使用 GitHub 繼續", x: "使用 X 繼續", discord: "使用 Discord 繼續" },
   resetPassword: {
     title: "重設密碼",
     requestText: "輸入帳號電子郵件，我們會寄送一個用來設定新密碼的連結。",

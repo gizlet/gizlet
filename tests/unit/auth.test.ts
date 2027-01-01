@@ -153,14 +153,130 @@ test("the verification link moves to the request's domain, token and all", async
   assert.match(sent[1]!.text, /https:\/\/gizlet\.io\/api\/v1\/auth\/verify-email\?token=t/);
 });
 
-test("only GitHub OAuth is registered as a third-party provider; X and Discord are managed as profile links", async () => {
-  const { authOptions, devGithubUrl } = await import("../../src/auth.ts");
-  const env = { SITE_ORIGIN: "https://gizlet.io", GITHUB_API: "https://api.github.com", BETTER_AUTH_SECRET: "x", MAIL_FROM: "x" };
-  const options = authOptions(env, {} as never);
-  assert.equal(options.socialProviders?.twitter, undefined);
-  assert.equal(options.socialProviders?.discord, undefined);
-  assert.deepEqual(options.account?.accountLinking?.trustedProviders, ["github"]);
-  assert.equal(devGithubUrl({ GITHUB_WEB: "http://localhost:1234", GITHUB_API: "http://localhost:1234", DEV_HOST_OVERRIDE: "1" }, "https://github.com/login/oauth/authorize"), "http://localhost:1234/login/oauth/authorize");
+test("legacy X/Discord sign-in stays opt-in with disableSignUp, blocks new link-social, and guards unlink against disabled rows", async () => {
+  const { betterAuth } = await import("better-auth");
+  const { activeSignInProviders, authOptions, devGithubUrl } = await import("../../src/auth.ts");
+  const { createTestPg } = await import("./pg-test.ts");
+
+  // 1. Default deployment (no X/Discord credentials): only GitHub OAuth is registered.
+  const baseEnv = {
+    SITE_ORIGIN: "https://gizlet.io",
+    GITHUB_API: "https://api.github.com",
+    BETTER_AUTH_SECRET: "a-sufficiently-long-test-secret-0123456789",
+    MAIL_FROM: "Gizlet <hello@gizlet.io>",
+    GITHUB_CLIENT_ID: "gh-id",
+    GITHUB_CLIENT_SECRET: "gh-secret",
+  };
+  const baseOpts = authOptions(baseEnv, {} as never);
+  assert.equal(baseOpts.socialProviders?.twitter, undefined);
+  assert.equal(baseOpts.socialProviders?.discord, undefined);
+  assert.deepEqual(baseOpts.account?.accountLinking?.trustedProviders, ["github"]);
+  assert.deepEqual(activeSignInProviders(baseEnv), ["credential", "github"]);
+  assert.equal(
+    devGithubUrl({ GITHUB_WEB: "http://localhost:1234", GITHUB_API: "http://localhost:1234", DEV_HOST_OVERRIDE: "1" }, "https://github.com/login/oauth/authorize"),
+    "http://localhost:1234/login/oauth/authorize",
+  );
+
+  // 2. Deployment with legacy X/Discord credentials: existing-account sign-in works (`disableSignUp: true`),
+  //    but new OAuth linking via `/link-social` is rejected.
+  const legacyEnv = {
+    ...baseEnv,
+    X_CLIENT_ID: "x-id",
+    X_CLIENT_SECRET: "x-secret",
+    DISCORD_CLIENT_ID: "dc-id",
+    DISCORD_CLIENT_SECRET: "dc-secret",
+  };
+  const legacyOpts = authOptions(legacyEnv, {} as never);
+  assert.equal(legacyOpts.socialProviders?.twitter?.disableSignUp, true);
+  assert.equal(legacyOpts.socialProviders?.discord?.disableSignUp, true);
+  assert.deepEqual(activeSignInProviders(legacyEnv), ["credential", "github", "twitter", "discord"]);
+
+  // 3. Live PGlite checks: disabled twitter/discord rows cannot satisfy last-account unlink checks,
+  //    and /link-social blocks twitter/discord even when legacy credentials are set.
+  const db = await createTestPg();
+  try {
+    const { pool } = db;
+    const now = new Date();
+    await pool.query(
+      `INSERT INTO "user" (id, name, email, "emailVerified", "githubLogin", "createdAt", "updatedAt")
+       VALUES ('u-guard', 'Guard User', 'guard@example.test', true, 'guardgh', $1, $1)`,
+      [now],
+    );
+    await pool.query(
+      `INSERT INTO account (id, "accountId", "providerId", "userId", "createdAt", "updatedAt")
+       VALUES ('acc-gh', '7001', 'github', 'u-guard', $1, $1),
+              ('acc-tw', 'x-99', 'twitter', 'u-guard', $1, $1)`,
+      [now],
+    );
+    await pool.query(
+      `INSERT INTO session (id, token, "userId", "expiresAt", "createdAt", "updatedAt")
+       VALUES ('sess-guard', 'guard-session-token-123456', 'u-guard', $1, $2, $2)`,
+      [new Date(Date.now() + 86_400_000), now],
+    );
+
+    // Without X credentials, twitter is disabled: signInMethods omits it and unlinking GitHub is rejected.
+    const { rows: activeRows } = await pool.query<{ providerId: string }>(
+      `SELECT "providerId" FROM account WHERE "userId" = 'u-guard' AND "providerId" = ANY($1::text[])`,
+      [activeSignInProviders(baseEnv)],
+    );
+    assert.deepEqual(activeRows.map((r) => r.providerId), ["github"]);
+
+    const authNoLegacy = betterAuth(authOptions(baseEnv, pool));
+    const unlinkDenied = await authNoLegacy.handler(
+      new Request("https://gizlet.io/api/v1/auth/unlink-account", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          origin: "https://gizlet.io",
+          authorization: "Bearer guard-session-token-123456",
+        },
+        body: JSON.stringify({ accountId: "acc-gh" }),
+      }),
+    );
+    assert.equal(unlinkDenied.status, 400);
+    const deniedBody = (await unlinkDenied.json()) as { code?: string };
+    assert.equal(deniedBody.code, "FAILED_TO_UNLINK_LAST_ACCOUNT");
+
+    // Even with legacy credentials enabled, /link-social refuses twitter and discord.
+    const authWithLegacy = betterAuth(authOptions(legacyEnv, pool));
+    for (const provider of ["twitter", "discord"]) {
+      const linkDenied = await authWithLegacy.handler(
+        new Request("https://gizlet.io/api/v1/auth/link-social", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            origin: "https://gizlet.io",
+            authorization: "Bearer guard-session-token-123456",
+          },
+          body: JSON.stringify({ provider, callbackURL: "/account#security" }),
+        }),
+      );
+      assert.equal(linkDenied.status, 400, provider);
+      const body = (await linkDenied.json()) as { code?: string };
+      assert.equal(body.code, "PROVIDER_NOT_FOUND", provider);
+    }
+
+    // Once the user adds a real active credential (email password), unlinking GitHub succeeds.
+    await pool.query(
+      `INSERT INTO account (id, "accountId", "providerId", "userId", password, "createdAt", "updatedAt")
+       VALUES ('acc-pw', 'u-guard', 'credential', 'u-guard', 'hashed', $1, $1)`,
+      [now],
+    );
+    const unlinkAllowed = await authNoLegacy.handler(
+      new Request("https://gizlet.io/api/v1/auth/unlink-account", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          origin: "https://gizlet.io",
+          authorization: "Bearer guard-session-token-123456",
+        },
+        body: JSON.stringify({ accountId: "acc-gh" }),
+      }),
+    );
+    assert.equal(unlinkAllowed.status, 200);
+  } finally {
+    await db.close();
+  }
 });
 
 test("per-request auth skips runtime schema introspection and tracks background tasks", async () => {

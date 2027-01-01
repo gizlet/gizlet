@@ -196,12 +196,38 @@ const PLATFORM_RULES: Record<EditableSocialPlatform, PlatformRule> = {
       if (!u) return null;
       const host = u.hostname.toLowerCase();
       if (host !== "youtube.com" && host !== "www.youtube.com" && host !== "m.youtube.com") return null;
-      let m = /^\/@([A-Za-z0-9._-]{3,30})\/?$/.exec(u.pathname);
-      if (m) return { url: `https://www.youtube.com/@${m[1]}`, derivedHandle: m[1] };
+      const decodeSegment = (raw: string): string | null => {
+        try {
+          return decodeURIComponent(raw);
+        } catch {
+          return null;
+        }
+      };
+      // YouTube handles support ASCII (3..30 chars) as well as Unicode scripts such as CJK/Kana/Hangul (1..30 chars).
+      let m = /^\/@([^/?#]{1,180})\/?$/.exec(u.pathname);
+      if (m) {
+        const decoded = decodeSegment(m[1]!);
+        if (!decoded || CONTROL_RE.test(decoded)) return null;
+        const chars = [...decoded].length;
+        const isAscii = /^[\x00-\x7F]+$/.test(decoded);
+        if (chars > 30 || (isAscii ? chars < 3 : chars < 1)) return null;
+        if (!/^[\p{L}\p{M}\p{N}._\-·]+$/u.test(decoded)) return null;
+        if (!/[\p{L}\p{N}]/u.test(decoded)) return null;
+        if (decoded.startsWith(".") || decoded.endsWith(".") || decoded.includes("..")) return null;
+        const encoded = encodeURIComponent(decoded);
+        return { url: `https://www.youtube.com/@${encoded}`, derivedHandle: decoded };
+      }
       m = /^\/channel\/(UC[A-Za-z0-9_-]{20,30})\/?$/.exec(u.pathname);
       if (m) return { url: `https://www.youtube.com/channel/${m[1]}` };
-      m = /^\/(c|user)\/([A-Za-z0-9._-]{2,60})\/?$/.exec(u.pathname);
-      if (m) return { url: `https://www.youtube.com/${m[1]}/${m[2]}`, derivedHandle: m[2] };
+      m = /^\/(c|user)\/([^/?#]{1,180})\/?$/.exec(u.pathname);
+      if (m) {
+        const decoded = decodeSegment(m[2]!);
+        if (!decoded || CONTROL_RE.test(decoded) || /[\s/\\]/.test(decoded)) return null;
+        const chars = [...decoded].length;
+        if (chars < 2 || chars > 60 || !/[\p{L}\p{N}]/u.test(decoded)) return null;
+        const encoded = encodeURIComponent(decoded);
+        return { url: `https://www.youtube.com/${m[1]}/${encoded}`, derivedHandle: decoded };
+      }
       return null;
     },
   },
