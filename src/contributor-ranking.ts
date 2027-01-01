@@ -1,9 +1,18 @@
 /**
- * The contributor leaderboards of the header's social dialogs: one row per account on the network
- * (a GitHub login, an X or Discord account), ranked by its Fame. A network account linked to a
- * Gizlet account shows that account's Fame, as its card adds it up; a GitHub login linked to none,
- * the Fame of the gizlets in its repositories.
+ * Creator leaderboards across all 9 social platforms (GitHub OAuth + 8 profile-managed social
+ * platforms) and the overall Gizlet user Fame leaderboard. Pure ranking logic with no storage,
+ * unit-tested directly in `tests/unit/contributor-ranking.test.ts`.
  */
+import { DISCORD_URL, GITHUB_URL, GIZLET_PAGE } from "../public/static/app/ui.js";
+import { TIERS, tierIndex, type TierKey } from "./fame-rules.ts";
+import {
+  normalizeOfficialPlatformUrl,
+  type EditableSocialPlatform,
+  type PublicSocialLink,
+  type SocialPlatform,
+} from "./social-profiles.ts";
+
+export type { SocialPlatform };
 
 /** A GitHub login with publicly listed gizlets in its repositories. */
 export interface GitHubOwner {
@@ -14,9 +23,16 @@ export interface GitHubOwner {
   /** The GitHub account's id when its gizlets were indexed. */
   github_id: number | null;
   gizlets: number;
+  /** Public avatar URL (R2 cached developer avatar, if available). */
+  avatar_url?: string | null;
 }
 
-/** A Gizlet account that may stand behind a row: its page, its linked GitHub, X and Discord, and its listed hosted gizlets. */
+export interface AccountSocialEntry {
+  handle: string;
+  url: string;
+}
+
+/** A Gizlet account that may stand behind a leaderboard row. */
 export interface Account {
   user_id: string;
   name: string | null;
@@ -24,10 +40,10 @@ export interface Account {
   /** Set only with GitHub linked; `github_id` is that GitHub account's id. */
   github_login: string | null;
   github_id: string | null;
-  x_login: string | null;
-  x_id: string | null;
-  discord_username: string | null;
-  discord_id: string | null;
+  /** Public HTTPS avatar URL if available. */
+  avatar_url?: string | null;
+  /** Self-declared profile links from `user_social_links`, keyed by platform. */
+  socials: Partial<Record<EditableSocialPlatform, AccountSocialEntry>>;
   /** Its publicly listed hosted gizlets (gizlet.io/<handle>/<slug>). */
   hosted: number;
 }
@@ -43,44 +59,83 @@ export interface FameParts {
 
 export interface RankedEntry {
   rank: number;
-  /** The account's name on the network. */
+  /** The creator's handle on the network (without leading `@`). */
   login: string;
+  /** `@<login>` for direct social mention / promo workflows. */
+  mention: string;
   name: string;
-  /** Its profile on the network. */
+  /** Canonical HTTPS profile URL on the network. */
   url: string;
-  /** Its page on the site. */
+  /** Its page on Gizlet (`/@<handle>` or `/github.com/<login>`). */
   page: string;
+  avatar_url: string | null;
+  /** True for OAuth-verified GitHub accounts; false for self-declared profile links. */
+  verified: boolean;
   gizlets: number;
   fame: number;
 }
 
-export function officialProfile(platform: SocialPlatform, xUrl?: string) {
-  let url = platform === "github" ? GITHUB_URL : platform === "discord" ? DISCORD_URL : "";
-  if (platform === "x") {
-    if (!xUrl) return null;
-    try {
-      const parsed = new URL(xUrl);
-      if (parsed.protocol !== "https:" || !["x.com", "www.x.com", "twitter.com", "www.twitter.com"].includes(parsed.hostname) || parsed.port || parsed.username || parsed.password || parsed.search || parsed.hash || !/^\/[A-Za-z0-9_]{1,15}\/?$/.test(parsed.pathname)) return null;
-      url = `https://x.com${parsed.pathname.replace(/\/$/, "")}`;
-    } catch {
-      return null;
-    }
-  }
-  return { rank: 0, official: true, name: "Gizlet", login: platform === "x" ? new URL(url).pathname.slice(1) : "gizlet", url, page: GIZLET_PAGE };
+export interface OfficialUrlConfig {
+  GIZLET_X_URL?: string;
+  GIZLET_BILIBILI_URL?: string;
+  GIZLET_XIAOHONGSHU_URL?: string;
+  GIZLET_DOUYIN_URL?: string;
+  GIZLET_YOUTUBE_URL?: string;
+  GIZLET_TIKTOK_URL?: string;
+  GIZLET_WEIBO_URL?: string;
 }
 
-/** An account's profile on X or Discord, when it has a valid one. */
-function socialProfile(platform: "x" | "discord", a: Account) {
-  if (platform === "x") return a.x_login && a.x_id && /^[A-Za-z0-9_]{1,15}$/.test(a.x_login) ? { id: a.x_id, login: a.x_login, url: `https://x.com/${a.x_login}` } : null;
-  return a.discord_username && a.discord_id && /^\d{17,20}$/.test(a.discord_id) ? { id: a.discord_id, login: a.discord_username, url: `https://discord.com/users/${a.discord_id}` } : null;
+const OFFICIAL_ENV_KEY: Partial<Record<EditableSocialPlatform, keyof OfficialUrlConfig>> = {
+  x: "GIZLET_X_URL",
+  bilibili: "GIZLET_BILIBILI_URL",
+  xiaohongshu: "GIZLET_XIAOHONGSHU_URL",
+  douyin: "GIZLET_DOUYIN_URL",
+  youtube: "GIZLET_YOUTUBE_URL",
+  tiktok: "GIZLET_TIKTOK_URL",
+  weibo: "GIZLET_WEIBO_URL",
+};
+
+/**
+ * The pinned official Gizlet account on a platform (rank 0), or null when none is configured.
+ * Accepts either a plain URL string (legacy X call sites) or an `OfficialUrlConfig` bag.
+ */
+export function officialProfile(platform: SocialPlatform, config?: string | OfficialUrlConfig) {
+  if (platform === "github") {
+    return { rank: 0, official: true as const, name: "Gizlet", login: "gizlet", url: GITHUB_URL, page: GIZLET_PAGE };
+  }
+  if (platform === "discord") {
+    return { rank: 0, official: true as const, name: "Gizlet", login: "gizlet", url: DISCORD_URL, page: GIZLET_PAGE };
+  }
+  const raw = typeof config === "string"
+    ? (platform === "x" ? config : undefined)
+    : (OFFICIAL_ENV_KEY[platform] ? config?.[OFFICIAL_ENV_KEY[platform]!] : undefined);
+  const parsed = normalizeOfficialPlatformUrl(platform, raw);
+  if (!parsed) return null;
+  return {
+    rank: 0,
+    official: true as const,
+    name: "Gizlet",
+    login: parsed.handle,
+    url: parsed.url,
+    page: GIZLET_PAGE,
+  };
 }
 
 /**
- * A network's leaderboard, the top 20. GitHub: each GitHub login with listed gizlets, its own or its
- * linked account's. X and Discord: each account linked to a Gizlet account with listed gizlets. An
- * entry with a Gizlet account opens its page, /@<handle>; a GitHub login without one, its developer page.
+ * A network's creator leaderboard (top `limit`, default 20, max 100).
+ * - `github`: every GitHub login with publicly listed gizlets (repo or linked hosted), `verified: true`.
+ * - Other 8 platforms: every Gizlet account with listed gizlets that declared that platform in
+ *   `user_social_links`, deduplicated by `user_id` (prevents URL squatting), `verified: false`.
  */
-export function contributorRanking(platform: SocialPlatform, owners: GitHubOwner[], accounts: Account[], fame: FameParts, excludedUrls: string[] = []): RankedEntry[] {
+export function contributorRanking(
+  platform: SocialPlatform,
+  owners: GitHubOwner[],
+  accounts: Account[],
+  fame: FameParts,
+  excludedUrls: string[] = [],
+  limit = 20,
+): RankedEntry[] {
+  const cap = Math.max(1, Math.min(100, Math.floor(limit)));
   const ownerOf = new Map(owners.map((o) => [o.login.toLowerCase(), o]));
   const linkedTo = new Map<string, Account[]>();
   for (const a of accounts) {
@@ -88,14 +143,14 @@ export function contributorRanking(platform: SocialPlatform, owners: GitHubOwner
     const login = a.github_login.toLowerCase();
     linkedTo.set(login, [...(linkedTo.get(login) ?? []), a]);
   }
-  // The account a GitHub login stands for. A login renamed and claimed again can be linked to two
-  // accounts: for a login with gizlets, it is the one whose GitHub id is that developer's.
+  // Rename-safe GitHub owner matching: prefer the account whose numeric GitHub id matches developers.github_id.
   const accountOf = (login: string): Account | undefined => {
     const owner = ownerOf.get(login);
     const linked = linkedTo.get(login) ?? [];
-    return owner ? linked.find((a) => owner.github_id === null || String(owner.github_id) === a.github_id) : (linked.find((a) => a.hosted > 0) ?? linked[0]);
+    return owner
+      ? linked.find((a) => owner.github_id === null || String(owner.github_id) === a.github_id)
+      : (linked.find((a) => a.hosted > 0) ?? linked[0]);
   };
-  // An account's GitHub login, when the account is the one it stands for.
   const loginOf = (a: Account) => {
     const login = a.github_login?.toLowerCase();
     return login && accountOf(login) === a ? login : null;
@@ -106,30 +161,55 @@ export function contributorRanking(platform: SocialPlatform, owners: GitHubOwner
 
   const entries = new Map<string, Omit<RankedEntry, "rank">>();
   if (platform === "github") {
-    const logins = new Set([...ownerOf.keys(), ...accounts.flatMap((a) => (a.hosted > 0 && a.github_login ? [a.github_login.toLowerCase()] : []))]);
+    const logins = new Set([
+      ...ownerOf.keys(),
+      ...accounts.flatMap((a) => (a.hosted > 0 && a.github_login ? [a.github_login.toLowerCase()] : [])),
+    ]);
     for (const login of logins) {
       const owner = ownerOf.get(login);
       const account = accountOf(login);
       const gizlets = (owner?.gizlets ?? 0) + (account?.hosted ?? 0);
       if (!gizlets) continue;
-      entries.set(login, { login, name: owner?.name || account?.name || login, url: `https://github.com/${login}`, page: pageOf(account, login), gizlets, fame: works(login) + own(account) });
+      entries.set(login, {
+        login,
+        mention: `@${login}`,
+        name: owner?.name || account?.name || login,
+        url: `https://github.com/${login}`,
+        page: pageOf(account, login),
+        avatar_url: owner?.avatar_url ?? account?.avatar_url ?? null,
+        verified: true,
+        gizlets,
+        fame: works(login) + own(account),
+      });
     }
   } else {
     for (const a of accounts) {
-      const profile = socialProfile(platform, a);
-      if (!profile || entries.has(profile.id)) continue;
+      const profile = a.socials?.[platform];
+      if (!profile || !profile.handle || !profile.url || !profile.url.startsWith("https://")) continue;
+      if (entries.has(a.user_id)) continue;
       const login = loginOf(a);
       const owner = login ? ownerOf.get(login) : undefined;
       const gizlets = (owner?.gizlets ?? 0) + a.hosted;
       if (!gizlets) continue;
-      entries.set(profile.id, { login: profile.login, name: owner?.name || a.name || profile.login, url: profile.url, page: pageOf(a, login), gizlets, fame: works(login) + own(a) });
+      entries.set(a.user_id, {
+        login: profile.handle,
+        mention: `@${profile.handle}`,
+        name: owner?.name || a.name || profile.handle,
+        url: profile.url,
+        page: pageOf(a, login),
+        avatar_url: owner?.avatar_url ?? a.avatar_url ?? null,
+        verified: false,
+        gizlets,
+        fame: works(login) + own(a),
+      });
     }
   }
+
   const excluded = new Set(excludedUrls.map((url) => url.toLowerCase().replace(/\/$/, "")));
   return [...entries.values()]
     .filter((entry) => !excluded.has(entry.url.toLowerCase().replace(/\/$/, "")))
     .sort((left, right) => right.fame - left.fame || right.gizlets - left.gizlets || left.login.toLowerCase().localeCompare(right.login.toLowerCase(), "en"))
-    .slice(0, 20)
+    .slice(0, cap)
     .map((entry, index) => ({ rank: index + 1, ...entry }));
 }
 
@@ -154,15 +234,22 @@ export interface RankedFameUser {
   tier: TierKey | null;
   gizlets: number;
   verified: boolean;
+  avatar_url?: string | null;
+  socials?: PublicSocialLink[];
 }
 
 /**
- * The Gizlet user Fame leaderboard, the top 20 accounts with a public handle and positive Fame:
- * players, hosted-only creators and GitHub-linked creators alike. Each account's Fame matches its
- * /@<handle> card (own + hosted + verified GitHub login works). `thresholds` is the current
- * season's tier thresholds when ranking a season, or null for the all-time leaderboard.
+ * The Gizlet user Fame leaderboard (top `limit`, default 20, max 100) of accounts with a public
+ * handle and positive Fame: players, hosted-only creators and GitHub-linked creators alike.
  */
-export function userFameRanking(owners: GitHubOwner[], accounts: FameUserAccount[], fame: FameParts, thresholds: number[] | null): RankedFameUser[] {
+export function userFameRanking(
+  owners: GitHubOwner[],
+  accounts: FameUserAccount[],
+  fame: FameParts,
+  thresholds: number[] | null,
+  limit = 20,
+): RankedFameUser[] {
+  const cap = Math.max(1, Math.min(100, Math.floor(limit)));
   const ownerOf = new Map(owners.map((o) => [o.login.toLowerCase(), o]));
   const linkedTo = new Map<string, FameUserAccount[]>();
   for (const a of accounts) {
@@ -173,7 +260,9 @@ export function userFameRanking(owners: GitHubOwner[], accounts: FameUserAccount
   const accountOf = (login: string): FameUserAccount | undefined => {
     const owner = ownerOf.get(login);
     const linked = linkedTo.get(login) ?? [];
-    return owner ? linked.find((a) => owner.github_id === null || String(owner.github_id) === a.github_id) : (linked.find((a) => a.hosted > 0) ?? linked[0]);
+    return owner
+      ? linked.find((a) => owner.github_id === null || String(owner.github_id) === a.github_id)
+      : (linked.find((a) => a.hosted > 0) ?? linked[0]);
   };
   const loginOf = (a: FameUserAccount) => {
     const login = a.github_login?.toLowerCase();
@@ -203,11 +292,6 @@ export function userFameRanking(owners: GitHubOwner[], accounts: FameUserAccount
   }
   return rows
     .sort((left, right) => right.fame - left.fame || right.gizlets - left.gizlets || left.handle.toLowerCase().localeCompare(right.handle.toLowerCase(), "en"))
-    .slice(0, 20)
+    .slice(0, cap)
     .map((entry, index) => ({ rank: index + 1, ...entry }));
 }
-
-import { DISCORD_URL, GITHUB_URL, GIZLET_PAGE } from "../public/static/app/ui.js";
-import { TIERS, tierIndex, type TierKey } from "./fame-rules.ts";
-
-export type SocialPlatform = "github" | "x" | "discord";

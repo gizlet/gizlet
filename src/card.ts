@@ -13,6 +13,7 @@ import { CARD_FRAMES, CARD_SIDES, cardImage as storedCardImage, REDRAW_MS, type 
 import { renderDeviceArt } from "./device-art";
 import { readCapped } from "./github";
 import { pgRead, pgWrite, queryOne, toMs } from "./pg";
+import { buildPublicSocials, listUserSocialLinks, type PublicSocialLink } from "./social-profiles";
 
 /** The card's drawing: bump it when fame-card.js draws differently, so cards are drawn again. */
 export const CARD_DESIGN = "2";
@@ -97,6 +98,8 @@ export interface CardData {
   collected: number;
   crafted_downloads: number;
   crafted_likes: number;
+  /** Structured social links (GitHub OAuth + self-declared creator platforms); excluded from PNG hash. */
+  socials: PublicSocialLink[];
   /** Changes whenever anything the card shows does. */
   version: string;
 }
@@ -108,7 +111,7 @@ export async function cardData(env: Env, user: HandleUser, seasonNumber: number 
   const season: SeasonRow | undefined = seasonNumber === null ? current : seasons.find((s) => s.number === seasonNumber && s.started_at <= now);
   if (!season) return null;
   const login = user.githubLogin ?? null;
-  const [stats, avatar, works] = await Promise.all([
+  const [stats, avatar, works, socialRows] = await Promise.all([
     seasonStats(env, season, user.id, login),
     cardAvatar(env, user.id, user.image),
     // Gizlets in its GitHub login's repositories, or hosted by the account.
@@ -120,7 +123,9 @@ export async function cardData(env: Env, user: HandleUser, seasonNumber: number 
        LIMIT 1`,
       [login, user.id],
     ),
+    listUserSocialLinks(pgRead(env), user.id),
   ]);
+  const socials = buildPublicSocials(login, socialRows);
   const thresholds = parseThresholds(season.tiers);
   const ring = ringDays(season, now);
   const next = stats.tier + 1 < TIERS.length ? { ...TIERS[stats.tier + 1]!, minimum: thresholds[stats.tier + 1]! } : null;
@@ -144,9 +149,10 @@ export async function cardData(env: Env, user: HandleUser, seasonNumber: number 
     collected: stats.collected,
     crafted_downloads: stats.crafted_downloads,
     crafted_likes: stats.crafted_likes,
+    socials,
   };
-  // The name is not on the card; the page's title only.
-  const { name: _name, seasons: _seasons, current: _current, ...face } = data;
+  // The name and socials are not drawn on the card PNG; exclude them from the PNG version hash.
+  const { name: _name, seasons: _seasons, current: _current, socials: _socials, ...face } = data;
   return { ...data, version: (await sha256(JSON.stringify({ design: CARD_DESIGN, ...face }))).slice(0, 12) };
 }
 

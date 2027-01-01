@@ -3,12 +3,21 @@
  * website and social accounts. Profiles live in Neon Postgres (`developers`) and refresh daily in
  * the background; avatars are copied into R2 as 128×128 PNGs.
  */
-import { parse } from "./db";
+import { parse, type GizletRow } from "./db";
 import { renderDeviceArt } from "./device-art";
 import type { Env, Waiter } from "./env";
 import { ghFetch, githubProfile, readCapped, type GithubProfile } from "./github";
 import { fromMs, pgRead, pgWrite, queryOne, toMs } from "./pg.ts";
+import { isHostedKey } from "./repo";
 import { LINK_KINDS } from "./schema";
+import {
+  buildPublicSocials,
+  canonicalGithubAccount,
+  hostedCreatorAccount,
+  safeHttpsImage,
+  socialsToLinks,
+  type PublicSocialLink,
+} from "./social-profiles";
 
 const REFRESH_MS = 24 * 60 * 60 * 1000;
 const RETRY_MS = 60 * 60 * 1000;
@@ -46,8 +55,6 @@ const PROFILE_KINDS: readonly { key: string; name: string; hosts?: string[] }[] 
   { key: "facebook", name: "Facebook", hosts: ["facebook.com"] },
   { key: "reddit", name: "Reddit", hosts: ["reddit.com"] },
   { key: "threads", name: "Threads", hosts: ["threads.net", "threads.com"] },
-  { key: "tiktok", name: "TikTok", hosts: ["tiktok.com"] },
-  { key: "douyin", name: "抖音", hosts: ["douyin.com"] },
   { key: "zhihu", name: "知乎", hosts: ["zhihu.com"] },
 ];
 
@@ -107,7 +114,19 @@ export function profileLinks(p: Pick<GithubProfile, "blog" | "twitter_username" 
   return mergeLinks(found.filter((l): l is Link => l !== null)).slice(0, MAX_LINKS);
 }
 
-export type Developer = ReturnType<typeof developerJson>;
+export type Developer = ReturnType<typeof developerJson> & {
+  handle?: string | null;
+  profile_url?: string | null;
+  href?: string;
+  socials?: PublicSocialLink[];
+};
+
+export type ResolvedDeveloper = ReturnType<typeof developerJson> & {
+  handle: string | null;
+  profile_url: string | null;
+  href?: string;
+  socials: PublicSocialLink[];
+};
 
 export function developerJson(env: Env, owner: string, d: DeveloperRow | null, privateRepo = false) {
   const login = d?.login ?? owner;
@@ -124,6 +143,71 @@ export function developerJson(env: Env, owner: string, d: DeveloperRow | null, p
     avatar_url: d?.avatar ? `${avatarBase}/developers/github.com/${login.toLowerCase()}/${d.avatar.split("/").pop()}` : null,
     links: parse<Link[]>(d?.links ?? null, []),
   };
+}
+
+/**
+ * Resolve a GitHub developer's public profile enriched with their linked Gizlet account's
+ * `@handle` and self-declared social links (rename-safe via `developers.github_id`).
+ */
+export async function resolveGithubDeveloper(
+  env: Env,
+  owner: string,
+  ctx?: Waiter,
+  privateRepo = false,
+): Promise<ResolvedDeveloper> {
+  const row = await developerFor(env, owner, ctx);
+  const base = developerJson(env, owner, row, privateRepo);
+  const linked = await canonicalGithubAccount(env, base.login, row?.github_id ?? null);
+  const socials = linked?.socials ?? buildPublicSocials(base.login, []);
+  const handle = linked?.user.handle ?? null;
+  const profileUrl = handle ? `${env.SITE_ORIGIN}/@${handle}` : null;
+  const links = mergeLinks(socialsToLinks(socials), base.links);
+  return {
+    ...base,
+    handle,
+    profile_url: profileUrl,
+    socials,
+    links,
+  };
+}
+
+/**
+ * Unified creator resolution for BOTH `github.com/*` and `gizlet.io/*` gizlets.
+ * Reused by `/api/v1/gizlets/*` (`src/api.ts`) and share/sheet pages (`src/pages.ts`).
+ */
+export async function resolveGizletCreator(
+  env: Env,
+  g: Pick<GizletRow, "repo" | "owner" | "private">,
+  linksFromToml: Record<string, string>,
+  ctx?: Waiter,
+): Promise<{ developer: ResolvedDeveloper; links: Link[] }> {
+  if (!isHostedKey(g.repo)) {
+    const developer = await resolveGithubDeveloper(env, g.owner, ctx, Boolean(g.private));
+    return { developer, links: mergeLinks(gizletLinks(linksFromToml), developer.links) };
+  }
+  const hosted = await hostedCreatorAccount(env, g.repo);
+  const handle = hosted?.user?.handle ?? g.owner;
+  const githubLogin = hosted?.user?.github_login ?? null;
+  const socials = hosted?.socials ?? buildPublicSocials(null, []);
+  const devLinks = socialsToLinks(socials);
+  const profileUrl = `${env.SITE_ORIGIN}/@${handle}`;
+  const developer: ResolvedDeveloper = {
+    login: handle,
+    kind: "user",
+    name: hosted?.user?.name || null,
+    bio: null,
+    location: null,
+    followers: null,
+    github_url: githubLogin ? `https://github.com/${githubLogin}` : (null as unknown as string),
+    page_url: profileUrl,
+    profile_url: profileUrl,
+    href: `/@${handle}`,
+    handle,
+    avatar_url: safeHttpsImage(hosted?.user?.image),
+    socials,
+    links: devLinks,
+  };
+  return { developer, links: mergeLinks(gizletLinks(linksFromToml), devLinks) };
 }
 
 export async function getDeveloper(env: Env, login: string, strong = false): Promise<DeveloperRow | null> {

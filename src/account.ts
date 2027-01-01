@@ -5,6 +5,7 @@
  * The page is public/static/app/views/account.js; the API (src/api.ts) serves the same data under /v1/me.
  */
 import type { Pool } from "pg";
+import { activeSignInProviders } from "./auth";
 import { cardData, cardUrl, type CardData } from "./card";
 import { cloudSummary } from "./cloud";
 import { connectionDate } from "./openrouter";
@@ -23,6 +24,7 @@ import { getHosted, hostedState, repoManageState, type HostedRow } from "./hoste
 import { adoptRepositoryId, currentLinks, minLengthOf, shortUrl } from "./links";
 import { card } from "./pages";
 import { isHostedKey, pagePath, type RepoRef } from "./repo";
+import { buildPublicSocials, listUserSocialLinks, type PublicSocialLink, type UserSocialRow } from "./social-profiles";
 
 /** The Better Auth user with our fields (src/auth.ts). */
 export interface AccountUser {
@@ -32,8 +34,6 @@ export interface AccountUser {
   emailVerified: boolean;
   image?: string | null;
   githubLogin?: string | null;
-  xLogin?: string | null;
-  discordUsername?: string | null;
   linkMinLength?: number | null;
   /** The account's page and card, gizlet.io/@<handle> (src/handles.ts). */
   handle?: string | null;
@@ -56,11 +56,17 @@ export async function githubAccount(pool: Pool, userId: string): Promise<{ token
   return a?.accessToken ? { token: a.accessToken, githubId: a.accountId } : null;
 }
 
-/** Sign-in methods and the Better Auth account ids, which unlinking needs. */
-export async function signInMethods(pool: Pool, userId: string) {
-  const { rows } = await pool.query<{ id: string; providerId: string; accountId: string }>(
-    `SELECT id, "providerId", "accountId" FROM account WHERE "userId"=$1 ORDER BY "createdAt"`, [userId],
-  );
+/** Active sign-in methods and the Better Auth account ids, which unlinking needs. */
+export async function signInMethods(pool: Pool, userId: string, activeProviders?: readonly string[]) {
+  const { rows } = activeProviders
+    ? await pool.query<{ id: string; providerId: string; accountId: string }>(
+        `SELECT id, "providerId", "accountId" FROM account WHERE "userId"=$1 AND "providerId" = ANY($2::text[]) ORDER BY "createdAt"`,
+        [userId, [...activeProviders]],
+      )
+    : await pool.query<{ id: string; providerId: string; accountId: string }>(
+        `SELECT id, "providerId", "accountId" FROM account WHERE "userId"=$1 ORDER BY "createdAt"`,
+        [userId],
+      );
   return rows.map((method) => method.providerId === "credential"
     ? { id: method.id, provider: "email" }
     : { id: method.id, provider: method.providerId, subject: method.accountId });
@@ -444,6 +450,8 @@ export interface AccountData {
   mine: Awaited<ReturnType<typeof myGizlets>>;
   roles: Role[];
   contribution: Awaited<ReturnType<typeof myContributions>>;
+  socials: UserSocialRow[];
+  publicSocials: PublicSocialLink[];
   /** This season's card, its handle (null until it has one) and when it may change again, and the account's history of the last 30 days. */
   fame: { handle: string | null; card: CardData; next_change_at: string | null; history: Awaited<ReturnType<typeof accountHistory>> };
 }
@@ -458,8 +466,8 @@ async function accountFame(env: Env, pool: Pool, user: AccountUser): Promise<Acc
 }
 
 export async function accountData(env: Env, pool: Pool, user: AccountUser): Promise<AccountData> {
-  const [methods, wants, devices, cloud, gateways, mine, role, contribution, openrouter, fame] = await Promise.all([
-    signInMethods(pool, user.id),
+  const [methods, wants, devices, cloud, gateways, mine, role, contribution, openrouter, fame, socials] = await Promise.all([
+    signInMethods(pool, user.id, activeSignInProviders(env)),
     myWants(env, user.id),
     myDevices(pool, user.id),
     cloudSummary(env, pool, user.id),
@@ -469,15 +477,18 @@ export async function accountData(env: Env, pool: Pool, user: AccountUser): Prom
     myContributions(env, user),
     connectionDate(pool, user.id),
     accountFame(env, pool, user),
+    listUserSocialLinks(pool, user.id),
   ]);
-  return { user, methods, wants, devices, cloud, gateways, mine, roles: role, contribution, openrouter, fame };
+  const publicSocials = buildPublicSocials(user.githubLogin ?? null, socials);
+  return { user, methods, wants, devices, cloud, gateways, mine, roles: role, contribution, openrouter, fame, socials, publicSocials };
 }
 
 /** The account page's data (public/static/app/views/account.js), as JSON: art sized for the web, dates as strings. */
 export function accountPageData(env: Env, d: AccountData, githubEnabled: boolean) {
   const { user, mine } = d;
   return {
-    user: { id: user.id, name: user.name, email: user.email, emailVerified: user.emailVerified, image: user.image ?? null, x_login: user.xLogin ?? null, discord_username: user.discordUsername ?? null, createdAt: new Date(user.createdAt).toISOString() },
+    user: { id: user.id, name: user.name, email: user.email, emailVerified: user.emailVerified, image: user.image ?? null, createdAt: new Date(user.createdAt).toISOString() },
+    socials: d.socials,
     contribution: d.contribution,
     openrouter: d.openrouter?.toISOString() ?? null,
     fame: { ...d.fame, page_url: d.fame.handle ? cardUrl(env.SITE_ORIGIN, d.fame.handle, {}) : null },

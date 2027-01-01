@@ -27,9 +27,75 @@ jsonpath "$.official" == null
 jsonpath "$.contributors" exists
 
 GET {{base}}/api/v1/social/contributors/youtube
+HTTP 200
+[Asserts]
+header "cache-control" == "no-store"
+jsonpath "$.platform" == "youtube"
+jsonpath "$.contributors" exists
+
+GET {{base}}/api/v1/social/contributors/bilibili
+HTTP 200
+[Asserts]
+header "cache-control" == "no-store"
+jsonpath "$.platform" == "bilibili"
+jsonpath "$.contributors" exists
+
+GET {{base}}/api/v1/social/contributors/xiaohongshu
+HTTP 200
+[Asserts]
+jsonpath "$.platform" == "xiaohongshu"
+jsonpath "$.contributors" exists
+
+GET {{base}}/api/v1/social/contributors/douyin
+HTTP 200
+[Asserts]
+jsonpath "$.platform" == "douyin"
+jsonpath "$.contributors" exists
+
+GET {{base}}/api/v1/social/contributors/tiktok
+HTTP 200
+[Asserts]
+jsonpath "$.platform" == "tiktok"
+jsonpath "$.contributors" exists
+
+GET {{base}}/api/v1/social/contributors/weibo
+HTTP 200
+[Asserts]
+jsonpath "$.platform" == "weibo"
+jsonpath "$.contributors" exists
+
+GET {{base}}/api/v1/social/contributors/invalid
 HTTP 400
 [Asserts]
 jsonpath "$.error.code" == "bad_request"
+
+GET {{base}}/fame?lang=en
+HTTP 200
+[Asserts]
+header "content-type" contains "text/html"
+xpath "string(//main/@data-view)" == "leaderboard"
+body contains "lb-theme-all"
+body contains "/fame/bilibili"
+body contains "/fame/xiaohongshu"
+body contains "/fame/douyin"
+
+GET {{base}}/fame/bilibili?lang=zh-CN
+HTTP 200
+[Asserts]
+header "content-type" contains "text/html"
+xpath "string(//main/@data-view)" == "leaderboard"
+body contains "lb-theme-bilibili"
+
+GET {{base}}/fame/invalid
+HTTP 404
+
+GET {{base}}/_data/zh-CN/fame/weibo
+HTTP 200
+[Asserts]
+jsonpath "$.view" == "leaderboard"
+jsonpath "$.data.platform" == "weibo"
+jsonpath "$.data.scope" == "season"
+jsonpath "$.data.contributors" exists
 
 GET {{base}}/api/v1/fame/leaderboard
 HTTP 200

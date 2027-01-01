@@ -29,9 +29,11 @@ import { MAX_THEMES, patternRule, THEME_FILE, THEME_VERSION, themeCss } from "./
 import { DEFAULT_LOCALE, LOCALES, matchLocale, MESSAGES, requestLocale, type Locale } from "./i18n";
 import { ensureGizlet } from "./registry";
 import { currentLink, LINK_MAX, LINK_MIN, resolveLink, shortLinkIn } from "./links";
-import { cardPageData, developerData, dmcaData, exploreData, gizletData, homeData, qualityReportData, sheetData } from "./pages";
+import { cardPageData, developerData, dmcaData, exploreData, gizletData, homeData, leaderboardData, qualityReportData, sheetData } from "./pages";
 import { HOSTED_HOST, hostedRef, pagePath, parseRepoAddress, refOfKey, repoRef, type RepoRef } from "./repo";
 import { shopRegions } from "./shop";
+import { isSocialPlatform, type SocialPlatform } from "./social-profiles";
+import type { RankingScope } from "./contributors";
 import { siteVersion } from "./version";
 import { WEB_TARGET } from "./check";
 import { playerPage } from "./player-page";
@@ -276,6 +278,21 @@ site.get("/install/:id", async (c) => {
   return respond(c, "handheld", data);
 });
 
+/** Standalone Gizlet Fame overall leaderboard (/fame) and per-social-platform themed leaderboards (/fame/:platform). */
+site.get("/fame", async (c) => {
+  const scope: RankingScope = c.req.query("scope") === "total" ? "total" : "season";
+  c.header("cache-control", "no-cache");
+  return withAuth(c, async ({ pool }) => respond(c, "leaderboard", await leaderboardData(c.env, pool, "all", scope)));
+});
+
+site.get("/fame/:platform", async (c) => {
+  const platform = c.req.param("platform").toLowerCase();
+  if (!isSocialPlatform(platform)) return notFound(c);
+  const scope: RankingScope = c.req.query("scope") === "total" ? "total" : "season";
+  c.header("cache-control", "no-cache");
+  return withAuth(c, async ({ pool }) => respond(c, "leaderboard", await leaderboardData(c.env, pool, platform as SocialPlatform, scope)));
+});
+
 /** Create: five steps from an AI buddy to a game or app on a handheld (views/create.js). */
 site.get("/create", (c) => respond(c, "create", {}));
 
@@ -288,7 +305,7 @@ site.get("/login", (c) => {
   const forDevice = isDeviceNext(c.req.query("next"));
   if (forDevice) c.header("cache-control", "no-store");
   return respond(c, "login", {
-    github: Boolean(c.env.GITHUB_CLIENT_ID),
+    github: Boolean(c.env.GITHUB_CLIENT_ID && c.env.GITHUB_CLIENT_SECRET),
     x: Boolean(c.env.X_CLIENT_ID && c.env.X_CLIENT_SECRET),
     discord: Boolean(c.env.DISCORD_CLIENT_ID && c.env.DISCORD_CLIENT_SECRET),
     forDevice,

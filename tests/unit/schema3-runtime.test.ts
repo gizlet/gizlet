@@ -1213,7 +1213,8 @@ test("platform NULL defaults to native on all kind = app, exploreFacets/exploreD
       const acctHtml = String(
         renderAccount(
           {
-            user: { name: "Org", email: "org@example.test", emailVerified: true, image: null, x_login: null, discord_username: null, createdAt: "2026-01-01T00:00:00.000Z" },
+            user: { name: "Org", email: "org@example.test", emailVerified: true, image: null, createdAt: "2026-01-01T00:00:00.000Z" },
+            socials: [],
             contribution: { gizlets: 3, fame: 0 },
             openrouter: null,
             fame: { handle: "org", card: { fame: 0, season: 1, tier: { key: "graphite" }, next: { key: "bronze", minimum: 100 } }, next_change_at: null, history: { events: [] } },
@@ -1233,8 +1234,6 @@ test("platform NULL defaults to native on all kind = app, exploreFacets/exploreD
             },
             host: "gizlet.io",
             githubEnabled: true,
-            xEnabled: false,
-            discordEnabled: false,
             staff: { roles: [], me: "u1" },
           },
           { t, lang },

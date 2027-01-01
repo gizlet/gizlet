@@ -69,13 +69,21 @@ export interface Env {
   GITHUB_CLIENT_ID?: string;
   GITHUB_CLIENT_SECRET?: string;
   GITHUB_OAUTH_MIRRORS?: string;
+  /** Optional legacy X/Discord OAuth credentials (sign-in only for pre-existing accounts; new linking is disabled). */
   X_CLIENT_ID?: string;
   X_CLIENT_SECRET?: string;
   X_OAUTH_MIRRORS?: string;
-  GIZLET_X_URL?: string;
   DISCORD_CLIENT_ID?: string;
   DISCORD_CLIENT_SECRET?: string;
   DISCORD_OAUTH_MIRRORS?: string;
+  /** Optional official Gizlet profile URLs pinned at rank 0 on each platform's leaderboard. */
+  GIZLET_X_URL?: string;
+  GIZLET_BILIBILI_URL?: string;
+  GIZLET_XIAOHONGSHU_URL?: string;
+  GIZLET_DOUYIN_URL?: string;
+  GIZLET_YOUTUBE_URL?: string;
+  GIZLET_TIKTOK_URL?: string;
+  GIZLET_WEIBO_URL?: string;
   /** Account emails (Cloudflare Email Sending), from MAIL_FROM. Local runs log them instead. */
   MAIL?: SendEmail;
   MAIL_FROM: string;

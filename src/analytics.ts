@@ -96,7 +96,7 @@ function normalizeAccountTarget(pathname: string): string {
   const rest = pathname.slice("/api/v1/me".length).replace(/^\/+|\/+$/g, "");
   if (!rest) return "me";
   const first = rest.split("/")[0]!;
-  if (["devices", "api-keys", "deletion", "input", "handle", "gizlets", "wants", "github", "openrouter", "likes", "bookmarks", "comments", "helpful"].includes(first)) {
+  if (["devices", "api-keys", "deletion", "input", "handle", "gizlets", "wants", "github", "openrouter", "likes", "bookmarks", "comments", "helpful", "socials"].includes(first)) {
     return `me/${first}`;
   }
   return "me/other";

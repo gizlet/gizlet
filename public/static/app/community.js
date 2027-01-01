@@ -3,6 +3,7 @@
 // liking, commenting and signing in; behaviors/rating.js, rating.
 import { html } from "./html.js";
 import { day, plural } from "./text.js";
+import { isSocialPlatform, socialIcon } from "./social-platforms.js";
 import { icon, pageOf } from "./ui.js";
 
 const LINK_ICONS = {
@@ -32,7 +33,7 @@ const LINK_ICONS = {
   zhihu: "chat-circle",
 };
 
-export const linkIcon = (kind) => icon(LINK_ICONS[kind] ?? "link");
+export const linkIcon = (kind) => (isSocialPlatform(kind) ? socialIcon(kind) : icon(LINK_ICONS[kind] ?? "link"));
 
 export const devName = (d) => d.name ?? d.login;
 

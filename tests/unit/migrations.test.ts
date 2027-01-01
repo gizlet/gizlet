@@ -333,12 +333,18 @@ test("schema check constraints, Schema 5 defaults, and cross-domain user FK casc
       INSERT INTO bookmarks (user_id, repo, created_at) VALUES ('u-del', 'github.com/o/app', now());
       INSERT INTO wants (handheld, user_id, created_at) VALUES ('r36s', 'u-del', now());
       INSERT INTO input_mappings (user_id, mapping, updated_at) VALUES ('u-del', '{}'::jsonb, now());
+      INSERT INTO user_social_links (user_id, platform, handle, url) VALUES ('u-del', 'bilibili', 'UP', 'https://space.bilibili.com/123');
       INSERT INTO comments (repo, user_id, author_name, body, created_at) VALUES ('github.com/o/app', 'u-del', 'U', 'hi', now());
       INSERT INTO hosted_gizlets (repo, owner_user_id, owner, slug, app_id, name, repository_id, version, created_at)
         VALUES ('gizlet.io/u-del/app', 'u-del', 'u-del', 'app', 'io.gizlet.app', 'App', 900001, '1.0.0', now());
     `);
+    // CHECK constraints on user_social_links reject unknown platform, http:// URL, and empty handle.
+    await assert.rejects(db.pool.query("INSERT INTO user_social_links (user_id, platform, handle, url) VALUES ('u-del', 'myspace', 'u', 'https://myspace.com/u')"));
+    await assert.rejects(db.pool.query("INSERT INTO user_social_links (user_id, platform, handle, url) VALUES ('u-del', 'x', 'u', 'http://x.com/u')"));
+    await assert.rejects(db.pool.query("INSERT INTO user_social_links (user_id, platform, handle, url) VALUES ('u-del', 'x', '', 'https://x.com/u')"));
+
     await db.pool.query(`DELETE FROM "user" WHERE id = 'u-del'`);
-    for (const table of ["likes", "bookmarks", "wants", "input_mappings"]) {
+    for (const table of ["likes", "bookmarks", "wants", "input_mappings", "user_social_links"]) {
       assert.equal(Number((await db.pool.query<{ n: number }>(`SELECT count(*) AS n FROM ${table} WHERE user_id = 'u-del'`)).rows[0]!.n), 0, table);
     }
     assert.equal((await db.pool.query<{ user_id: string | null }>("SELECT user_id FROM comments WHERE repo = 'github.com/o/app'")).rows[0]!.user_id, null);

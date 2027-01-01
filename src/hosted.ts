@@ -319,7 +319,7 @@ export async function inspect(env: Env, text: unknown) {
 
 // --- Creating and listing -----------------------------------------------------------------------
 
-export const mayHost = (u: AccountUser) => Boolean(u.emailVerified || u.githubLogin || u.xLogin || u.discordUsername);
+export const mayHost = (u: AccountUser) => Boolean(u.emailVerified || u.githubLogin);
 
 export async function createHosted(
   env: Env,
@@ -328,7 +328,7 @@ export async function createHosted(
   body: Record<string, unknown> | null,
   opts: { pool?: Pool; allowBindGithub?: boolean; maxHosted?: number } = {},
 ): Promise<HostedRow> {
-  if (!mayHost(user)) throw new HostedProblem(403, "unverified", "confirm your email address, or link GitHub, X or Discord, before creating a hosted gizlet");
+  if (!mayHost(user)) throw new HostedProblem(403, "unverified", "confirm your email address or link GitHub before creating a hosted gizlet");
   const strikes = await strikeStatus(env, ownerKeyForUser(user.id));
   if (strikes.blocked) {
     throw new HostedProblem(403, "repeat_infringer", "this account is suspended under Gizlet's repeat-infringer policy");

@@ -1,23 +1,42 @@
 import { expect, markDocument, ready, sameDocument, test } from "./helpers";
 import type { Page } from "@playwright/test";
 
-async function githubSignIn(page: Page, login: string) {
-  await page.goto("/login?next=%2Faccount%23security");
+async function githubSignIn(page: Page, login: string, next = "/account#profile") {
+  await page.goto(`/login?next=${encodeURIComponent(next)}`);
   await ready(page, "login");
   await page.locator("#github").click();
   await page.getByRole("link", { name: `Sign in as ${login}`, exact: true }).click();
   await ready(page, "account");
 }
 
-async function bindX(page: Page) {
-  await page.locator("#tab-security").click();
-  await page.locator(".link-x").click();
-  await page.getByRole("link", { name: "Authorize X as fixturedev", exact: true }).click();
-  await ready(page, "account");
-  await expect(page.locator("#unlink-x")).toBeVisible();
+async function setSocial(page: Page, platform: string, url: string, handle?: string) {
+  await page.locator("#tab-profile").click();
+  const fold = page.locator(`#social-fold-${platform}`);
+  if (!(await fold.evaluate((el) => (el as HTMLDetailsElement).open))) {
+    await fold.locator("> summary").click();
+  }
+  const form = fold.locator(`form.social-profile-form[data-platform="${platform}"]`);
+  await form.locator('input[name="url"]').fill(url);
+  if (handle !== undefined) await form.locator('input[name="handle"]').fill(handle);
+  await form.locator('button[type="submit"]').click();
+  await expect(fold).not.toHaveAttribute("open", "");
+  if (handle) await expect(fold.locator("> summary")).toContainText(`@${handle}`);
 }
 
-test("verified X accounts inherit only their GitHub owner's season Fame and lose it on unlink", async ({ page, browser, baseURL, problems }) => {
+async function removeSocial(page: Page, platform: string) {
+  await page.locator("#tab-profile").click();
+  const fold = page.locator(`#social-fold-${platform}`);
+  if (!(await fold.evaluate((el) => (el as HTMLDetailsElement).open))) {
+    await fold.locator("> summary").click();
+  }
+  const removeBtn = fold.locator(`button.social-profile-remove[data-platform="${platform}"]`);
+  if (await removeBtn.isVisible()) {
+    await removeBtn.click();
+    await expect(fold).not.toHaveAttribute("open", "");
+  }
+}
+
+test("self-declared social profiles (Bilibili, Xiaohongshu, Douyin, X, Discord) rank by Fame, show on card & standalone themed pages, and clear on remove", async ({ page, browser, baseURL, problems }) => {
   test.setTimeout(120_000);
   await page.context().setExtraHTTPHeaders({ "cf-connecting-ip": "192.0.2.10" });
   await githubSignIn(page, "fixture-dev");
@@ -33,7 +52,6 @@ test("verified X accounts inherit only their GitHub owner's season Fame and lose
   for (const repo of ["contribution-a", "contribution-b", "contribution-opt-out", "contribution-private"]) {
     expect((await page.request.get(`/api/v1/gizlets/github.com/fixture-dev/${repo}`)).ok()).toBe(true);
     await expect.poll(async () => (await (await page.request.get(`/api/v1/gizlets/github.com/fixture-dev/${repo}/releases/v1.0.0`)).json()).status).toBe("ready");
-    // Listed, so what people do on them earns Fame (src/fame.ts); the opt-out stays out of every list.
     await visibility(repo, repo === "contribution-opt-out" ? "published" : "listed");
   }
   for (const repo of ["contribution-a", "contribution-b"]) {
@@ -57,35 +75,76 @@ test("verified X accounts inherit only their GitHub owner's season Fame and lose
   const total = original.fame + 15;
   await expect.poll(async () => (await board("github")).contributors.find((entry: { login: string }) => entry.login === "fixture-dev")?.fame).toBe(total);
 
+  // Fill Bilibili (with share text), Xiaohongshu, Douyin, X, and Discord in /account#profile.
   await page.reload();
   await ready(page, "account");
-  if (await page.locator("#unlink-x").count()) {
-    await page.locator("#unlink-x").click();
-    await expect(page.locator(".link-x")).toBeVisible();
-  }
-  await bindX(page);
-  expect((await me()).user.x_login).toBe("fixturedev");
-  expect((await me()).contribution).toEqual({ gizlets: 2, fame: total });
-  const xEntry = (await board("x")).contributors.find((entry: { login: string }) => entry.login === "fixturedev");
-  expect(xEntry).toMatchObject({ url: "https://x.com/fixturedev", gizlets: 2, fame: total });
-  // Both boards open the account's own page on the site.
+  await setSocial(page, "bilibili", "欢迎关注 https://space.bilibili.com/946974?spm_id_from=333", "掌机UP主");
+  await setSocial(page, "xiaohongshu", "https://www.xiaohongshu.com/user/profile/5f8a9b0c0000000001001234", "小红书创作者");
+  await setSocial(page, "douyin", "https://www.douyin.com/user/MS4wLjABAAAA_e2e_douyin", "抖音掌机君");
+  await setSocial(page, "x", "https://twitter.com/fixturedev?s=20");
+  await setSocial(page, "discord", "https://discord.com/users/123456789012345678", "fixture.discord");
+
   const handle = (await me()).user.handle;
   expect(handle).toBeTruthy();
-  expect(xEntry.page).toBe(`/@${handle}`);
-  expect((await board("github")).contributors.find((entry: { login: string }) => entry.login === "fixture-dev").page).toBe(`/@${handle}`);
-  expect(xEntry.fame).toBe((await board("github")).contributors.find((entry: { login: string }) => entry.login === "fixture-dev").fame);
-  await page.request.post("/api/v1/auth/update-user", { headers: { origin: baseURL! }, data: { xLogin: "someone_else", githubLogin: "fixture-org" } });
-  expect((await me()).user).toMatchObject({ x_login: "fixturedev", github_login: "fixture-dev" });
+  expect((await me()).contribution).toEqual({ gizlets: 2, fame: total });
 
+  const xEntry = (await board("x")).contributors.find((entry: { login: string }) => entry.login === "fixturedev");
+  expect(xEntry).toMatchObject({ url: "https://x.com/fixturedev", mention: "@fixturedev", verified: false, gizlets: 2, fame: total, page: `/@${handle}` });
+  const biliEntry = (await board("bilibili")).contributors.find((entry: { login: string }) => entry.login === "掌机UP主");
+  expect(biliEntry).toMatchObject({ url: "https://space.bilibili.com/946974", mention: "@掌机UP主", verified: false, gizlets: 2, fame: total, page: `/@${handle}` });
+  const discordEntry = (await board("discord")).contributors.find((entry: { login: string }) => entry.login === "fixture.discord");
+  expect(discordEntry).toMatchObject({ url: "https://discord.com/users/123456789012345678", page: `/@${handle}`, fame: total });
+
+  // Header X dialog shows the saved X profile and links straight to /fame/x.
   await page.locator("header .x-link").click();
-  const dialog = page.getByRole("dialog", { name: "X", exact: true });
-  const row = dialog.locator(".social-links li").filter({ has: page.locator('a.contributor-social[href="https://x.com/fixturedev"]') });
+  const xDialog = page.getByRole("dialog", { name: "X", exact: true });
+  const row = xDialog.locator(".social-links li").filter({ has: page.locator('a.contributor-social[href="https://x.com/fixturedev"]') });
   await expect(row.locator(".contributor-fame b")).toHaveText(String(total));
   await expect(row.locator(".contributor-page")).toHaveAttribute("href", `/@${handle}`);
-  await expect(dialog.locator("h3")).toHaveCount(0);
   await page.keyboard.press("Escape");
 
-  // Taken down, a gizlet stops adding to its developer's Fame: here its listing (+50) and the fan's like (+5).
+  // Header Discord dialog keeps official invite first, followed by personal profile.
+  await page.locator("header .discord-link").click();
+  const discordDialog = page.locator("#discord-dialog");
+  await expect(discordDialog.locator(".contributor-list")).toHaveAttribute("aria-busy", "false");
+  await expect(discordDialog.locator(".social-links .contributor-social").first()).toHaveAttribute("href", "https://discord.gg/G4yxaAPPfa");
+  await expect(discordDialog.locator('a.contributor-social[href="https://discord.com/users/123456789012345678"]')).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  // #fame-dialog switches to Bilibili chip and navigates to standalone /fame/bilibili in place.
+  await markDocument(page);
+  await page.locator("header .fame-link").click();
+  const fameDialog = page.locator("#fame-dialog");
+  await expect(fameDialog.locator(".contributor-list")).toHaveAttribute("aria-busy", "false");
+  await fameDialog.locator('.fame-plat-chip[data-pick-platform="bilibili"]').click();
+  await expect(fameDialog.locator(".contributor-list")).toHaveAttribute("aria-busy", "false");
+  await expect(fameDialog.locator('a.contributor-social[href="https://space.bilibili.com/946974"]')).toBeVisible();
+  await expect(fameDialog.locator("a.fame-board-link")).toHaveAttribute("href", "/fame/bilibili");
+  await fameDialog.locator("a.fame-board-link").click();
+  await ready(page, "leaderboard");
+  expect(await sameDocument(page)).toBe(true);
+  await expect(fameDialog).toBeHidden();
+  await expect(page).toHaveURL(/\/fame\/bilibili$/);
+  await expect(page.locator(".lb-stage.lb-theme-bilibili")).toBeVisible();
+  await expect(page.locator(".lb-stage")).toContainText("掌机UP主");
+
+  // Switch through another standalone themed board (Xiaohongshu & Douyin) via the platform switcher bar.
+  await page.locator('.lb-switcher a[href="/fame/xiaohongshu"]').click();
+  await ready(page, "leaderboard");
+  await expect(page.locator(".lb-stage.lb-theme-xiaohongshu")).toBeVisible();
+  await expect(page.locator(".lb-stage")).toContainText("小红书创作者");
+  await page.locator('.lb-switcher a[href="/fame/douyin"]').click();
+  await ready(page, "leaderboard");
+  await expect(page.locator(".lb-stage.lb-theme-douyin")).toBeVisible();
+  await expect(page.locator(".lb-stage")).toContainText("抖音掌机君");
+
+  // Creator's /@handle card displays their social pills.
+  await page.goto(`/@${handle}`);
+  await ready(page, "card");
+  await expect(page.locator('.card-socials a[href="https://space.bilibili.com/946974"]')).toBeVisible();
+  await expect(page.locator('.card-socials a[href="https://x.com/fixturedev"]')).toBeVisible();
+
+  // Taking down gizlets drops Fame on social boards immediately.
   await visibility("contribution-a", "unpublished");
   expect((await board("x")).contributors.find((entry: { login: string }) => entry.login === "fixturedev")).toMatchObject({ gizlets: 1, fame: total - 55 });
   await visibility("contribution-b", "blocked");
@@ -93,41 +152,17 @@ test("verified X accounts inherit only their GitHub owner's season Fame and lose
   await visibility("contribution-a", "published");
   await visibility("contribution-b", "published");
 
-  const other = await browser.newContext({ baseURL, extraHTTPHeaders: { "cf-connecting-ip": "192.0.2.11" } });
-  try {
-    const otherPage = await other.newPage();
-    await githubSignIn(otherPage, "fixture-loner");
-    await otherPage.locator(".link-x").click();
-    await otherPage.getByRole("link", { name: "Authorize X as fixturedev", exact: true }).click();
-    await ready(otherPage, "account");
-    const otherMe = await (await otherPage.request.get("/api/v1/me")).json();
-    expect(otherMe.user.x_login).toBeNull();
-    expect(otherMe.sign_in_methods).not.toContain("twitter");
-    expect((await me()).user.x_login).toBe("fixturedev");
-  } finally {
-    await other.close();
+  // Removing social links takes them off the boards immediately.
+  await page.goto("/account#profile");
+  await ready(page, "account");
+  for (const platform of ["bilibili", "xiaohongshu", "douyin", "x", "discord"]) {
+    await removeSocial(page, platform);
   }
-
-  await page.locator("#unlink-x").click();
-  await expect(page.locator(".link-x")).toBeVisible();
+  expect((await board("bilibili")).contributors.some((entry: { login: string }) => entry.login === "掌机UP主")).toBe(false);
   expect((await board("x")).contributors.some((entry: { login: string }) => entry.login === "fixturedev")).toBe(false);
-  await bindX(page);
-  await page.locator("#unlink-github").click();
-  await expect(page.locator("#unlink-github")).toHaveCount(0);
-  expect((await me()).contribution).toEqual({ gizlets: 0, fame: 0 });
-  expect((await board("x")).contributors.some((entry: { login: string }) => entry.login === "fixturedev")).toBe(false);
-
-  expect((await page.request.post("/api/v1/auth/sign-out", { headers: { origin: baseURL! }, data: {} })).ok()).toBe(true);
-  await page.goto("/login?next=%2Faccount%23security");
-  await ready(page, "login");
-  await page.locator("#x-login").click();
-  await page.getByRole("link", { name: "Authorize X as fixturedev", exact: true }).click();
-  await ready(page, "account");
-  expect((await me()).user.x_login).toBe("fixturedev");
-  await page.locator(".link-github").last().click();
-  await page.getByRole("link", { name: "Sign in as fixture-dev", exact: true }).click();
-  await ready(page, "account");
-  expect((await board("x")).contributors.find((entry: { login: string }) => entry.login === "fixturedev")?.fame).toBe(total);
+  expect((await board("discord")).contributors.some((entry: { login: string }) => entry.login === "fixture.discord")).toBe(false);
+  expect((await board("discord")).official.url).toBe("https://discord.gg/G4yxaAPPfa");
+  expect(problems).toEqual([]);
 });
 
 test("contributor dialogs recover from failed requests and refresh on reopening", async ({ page, problems }) => {
@@ -183,85 +218,6 @@ test("official entries are pinned before higher-scoring contributors and survive
   await expect(discord.locator(".social-steps")).toBeVisible();
 });
 
-test("Discord binding adds ranked personal profile links after the official server", async ({ page, browser, baseURL, problems }) => {
-  test.setTimeout(120_000);
-  await page.context().setExtraHTTPHeaders({ "cf-connecting-ip": "192.0.2.20" });
-  await githubSignIn(page, "fixture-dev");
-  const me = () => page.request.get("/api/v1/me").then((response) => response.json());
-  const board = () => page.request.get("/api/v1/social/contributors/discord").then((response) => response.json());
-  const bindDiscord = async () => {
-    await page.locator(".link-discord").click();
-    await page.getByRole("link", { name: "Authorize Discord as fixturedev", exact: true }).click();
-    await ready(page, "account");
-    await expect(page.locator("#unlink-discord")).toBeVisible();
-  };
-  for (const repo of ["contribution-a", "contribution-b"]) {
-    await page.request.get(`/api/v1/gizlets/github.com/fixture-dev/${repo}`);
-    await expect.poll(async () => (await (await page.request.get(`/api/v1/gizlets/github.com/fixture-dev/${repo}/releases/v1.0.0`)).json()).status).toBe("ready");
-  }
-  if (await page.locator("#unlink-discord").count()) {
-    await page.locator("#unlink-discord").click();
-    await expect(page.locator(".link-discord")).toBeVisible();
-  }
-  const before = await me();
-  await bindDiscord();
-  const linkedUser = await me();
-  expect(linkedUser.user.email).toBe(before.user.email);
-  expect(linkedUser.user.discord_username).toBe("fixture.discord");
-  const listing = await board();
-  expect(listing.official.url).toBe("https://discord.gg/G4yxaAPPfa");
-  expect(listing.contributors.find((entry: { login: string }) => entry.login === "fixture.discord")).toMatchObject({
-    url: "https://discord.com/users/123456789012345678", page: `/@${linkedUser.user.handle}`, ...linkedUser.contribution,
-  });
-  await page.request.post("/api/v1/auth/update-user", { headers: { origin: baseURL! }, data: { discordUsername: "impostor" } });
-  expect((await me()).user.discord_username).toBe("fixture.discord");
-  await page.locator("header .discord-link").click();
-  const dialog = page.locator("#discord-dialog");
-  await expect(dialog.locator(".contributor-list")).toHaveAttribute("aria-busy", "false");
-  await expect(dialog.locator(".social-links .contributor-social").first()).toHaveAttribute("href", "https://discord.gg/G4yxaAPPfa");
-  await expect(dialog.locator('a.contributor-social[href="https://discord.com/users/123456789012345678"]')).toBeVisible();
-  await page.keyboard.press("Escape");
-
-  const other = await browser.newContext({ baseURL, extraHTTPHeaders: { "cf-connecting-ip": "192.0.2.21" } });
-  try {
-    const otherPage = await other.newPage();
-    await githubSignIn(otherPage, "fixture-loner");
-    await otherPage.locator(".link-discord").click();
-    await otherPage.getByRole("link", { name: "Authorize Discord as fixturedev", exact: true }).click();
-    await ready(otherPage, "account");
-    const otherMe = await (await otherPage.request.get("/api/v1/me")).json();
-    expect(otherMe.user.discord_username).toBeNull();
-    expect(otherMe.sign_in_methods).not.toContain("discord");
-  } finally {
-    await other.close();
-  }
-  await page.locator("#unlink-discord").click();
-  await expect(page.locator(".link-discord")).toBeVisible();
-  expect((await board()).contributors.some((entry: { login: string }) => entry.login === "fixture.discord")).toBe(false);
-  expect((await board()).official.url).toBe("https://discord.gg/G4yxaAPPfa");
-  await bindDiscord();
-  const hadX = await page.locator("#unlink-x").count();
-  if (hadX) {
-    await page.locator("#unlink-x").click();
-    await expect(page.locator(".link-x")).toBeVisible();
-  }
-  await page.locator("#unlink-github").click();
-  await expect(page.locator("#unlink-github")).toHaveCount(0);
-  expect((await board()).contributors.some((entry: { login: string }) => entry.login === "fixture.discord")).toBe(false);
-  expect((await page.request.post("/api/v1/auth/sign-out", { headers: { origin: baseURL! }, data: {} })).ok()).toBe(true);
-  await page.goto("/login?next=%2Faccount%23security");
-  await ready(page, "login");
-  await page.locator("#discord-login").click();
-  await page.getByRole("link", { name: "Authorize Discord as fixturedev", exact: true }).click();
-  await ready(page, "account");
-  expect((await me()).user.discord_username).toBe("fixture.discord");
-  await page.locator(".link-github").last().click();
-  await page.getByRole("link", { name: "Sign in as fixture-dev", exact: true }).click();
-  await ready(page, "account");
-  if (hadX) await bindX(page);
-  expect((await board()).contributors.find((entry: { login: string }) => entry.login === "fixture.discord")?.fame).toBe(linkedUser.contribution.fame);
-});
-
 test("the Fame guide opens in place from each ranked dialog and keeps the chosen language", async ({ page, problems }) => {
   const titles = [
     ["en", "Earn Fame: seasons, cards and the contributor leaderboard"],
@@ -270,7 +226,7 @@ test("the Fame guide opens in place from each ranked dialog and keeps the chosen
     ["ja", "Fame を獲得する：シーズン、カード、貢献ランキング"],
   ];
   for (const [locale, title] of titles) {
-    for (const platform of ["github", "x", "discord"]) {
+    for (const platform of ["github", "x", "discord", "youtube", "tiktok"]) {
       await page.goto(`/?lang=${locale}`);
       await ready(page, "home");
       await markDocument(page);
@@ -429,4 +385,30 @@ test("clicking a Gizlet Fame leaderboard row opens the user's card page in place
   expect(await sameDocument(page)).toBe(true);
   await expect(dialog).toBeHidden();
   await expect(page).toHaveURL(new RegExp(`/@${handle}$`));
+});
+
+test("all 9 standalone themed leaderboards and /fame hub render cleanly with zero horizontal overflow", async ({ page, problems }) => {
+  const routes = [
+    ["/fame", "lb-theme-all"],
+    ["/fame/github", "lb-theme-github"],
+    ["/fame/bilibili", "lb-theme-bilibili"],
+    ["/fame/xiaohongshu", "lb-theme-xiaohongshu"],
+    ["/fame/douyin", "lb-theme-douyin"],
+    ["/fame/x", "lb-theme-x"],
+    ["/fame/youtube", "lb-theme-youtube"],
+    ["/fame/tiktok", "lb-theme-tiktok"],
+    ["/fame/discord", "lb-theme-discord"],
+    ["/fame/weibo", "lb-theme-weibo"],
+  ] as const;
+  for (const width of [1280, 375]) {
+    await page.setViewportSize({ width, height: 800 });
+    for (const [path, themeClass] of routes) {
+      await page.goto(`${path}?lang=zh-CN`);
+      await ready(page, "leaderboard");
+      await expect(page.locator(`.lb-stage.${themeClass}`)).toBeVisible();
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      expect(overflow, `${path} at ${width}px`).toBeLessThanOrEqual(1);
+    }
+  }
+  expect(problems).toEqual([]);
 });

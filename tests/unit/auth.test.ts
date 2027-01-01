@@ -153,78 +153,196 @@ test("the verification link moves to the request's domain, token and all", async
   assert.match(sent[1]!.text, /https:\/\/gizlet\.io\/api\/v1\/auth\/verify-email\?token=t/);
 });
 
-test("X linking uses explicit OAuth and protects the saved handle", async () => {
-  const { authOptions } = await import("../../src/auth.ts");
-  const env = { SITE_ORIGIN: "https://gizlet.io", GITHUB_API: "https://api.github.com", BETTER_AUTH_SECRET: "x", MAIL_FROM: "x" };
-  assert.equal(authOptions(env, {} as never).socialProviders?.twitter, undefined);
-  const queries: { sql: string; values: unknown[] }[] = [];
-  const pool = { query: async (sql: string, values: unknown[]) => { queries.push({ sql, values }); } };
-  const options = authOptions({ ...env, X_CLIENT_ID: "fixture", X_CLIENT_SECRET: "secret" }, pool as never);
-  assert.equal(options.user?.additionalFields?.xLogin?.input, false);
-  assert.equal(options.account?.accountLinking?.disableImplicitLinking, true);
-  const provider = options.socialProviders?.twitter;
-  assert.ok(provider && typeof provider === "object");
-  assert.equal(provider.disableSignUp, true);
-  assert.deepEqual(provider.scope, ["users.read", "tweet.read"]);
-  assert.equal(provider.redirectURI, "https://gizlet.io/api/v1/auth/callback/twitter");
-  await provider.mapProfileToUser!({ data: { id: "123", username: "creator_x", name: "Creator" } });
-  const created = options.databaseHooks!.account!.create!.after!;
-  await created({ providerId: "twitter", accountId: "different", userId: "user" } as never, null);
-  assert.equal(queries.length, 0);
-  await created({ providerId: "twitter", accountId: "123", userId: "user" } as never, null);
-  assert.deepEqual(queries[0]!.values, ["creator_x", "user"]);
-  assert.match(queries[0]!.sql, /SET "xLogin"/);
-  await options.databaseHooks!.account!.delete!.after!({ providerId: "twitter", userId: "user" } as never, null);
-  assert.match(queries[1]!.sql, /"xLogin" = NULL/);
-});
+test("legacy X/Discord sign-in stays opt-in with disableSignUp, blocks new link-social, and guards unlink against disabled rows", async () => {
+  const { betterAuth } = await import("better-auth");
+  const { activeSignInProviders, authOptions, devGithubUrl } = await import("../../src/auth.ts");
+  const { createTestPg } = await import("./pg-test.ts");
 
-test("X fixture redirects are limited to local development", async () => {
-  const { devGithubUrl } = await import("../../src/auth.ts");
-  const env = { GITHUB_WEB: "http://localhost:1234", GITHUB_API: "http://localhost:1234", DEV_HOST_OVERRIDE: "1" };
-  assert.equal(devGithubUrl(env, "https://x.com/i/oauth2/authorize?state=x"), "http://localhost:1234/x/i/oauth2/authorize?state=x");
-  assert.equal(devGithubUrl(env, "https://api.x.com/2/users/me"), "http://localhost:1234/x/2/users/me");
-  for (const url of ["https://x.com/i/oauth2/authorize", "https://api.x.com/2/users/me"]) {
-    assert.equal(devGithubUrl({ ...env, DEV_HOST_OVERRIDE: "0" }, url), url);
+  // 1. Default deployment (no X/Discord credentials): only GitHub OAuth is registered.
+  const baseEnv = {
+    SITE_ORIGIN: "https://gizlet.io",
+    GITHUB_API: "https://api.github.com",
+    BETTER_AUTH_SECRET: "a-sufficiently-long-test-secret-0123456789",
+    MAIL_FROM: "Gizlet <hello@gizlet.io>",
+    GITHUB_CLIENT_ID: "gh-id",
+    GITHUB_CLIENT_SECRET: "gh-secret",
+  };
+  const baseOpts = authOptions(baseEnv, {} as never);
+  assert.equal(baseOpts.socialProviders?.twitter, undefined);
+  assert.equal(baseOpts.socialProviders?.discord, undefined);
+  assert.deepEqual(baseOpts.account?.accountLinking?.trustedProviders, ["github"]);
+  assert.deepEqual(activeSignInProviders(baseEnv), ["credential", "github"]);
+  assert.equal(
+    devGithubUrl({ GITHUB_WEB: "http://localhost:1234", GITHUB_API: "http://localhost:1234", DEV_HOST_OVERRIDE: "1" }, "https://github.com/login/oauth/authorize"),
+    "http://localhost:1234/login/oauth/authorize",
+  );
+
+  // 2. Deployment with legacy X/Discord credentials: existing-account sign-in works (`disableSignUp: true`),
+  //    but new OAuth linking via `/link-social` is rejected.
+  const legacyEnv = {
+    ...baseEnv,
+    X_CLIENT_ID: "x-id",
+    X_CLIENT_SECRET: "x-secret",
+    DISCORD_CLIENT_ID: "dc-id",
+    DISCORD_CLIENT_SECRET: "dc-secret",
+  };
+  const legacyOpts = authOptions(legacyEnv, {} as never);
+  assert.equal(legacyOpts.socialProviders?.twitter?.disableSignUp, true);
+  assert.equal(legacyOpts.socialProviders?.discord?.disableSignUp, true);
+  assert.deepEqual(activeSignInProviders(legacyEnv), ["credential", "github", "twitter", "discord"]);
+
+  // 3. Live PGlite checks: disabled twitter/discord rows cannot satisfy last-account unlink checks,
+  //    and /link-social blocks twitter/discord even when legacy credentials are set.
+  const db = await createTestPg();
+  try {
+    const { pool } = db;
+    const now = new Date();
+    await pool.query(
+      `INSERT INTO "user" (id, name, email, "emailVerified", "githubLogin", "createdAt", "updatedAt")
+       VALUES ('u-guard', 'Guard User', 'guard@example.test', true, 'guardgh', $1, $1)`,
+      [now],
+    );
+    await pool.query(
+      `INSERT INTO account (id, "accountId", "providerId", "userId", "createdAt", "updatedAt")
+       VALUES ('acc-gh', '7001', 'github', 'u-guard', $1, $1),
+              ('acc-tw', 'x-99', 'twitter', 'u-guard', $1, $1)`,
+      [now],
+    );
+    await pool.query(
+      `INSERT INTO session (id, token, "userId", "expiresAt", "createdAt", "updatedAt")
+       VALUES ('sess-guard', 'guard-session-token-123456', 'u-guard', $1, $2, $2)`,
+      [new Date(Date.now() + 86_400_000), now],
+    );
+
+    // Without X credentials, twitter is disabled: signInMethods omits it and unlinking GitHub is rejected.
+    const { rows: activeRows } = await pool.query<{ providerId: string }>(
+      `SELECT "providerId" FROM account WHERE "userId" = 'u-guard' AND "providerId" = ANY($1::text[])`,
+      [activeSignInProviders(baseEnv)],
+    );
+    assert.deepEqual(activeRows.map((r) => r.providerId), ["github"]);
+
+    const authNoLegacy = betterAuth(authOptions(baseEnv, pool));
+    const unlinkDenied = await authNoLegacy.handler(
+      new Request("https://gizlet.io/api/v1/auth/unlink-account", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          origin: "https://gizlet.io",
+          authorization: "Bearer guard-session-token-123456",
+        },
+        body: JSON.stringify({ accountId: "acc-gh" }),
+      }),
+    );
+    assert.equal(unlinkDenied.status, 400);
+    const deniedBody = (await unlinkDenied.json()) as { code?: string };
+    assert.equal(deniedBody.code, "FAILED_TO_UNLINK_LAST_ACCOUNT");
+
+    // Even with legacy credentials enabled, /link-social refuses twitter and discord.
+    const authWithLegacy = betterAuth(authOptions(legacyEnv, pool));
+    for (const provider of ["twitter", "discord"]) {
+      const linkDenied = await authWithLegacy.handler(
+        new Request("https://gizlet.io/api/v1/auth/link-social", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            origin: "https://gizlet.io",
+            authorization: "Bearer guard-session-token-123456",
+          },
+          body: JSON.stringify({ provider, callbackURL: "/account#security" }),
+        }),
+      );
+      assert.equal(linkDenied.status, 400, provider);
+      const body = (await linkDenied.json()) as { code?: string };
+      assert.equal(body.code, "PROVIDER_NOT_FOUND", provider);
+    }
+
+    // Once the user adds a real active credential (email password), unlinking GitHub succeeds.
+    await pool.query(
+      `INSERT INTO account (id, "accountId", "providerId", "userId", password, "createdAt", "updatedAt")
+       VALUES ('acc-pw', 'u-guard', 'credential', 'u-guard', 'hashed', $1, $1)`,
+      [now],
+    );
+    const unlinkAllowed = await authNoLegacy.handler(
+      new Request("https://gizlet.io/api/v1/auth/unlink-account", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          origin: "https://gizlet.io",
+          authorization: "Bearer guard-session-token-123456",
+        },
+        body: JSON.stringify({ accountId: "acc-gh" }),
+      }),
+    );
+    assert.equal(unlinkAllowed.status, 200);
+
+    // 4. Callback-level regression test for legacy Discord sign-in (`identify` scope, no email returned):
+    //    existing linked Discord account completes callback with session; unknown Discord user is rejected by disableSignUp.
+    await pool.query(
+      `INSERT INTO "user" (id, name, email, "emailVerified", "createdAt", "updatedAt")
+       VALUES ('u-dc-legacy', 'Legacy Discord', 'legacy-dc@example.test', true, $1, $1)`,
+      [now],
+    );
+    await pool.query(
+      `INSERT INTO account (id, "accountId", "providerId", "userId", "createdAt", "updatedAt")
+       VALUES ('acc-dc-legacy', '123456789012345678', 'discord', 'u-dc-legacy', $1, $1)`,
+      [now],
+    );
+    const prevFetch = globalThis.fetch;
+    let mockDiscordId = "123456789012345678";
+    try {
+      globalThis.fetch = (async (input: RequestInfo | URL) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (url === "https://discord.com/api/oauth2/token") {
+          return new Response(JSON.stringify({ access_token: "dc-access", token_type: "Bearer", expires_in: 3600, scope: "identify" }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          });
+        }
+        if (url === "https://discord.com/api/users/@me" || url === "https://discord.com/api/users/%40me") {
+          // Discord `identify`-only response intentionally omits `email`.
+          return new Response(JSON.stringify({ id: mockDiscordId, username: "legacy.dc", global_name: "Legacy Discord", discriminator: "0", avatar: null }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          });
+        }
+        throw new Error(`unexpected fetch: ${url}`);
+      }) as typeof fetch;
+
+      const runDiscordSignIn = async () => {
+        const start = await authWithLegacy.handler(
+          new Request("https://gizlet.io/api/v1/auth/sign-in/social", {
+            method: "POST",
+            headers: { "content-type": "application/json", origin: "https://gizlet.io" },
+            body: JSON.stringify({ provider: "discord", callbackURL: "/account#security", errorCallbackURL: "/login" }),
+          }),
+        );
+        assert.equal(start.status, 200);
+        const startJson = (await start.json()) as { url: string };
+        const state = new URL(startJson.url).searchParams.get("state")!;
+        const stateCookie = start.headers.getSetCookie().map((c) => c.split(";")[0]).join("; ");
+        return authWithLegacy.handler(
+          new Request(`https://gizlet.io/api/v1/auth/callback/discord?code=test-code&state=${encodeURIComponent(state)}`, {
+            headers: { cookie: stateCookie },
+          }),
+        );
+      };
+
+      const existingRes = await runDiscordSignIn();
+      assert.equal(existingRes.status, 302);
+      assert.equal(existingRes.headers.get("location"), "/account#security");
+      assert.ok(existingRes.headers.getSetCookie().some((c) => c.includes("session_token=")), "legacy Discord sign-in sets session cookie");
+
+      // Unlinked Discord account cannot create a new account (`disableSignUp: true`).
+      mockDiscordId = "987654321098765432";
+      const unknownRes = await runDiscordSignIn();
+      assert.equal(unknownRes.status, 302);
+      assert.match(unknownRes.headers.get("location") ?? "", /error=signup_disabled/);
+    } finally {
+      globalThis.fetch = prevFetch;
+    }
+  } finally {
+    await db.close();
   }
-  const attacker = "https://x.com.evil.test/i/oauth2/authorize";
-  assert.equal(devGithubUrl(env, attacker), attacker);
-});
-
-test("Discord links verified ids without collecting email or allowing handle changes", async () => {
-  const { authOptions } = await import("../../src/auth.ts");
-  const env = { SITE_ORIGIN: "https://gizlet.io", GITHUB_API: "https://api.github.com", BETTER_AUTH_SECRET: "x", MAIL_FROM: "x" };
-  assert.equal(authOptions(env, {} as never).socialProviders?.discord, undefined);
-  const queries: { sql: string; values: unknown[] }[] = [];
-  const options = authOptions({ ...env, DISCORD_CLIENT_ID: "fixture", DISCORD_CLIENT_SECRET: "secret" }, {
-    query: async (sql: string, values: unknown[]) => { queries.push({ sql, values }); },
-  } as never);
-  const provider = options.socialProviders?.discord;
-  assert.ok(provider && typeof provider === "object");
-  assert.deepEqual(provider.scope, ["identify"]);
-  assert.equal(provider.disableDefaultScope, true);
-  assert.equal(provider.disableSignUp, true);
-  assert.equal(options.user?.additionalFields?.discordUsername?.input, false);
-  assert.equal(provider.redirectURI, "https://gizlet.io/api/v1/auth/callback/discord");
-  const profile = { id: "123456789012345678", username: "creator.discord" };
-  const mapped = await provider.mapProfileToUser!(profile as never);
-  assert.deepEqual(mapped, { email: "123456789012345678@discord.placeholder.invalid", emailVerified: false });
-  const created = options.databaseHooks!.account!.create!.after!;
-  await created({ providerId: "discord", accountId: "223456789012345678", userId: "user" } as never, null);
-  assert.equal(queries.length, 0);
-  await created({ providerId: "discord", accountId: profile.id, userId: "user" } as never, null);
-  assert.deepEqual(queries[0]!.values, ["creator.discord", "user"]);
-  await options.databaseHooks!.account!.delete!.after!({ providerId: "discord", userId: "user" } as never, null);
-  assert.match(queries[1]!.sql, /"discordUsername" = NULL/);
-});
-
-test("Discord fixture redirects are limited to local development", async () => {
-  const { devGithubUrl } = await import("../../src/auth.ts");
-  const env = { GITHUB_WEB: "http://localhost:1234", GITHUB_API: "http://localhost:1234", DEV_HOST_OVERRIDE: "1" };
-  const url = "https://discord.com/api/oauth2/authorize?state=fixture";
-  assert.equal(devGithubUrl(env, url), "http://localhost:1234/discord/api/oauth2/authorize?state=fixture");
-  assert.equal(devGithubUrl({ ...env, DEV_HOST_OVERRIDE: "0" }, url), url);
-  const other = "https://discord.com.evil.test/api/oauth2/authorize";
-  assert.equal(devGithubUrl(env, other), other);
 });
 
 test("per-request auth skips runtime schema introspection and tracks background tasks", async () => {
@@ -312,7 +430,7 @@ test("login and reset-password views render forgot-password link and all three r
 
   for (const lang of LOCALES) {
     const t = MESSAGES[lang];
-    const loginHtml = String(loginView.render({ github: true, x: false, discord: false, forDevice: false, dashboardOrigin: "" }, { t, lang }));
+    const loginHtml = String(loginView.render({ github: true, forDevice: false, dashboardOrigin: "" }, { t, lang }));
     assert.match(loginHtml, /id="forgot-password" class="link signin-only" href="\/reset-password"/, lang);
     assert.ok(loginHtml.includes(t.login.forgotPassword), lang);
 

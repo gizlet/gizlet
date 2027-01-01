@@ -43,3 +43,26 @@ jsonpath "$.users" exists
 
 GET https://gizlet.io/api/v1/fame/leaderboard?scope=invalid
 HTTP 400
+
+GET https://gizlet.io/api/v1/social/contributors/bilibili
+HTTP 200
+[Asserts]
+header "cache-control" == "no-store"
+jsonpath "$.platform" == "bilibili"
+jsonpath "$.contributors" exists
+
+GET https://gizlet.io/api/v1/social/contributors/invalid
+HTTP 400
+
+GET https://gizlet.io/fame
+HTTP 200
+[Asserts]
+body contains "lb-theme-all"
+
+GET https://gizlet.io/fame/bilibili
+HTTP 200
+[Asserts]
+body contains "lb-theme-bilibili"
+
+GET https://gizlet.io/fame/invalid
+HTTP 404

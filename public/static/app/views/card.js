@@ -6,6 +6,7 @@ import { html, raw } from "../html.js";
 import { day, fmt, plural } from "../text.js";
 import { gizletStyles } from "../theme.js";
 import { cart, disambiguationContext, empty, icon, pageOf, pill } from "../ui.js";
+import { platformLabel, socialIcon } from "../social-platforms.js";
 
 export const wide = true;
 
@@ -68,6 +69,9 @@ export function render(d, { t, lang }) {
       <p class="kicker">${fmt(c.kicker, { season: card.season })}</p>
       <h1 class="display">@${card.handle}</h1>
       <p class="card-facts">${card.verified ? pill("ok", c.verified, "seal-check") : ""}<span class="card-tier">${tier}</span><span>${plural(lang, c.fame, card.fame)}</span></p>
+      ${card.socials?.length
+        ? html`<ul class="card-socials">${card.socials.map((s) => html`<li><a class="card-social-pill card-social-${s.platform}" href="${s.url}" target="_blank" rel="noopener noreferrer" title="${platformLabel(t, s.platform)}">${socialIcon(s.platform)}<span>${s.mention}</span></a></li>`)}</ul>`
+        : ""}
       ${card.next ? html`<p class="note">${fmt(c.next, { n: number(lang, card.next.minimum - card.fame), tier: c.tiers[card.next.key] })}</p>` : html`<p class="note">${c.top}</p>`}
       <div class="btns card-actions">
         <button type="button" class="btn sun card-flip">${c.flip}</button>

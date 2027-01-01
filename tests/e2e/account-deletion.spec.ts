@@ -104,10 +104,6 @@ test("password deletion revokes other sessions and resets, clears data and frees
   test.setTimeout(120_000);
   const origin = baseURL!;
   const email = "retired@example.test";
-  const social = [
-    { provider: "twitter", button: ".link-x", login: "#x-login", choice: "Authorize X as fixtureother", handle: "fixtureother" },
-    { provider: "discord", button: ".link-discord", login: "#discord-login", choice: "Authorize Discord as fixtureother", handle: "other.discord" },
-  ];
   await page.context().setExtraHTTPHeaders({ "cf-connecting-ip": "192.0.2.83" });
   const user = await register(page, origin, email);
   const second = await browser.newContext({ baseURL, extraHTTPHeaders: { "cf-connecting-ip": "192.0.2.84" } });
@@ -127,6 +123,12 @@ test("password deletion revokes other sessions and resets, clears data and frees
     const profile = await page.request.post("/api/v1/me/cloud/profiles", { data: { name: "Old saves" } });
     expect(profile.status()).toBe(201);
     const profileId = (await profile.json()).id;
+    // Self-declared social profile links are also deleted via CASCADE when the user is deleted.
+    const socialSave = await page.request.put("/api/v1/me/socials/bilibili", {
+      headers: { origin },
+      data: { url: "https://space.bilibili.com/424242", handle: "RetiredBili" },
+    });
+    expect(socialSave.status()).toBe(200);
     const repo = "github.com/fixture-org/rocket-snail";
     const stats = async () => {
       const detail = await (await page.request.get(`/api/v1/gizlets/${repo}`)).json();
@@ -141,15 +143,6 @@ test("password deletion revokes other sessions and resets, clears data and frees
     expect(typeof oldComment).toBe("number");
     expect(await stats()).toEqual(original.map((value) => value + 1));
 
-    for (const network of social) {
-      await authorize(page, network.button, network.choice);
-      await page.locator("#delete-account summary").click();
-      await expect(page.locator("#delete-account")).toContainText(network.handle);
-      await authorize(page, `.deletion-social[data-provider="${network.provider}"]`, network.choice);
-      await expect(page.locator("#delete-permanently")).toBeVisible();
-      await page.locator("#deletion-cancel").click();
-      expect((await me(page)).user.id).toBe(user.id);
-    }
     await page.locator("#delete-account summary").click();
     await page.locator("#deletion-password input").fill("incorrect password");
     await page.locator("#deletion-password button").click();
@@ -168,6 +161,8 @@ test("password deletion revokes other sessions and resets, clears data and frees
     await ready(page, "login");
     expect((await other.request.get("/api/v1/me")).status()).toBe(401);
     expect((await page.request.get("/api/v1/me", { headers: { authorization: `Bearer ${token.access_token}` } })).status()).toBe(401);
+    const biliAfterDelete = await (await page.request.get("/api/v1/social/contributors/bilibili")).json();
+    expect(biliAfterDelete.contributors.some((e: { login: string }) => e.login === "RetiredBili")).toBe(false);
     await expect.poll(async () => (await (await page.request.get(`/api/v1/gizlets/${repo}/comments`)).json()).comments.map((entry: { id: number }) => entry.id)).not.toContain(oldComment);
     await expect.poll(stats).toEqual(original);
     const afterDeletion = await page.request.get(oldResetLink, { maxRedirects: 0 });
@@ -184,15 +179,6 @@ test("password deletion revokes other sessions and resets, clears data and frees
     expect((await other.request.get(`/api/v1/me/cloud/profiles/${profileId}`)).status()).toBe(404);
     const reset = await page.request.post("/api/v1/auth/reset-password", { headers: { origin }, data: { token: oldReset, newPassword: "another long password" } });
     expect((await reset.json()).code).toBe("INVALID_TOKEN");
-    for (const network of social) {
-      await other.locator("#tab-security").click();
-      await authorize(other, network.button, network.choice);
-      await page.goto("/login?next=%2Faccount%23security");
-      await ready(page, "login");
-      await authorize(page, network.login, network.choice);
-      expect((await me(page)).user.id).toBe(survivor.id);
-      await page.request.post("/api/v1/auth/sign-out", { headers: { origin }, data: {} });
-    }
   } finally {
     await second.close();
   }

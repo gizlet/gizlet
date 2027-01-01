@@ -17,7 +17,7 @@ const LINK_ID = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
 
 export const RESERVED = new Set([
   "account", "assets", "blog", "login", "reset-password", "device", "devices", "dmca", "explore", "install", "flash", "open", "os", "static", "status", "favicon",
-  "play", "controllers", "sdk", "shop", "create", "publish", "hosted",
+  "play", "controllers", "sdk", "shop", "create", "publish", "hosted", "fame",
   "about", "admin", "api", "app", "apps", "auth", "browse", "dashboard", "developer", "developers", "dl", "docs",
   "download", "downloads", "gizlet", "gizlets", "github", "help", "home", "legal", "link", "links", "logout", "mail", "me",
   "new", "news", "official", "privacy", "profile", "register", "releases", "search", "security", "settings", "signin",

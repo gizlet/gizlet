@@ -29,7 +29,7 @@ import {
   upsertGatewayEndpoint,
   upsertGatewayPeerEndpoint,
 } from "./gateways";
-import { createAuth, DEVICE_CLIENTS, DEVICE_ID, devGithubUrl, devOutbox, linkOrigin, PUBLISH_CLIENT, PUBLISH_IDLE_MS, siteDomains } from "./auth";
+import { activeSignInProviders, createAuth, DEVICE_CLIENTS, DEVICE_ID, devGithubUrl, devOutbox, linkOrigin, PUBLISH_CLIENT, PUBLISH_IDLE_MS, siteDomains } from "./auth";
 import { resolveClient, withResolvedIp } from "./client-ip.ts";
 import { apiKeyAccount, apiKeyName, apiKeyScopes, apiKeyUser, createApiKey, listApiKeys, personalBearer, revokeApiKey } from "./api-keys";
 import { authorizeQualityRunnerRequest, authorizeVideoPersonalApiKey, timingSafeTokensEqual } from "./quality-auth.ts";
@@ -170,8 +170,19 @@ import {
 import { assertIndexingAllowed, DMCA_EMAIL, listTakedowns, ownerKeyForGithub, recordTakedown, RemovedReleaseError, RepeatInfringerError, TAKEDOWN_KINDS, type TakedownKind } from "./dmca";
 import { resolvePackageRuntimes } from "./runtimes";
 import { checkInstalledUpdates, type InstalledCheckItem } from "./updates";
-import { developerFor, developerJson } from "./developers";
+import { resolveGithubDeveloper, resolveGizletCreator } from "./developers";
 import { fameLeaderboard, myContributions, socialContributors, type RankingScope } from "./contributors";
+import {
+  buildPublicSocials,
+  deleteUserSocialLink,
+  EDITABLE_SOCIAL_PLATFORMS,
+  isEditableSocialPlatform,
+  isSocialPlatform,
+  listUserSocialLinks,
+  SOCIAL_PLATFORMS,
+  upsertUserSocialLink,
+  type SocialPlatform,
+} from "./social-profiles";
 import { deviceView, findCatalogHandheld, findHandheld, handheldCatalog, handheldImage, handheldJson, listHandhelds, needsOsReleases, parseSocGroup, portProgress, SOC_GROUPS, wantCounts } from "./devices";
 import type { Env } from "./env";
 import { appCanManage, canManage, githubUser, NotFound, repositoryIdAt, reader, UpstreamError, UserTokenRejected } from "./github";
@@ -431,14 +442,16 @@ api.get("/api/v1", (c) =>
       "GET|POST /api/v1/me/comments/github.com/{owner}/{repo}",
       "DELETE /api/v1/me/comments/{id}",
       "GET /api/v1/developers/github.com/{owner}",
-      "GET /api/v1/social/contributors/{github|x|discord}?scope=season|total",
-      "GET /api/v1/fame/leaderboard?scope=season|total",
+      "GET /api/v1/social/contributors/{platform}?scope=season|total&limit=",
+      "GET /api/v1/fame/leaderboard?scope=season|total&limit=",
       "GET /api/v1/gizlets/github.com/{owner}/{repo}/history",
       "GET /api/v1/seasons",
       "GET /api/v1/users/{handle}/card?season=",
       "GET /api/v1/me/fame?season=",
       "GET /api/v1/me/fame/history?cursor=",
       "PUT /api/v1/me/handle",
+      "GET /api/v1/me/socials",
+      "PUT|DELETE /api/v1/me/socials/{platform}",
     ],
   }),
 );
@@ -447,20 +460,35 @@ api.get("/api/v1/healthz", async (c) => {
   return c.json({ ok: true }, 200, { "cache-control": "no-store" });
 });
 
+function leaderboardLimit(c: C): number | Response {
+  const raw = c.req.query("limit");
+  if (raw === undefined || raw === "") return 20;
+  if (!/^\d{1,3}$/.test(raw)) return apiError(c, 400, "bad_request", "limit must be an integer between 1 and 100");
+  const n = Number(raw);
+  if (n < 1 || n > 100) return apiError(c, 400, "bad_request", "limit must be an integer between 1 and 100");
+  return n;
+}
+
 api.get("/api/v1/social/contributors/:platform", async (c) => {
   const platform = c.req.param("platform");
-  if (platform !== "github" && platform !== "x" && platform !== "discord") return apiError(c, 400, "bad_request", "platform must be github, x or discord");
+  if (!isSocialPlatform(platform)) {
+    return apiError(c, 400, "bad_request", `platform must be one of ${SOCIAL_PLATFORMS.join(", ")}`);
+  }
   const scope = (c.req.query("scope") ?? "season") as RankingScope;
   if (scope !== "season" && scope !== "total") return apiError(c, 400, "bad_request", "scope must be season or total");
-  // Accounts' own Fame needs their GitHub logins, from Postgres, on every platform.
-  const listing = await withAuth(c, ({ pool }) => socialContributors(c.env, platform, pool, scope));
+  const limit = leaderboardLimit(c);
+  if (limit instanceof Response) return limit;
+  // Accounts' own Fame needs their GitHub logins and social profiles, from Postgres, on every platform.
+  const listing = await withAuth(c, ({ pool }) => socialContributors(c.env, platform as SocialPlatform, pool, scope, limit));
   return c.json({ platform, scope, ...listing }, 200, { "cache-control": "no-store" });
 });
 
 api.get("/api/v1/fame/leaderboard", async (c) => {
   const scope = (c.req.query("scope") ?? "season") as RankingScope;
   if (scope !== "season" && scope !== "total") return apiError(c, 400, "bad_request", "scope must be season or total");
-  const listing = await withAuth(c, ({ pool }) => fameLeaderboard(c.env, pool, scope));
+  const limit = leaderboardLimit(c);
+  if (limit instanceof Response) return limit;
+  const listing = await withAuth(c, ({ pool }) => fameLeaderboard(c.env, pool, scope, { limit }));
   return c.json({ scope, ...listing }, 200, { "cache-control": "no-store" });
 });
 
@@ -1186,8 +1214,9 @@ api.get(`${GIZLET}/releases/:tag/review`, async (c) => {
 api.get(GIZLET, async (c) => {
   const r = await gizletOr404(c);
   if ("error" in r) return r.error;
-  const developer = developerJson(c.env, r.gizlet.owner, await developerFor(c.env, r.gizlet.owner, c.executionCtx), Boolean(r.gizlet.private));
-  return c.json({ ...(await gizletDetail(c.env, r.gizlet)), developer, visibility_reason: shownReason(r.gizlet) });
+  const detail = await gizletDetail(c.env, r.gizlet);
+  const { developer } = await resolveGizletCreator(c.env, r.gizlet, detail.links, c.executionCtx);
+  return c.json({ ...detail, developer, visibility_reason: shownReason(r.gizlet) });
 });
 
 /** A page of the gizlet's comments, newest first, each with its replies. */
@@ -1200,12 +1229,12 @@ api.get(`${GIZLET}/comments`, async (c) => {
   return c.json({ repo: r.gizlet.repo, count: r.gizlet.comment_count, ...page }, 200, { "cache-control": "no-store" });
 });
 
-/** A developer, as GitHub describes them, and their gizlets that have a page. */
+/** A developer, as GitHub describes them (plus linked Gizlet socials), and their gizlets that have a page. */
 api.get("/api/v1/developers/github.com/:owner", async (c) => {
   const owner = c.req.param("owner");
   const rows = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(owner) ? await listGizlets(c.env, { owner, host: "github.com", scope: "developer", sort: "likes", limit: 100, offset: 0 }) : [];
   if (!rows.length) return apiError(c, 404, "not_found", `${owner} has no gizlets`);
-  const developer = developerJson(c.env, rows[0]!.owner, await developerFor(c.env, rows[0]!.owner, c.executionCtx));
+  const developer = await resolveGithubDeveloper(c.env, rows[0]!.owner, c.executionCtx);
   return c.json({ developer, gizlets: rows.map((g) => summary(c.env, g)) });
 });
 
@@ -2176,14 +2205,15 @@ api.post("/api/v1/chat/completions", aiRequest);
 api.post("/api/v1/audio/speech", aiRequest);
 api.post("/api/v1/audio/transcriptions", aiRequest);
 
-/** The signed-in user (session cookie or `Authorization: Bearer <token>`), with linked sign-in methods. */
+/** The signed-in user (session cookie or `Authorization: Bearer <token>`), with linked sign-in methods and social profiles. */
 api.get("/api/v1/me", (c) =>
   signedIn(c, async (u, pool, session) => {
     const handle = await ensureHandle(c.env, pool, { id: u.id, githubLogin: u.githubLogin ?? null, handle: u.handle ?? null });
-    const [accounts, roles, contribution] = await Promise.all([
-      signInMethods(pool, u.id),
+    const [accounts, roles, contribution, socialRows] = await Promise.all([
+      signInMethods(pool, u.id, activeSignInProviders(c.env)),
       rolesOf(pool, { id: u.id, email: u.email, emailVerified: u.emailVerified }, c.env.BOOTSTRAP_ADMINS),
       myContributions(c.env, u),
+      listUserSocialLinks(pool, u.id),
     ]);
     return c.json(
       {
@@ -2194,14 +2224,13 @@ api.get("/api/v1/me", (c) =>
           email_verified: u.emailVerified,
           image: u.image ?? null,
           github_login: u.githubLogin ?? null,
-          x_login: u.xLogin ?? null,
-          discord_username: u.discordUsername ?? null,
           link_min_length: minLengthOf(u.linkMinLength),
           handle,
           page_url: handle ? cardUrl(c.env.SITE_ORIGIN, handle, {}) : null,
           created_at: new Date(u.createdAt).toISOString(),
           roles,
         },
+        socials: buildPublicSocials(u.githubLogin ?? null, socialRows),
         sign_in_methods: accounts.map((a) => a.provider),
         accounts: accounts.map(({ id, provider }) => ({ id, provider })),
         contribution,
@@ -2210,6 +2239,46 @@ api.get("/api/v1/me", (c) =>
       200,
       noStore,
     );
+  }),
+);
+
+/** The signed-in user's creator social links (GitHub OAuth + self-declared platforms). */
+api.get("/api/v1/me/socials", (c) =>
+  signedIn(c, async (u, pool) => {
+    const rows = await listUserSocialLinks(pool, u.id);
+    return c.json({ socials: buildPublicSocials(u.githubLogin ?? null, rows) }, 200, noStore);
+  }),
+);
+
+/** Save or update one self-declared creator social link. Body: {"url": "...", "handle": "..."}. */
+api.put("/api/v1/me/socials/:platform", (c) =>
+  signedIn(c, async (u, pool, session) => {
+    if (cookieMutationOriginBlocked(c, session)) return apiError(c, 403, "invalid_origin", "Use this site to manage your social profiles.");
+    if (notJson(c)) return apiError(c, 400, "bad_request", "send application/json");
+    const platform = c.req.param("platform").toLowerCase();
+    if (!isEditableSocialPlatform(platform)) {
+      return apiError(c, 400, "bad_platform", `platform must be one of ${EDITABLE_SOCIAL_PLATFORMS.join(", ")}`);
+    }
+    const body = await c.req.json<{ url?: unknown; handle?: unknown }>().catch(() => null);
+    if (!body || typeof body !== "object") return apiError(c, 400, "bad_request", 'body must be {"url": "...", "handle": "..."}');
+    const saved = await upsertUserSocialLink(pool, u.id, platform, body);
+    if (!saved.ok) return apiError(c, 400, saved.problem, saved.message);
+    const rows = await listUserSocialLinks(pool, u.id);
+    return c.json({ social: saved.social, socials: buildPublicSocials(u.githubLogin ?? null, rows) }, 200, noStore);
+  }),
+);
+
+/** Remove one self-declared creator social link (idempotent). */
+api.delete("/api/v1/me/socials/:platform", (c) =>
+  signedIn(c, async (u, pool, session) => {
+    if (cookieMutationOriginBlocked(c, session)) return apiError(c, 403, "invalid_origin", "Use this site to manage your social profiles.");
+    const platform = c.req.param("platform").toLowerCase();
+    if (!isEditableSocialPlatform(platform)) {
+      return apiError(c, 400, "bad_platform", `platform must be one of ${EDITABLE_SOCIAL_PLATFORMS.join(", ")}`);
+    }
+    const deleted = await deleteUserSocialLink(pool, u.id, platform);
+    const rows = await listUserSocialLinks(pool, u.id);
+    return c.json({ deleted, socials: buildPublicSocials(u.githubLogin ?? null, rows) }, 200, noStore);
   }),
 );
 
@@ -3155,7 +3224,7 @@ api.delete(LIKE, (c) =>
 // --- Bookmarks (src/bookmarks.ts) -------------------------------------------------------------
 
 /** Browser cookie sessions (not Bearer/device/API-key callers) must carry a matching same-site Origin. */
-function bookmarkOriginBlocked(c: C, session: MeSession | null): boolean {
+function cookieMutationOriginBlocked(c: C, session: MeSession | null): boolean {
   if (c.req.header("authorization") || !session || session.clientId) return false;
   const origin = c.req.header("origin");
   return !origin || (origin !== linkOrigin(c.env, c.req.raw) && origin !== c.env.SITE_ORIGIN);
@@ -3169,7 +3238,7 @@ api.get("/api/v1/me/bookmarks", (c) =>
 /** Merge a browser's local bookmarks into the signed-in account in one atomic transaction. */
 api.post("/api/v1/me/bookmarks/merge", (c) =>
   signedIn(c, async (u, _pool, session) => {
-    if (bookmarkOriginBlocked(c, session)) return apiError(c, 403, "invalid_origin", "Use this site to manage bookmarks.");
+    if (cookieMutationOriginBlocked(c, session)) return apiError(c, 403, "invalid_origin", "Use this site to manage bookmarks.");
     if (notJson(c)) return apiError(c, 400, "bad_request", "send application/json");
     const b = await c.req.json<{ repos?: unknown }>().catch(() => null);
     if (!b || !Array.isArray(b.repos) || b.repos.length > MAX_BOOKMARKS || !b.repos.every((item) => typeof item === "string")) {
@@ -3185,7 +3254,7 @@ const BOOKMARK = `/api/v1/me/bookmarks/${KEY}`;
 /** Save a gizlet privately to the signed-in account (idempotent; does not affect public likes or Fame). */
 api.put(BOOKMARK, (c) =>
   signedIn(c, async (u, _pool, session) => {
-    if (bookmarkOriginBlocked(c, session)) return apiError(c, 403, "invalid_origin", "Use this site to manage bookmarks.");
+    if (cookieMutationOriginBlocked(c, session)) return apiError(c, 403, "invalid_origin", "Use this site to manage bookmarks.");
     const r = await rateable(c);
     if ("error" in r) return r.error;
     if (r.gizlet.kind === "runtime") return apiError(c, 400, "bad_request", "runtimes cannot be bookmarked");
@@ -3203,7 +3272,7 @@ api.put(BOOKMARK, (c) =>
 /** Remove a private bookmark, including for a gizlet that has since been unpublished or blocked. */
 api.delete(BOOKMARK, (c) =>
   signedIn(c, async (u, _pool, session) => {
-    if (bookmarkOriginBlocked(c, session)) return apiError(c, 403, "invalid_origin", "Use this site to manage bookmarks.");
+    if (cookieMutationOriginBlocked(c, session)) return apiError(c, 403, "invalid_origin", "Use this site to manage bookmarks.");
     const r = ref(c);
     if (!r) return apiError(c, 400, "bad_request", "not a GitHub repository");
     await removeBookmark(c.env, u.id, r.key);

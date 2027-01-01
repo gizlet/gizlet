@@ -15,7 +15,7 @@
  * signed in until it signs out, the account page signs it out, or the account is deleted.
  */
 import { betterAuth, type BetterAuthOptions } from "better-auth";
-import { createAuthMiddleware } from "better-auth/api";
+import { APIError, createAuthMiddleware } from "better-auth/api";
 import { bearer } from "better-auth/plugins/bearer";
 import { deviceAuthorization } from "better-auth/plugins/device-authorization";
 import { Pool } from "pg";
@@ -34,14 +34,15 @@ export interface AuthEnv {
   BETTER_AUTH_SECRET: string;
   GITHUB_CLIENT_ID?: string;
   GITHUB_CLIENT_SECRET?: string;
+  /** Trusted mirror domains whose callback URLs are registered in the GitHub OAuth app. */
+  GITHUB_OAUTH_MIRRORS?: string;
+  /** Optional legacy X/Discord OAuth credentials: sign-in only for pre-existing linked accounts. */
   X_CLIENT_ID?: string;
   X_CLIENT_SECRET?: string;
   X_OAUTH_MIRRORS?: string;
   DISCORD_CLIENT_ID?: string;
   DISCORD_CLIENT_SECRET?: string;
   DISCORD_OAUTH_MIRRORS?: string;
-  /** Trusted mirror domains whose callback URLs are registered in the GitHub OAuth app. */
-  GITHUB_OAUTH_MIRRORS?: string;
   /** Cloudflare Email Sending, from MAIL_FROM. */
   MAIL?: SendEmail;
   MAIL_FROM: string;
@@ -195,32 +196,29 @@ async function syncGithubLogin(
     .catch((e: unknown) => console.error("default handle failed", e));
 }
 
-/** Unlinking GitHub unties the account from its repositories and drops the GitHub picture. */
+/**
+ * Sign-in providers currently usable to authenticate in this deployment.
+ * Disabled legacy provider rows (e.g. retired twitter/discord rows when their credentials are not
+ * configured) are excluded from `signInMethods()` and cannot satisfy last-account unlink checks.
+ */
+export function activeSignInProviders(
+  env: Pick<
+    AuthEnv,
+    "GITHUB_CLIENT_ID" | "GITHUB_CLIENT_SECRET" | "X_CLIENT_ID" | "X_CLIENT_SECRET" | "DISCORD_CLIENT_ID" | "DISCORD_CLIENT_SECRET"
+  >,
+): string[] {
+  const providers = ["credential"];
+  if (env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET) providers.push("github");
+  if (env.X_CLIENT_ID && env.X_CLIENT_SECRET) providers.push("twitter");
+  if (env.DISCORD_CLIENT_ID && env.DISCORD_CLIENT_SECRET) providers.push("discord");
+  return providers;
+}
+
+/** Unlinking an OAuth provider clears its mirrored column on `"user"`. */
 async function forgetSocialLogin(pool: Pool, account: { providerId: string; userId: string }): Promise<void> {
   if (account.providerId === "github") await pool.query(`UPDATE "user" SET "githubLogin" = NULL, image = NULL WHERE id = $1`, [account.userId]);
   if (account.providerId === "twitter") await pool.query(`UPDATE "user" SET "xLogin" = NULL WHERE id = $1`, [account.userId]);
   if (account.providerId === "discord") await pool.query(`UPDATE "user" SET "discordUsername" = NULL WHERE id = $1`, [account.userId]);
-}
-
-async function syncXLogin(
-  pool: Pool,
-  account: { providerId: string; accountId: string; userId: string },
-  profile: { data: { id: string; username: string } } | undefined,
-): Promise<void> {
-  if (account.providerId !== "twitter" || !profile || String(profile.data.id) !== account.accountId) return;
-  const login = profile.data.username;
-  if (typeof login !== "string" || !/^[A-Za-z0-9_]{1,15}$/.test(login)) return;
-  await pool.query(`UPDATE "user" SET "xLogin" = $1 WHERE id = $2`, [login, account.userId]);
-}
-
-async function syncDiscordLogin(
-  pool: Pool,
-  account: { providerId: string; accountId: string; userId: string },
-  profile: { id: string; username: string } | undefined,
-): Promise<void> {
-  if (account.providerId !== "discord" || !profile || profile.id !== account.accountId || !/^\d{17,20}$/.test(profile.id)) return;
-  if (typeof profile.username !== "string" || !profile.username.trim() || profile.username.length > 100) return;
-  await pool.query(`UPDATE "user" SET "discordUsername" = $1 WHERE id = $2`, [profile.username, account.userId]);
 }
 
 /**
@@ -229,9 +227,6 @@ async function syncDiscordLogin(
  * authorize page is rewritten the same way (devGithubResponse in src/api.ts).
  */
 export function devGithubUrl(env: Pick<AuthEnv, "GITHUB_WEB" | "GITHUB_API" | "DEV_HOST_OVERRIDE">, url: string): string {
-  if (env.DEV_HOST_OVERRIDE === "1" && env.GITHUB_WEB && url.startsWith("https://x.com/i/oauth2/")) return `${env.GITHUB_WEB}/x${url.slice("https://x.com".length)}`;
-  if (env.DEV_HOST_OVERRIDE === "1" && env.GITHUB_API !== "https://api.github.com" && url.startsWith("https://api.x.com/2/")) return `${env.GITHUB_API}/x${url.slice("https://api.x.com".length)}`;
-  if (env.DEV_HOST_OVERRIDE === "1" && env.GITHUB_API !== "https://api.github.com" && url.startsWith("https://discord.com/api/")) return `${env.GITHUB_API}/discord${url.slice("https://discord.com".length)}`;
   if (env.GITHUB_WEB && url.startsWith("https://github.com/")) return `${env.GITHUB_WEB}/${url.slice("https://github.com/".length)}`;
   if (url.startsWith("https://api.github.com/") && env.GITHUB_API !== "https://api.github.com") return `${env.GITHUB_API}/${url.slice("https://api.github.com/".length)}`;
   return url;
@@ -259,9 +254,8 @@ export function authOptions(
   background?: (promise: Promise<unknown>) => void,
 ): BetterAuthOptions {
   const site = new URL(env.SITE_ORIGIN);
+  const usableProviders = new Set(activeSignInProviders(env));
   let githubProfile: { id: string; login: string; avatar_url: string } | undefined;
-  let xProfile: { data: { id: string; username: string } } | undefined;
-  let discordProfile: { id: string; username: string } | undefined;
   const github: NonNullable<BetterAuthOptions["socialProviders"]>["github"] = env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET
     ? {
         clientId: env.GITHUB_CLIENT_ID,
@@ -274,6 +268,9 @@ export function authOptions(
         },
       }
     : undefined;
+  // Legacy sign-in only: if an environment still carries X or Discord OAuth credentials, preserve
+  // sign-in for pre-existing linked accounts (`disableSignUp: true`), while blocking new links in
+  // `hooks.before` so creator social profiles live in `user_social_links`.
   const twitter: NonNullable<BetterAuthOptions["socialProviders"]>["twitter"] = env.X_CLIENT_ID && env.X_CLIENT_SECRET
     ? {
         clientId: env.X_CLIENT_ID,
@@ -282,10 +279,6 @@ export function authOptions(
         disableSignUp: true,
         disableDefaultScope: true,
         scope: ["users.read", "tweet.read"],
-        mapProfileToUser(profile) {
-          xProfile = profile;
-          return {};
-        },
       }
     : undefined;
   const discord: NonNullable<BetterAuthOptions["socialProviders"]>["discord"] = env.DISCORD_CLIENT_ID && env.DISCORD_CLIENT_SECRET
@@ -299,7 +292,6 @@ export function authOptions(
         prompt: "consent",
         mapProfileToUser(profile) {
           if (!/^\d{17,20}$/.test(profile.id)) throw new Error("Invalid Discord user id");
-          discordProfile = profile;
           return { email: `${profile.id}@discord.placeholder.invalid`, emailVerified: false };
         },
       }
@@ -369,14 +361,17 @@ export function authOptions(
       // Signing in with GitHub never joins an existing account by email: an unverified
       // password account could otherwise capture it. Users link GitHub while signed in.
       // Linking needs a session, so the GitHub account's email may differ from the account's.
-      accountLinking: { enabled: true, disableImplicitLinking: true, trustedProviders: ["github", "twitter", "discord"], allowDifferentEmails: true },
+      accountLinking: {
+        enabled: true,
+        disableImplicitLinking: true,
+        trustedProviders: ["github", ...(twitter ? ["twitter"] : []), ...(discord ? ["discord"] : [])],
+        allowDifferentEmails: true,
+      },
     },
     user: {
       changeEmail: { enabled: true },
       additionalFields: {
         githubLogin: { type: "string", required: false, input: false },
-        xLogin: { type: "string", required: false, input: false },
-        discordUsername: { type: "string", required: false, input: false },
         // The shortest short link (src/links.ts) the account may claim; admins change it.
         linkMinLength: { type: "number", required: false, input: false, defaultValue: DEFAULT_LINK_MIN_LENGTH },
         // The account's page and card, gizlet.io/@<handle> (src/handles.ts), and when it last changed.
@@ -406,9 +401,25 @@ export function authOptions(
     },
     databaseHooks: {
       account: {
-        create: { after: async (a) => { await syncGithubLogin(pool, a, githubProfile); await syncXLogin(pool, a, xProfile); await syncDiscordLogin(pool, a, discordProfile); } },
-        update: { after: async (a) => { await syncGithubLogin(pool, a, githubProfile); await syncXLogin(pool, a, xProfile); await syncDiscordLogin(pool, a, discordProfile); } },
-        delete: { after: async (a) => forgetSocialLogin(pool, a) },
+        create: { after: async (a) => { await syncGithubLogin(pool, a, githubProfile); } },
+        update: { after: async (a) => { await syncGithubLogin(pool, a, githubProfile); } },
+        delete: {
+          before: async (account) => {
+            // Disabled legacy provider rows (e.g. twitter/discord when credentials are unset) must
+            // never satisfy the last-account check when unlinking an active sign-in method.
+            const { rows } = await pool.query<{ providerId: string }>(
+              `SELECT "providerId" FROM account WHERE "userId" = $1 AND id <> $2`,
+              [account.userId, account.id],
+            );
+            if (!rows.some((r) => usableProviders.has(r.providerId))) {
+              throw new APIError("BAD_REQUEST", {
+                code: "FAILED_TO_UNLINK_LAST_ACCOUNT",
+                message: "You can't unlink your last active sign-in method.",
+              });
+            }
+          },
+          after: async (a) => forgetSocialLogin(pool, a),
+        },
       },
       session: {
         create: {
@@ -426,6 +437,18 @@ export function authOptions(
       },
     },
     hooks: {
+      // Legacy X/Discord credentials (when present) only preserve sign-in for existing accounts;
+      // new OAuth links are disallowed because creator social profiles live in `user_social_links`.
+      before: createAuthMiddleware(async (ctx) => {
+        if (ctx.path !== "/link-social") return;
+        const provider = (ctx.body as { provider?: unknown } | undefined)?.provider;
+        if (provider === "twitter" || provider === "discord") {
+          throw new APIError("BAD_REQUEST", {
+            code: "PROVIDER_NOT_FOUND",
+            message: "X and Discord are managed as profile links under Account -> Profile.",
+          });
+        }
+      }),
       // A console's session is never refreshed, which is what moved updatedAt (the account page's
       // "last active"); move it here instead, at most once a day, whenever the session is read.
       after: createAuthMiddleware(async (ctx) => {
