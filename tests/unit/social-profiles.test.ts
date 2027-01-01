@@ -12,7 +12,7 @@ import {
   upsertUserSocialLink,
 } from "../../src/social-profiles.ts";
 import { LOCALES, MESSAGES } from "../../src/i18n.ts";
-import { SOCIAL_PLATFORMS } from "../../public/static/app/social-platforms.js";
+import { SOCIAL_PLATFORMS, socialActionTarget } from "../../public/static/app/social-platforms.js";
 // @ts-expect-error: browser view module has no type declarations.
 import * as accountView from "../../public/static/app/views/account.js";
 // @ts-expect-error: browser view module has no type declarations.
@@ -556,4 +556,31 @@ test("accountView preserves saved canonical URL on single-field X/TikTok records
   assert.match(html, /data-platform="tiktok"[\s\S]*?name="handle"[^>]*value="https:\/\/www\.tiktok\.com\/@pocket_coder"/);
   assert.match(html, /data-platform="x"[\s\S]*?name="handle"[^>]*value="idy0013"/);
   assert.match(html, /data-platform="qq"[\s\S]*?name="handle"[^>]*value="123456789"/);
+});
+
+test("socialActionTarget returns exact profile URLs when present and official user-search URLs for handle-only entries", () => {
+  assert.deepEqual(
+    socialActionTarget("bilibili", "毛毛多了就是草原", ""),
+    { href: "https://search.bilibili.com/upuser?keyword=%E6%AF%9B%E6%AF%9B%E5%A4%9A%E4%BA%86%E5%B0%B1%E6%98%AF%E8%8D%89%E5%8E%9F", isSearch: true },
+  );
+  assert.deepEqual(
+    socialActionTarget("bilibili", "毛毛多了就是草原", "https://space.bilibili.com/123456"),
+    { href: "https://space.bilibili.com/123456", isSearch: false },
+  );
+  assert.deepEqual(
+    socialActionTarget("xiaohongshu", "掌机种草姬", ""),
+    { href: "https://www.xiaohongshu.com/search_result/?keyword=%E6%8E%8C%E6%9C%BA%E7%A7%8D%E8%8D%89%E5%A7%AC&type=51", isSearch: true },
+  );
+  assert.deepEqual(
+    socialActionTarget("douyin", "抖音掌机君", ""),
+    { href: "https://www.douyin.com/search/%E6%8A%96%E9%9F%B3%E6%8E%8C%E6%9C%BA%E5%90%9B?type=user", isSearch: true },
+  );
+  assert.deepEqual(
+    socialActionTarget("youtube", "PocketLab", ""),
+    { href: "https://www.youtube.com/results?search_query=PocketLab&sp=EgIQAg%3D%3D", isSearch: true },
+  );
+  assert.deepEqual(
+    socialActionTarget("discord", "maker.dc", ""),
+    { href: "", isSearch: false },
+  );
 });

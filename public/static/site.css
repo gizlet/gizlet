@@ -685,8 +685,9 @@ a.card-social-pill:hover { background: rgba(255, 255, 255, .24); transform: tran
 .contributor-links li { display: flex; align-items: center; gap: 4px; }
 .contributor-links a { gap: 12px; }
 .contributor-links .contributor-page { flex: 1; min-width: 0; }
-.contributor-links .contributor-social { flex: none; display: inline-grid; place-items: center; width: 40px; height: 40px; padding: 0; margin-inline-end: -10px; border: 0; background: transparent; color: var(--dim); border-radius: 8px; cursor: pointer; }
-.contributor-links .contributor-social:hover { background: var(--line); }
+.contributor-links .contributor-social { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 40px; padding: 0; margin-inline-end: -10px; border: 0; background: transparent; color: var(--dim); font-size: 17px; border-radius: 8px; cursor: pointer; }
+.contributor-links .contributor-social .copy-svg { width: 1em; height: 1em; flex: none; }
+.contributor-links .contributor-social:hover { background: var(--line); color: var(--ink); }
 .contributor-links .contributor-social:hover .ph-icon { color: var(--ink); }
 .contributor-links .contributor-copy[data-copied="true"] { color: var(--cobalt); }
 .contributor-links .contributor-rank { flex: none; min-width: 18px; font-variant-numeric: tabular-nums; color: var(--dim); }
@@ -1867,8 +1868,8 @@ a.gz-rt-badge:hover { background: #fff; border-color: var(--ink); }
 .dev-links a, .dev-link-static { display: grid; grid-template-columns: 22px minmax(0, 1fr); align-items: center; column-gap: 10px; padding: 8px 0; text-decoration: none; }
 .dev-link-static { grid-template-columns: 22px minmax(0, 1fr) auto; }
 .dev-link-static .copy-btn { grid-row: 1 / span 2; grid-column: 3; }
-.dev-links li.dev-link-qq { display: flex; align-items: center; gap: 8px; }
-.dev-links li.dev-link-qq a { flex: 1; min-width: 0; }
+.dev-links li.dev-link-qq, .dev-links li.dev-link-search { display: flex; align-items: center; gap: 8px; }
+.dev-links li.dev-link-qq a, .dev-links li.dev-link-search a { flex: 1; min-width: 0; }
 .dev-links .ph-icon, .dev-links .social-svg { grid-row: span 2; font-size: 20px; width: 20px; height: 20px; }
 .dev-links b { font-weight: 700; font-size: 15px; }
 .dev-links small { overflow: hidden; font-size: 13px; color: var(--dim); text-overflow: ellipsis; white-space: nowrap; }
@@ -1884,7 +1885,7 @@ a.gz-rt-badge:hover { background: #fff; border-color: var(--ink); }
 .dev-hero .dev-links a:hover { background: #ffffff33; }
 .dev-hero .dev-links .ph-icon, .dev-hero .dev-links .social-svg { font-size: 17px; width: 17px; height: 17px; }
 .dev-hero .dev-links small { display: none; }
-.dev-hero .dev-link-static small, .dev-hero .dev-link-qq small { display: inline; color: inherit; opacity: .88; }
+.dev-hero .dev-link-static small, .dev-hero .dev-link-qq small, .dev-hero .dev-link-search small { display: inline; color: inherit; opacity: .88; }
 .dev-hero .dev-links .copy-btn { padding: 4px 9px; font-size: 12px; color: inherit; background: #ffffff24; border: 1px solid #ffffff38; }
 .dev-gizlets { padding-top: 64px; padding-bottom: 88px; }
 

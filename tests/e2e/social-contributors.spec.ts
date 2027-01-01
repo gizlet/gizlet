@@ -116,12 +116,22 @@ test("self-declared social profiles (Bilibili, Xiaohongshu, Douyin, X, Discord) 
   await expect(qqDialog.locator(".social-links")).toContainText("QQ 123456789");
   await page.keyboard.press("Escape");
 
-  // Header X dialog shows the saved X profile and links straight to /fame/x.
+  // Header X dialog shows the saved X profile, centered action icon, and links straight to /fame/x.
   await page.locator("header .x-link").click();
   const xDialog = page.getByRole("dialog", { name: "X", exact: true });
   const row = xDialog.locator(".social-links li").filter({ has: page.locator('a.contributor-social[href="https://x.com/fixturedev"]') });
   await expect(row.locator(".contributor-fame b")).toHaveText(String(total));
   await expect(row.locator(".contributor-page")).toHaveAttribute("href", `/@${handle}`);
+  const centerDelta = await row.locator("a.contributor-social").evaluate((el) => {
+    const box = el.getBoundingClientRect();
+    const ic = el.firstElementChild!.getBoundingClientRect();
+    return {
+      dx: Math.abs((ic.left + ic.width / 2) - (box.left + box.width / 2)),
+      dy: Math.abs((ic.top + ic.height / 2) - (box.top + box.height / 2)),
+    };
+  });
+  expect(centerDelta.dx).toBeLessThanOrEqual(1.5);
+  expect(centerDelta.dy).toBeLessThanOrEqual(1.5);
   await page.keyboard.press("Escape");
 
   // Header Discord dialog keeps official invite first, followed by personal profile.
@@ -149,28 +159,31 @@ test("self-declared social profiles (Bilibili, Xiaohongshu, Douyin, X, Discord) 
   await expect(page.locator(".lb-stage.lb-theme-bilibili")).toBeVisible();
   await expect(page.locator(".lb-stage")).toContainText("掌机UP主");
 
-  // Switch through standalone themed boards (Xiaohongshu handle-only copy, Douyin, QQ add-friend).
+  // Switch through standalone themed boards (Xiaohongshu handle-only search + copy, Douyin search, QQ add-friend).
   await page.locator('.lb-switcher a[href="/fame/xiaohongshu"]').click();
   await ready(page, "leaderboard");
   await expect(page.locator(".lb-stage.lb-theme-xiaohongshu")).toBeVisible();
   await expect(page.locator(".lb-stage")).toContainText("小红书创作者");
+  await expect(page.locator('.lb-stage a.lb-ext-btn[href^="https://www.xiaohongshu.com/search_result/?keyword="]').first()).toBeVisible();
   await expect(page.locator('.lb-stage button.copy-btn[data-copy="小红书创作者"]').first()).toBeVisible();
   await page.locator('.lb-switcher a[href="/fame/douyin"]').click();
   await ready(page, "leaderboard");
   await expect(page.locator(".lb-stage.lb-theme-douyin")).toBeVisible();
   await expect(page.locator(".lb-stage")).toContainText("抖音掌机君");
+  await expect(page.locator('.lb-stage a.lb-ext-btn[href^="https://www.douyin.com/search/"]').first()).toBeVisible();
   await page.locator('.lb-switcher a[href="/fame/qq"]').click();
   await ready(page, "leaderboard");
   await expect(page.locator(".lb-stage.lb-theme-qq")).toBeVisible();
   await expect(page.locator('.lb-stage a[href="https://wpa.qq.com/msgrd?v=3&uin=123456789&site=qq&menu=yes"]').first()).toBeVisible();
   await expect(page.locator('.lb-stage button.copy-btn[data-copy="123456789"]').first()).toBeVisible();
 
-  // Creator's /@handle card displays social pills, QQ add-friend + copy, and handle-only copy pills.
+  // Creator's /@handle card displays social pills, QQ add-friend + copy, and clickable search + copy pills.
   await page.goto(`/@${handle}`);
   await ready(page, "card");
   await expect(page.locator('.card-socials a[href="https://space.bilibili.com/946974"]')).toBeVisible();
   await expect(page.locator('.card-socials a[href="https://wpa.qq.com/msgrd?v=3&uin=123456789&site=qq&menu=yes"]')).toContainText("QQ 123456789");
   await expect(page.locator('.card-socials button.copy-btn[data-copy="123456789"]')).toBeVisible();
+  await expect(page.locator('.card-socials a[href^="https://www.xiaohongshu.com/search_result/?keyword="]')).toBeVisible();
   await expect(page.locator('.card-socials button.copy-btn[data-copy="小红书创作者"]')).toBeVisible();
   await expect(page.locator('.card-socials a[href="https://x.com/fixturedev"]')).toBeVisible();
 

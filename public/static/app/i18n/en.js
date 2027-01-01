@@ -22,6 +22,7 @@ export default {
   social: {
     official: "Official",
     openOn: "Open {name} on {network}",
+    searchOn: "Search {name} on {network}",
     earnFame: "Earn Fame to join the leaderboard",
     fullBoard: "Full leaderboard",
     joinBoard: "Add your profile",
@@ -74,6 +75,7 @@ export default {
       portalsTitle: "Leaderboards by social platform",
       openBoard: "Open board",
       openProfile: "Visit profile",
+      searchProfile: "Search",
       copyHandle: "Copy ID",
       gizletCard: "Gizlet page",
       verifiedBadge: "Verified",

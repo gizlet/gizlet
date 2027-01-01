@@ -3,7 +3,7 @@
 // Data: src/pages.ts (leaderboardData).
 import { html, raw } from "../html.js";
 import { fmt } from "../text.js";
-import { platformLabel, SOCIAL_PLATFORMS, socialIcon } from "../social-platforms.js";
+import { platformLabel, SOCIAL_PLATFORMS, socialActionTarget, socialIcon } from "../social-platforms.js";
 import { copyButton, icon, QQ_GROUP } from "../ui.js";
 
 export const wide = true;
@@ -161,12 +161,18 @@ function platformActionButtons(entry, platform, t, compact = false) {
   const s = t.social;
   const lb = s.leaderboard;
   const network = platformLabel(t, platform);
-  const openLabel = platform === "qq"
-    ? fmt(s.qqAddFriendTitle, { qq: entry.login })
-    : fmt(s.openOn, { name: entry.name, network });
+  const target = socialActionTarget(platform, entry.login, entry.url);
   const sm = compact ? " lb-ext-sm" : "";
-  if (entry.url) {
-    return html`<a class="lb-ext-btn${sm}" href="${entry.url}" target="_blank" rel="noopener noreferrer" aria-label="${openLabel}" title="${openLabel}">${socialIcon(platform)}<span>${lb.ctaVerbs[platform] ?? lb.openProfile}</span>${icon("arrow-square-out")}</a>${platform === "qq" ? html`<span class="lb-copy-wrap">${copyButton(entry.login, s.copy, s.copied)}</span>` : ""}`;
+  if (target.href) {
+    const label = target.isSearch
+      ? fmt(s.searchOn, { name: entry.login || entry.name, network })
+      : (platform === "qq"
+        ? fmt(s.qqAddFriendTitle, { qq: entry.login })
+        : fmt(s.openOn, { name: entry.name, network }));
+    const verb = target.isSearch ? lb.searchProfile : (lb.ctaVerbs[platform] ?? lb.openProfile);
+    const glyph = target.isSearch ? "magnifying-glass" : "arrow-square-out";
+    const showCopy = platform === "qq" || target.isSearch;
+    return html`<a class="lb-ext-btn${sm}" href="${target.href}" target="_blank" rel="noopener noreferrer" aria-label="${label}" title="${label}">${socialIcon(platform)}<span>${verb}</span>${icon(glyph)}</a>${showCopy ? html`<span class="lb-copy-wrap">${copyButton(entry.login, s.copy, s.copied)}</span>` : ""}`;
   }
   return html`<span class="lb-copy-wrap">${copyButton(entry.login, lb.copyHandle, s.copied)}</span>`;
 }
@@ -260,9 +266,12 @@ function allUserRow(entry, t, numbers, maxFame) {
       ${socials.length
         ? socials.slice(0, 5).map((item) => {
             const pName = platformLabel(t, item.platform);
-            const label = fmt(s.openOn, { name: entry.name, network: pName });
-            return item.url
-              ? html`<a class="lb-mini-social lb-mini-${item.platform}" href="${item.url}" target="_blank" rel="noopener noreferrer" aria-label="${label}" title="${pName} · ${item.mention}">${socialIcon(item.platform)}</a>`
+            const target = socialActionTarget(item.platform, item.handle, item.url);
+            const label = target.isSearch
+              ? fmt(s.searchOn, { name: item.handle, network: pName })
+              : fmt(s.openOn, { name: entry.name, network: pName });
+            return target.href
+              ? html`<a class="lb-mini-social lb-mini-${item.platform}" href="${target.href}" target="_blank" rel="noopener noreferrer" aria-label="${label}" title="${pName} · ${item.mention}">${socialIcon(item.platform)}</a>`
               : html`<a class="lb-mini-social lb-mini-${item.platform}" href="${entry.page}" aria-label="${pName} · ${item.mention}" title="${pName} · ${item.mention}">${socialIcon(item.platform)}</a>`;
           })
         : html`<a class="lb-ext-btn lb-ext-sm" href="${entry.page}"><span>${lb.gizletCard}</span>${icon("arrow-right")}</a>`}

@@ -22,6 +22,7 @@ export default {
   social: {
     official: "官方",
     openOn: "在 {network} 上打开 {name}",
+    searchOn: "在 {network} 上搜索 {name}",
     earnFame: "获得声望上榜",
     fullBoard: "查看完整总榜",
     joinBoard: "填写主页加入榜单",
@@ -74,6 +75,7 @@ export default {
       portalsTitle: "按社交媒体逛分平台总榜",
       openBoard: "进入总榜",
       openProfile: "前往主页",
+      searchProfile: "去搜索",
       copyHandle: "复制账号",
       gizletCard: "Gizlet 主页",
       verifiedBadge: "已认证",

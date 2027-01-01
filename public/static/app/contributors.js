@@ -2,11 +2,13 @@
 // opens, ranked by this season's Fame or, with the toggle, every season's (src/contributors.ts).
 // Inside #fame-dialog, platform filter chips switch seamlessly between All accounts and all 9
 // social creator leaderboards, keeping the "Full leaderboard" link synced to /fame or /fame/<id>.
-import { html } from "./html.js";
+import { html, raw } from "./html.js";
+import { socialActionTarget } from "./social-platforms.js";
 import { fmt } from "./text.js";
 import { DISCORD_URL, GITHUB_URL, GIZLET_PAGE, icon } from "./ui.js";
 
 const OFFICIAL_FALLBACK = { github: GITHUB_URL, discord: DISCORD_URL };
+const COPY_SVG = raw('<svg class="copy-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>');
 
 /**
  * One entry on a social network's board: a link to its page on the site (`page`), then an icon
@@ -14,12 +16,15 @@ const OFFICIAL_FALLBACK = { github: GITHUB_URL, discord: DISCORD_URL };
  */
 export function contributorRow(entry, labels, numbers) {
   const count = !entry.official && typeof entry.gizlets === "number" ? ` · ${(entry.gizlets === 1 ? labels.one : labels.many).replace("{count}", numbers.format(entry.gizlets))}` : "";
-  const open = fmt(labels.open, { name: entry.name, network: labels.network });
   const sub = entry.official ? labels.official : (entry.mention || `@${entry.login}`);
   const copyLabel = `${labels.copy || "Copy"} ${entry.login}`;
-  const action = entry.url
-    ? html`<a class="contributor-social" href="${entry.url}" target="_blank" rel="noopener noreferrer" aria-label="${open}" title="${open}">${icon("arrow-square-out")}</a>`
-    : html`<button type="button" class="contributor-social contributor-copy" data-copy="${entry.login}" data-done="${labels.copied || "Copied"}" aria-label="${copyLabel}" title="${copyLabel}">${icon("copy")}</button>`;
+  const target = socialActionTarget(labels.platform, entry.login, entry.url);
+  const actionLabel = target.isSearch
+    ? fmt(labels.search || labels.open, { name: entry.login || entry.name, network: labels.network })
+    : fmt(labels.open, { name: entry.name, network: labels.network });
+  const action = target.href
+    ? html`<a class="contributor-social" href="${target.href}" target="_blank" rel="noopener noreferrer" aria-label="${actionLabel}" title="${actionLabel}">${icon(target.isSearch ? "magnifying-glass" : "arrow-square-out")}</a>`
+    : html`<button type="button" class="contributor-social contributor-copy" data-copy="${entry.login}" data-done="${labels.copied || "Copied"}" aria-label="${copyLabel}" title="${copyLabel}">${COPY_SVG}</button>`;
   return html`<li${entry.official ? html` class="official-contributor"` : ""}><a class="contributor-page" href="${entry.page}">
       <span class="contributor-rank">${entry.official ? 0 : entry.rank}</span>
       <span class="contributor-identity"><b>${entry.name}</b><small>${sub}${count}</small></span>
@@ -81,7 +86,7 @@ export function contributors(node) {
   function render(official, rowsData) {
     const rows = rowsData.filter((entry) => !official || !entry.url || entry.url.toLowerCase().replace(/\/$/, "") !== official.url.toLowerCase().replace(/\/$/, ""));
     const entries = [...(official ? [official] : []), ...rows.map((entry, index) => ({ ...entry, rank: index + 1 }))];
-    const labels = { ...node.dataset, network };
+    const labels = { ...node.dataset, platform, network };
     list.innerHTML = String(html`${entries.map((entry) => contributorRow(entry, labels, numbers))}`);
     list.hidden = entries.length === 0;
     return entries.length;

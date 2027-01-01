@@ -22,6 +22,7 @@ export default {
   social: {
     official: "公式",
     openOn: "{network} で {name} を開く",
+    searchOn: "{network} で {name} を検索",
     earnFame: "Fame を獲得してランキングへ",
     fullBoard: "フルランキングを見る",
     joinBoard: "プロフィールを登録して参加",
@@ -74,6 +75,7 @@ export default {
       portalsTitle: "SNS 別のクリエイターランキング",
       openBoard: "ランキングへ",
       openProfile: "プロフィールへ",
+      searchProfile: "検索する",
       copyHandle: "ID をコピー",
       gizletCard: "Gizlet ページ",
       verifiedBadge: "認証済み",
