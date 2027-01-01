@@ -324,3 +324,16 @@ pub struct RomRulesIndex {
     #[serde(default)]
     pub shards: BTreeMap<String, RomRuleShardMeta>,
 }
+
+impl Default for RomRulesIndex {
+    fn default() -> Self {
+        Self {
+            schema: ROM_RULES_SCHEMA,
+            epoch: 1,
+            rev: 0,
+            global_complete_rev: 0,
+            updated_at: String::new(),
+            shards: BTreeMap::new(),
+        }
+    }
+}

@@ -193,6 +193,14 @@ pub fn manual_rom_synthetic_id(
 pub struct AdditionalBinding {
     pub repo: String,
     pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub volume_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zip_entry: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zip_entry_b64: Option<String>,
 }
 
 /// User-created local ROM entry belonging exclusively to the dedicated "Manual Add" tab.
@@ -275,14 +283,22 @@ impl RomOverridesFile {
         serde_json::to_vec_pretty(self)
     }
 
-    /// Attaches `file_key` to an unclaimed Store shell `(repo, id)`.
+    /// Attaches `file_key` to an unclaimed Store shell `(repo, id)` with its exact source metadata.
     /// Maintains 1-to-1 among additional bindings by evicting any older
     /// additional binding that pointed to the same target `id`.
-    pub fn set_additional_binding(&mut self, file_key: String, repo: String, id: String) {
+    pub fn set_additional_binding(&mut self, file_key: String, binding: AdditionalBinding) {
+        let target_id = binding.id.clone();
         self.additional_bindings
-            .retain(|k, v| k == &file_key || !v.id.eq_ignore_ascii_case(&id));
+            .retain(|k, v| k == &file_key || !v.id.eq_ignore_ascii_case(&target_id));
+        self.additional_bindings.insert(file_key, binding);
+    }
+
+    /// Finds the active additional binding targeting `game_id` (case-insensitive), returning `(file_key, binding)`.
+    pub fn additional_binding_for_game(&self, game_id: &str) -> Option<(&str, &AdditionalBinding)> {
         self.additional_bindings
-            .insert(file_key, AdditionalBinding { repo, id });
+            .iter()
+            .find(|(_, v)| v.id.eq_ignore_ascii_case(game_id))
+            .map(|(k, v)| (k.as_str(), v))
     }
 
     pub fn remove_additional_binding(&mut self, file_key: &str) -> Option<AdditionalBinding> {
@@ -446,19 +462,36 @@ mod tests {
         let mut ov = RomOverridesFile::default();
         ov.set_additional_binding(
             "k1".into(),
-            "gizlet.io/idy/gba-a".into(),
-            "io.gizlet.gba.a".into(),
+            AdditionalBinding {
+                repo: "gizlet.io/idy/gba-a".into(),
+                id: "io.gizlet.gba.a".into(),
+                volume_key: Some("uuid:tf2".into()),
+                display_path: Some("roms/gba/a1.gba".into()),
+                zip_entry: None,
+                zip_entry_b64: None,
+            },
         );
         ov.set_additional_binding(
             "k2".into(),
-            "gizlet.io/idy/gba-a".into(),
-            "io.gizlet.gba.a".into(),
+            AdditionalBinding {
+                repo: "gizlet.io/idy/gba-a".into(),
+                id: "io.gizlet.gba.a".into(),
+                volume_key: Some("uuid:tf2".into()),
+                display_path: Some("roms/gba/a2.gba".into()),
+                zip_entry: None,
+                zip_entry_b64: None,
+            },
         );
         assert_eq!(ov.additional_bindings.len(), 1);
         assert!(ov.additional_binding_for("k1").is_none());
         assert_eq!(
             ov.additional_binding_for("k2").unwrap().id,
             "io.gizlet.gba.a"
+        );
+        assert_eq!(
+            ov.additional_binding_for_game("io.gizlet.gba.a")
+                .and_then(|(_, b)| b.display_path.as_deref()),
+            Some("roms/gba/a2.gba")
         );
 
         ov.set_title("k2".into(), "  Custom Title  ".into());

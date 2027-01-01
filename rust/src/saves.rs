@@ -650,6 +650,11 @@ fn write_atomic_replace(dest: &Path, bytes: &[u8]) -> Result<(), String> {
 
 /// Atomically publishes `bytes` to `dest` ONLY if `dest` does not exist.
 /// Returns `Ok(true)` if published, `Ok(false)` if `dest` already existed concurrently.
+///
+/// Always writes and fsyncs a sibling temporary file first, then publishes it with
+/// no-replace semantics (`hard_link`, falling back to `renameat2(RENAME_NOREPLACE)`
+/// on Linux or `renamex_np(RENAME_EXCL)` on macOS for filesystems without hard links
+/// such as FAT) so a failed write can never leave a partial file at `dest`.
 fn write_atomic_no_replace(dest: &Path, bytes: &[u8]) -> Result<bool, String> {
     let tmp = write_temp_file(dest, bytes)?;
     match fs::hard_link(&tmp, dest) {
@@ -661,22 +666,85 @@ fn write_atomic_no_replace(dest: &Path, bytes: &[u8]) -> Result<bool, String> {
             let _ = fs::remove_file(&tmp);
             Ok(false)
         }
-        Err(_) => {
-            // Fallback for filesystems without hard_link support (e.g. FAT):
-            // `create_new(true)` still guarantees O_EXCL no-replace semantics.
+        Err(link_err) => {
+            let fallback = rename_noreplace(&tmp, dest);
             let _ = fs::remove_file(&tmp);
-            match OpenOptions::new().write(true).create_new(true).open(dest) {
-                Ok(mut f) => {
-                    f.write_all(bytes)
-                        .and_then(|()| f.sync_all())
-                        .map_err(|e| format!("cannot write {}: {e}", dest.display()))?;
-                    Ok(true)
-                }
-                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(false),
-                Err(e) => Err(format!("cannot create {}: {e}", dest.display())),
+            match fallback {
+                Ok(published) => Ok(published),
+                Err(rename_err) => Err(format!(
+                    "cannot atomically publish {} (link: {link_err}; rename: {rename_err})",
+                    dest.display()
+                )),
             }
         }
     }
+}
+
+#[cfg(target_os = "linux")]
+fn rename_noreplace(tmp: &Path, dest: &Path) -> Result<bool, io::Error> {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt as _;
+    const RENAME_NOREPLACE: libc::c_uint = 1;
+    let src = CString::new(tmp.as_os_str().as_bytes())
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "invalid tmp path"))?;
+    let dst = CString::new(dest.as_os_str().as_bytes())
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "invalid dest path"))?;
+    let rc = unsafe {
+        libc::syscall(
+            libc::SYS_renameat2,
+            libc::AT_FDCWD,
+            src.as_ptr(),
+            libc::AT_FDCWD,
+            dst.as_ptr(),
+            RENAME_NOREPLACE,
+        )
+    };
+    if rc == 0 {
+        return Ok(true);
+    }
+    let err = io::Error::last_os_error();
+    if err.kind() == io::ErrorKind::AlreadyExists {
+        Ok(false)
+    } else {
+        Err(err)
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn rename_noreplace(tmp: &Path, dest: &Path) -> Result<bool, io::Error> {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt as _;
+    extern "C" {
+        fn renamex_np(
+            from: *const libc::c_char,
+            to: *const libc::c_char,
+            flags: libc::c_uint,
+        ) -> libc::c_int;
+    }
+    const RENAME_EXCL: libc::c_uint = 0x0000_0004;
+    let src = CString::new(tmp.as_os_str().as_bytes())
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "invalid tmp path"))?;
+    let dst = CString::new(dest.as_os_str().as_bytes())
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "invalid dest path"))?;
+    let rc = unsafe { renamex_np(src.as_ptr(), dst.as_ptr(), RENAME_EXCL) };
+    if rc == 0 {
+        return Ok(true);
+    }
+    let err = io::Error::last_os_error();
+    if err.kind() == io::ErrorKind::AlreadyExists {
+        Ok(false)
+    } else {
+        Err(err)
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn rename_noreplace(tmp: &Path, dest: &Path) -> Result<bool, io::Error> {
+    if dest.exists() {
+        return Ok(false);
+    }
+    fs::rename(tmp, dest)?;
+    Ok(true)
 }
 
 fn backup_existing_file(dest: &Path, max_bytes: u64, now_unix_secs: u64) -> Result<bool, String> {
@@ -731,45 +799,102 @@ pub fn import_save_candidate(
         &candidate.source_path,
         candidate.max_bytes,
     )?;
-
-    let mut wrote_any = false;
-    let mut backed_up = false;
-
-    // Publish main save atomically without racing concurrent creation.
-    if write_atomic_no_replace(&candidate.target_path, &bytes)? {
-        wrote_any = true;
-    } else {
-        let existing = read_regular_nofollow(&candidate.target_path, candidate.max_bytes)?;
-        if existing != bytes {
-            if mode == SaveImportMode::NewOnly {
-                return Ok(SaveImportAction::SkippedConflict);
-            }
-            backed_up |=
-                backup_existing_file(&candidate.target_path, candidate.max_bytes, now_unix_secs)?;
-            write_atomic_replace(&candidate.target_path, &bytes)?;
-            wrote_any = true;
-        }
-    }
-
-    // Publish companion files (e.g. `.rtc`) with the same no-replace / backup safety.
+    let mut companion_payloads: Vec<(&Path, Vec<u8>)> =
+        Vec::with_capacity(candidate.companion_sources.len());
     for ((_, src), (_, dst)) in candidate
         .companion_sources
         .iter()
         .zip(candidate.companion_targets.iter())
     {
         let cbytes = read_contained_nofollow(&candidate.source_vol_root, src, candidate.max_bytes)?;
-        if write_atomic_no_replace(dst, &cbytes)? {
-            wrote_any = true;
-        } else {
-            let existing = read_regular_nofollow(dst, candidate.max_bytes)?;
-            if existing != cbytes {
-                if mode == SaveImportMode::NewOnly {
-                    continue;
+        companion_payloads.push((dst.as_path(), cbytes));
+    }
+
+    // Pre-check main save AND all companion files under the directory lock before
+    // publishing anything so `NewOnly` never partially imports when a companion
+    // (such as `.rtc`) conflicts.
+    let inspect_target = |dst: &Path, incoming: &[u8]| -> Result<SaveImportState, String> {
+        match fs::symlink_metadata(dst) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(SaveImportState::New),
+            Err(e) => Err(format!("cannot stat destination {}: {e}", dst.display())),
+            Ok(meta) => {
+                if meta.file_type().is_symlink() || !meta.file_type().is_file() {
+                    return Err(format!(
+                        "refusing to overwrite non-regular destination {}",
+                        dst.display()
+                    ));
                 }
-                backed_up |= backup_existing_file(dst, candidate.max_bytes, now_unix_secs)?;
-                write_atomic_replace(dst, &cbytes)?;
-                wrote_any = true;
+                let existing = read_regular_nofollow(dst, candidate.max_bytes)?;
+                if existing == incoming {
+                    Ok(SaveImportState::AlreadySynced)
+                } else {
+                    Ok(SaveImportState::Conflict)
+                }
             }
+        }
+    };
+
+    let main_state = inspect_target(&candidate.target_path, &bytes)?;
+    let mut companion_states = Vec::with_capacity(companion_payloads.len());
+    for (dst, cbytes) in &companion_payloads {
+        companion_states.push(inspect_target(dst, cbytes)?);
+    }
+
+    let any_conflict = main_state == SaveImportState::Conflict
+        || companion_states.contains(&SaveImportState::Conflict);
+    let all_synced = main_state == SaveImportState::AlreadySynced
+        && companion_states
+            .iter()
+            .all(|&s| s == SaveImportState::AlreadySynced);
+
+    if all_synced {
+        return Ok(SaveImportAction::SkippedAlreadySynced);
+    }
+    if any_conflict && mode == SaveImportMode::NewOnly {
+        return Ok(SaveImportAction::SkippedConflict);
+    }
+
+    let mut wrote_any = false;
+    let mut backed_up = false;
+
+    let mut publish_one =
+        |dst: &Path, incoming: &[u8], st: SaveImportState| -> Result<bool, String> {
+            match st {
+                SaveImportState::AlreadySynced => Ok(true),
+                SaveImportState::New => {
+                    if write_atomic_no_replace(dst, incoming)? {
+                        wrote_any = true;
+                        Ok(true)
+                    } else {
+                        let existing = read_regular_nofollow(dst, candidate.max_bytes)?;
+                        if existing == incoming {
+                            Ok(true)
+                        } else if mode == SaveImportMode::NewOnly {
+                            Ok(false)
+                        } else {
+                            backed_up |=
+                                backup_existing_file(dst, candidate.max_bytes, now_unix_secs)?;
+                            write_atomic_replace(dst, incoming)?;
+                            wrote_any = true;
+                            Ok(true)
+                        }
+                    }
+                }
+                SaveImportState::Conflict => {
+                    backed_up |= backup_existing_file(dst, candidate.max_bytes, now_unix_secs)?;
+                    write_atomic_replace(dst, incoming)?;
+                    wrote_any = true;
+                    Ok(true)
+                }
+            }
+        };
+
+    if !publish_one(&candidate.target_path, &bytes, main_state)? {
+        return Ok(SaveImportAction::SkippedConflict);
+    }
+    for ((dst, cbytes), st) in companion_payloads.iter().zip(companion_states) {
+        if !publish_one(dst, cbytes, st)? {
+            return Ok(SaveImportAction::SkippedConflict);
         }
     }
 
@@ -1032,6 +1157,75 @@ mod tests {
         assert_eq!(
             fs::read(&cand.target_path).unwrap(),
             b"CONCURRENT_EMULATOR_SAVE"
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn new_only_skips_whole_candidate_when_companion_rtc_conflicts() {
+        let root = temp_dir("rtc_conflict");
+        let vol = root.join("tf2");
+        let profile = root.join("profile");
+        fs::create_dir_all(vol.join("roms/gba")).unwrap();
+        fs::write(vol.join("roms/gba/emerald.gba"), b"ROM").unwrap();
+        fs::write(vol.join("roms/gba/emerald.sav"), b"MAIN_SAVE").unwrap();
+        fs::write(vol.join("roms/gba/emerald.rtc"), b"NEW_RTC").unwrap();
+
+        let saves_dir = profile.join("apps/io.gizlet.gba.emerald/saves");
+        fs::create_dir_all(&saves_dir).unwrap();
+        // Case 1: main save already matches, but `.rtc` differs -> must return SkippedConflict!
+        fs::write(saves_dir.join("game.srm"), b"MAIN_SAVE").unwrap();
+        fs::write(saves_dir.join("game.rtc"), b"EXISTING_RTC").unwrap();
+
+        let reg = PlatformRegistry::default_builtin();
+        let mut cache = DirCache::default();
+        let cand = discover_save_for_rom(
+            reg.save_import_policy("gba").unwrap(),
+            reg.folder_hints("gba"),
+            &vol,
+            "roms/gba/emerald.gba",
+            None,
+            "io.gizlet.gba.emerald",
+            "Emerald",
+            "gba",
+            "game",
+            &profile,
+            &mut cache,
+        )
+        .unwrap();
+        assert_eq!(cand.state, SaveImportState::Conflict);
+        assert_eq!(
+            import_save_candidate(&cand, SaveImportMode::NewOnly, 1_700_000_020).unwrap(),
+            SaveImportAction::SkippedConflict
+        );
+        assert_eq!(
+            fs::read(saves_dir.join("game.rtc")).unwrap(),
+            b"EXISTING_RTC"
+        );
+
+        // Case 2: main save absent, but `.rtc` exists with different bytes -> must NOT partially write main save!
+        fs::remove_file(saves_dir.join("game.srm")).unwrap();
+        assert_eq!(
+            import_save_candidate(&cand, SaveImportMode::NewOnly, 1_700_000_021).unwrap(),
+            SaveImportAction::SkippedConflict
+        );
+        assert!(!saves_dir.join("game.srm").exists());
+        assert_eq!(
+            fs::read(saves_dir.join("game.rtc")).unwrap(),
+            b"EXISTING_RTC"
+        );
+
+        // Case 3: AllWithBackup backs up `.rtc` and writes both cleanly.
+        assert_eq!(
+            import_save_candidate(&cand, SaveImportMode::AllWithBackup, 1_700_000_022).unwrap(),
+            SaveImportAction::ImportedWithBackup
+        );
+        assert_eq!(fs::read(saves_dir.join("game.srm")).unwrap(), b"MAIN_SAVE");
+        assert_eq!(fs::read(saves_dir.join("game.rtc")).unwrap(), b"NEW_RTC");
+        assert_eq!(
+            fs::read(saves_dir.join("game.rtc.bak.1700000022")).unwrap(),
+            b"EXISTING_RTC"
         );
 
         let _ = fs::remove_dir_all(&root);

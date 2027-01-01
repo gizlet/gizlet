@@ -662,6 +662,10 @@ mod tests {
             binding: AdditionalBinding {
                 repo: "gizlet.io/idy/gba-firered".into(),
                 id: "io.gizlet.gba.firered".into(),
+                volume_key: Some("uuid:tf2".into()),
+                display_path: Some("roms/gba/0042_晓月.gba".into()),
+                zip_entry: None,
+                zip_entry_b64: None,
             },
             slot_name: "rom".into(),
             volume_key: "uuid:tf2".into(),
@@ -680,6 +684,10 @@ mod tests {
             binding: AdditionalBinding {
                 repo: "gizlet.io/idy/gba-aria".into(),
                 id: "io.gizlet.gba.aria".into(),
+                volume_key: Some("uuid:tf2".into()),
+                display_path: Some("roms/gba/0042_晓月.gba".into()),
+                zip_entry: None,
+                zip_entry_b64: None,
             },
             slot_name: "rom".into(),
             volume_key: "uuid:tf2".into(),
