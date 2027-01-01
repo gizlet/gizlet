@@ -106,7 +106,7 @@ test("four languages keep account, menu and selected category reachable on the n
     })).toBe(true);
     await page.locator(".site-toggle").click();
     await expect(page.locator("header nav a")).toHaveCount(5);
-    await expect(page.locator("header .social-link")).toHaveCount(7);
+    await expect(page.locator("header .social-link")).toHaveCount(11);
     await page.locator("header .langs summary").click();
     await expect(page.locator('header [hreflang="ja"]')).toHaveAttribute("href", "?kind=service&lang=ja");
     await page.keyboard.press("Escape");

@@ -1657,6 +1657,10 @@ test.describe("offline", () => {
       await page.route("**/api/v1/social/contributors/*", async (route) => {
         const platform = new URL(route.request().url()).pathname.split("/").pop();
         const byPlatform: Record<string, unknown[]> = {
+          bilibili: [{ rank: 1, login: "idyUP", name: "idy", url: "https://space.bilibili.com/123456", page: "/@idy", gizlets: 2, fame: 50 }],
+          xiaohongshu: [{ rank: 1, login: "idyRED", name: "idy", url: "https://www.xiaohongshu.com/user/profile/abc123", page: "/@idy", gizlets: 2, fame: 50 }],
+          douyin: [],
+          weibo: [{ rank: 1, login: "idyWB", name: "idy", url: "https://weibo.com/u/1234567890", page: "/@idy", gizlets: 2, fame: 50 }],
           x: [{ rank: 1, login: "idy0013", name: "idy", url: "https://x.com/idy0013", page: "/@idy", gizlets: 2, fame: 50 }],
           github: [{ rank: 1, login: "gizlet", name: "Gizlet", url: "https://github.com/gizlet", page: "/github.com/gizlet", gizlets: 4, fame: 100 }, { rank: 2, login: "idy", name: "idy", url: "https://github.com/idy", page: "/@idy", gizlets: 2, fame: 50 }],
           youtube: [{ rank: 1, login: "GizletTube", name: "idy", url: "https://www.youtube.com/@GizletTube", page: "/@idy", gizlets: 2, fame: 50 }],
@@ -1667,14 +1671,18 @@ test.describe("offline", () => {
       await page.goto("/");
       await ready(page, "home");
       const header = page.locator("header.wrap");
-      await expect(header.locator(".social-link")).toHaveCount(7);
+      await expect(header.locator(".social-link")).toHaveCount(11);
       await expect(page.locator('footer > .wrap a:not([href="/dmca"]), footer > .wrap .dialog-opener')).toHaveCount(0);
       await expect(page.locator('a[href="https://x.com/idy0013"], a[href="https://github.com/idy"]')).toHaveCount(0);
       const platforms = [
-        { id: "x", name: "X", introduction: "Twitter", urls: ["https://x.com/idy0013"], pages: ["/@idy"] },
-        { id: "github", name: "GitHub", introduction: "sharing code", urls: ["https://github.com/gizlet", "https://github.com/idy"], pages: ["/github.com/gizlet", "/@idy"] },
-        { id: "youtube", name: "YouTube", introduction: "video platform", urls: ["https://www.youtube.com/@GizletTube"], pages: ["/@idy"] },
-        { id: "tiktok", name: "TikTok", introduction: "short videos", urls: [], pages: [] },
+        { id: "bilibili", name: "Bilibili", zhName: "B站", introduction: "video community", zhIntro: "视频社区", urls: ["https://space.bilibili.com/123456"], pages: ["/@idy"] },
+        { id: "xiaohongshu", name: "Xiaohongshu", zhName: "小红书", introduction: "creator community", zhIntro: "社区", urls: ["https://www.xiaohongshu.com/user/profile/abc123"], pages: ["/@idy"] },
+        { id: "douyin", name: "Douyin", zhName: "抖音", introduction: "short-video", zhIntro: "平台", urls: [], pages: [] },
+        { id: "weibo", name: "Weibo", zhName: "微博", introduction: "social platform", zhIntro: "平台", urls: ["https://weibo.com/u/1234567890"], pages: ["/@idy"] },
+        { id: "x", name: "X", zhName: "X", introduction: "Twitter", zhIntro: "平台", urls: ["https://x.com/idy0013"], pages: ["/@idy"] },
+        { id: "github", name: "GitHub", zhName: "GitHub", introduction: "sharing code", zhIntro: "平台", urls: ["https://github.com/gizlet", "https://github.com/idy"], pages: ["/github.com/gizlet", "/@idy"] },
+        { id: "youtube", name: "YouTube", zhName: "YouTube", introduction: "video platform", zhIntro: "平台", urls: ["https://www.youtube.com/@GizletTube"], pages: ["/@idy"] },
+        { id: "tiktok", name: "TikTok", zhName: "TikTok", introduction: "short videos", zhIntro: "平台", urls: [], pages: [] },
       ];
       for (const network of platforms) {
         if (width <= 720) await header.locator(".site-toggle").click();
@@ -1715,9 +1723,9 @@ test.describe("offline", () => {
       expect(await sameDocument(page)).toBe(true);
       for (const network of platforms) {
         if (width <= 720) await header.locator(".site-toggle").click();
-        await header.getByRole("button", { name: network.name, exact: true }).click();
-        const dialog = page.getByRole("dialog", { name: network.name, exact: true });
-        await expect(dialog.locator(".modal-body > p").first()).toContainText("平台");
+        await header.getByRole("button", { name: network.zhName, exact: true }).click();
+        const dialog = page.getByRole("dialog", { name: network.zhName, exact: true });
+        await expect(dialog.locator(".modal-body > p").first()).toContainText(network.zhIntro);
         if (network.urls.length) await expect(dialog.locator(".social-links .contributor-social")).toHaveCount(network.urls.length);
         else await expect(dialog.getByText("暂时还没有符合条件的贡献者。", { exact: true })).toBeVisible();
         await page.keyboard.press("Escape");

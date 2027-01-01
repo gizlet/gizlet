@@ -226,7 +226,7 @@ test("the Fame guide opens in place from each ranked dialog and keeps the chosen
     ["ja", "Fame を獲得する：シーズン、カード、貢献ランキング"],
   ];
   for (const [locale, title] of titles) {
-    for (const platform of ["github", "x", "discord", "youtube", "tiktok"]) {
+    for (const platform of ["github", "bilibili", "xiaohongshu", "douyin", "weibo", "x", "discord", "youtube", "tiktok"]) {
       await page.goto(`/?lang=${locale}`);
       await ready(page, "home");
       await markDocument(page);
