@@ -157,7 +157,7 @@ interface ParsedPlatformUrl {
 }
 
 type PlatformRule = {
-  parse: (rawUrl: string, rawHandle: string | null) => ParsedPlatformUrl | null;
+  parse: (rawUrl: string, rawHandle: string | null, opts?: { explicitAt?: boolean }) => ParsedPlatformUrl | null;
   /** Whether submitting only a handle (empty `url`) is valid without a web profile URL. */
   optionalUrl?: boolean;
   example: string;
@@ -244,10 +244,10 @@ const PLATFORM_RULES: Record<EditableSocialPlatform, PlatformRule> = {
   youtube: {
     optionalUrl: true,
     example: "@<handle> or https://www.youtube.com/@<handle>",
-    parse(rawUrl, rawHandle) {
+    parse(rawUrl, rawHandle, opts) {
       const trimmed = rawUrl.trim();
       if (!trimmed && rawHandle) {
-        if (isValidYoutubeHandle(rawHandle)) {
+        if (opts?.explicitAt && isValidYoutubeHandle(rawHandle)) {
           const encoded = encodeURIComponent(rawHandle);
           const built = `https://www.youtube.com/@${encoded}`;
           if (built.length <= MAX_URL_LEN) return { url: built, derivedHandle: rawHandle };
@@ -386,6 +386,7 @@ export function normalizeSocialInput(
   }
   const rawUrlInput = typeof input.url === "string" ? input.url.trim() : "";
   const rawHandleInput = typeof input.handle === "string" ? input.handle.trim() : "";
+  const explicitAt = /^[@＠]/.test(rawHandleInput);
   const extractedFromHandle = !rawUrlInput && (platform === "x" || platform === "tiktok" || platform === "qq") && rawHandleInput
     ? extractUrlFromPaste(rawHandleInput)
     : "";
@@ -400,11 +401,11 @@ export function normalizeSocialInput(
     if (!handleCheck.value) {
       return { ok: false, problem: "missing_handle", message: `${platform} requires a profile handle / display name` };
     }
-    const derived = rule.parse("", handleCheck.value);
+    const derived = rule.parse("", handleCheck.value, { explicitAt });
     const candidateUrl = derived?.url && derived.url.startsWith("https://") && derived.url.length >= 12 && derived.url.length <= MAX_URL_LEN
       ? derived.url
       : "";
-    const derivedUrl = candidateUrl && rule.parse(candidateUrl, handleCheck.value)?.url === candidateUrl
+    const derivedUrl = candidateUrl && rule.parse(candidateUrl, handleCheck.value, { explicitAt })?.url === candidateUrl
       ? candidateUrl
       : "";
     return {

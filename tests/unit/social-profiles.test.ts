@@ -124,6 +124,11 @@ test("normalizeSocialInput validates, strips tracking params, supports QQ and ha
     normalizeSocialInput("youtube", { handle: "@GizletChannel" }),
     { ok: true, platform: "youtube", handle: "GizletChannel", mention: "@GizletChannel", url: "https://www.youtube.com/@GizletChannel" },
   );
+  // Display name without leading '@' stays handle-only so it never points to another creator's @handle.
+  assert.deepEqual(
+    normalizeSocialInput("youtube", { handle: "PocketLab" }),
+    { ok: true, platform: "youtube", handle: "PocketLab", mention: "@PocketLab", url: "" },
+  );
   assert.deepEqual(
     normalizeSocialInput("youtube", { handle: "Retro Pocket Lab" }),
     { ok: true, platform: "youtube", handle: "Retro Pocket Lab", mention: "@Retro Pocket Lab", url: "" },
@@ -233,10 +238,10 @@ test("normalizeSocialInput validates, strips tracking params, supports QQ and ha
     normalizeSocialInput("weibo", { url: "https://m.weibo.cn/u/1234567890?from=1", handle: "质子掌机" }),
     { ok: true, platform: "weibo", handle: "质子掌机", mention: "@质子掌机", url: "https://weibo.com/u/1234567890" },
   );
-  // Long CJK YouTube & Weibo handles round-trip cleanly through generated URLs without failing re-save.
+  // Long CJK YouTube (@handle) & Weibo handles round-trip cleanly through generated URLs without failing re-save.
   const longCjkYt = "掌机开源游戏实机测试与复古开发记录频道二十五个字";
   assert.equal([...longCjkYt].length, 24);
-  const ytGen = normalizeSocialInput("youtube", { handle: longCjkYt });
+  const ytGen = normalizeSocialInput("youtube", { handle: `@${longCjkYt}` });
   assert.equal(ytGen.ok, true);
   if (ytGen.ok) {
     assert.ok(ytGen.url.startsWith("https://www.youtube.com/@"));
