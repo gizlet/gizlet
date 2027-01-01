@@ -10,6 +10,7 @@ import { menu } from "./menu.js";
 import { picker, wantsPicker } from "./picker.js";
 import { tabs } from "./tabs.js";
 import { contributors } from "./contributors.js";
+import { watchQrPopovers } from "./qr-popover.js";
 
 // Live lists the browser keeps current: a page has a handful of each, so checking them all when the
 // page changes costs less than searching what was added.
@@ -41,5 +42,6 @@ export function watch(root) {
     document.querySelector("header .langs[open]")?.removeAttribute("open");
   });
   enhance();
+  watchQrPopovers();
   new MutationObserver(enhance).observe(root, { childList: true, subtree: true });
 }

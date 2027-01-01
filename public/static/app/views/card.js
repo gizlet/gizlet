@@ -6,7 +6,7 @@ import { html, raw } from "../html.js";
 import { day, fmt, plural } from "../text.js";
 import { gizletStyles } from "../theme.js";
 import { cart, copyButton, disambiguationContext, empty, icon, pageOf, pill } from "../ui.js";
-import { platformLabel, socialActionTarget, socialIcon } from "../social-platforms.js";
+import { platformLabel, socialActionTarget, socialIcon, socialQrAttrs } from "../social-platforms.js";
 
 export const wide = true;
 
@@ -73,18 +73,20 @@ export function render(d, { t, lang }) {
         ? html`<ul class="card-socials">${card.socials.map((s) => {
             if (s.platform === "qq") {
               const titleText = fmt(t.social.qqAddFriendTitle, { qq: s.handle });
-              return html`<li class="card-social-group card-social-qq"><a class="card-social-pill card-social-qq" href="${s.url}" target="_blank" rel="noopener noreferrer" title="${titleText}">${socialIcon("qq")}<span>${s.mention}</span><span class="card-social-act">${t.social.qqAddFriend}</span></a>${copyButton(s.handle, t.social.copy, t.social.copied)}</li>`;
+              const qr = socialQrAttrs(t, "qq", s.mention, { href: s.url, isSearch: false });
+              return html`<li class="card-social-group card-social-qq"><a class="card-social-pill card-social-qq" href="${s.url}" target="_blank" rel="noopener noreferrer" title="${titleText}"${qr}>${socialIcon("qq")}<span>${s.mention}</span><span class="card-social-act">${t.social.qqAddFriend}</span></a>${copyButton(s.handle, t.social.copy, t.social.copied)}</li>`;
             }
             const target = socialActionTarget(s.platform, s.handle, s.url);
             const network = platformLabel(t, s.platform);
             if (!target.href) {
               return html`<li class="card-social-group"><span class="card-social-pill card-social-static card-social-${s.platform}" title="${network}">${socialIcon(s.platform)}<span>${s.mention}</span></span>${copyButton(s.handle, t.social.copy, t.social.copied)}</li>`;
             }
+            const qr = socialQrAttrs(t, s.platform, s.mention, target);
             if (target.isSearch) {
               const searchTitle = fmt(t.social.searchOn, { name: s.handle, network });
-              return html`<li class="card-social-group"><a class="card-social-pill card-social-${s.platform}" href="${target.href}" target="_blank" rel="noopener noreferrer" title="${searchTitle}">${socialIcon(s.platform)}<span>${s.mention}</span></a>${copyButton(s.handle, t.social.copy, t.social.copied)}</li>`;
+              return html`<li class="card-social-group"><a class="card-social-pill card-social-${s.platform}" href="${target.href}" target="_blank" rel="noopener noreferrer" title="${searchTitle}"${qr}>${socialIcon(s.platform)}<span>${s.mention}</span></a>${copyButton(s.handle, t.social.copy, t.social.copied)}</li>`;
             }
-            return html`<li><a class="card-social-pill card-social-${s.platform}" href="${target.href}" target="_blank" rel="noopener noreferrer" title="${network}">${socialIcon(s.platform)}<span>${s.mention}</span></a></li>`;
+            return html`<li><a class="card-social-pill card-social-${s.platform}" href="${target.href}" target="_blank" rel="noopener noreferrer" title="${network}"${qr}>${socialIcon(s.platform)}<span>${s.mention}</span></a></li>`;
           })}</ul>`
         : ""}
       ${card.next ? html`<p class="note">${fmt(c.next, { n: number(lang, card.next.minimum - card.fame), tier: c.tiers[card.next.key] })}</p>` : html`<p class="note">${c.top}</p>`}

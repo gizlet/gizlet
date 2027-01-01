@@ -118,6 +118,21 @@ export function mount(root, signal) {
     if (openLink) {
       openLink.href = entry?.url || "#";
       openLink.hidden = !entry?.url;
+      if (entry?.url) {
+        const form = fold.querySelector(".social-profile-form");
+        const platform = form?.dataset.platform || "";
+        openLink.dataset.qr = entry.url;
+        openLink.dataset.qrPlatform = platform;
+        openLink.dataset.qrTitle = form?.dataset.platformName || platform;
+        openLink.dataset.qrSub = entry.mention || `@${entry.handle}`;
+        openLink.dataset.qrNote = platform === "qq" ? t.socialQrQq : t.socialQrProfile;
+      } else {
+        delete openLink.dataset.qr;
+        delete openLink.dataset.qrPlatform;
+        delete openLink.dataset.qrTitle;
+        delete openLink.dataset.qrSub;
+        delete openLink.dataset.qrNote;
+      }
     }
     const copyWrap = fold.querySelector(".social-profile-copy-wrap");
     if (copyWrap) {

@@ -26,7 +26,7 @@ const NOT_PAGES = /^\/(?:assets|api|static|blog-frame\/|_[a-z]|status(?:$|[/?])|
 
 /** The scripts pages load and render with (public/static/app); the empty page names the rest. */
 const APP_FILES = [
-  "main.js", "router.js", "auth.js", "nav.js", "locales.js", "html.js", "text.js", "theme.js", "ui.js", "social-platforms.js", "components.js", "picker.js", "tabs.js", "menu.js", "copy.js", "dialog.js", "layout.js", "community.js", "sfx.js", "contributors.js", "client.js", "zip-patch.js",
+  "main.js", "router.js", "auth.js", "nav.js", "locales.js", "html.js", "text.js", "theme.js", "ui.js", "social-platforms.js", "qr.js", "qr-popover.js", "components.js", "picker.js", "tabs.js", "menu.js", "copy.js", "dialog.js", "layout.js", "community.js", "sfx.js", "contributors.js", "client.js", "zip-patch.js",
   ...["home", "explore", "gizlet", "gizlet-manage", "developer", "install", "handheld", "create", "os", "dmca", "account", "login", "reset-password", "device", "lan", "leaderboard", "message", "shell"].map((v) => `views/${v}.js`),
   "views/featured.js", "views/launcher-notice.js", "views/launcher-notice-messages.js",
   "cases/messages.js", "cases/model.js", "cases/viewer.js", "galerie/messages.js",

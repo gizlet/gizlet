@@ -23,6 +23,7 @@ export default {
     official: "公式",
     openOn: "{network} で {name} を開く",
     searchOn: "{network} で {name} を検索",
+    qr: { profile: "スキャンしてプロフィールを開く", qq: "QQ でスキャンして友だち追加", search: "スキャンしてクリエイターを検索" },
     earnFame: "Fame を獲得してランキングへ",
     fullBoard: "フルランキングを見る",
     joinBoard: "プロフィールを登録して参加",
@@ -1451,6 +1452,8 @@ export default {
     socialSaved: "{platform} を保存しました（{mention}）。",
     socialRemoved: "{platform} を削除しました。",
     socialNotSet: "未設定",
+    socialQrProfile: "スキャンしてプロフィールを開く",
+    socialQrQq: "QQ でスキャンして友だち追加",
     socialAdd: "追加",
     socialEdit: "編集",
     gateways: {
