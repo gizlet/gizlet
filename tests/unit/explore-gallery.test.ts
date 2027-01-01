@@ -39,6 +39,9 @@ for (const lang of LOCALES) {
     assert.match(shelf, /data-model="\{&quot;repo&quot;/);
     assert.doesNotMatch(shelf, /<img src="unsafe"|\sstyle=|\/play\/|\/install|\.gzl\b|undefined|\{group\}/);
     assert.equal(source.match(/data-bookmark="gizlet.io\/owner\/blue"/g)?.length, 2);
+    assert.match(source, /data-saved-scope/);
+    assert.match(source, /data-saved-signin href="\/login"/);
+    assert.match(source, /role="alert" data-saved-alert hidden/);
     for (const mode of ["covers", "boxes", "loose"]) assert.ok(shelf.includes(`data-mode="${mode}"`));
     if (lang === "zh-CN") assert.ok(shelf.includes("蓝天"));
     if (lang === "en") assert.ok(shelf.includes("Blue &amp; &quot;sky&quot;"));
