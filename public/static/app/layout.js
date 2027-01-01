@@ -32,16 +32,6 @@ function langMenu(ctx) {
   return html`<details class="langs menu-host"><summary title="${t.nav.language}">${icon("globe")}<span class="visually-hidden">${t.nav.language}: </span><span class="lang-now">${LOCALE_NAMES[lang]}</span>${icon("caret-down")}</summary><ul class="menu">${LOCALES.map((l) => html`<li><a class="menu-item" href="${langHref(ctx, l)}" hreflang="${l}" lang="${l}"${l === lang ? raw(' aria-current="true"') : ""}>${LOCALE_NAMES[l]}${icon("check-regular")}</a></li>`)}</ul></details>`;
 }
 
-const qqIcon = html`<svg class="qq-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-  <path d="M12 2.4
-    C16.4 2.4 19.2 5.4 19.2 9.7v1.4
-    C20.9 13 22 15.1 22 16.8c0 .9-.6 1.2-1.4.8l-1.8-1.1
-    c-.3.7-.7 1.4-1.2 2 1.5.4 2.4 1 2.4 1.7 0 1-1.5 1.4-3.6 1.4-1.5 0-2.7-.2-3.4-.7h-2
-    c-.7.5-1.9.7-3.4.7-2.1 0-3.6-.4-3.6-1.4 0-.7.9-1.3 2.4-1.7-.5-.6-.9-1.3-1.2-2
-    l-1.8 1.1c-.8.4-1.4.1-1.4-.8 0-1.7 1.1-3.8 2.8-5.7V9.7
-    C4.8 5.4 7.6 2.4 12 2.4Z"/>
-</svg>`;
-
 const socialNetworks = [
   { id: "bilibili", ranked: true },
   { id: "xiaohongshu", ranked: true },
@@ -73,7 +63,7 @@ export function header(ctx) {
   <div class="header-social">
     <button type="button" class="social-link fame-link dialog-opener" data-dialog="fame-dialog" aria-haspopup="dialog" aria-label="${t.social.fame.title}" title="${t.social.fame.label}">${icon("fire")}</button>
     <a class="social-link discord-link dialog-opener" href="${DISCORD_URL}" data-dialog="discord-dialog" aria-haspopup="dialog" aria-label="${t.nav.discordTitle}" title="${t.nav.discord}">${icon("discord-logo")}</a>
-    <button type="button" class="social-link qq-link dialog-opener" data-dialog="qq-dialog" aria-haspopup="dialog" aria-label="${t.social.qq.title}" title="${t.social.qq.label}">${qqIcon}</button>
+    <button type="button" class="social-link qq-link dialog-opener" data-dialog="qq-dialog" aria-haspopup="dialog" aria-label="${t.social.qq.title}" title="${t.social.qq.label}">${socialIcon("qq")}</button>
     ${socialNetworks.map((network) => {
       const name = platformLabel(t, network.id);
       return html`<button type="button" class="social-link ${network.id}-link dialog-opener" data-dialog="${network.id}-dialog" aria-haspopup="dialog" aria-label="${name}" title="${name}">${socialIcon(network.id)}</button>`;
@@ -93,7 +83,7 @@ const steps = (list) => html`<ol class="social-steps">${list.map((step) => html`
  */
 function contributorList(s, platform, network, officialUrl = "") {
   return html`<p class="social-ranking-note"><a href="/blog/earn-fame">${s.earnFame}</a> · <a class="fame-board-link" href="/fame/${platform}">${s.fullBoard}<span aria-hidden="true"> →</span></a></p>
-  <div class="contributor-list" data-platform="${platform}" data-network="${network}" data-official-url="${officialUrl}" data-official="${s.official}" data-open="${s.openOn}" data-loading="${s.loading}" data-empty="${s.empty}" data-error="${s.failed}" data-one="${s.gizletOne}" data-many="${s.gizletMany}" data-fame="${s.fameHelp}">
+  <div class="contributor-list" data-platform="${platform}" data-network="${network}" data-official-url="${officialUrl}" data-official="${s.official}" data-open="${s.openOn}" data-copy="${s.copy}" data-copied="${s.copied}" data-loading="${s.loading}" data-empty="${s.empty}" data-error="${s.failed}" data-one="${s.gizletOne}" data-many="${s.gizletMany}" data-fame="${s.fameHelp}">
     <div class="contributor-scope" role="group" aria-label="${s.scope.label}"><button type="button" class="small" data-scope="season" aria-pressed="true">${s.scope.season}</button><button type="button" class="small secondary" data-scope="total" aria-pressed="false">${s.scope.total}</button></div>
     <ol class="social-links contributor-links" aria-label="${s.ranking}"${officialUrl ? "" : raw(" hidden")}>
       ${officialUrl ? contributorRow({ official: true, name: "Gizlet", url: officialUrl, page: GIZLET_PAGE }, { official: s.official, open: s.openOn, network }) : ""}
@@ -125,7 +115,7 @@ function fameDialog(t) {
   <div class="modal-body">
     <p>${f.what}</p>
     <p class="social-ranking-note"><a href="/blog/earn-fame">${s.earnFame}</a> · <a href="/account#profile">${s.joinBoard}</a> · <a class="fame-board-link" href="/fame">${s.fullBoard}<span aria-hidden="true"> →</span></a></p>
-    <div class="contributor-list" data-platform="gizlet" data-network="Gizlet" data-official="${s.official}" data-open="${s.openOn}" data-loading="${f.loading}" data-empty="${f.empty}" data-platform-empty="${s.empty}" data-error="${f.failed}" data-one="${s.gizletOne}" data-many="${s.gizletMany}" data-fame="${s.fameHelp}" data-tiers="${tiers}">
+    <div class="contributor-list" data-platform="gizlet" data-network="Gizlet" data-official="${s.official}" data-open="${s.openOn}" data-copy="${s.copy}" data-copied="${s.copied}" data-loading="${f.loading}" data-empty="${f.empty}" data-platform-empty="${s.empty}" data-error="${f.failed}" data-one="${s.gizletOne}" data-many="${s.gizletMany}" data-fame="${s.fameHelp}" data-tiers="${tiers}">
       <div class="fame-platform-bar" role="group" aria-label="${s.leaderboard.switcherLabel}">
         <button type="button" class="fame-plat-chip" data-pick-platform="gizlet" data-pick-name="Gizlet" aria-pressed="true">${icon("fire")}<span>${s.allPlatforms}</span></button>
         ${SOCIAL_PLATFORMS.map((p) => html`<button type="button" class="fame-plat-chip" data-pick-platform="${p}" data-pick-name="${platformLabel(t, p)}" aria-pressed="false">${socialIcon(p)}<span>${platformLabel(t, p)}</span></button>`)}
@@ -155,11 +145,12 @@ function socialDialogs(t) {
   </div>
 </dialog>
 <dialog id="qq-dialog" class="modal social-modal" aria-labelledby="qq-title" closedby="any">
-  <div class="social-head qq-head">${qqIcon}<h2 id="qq-title">${s.qq.title}</h2></div>
+  <div class="social-head qq-head">${socialIcon("qq")}<h2 id="qq-title">${s.qq.title}</h2></div>
   <div class="modal-body">
     <p>${s.qq.what}</p>
     <div class="social-code qq-number"><span>${s.qq.number}</span><b>${QQ_GROUP}</b>${copyButton(QQ_GROUP, s.copy, s.copied)}</div>
-    <h3>${s.how}</h3>${steps(s.qq.steps)}
+    ${contributorList(s, "qq", platformLabel(t, "qq"))}
+    <details class="social-help"><summary>${s.how}</summary>${steps(s.qq.steps)}</details>
     <form method="dialog" class="btns social-actions"><button class="link">${s.close}</button></form>
   </div>
 </dialog>

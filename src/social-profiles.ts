@@ -1,10 +1,11 @@
 /**
- * Creator social profiles: declarative normalization and storage for all 8 profile-managed social
+ * Creator social profiles: declarative normalization and storage for all 9 profile-managed social
  * platforms (`user_social_links`), plus unified creator resolution for both GitHub and hosted gizlets.
  *
  * GitHub stays the sole OAuth identity (`verified: true`); every other platform is self-declared
- * (`verified: false`), stores both a readable `@handle` and a canonical `https://` profile URL
- * stripped of tracking parameters, and feeds leaderboards, profile cards, and public promo APIs.
+ * (`verified: false`). Users only need their nickname / username (or QQ number); web profile URLs
+ * are optional on app-first platforms (Bilibili, Xiaohongshu, Douyin, Discord, YouTube, Weibo)
+ * and auto-derived whenever deterministic (QQ, X, TikTok, Weibo, YouTube `@handle`, numeric UIDs).
  */
 import type { Pool } from "pg";
 import type { Env } from "./env";
@@ -13,6 +14,7 @@ import {
   EDITABLE_SOCIAL_PLATFORMS,
   SOCIAL_PLATFORMS,
   extractUrlFromPaste,
+  formatSocialMention,
   isEditableSocialPlatform as isEditableSocialPlatformJs,
   isSocialPlatform as isSocialPlatformJs,
 } from "../public/static/app/social-platforms.js";
@@ -22,6 +24,7 @@ export type SocialPlatform =
   | "bilibili"
   | "xiaohongshu"
   | "douyin"
+  | "qq"
   | "x"
   | "youtube"
   | "tiktok"
@@ -80,12 +83,42 @@ const PLATFORM_DISPLAY: Record<SocialPlatform, string> = {
   bilibili: "Bilibili",
   xiaohongshu: "小红书",
   douyin: "抖音",
+  qq: "QQ",
   x: "X",
   youtube: "YouTube",
   tiktok: "TikTok",
   discord: "Discord",
   weibo: "微博",
 };
+
+const QQ_UIN_RE = /^[1-9]\d{4,11}$/;
+
+function parseQqUin(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const bare = /^(?:qq\s*[:：\s-]*)?([1-9]\d{4,11})$/i.exec(trimmed);
+  if (bare) return bare[1]!;
+  const u = parseProfileUrl(trimmed);
+  if (!u) return null;
+  const host = u.hostname.toLowerCase();
+  if (host !== "wpa.qq.com") return null;
+  if (u.pathname.toLowerCase() !== "/msgrd") return null;
+  const uin = u.searchParams.get("uin")?.trim() ?? "";
+  return QQ_UIN_RE.test(uin) ? uin : null;
+}
+
+const qqFriendUrl = (uin: string) => `https://wpa.qq.com/msgrd?v=3&uin=${uin}&site=qq&menu=yes`;
+
+function isValidYoutubeHandle(decoded: string): boolean {
+  if (!decoded || CONTROL_RE.test(decoded)) return false;
+  const chars = [...decoded].length;
+  const isAscii = /^[\x00-\x7F]+$/.test(decoded);
+  if (chars > 30 || (isAscii ? chars < 3 : chars < 1)) return false;
+  if (!/^[\p{L}\p{M}\p{N}._\-·]+$/u.test(decoded)) return false;
+  if (!/[\p{L}\p{N}]/u.test(decoded)) return false;
+  if (decoded.startsWith(".") || decoded.endsWith(".") || decoded.includes("..")) return false;
+  return true;
+}
 
 function cleanHandle(raw: unknown): { ok: true; value: string | null } | { ok: false; message: string } {
   if (raw === undefined || raw === null) return { ok: true, value: null };
@@ -119,17 +152,24 @@ function parseProfileUrl(rawUrl: string): URL | null {
 interface ParsedPlatformUrl {
   url: string;
   derivedHandle?: string;
+  /** When true (QQ), `derivedHandle` is canonical and any differing explicit handle is rejected. */
+  lockHandle?: boolean;
 }
 
 type PlatformRule = {
   parse: (rawUrl: string, rawHandle: string | null) => ParsedPlatformUrl | null;
+  /** Whether submitting only a handle (empty `url`) is valid without a web profile URL. */
+  optionalUrl?: boolean;
   example: string;
 };
 
 const PLATFORM_RULES: Record<EditableSocialPlatform, PlatformRule> = {
   bilibili: {
-    example: "https://space.bilibili.com/123456",
+    optionalUrl: true,
+    example: "123456 or https://space.bilibili.com/123456",
     parse(rawUrl) {
+      const bareUid = /^(?:uid\s*[:：\s-]*)?([1-9]\d{0,15})$/i.exec(rawUrl.trim());
+      if (bareUid) return { url: `https://space.bilibili.com/${bareUid[1]}` };
       const u = parseProfileUrl(rawUrl);
       if (!u) return null;
       const host = u.hostname.toLowerCase();
@@ -142,6 +182,7 @@ const PLATFORM_RULES: Record<EditableSocialPlatform, PlatformRule> = {
     },
   },
   xiaohongshu: {
+    optionalUrl: true,
     example: "https://www.xiaohongshu.com/user/profile/<id>",
     parse(rawUrl) {
       const u = parseProfileUrl(rawUrl);
@@ -154,6 +195,7 @@ const PLATFORM_RULES: Record<EditableSocialPlatform, PlatformRule> = {
     },
   },
   douyin: {
+    optionalUrl: true,
     example: "https://www.douyin.com/user/<id>",
     parse(rawUrl) {
       const u = parseProfileUrl(rawUrl);
@@ -170,17 +212,27 @@ const PLATFORM_RULES: Record<EditableSocialPlatform, PlatformRule> = {
       return null;
     },
   },
+  qq: {
+    example: "123456789 (5–12 digits)",
+    parse(rawUrl, rawHandle) {
+      const fromUrl = rawUrl ? parseQqUin(rawUrl) : null;
+      const fromHandle = rawHandle ? parseQqUin(rawHandle) : null;
+      if (rawUrl && !fromUrl) return null;
+      const uin = fromUrl ?? fromHandle;
+      if (!uin) return null;
+      return { url: qqFriendUrl(uin), derivedHandle: uin, lockHandle: true };
+    },
+  },
   x: {
-    example: "https://x.com/<handle> or @<handle>",
+    example: "@<handle> or https://x.com/<handle>",
     parse(rawUrl, rawHandle) {
       const trimmed = rawUrl.trim();
-      // Support handle-only input in either url or handle field for X.
-      const bare = trimmed || rawHandle || "";
-      const bareMatch = /^[@＠]?([A-Za-z0-9_]{1,15})$/.exec(bare);
+      const candidate = trimmed || (rawHandle ?? "").trim();
+      const bareMatch = /^[@＠]?([A-Za-z0-9_]{1,15})$/.exec(candidate);
       if (bareMatch && !X_RESERVED.has(bareMatch[1]!.toLowerCase())) {
         return { url: `https://x.com/${bareMatch[1]}`, derivedHandle: bareMatch[1] };
       }
-      const u = parseProfileUrl(trimmed);
+      const u = parseProfileUrl(candidate);
       if (!u) return null;
       const host = u.hostname.toLowerCase();
       if (!["x.com", "www.x.com", "mobile.x.com", "twitter.com", "www.twitter.com", "mobile.twitter.com"].includes(host)) return null;
@@ -190,9 +242,19 @@ const PLATFORM_RULES: Record<EditableSocialPlatform, PlatformRule> = {
     },
   },
   youtube: {
-    example: "https://www.youtube.com/@<handle>",
-    parse(rawUrl) {
-      const u = parseProfileUrl(rawUrl);
+    optionalUrl: true,
+    example: "@<handle> or https://www.youtube.com/@<handle>",
+    parse(rawUrl, rawHandle) {
+      const trimmed = rawUrl.trim();
+      if (!trimmed && rawHandle) {
+        if (isValidYoutubeHandle(rawHandle)) {
+          const encoded = encodeURIComponent(rawHandle);
+          const built = `https://www.youtube.com/@${encoded}`;
+          if (built.length <= MAX_URL_LEN) return { url: built, derivedHandle: rawHandle };
+        }
+        return { url: "" };
+      }
+      const u = parseProfileUrl(trimmed);
       if (!u) return null;
       const host = u.hostname.toLowerCase();
       if (host !== "youtube.com" && host !== "www.youtube.com" && host !== "m.youtube.com") return null;
@@ -207,13 +269,7 @@ const PLATFORM_RULES: Record<EditableSocialPlatform, PlatformRule> = {
       let m = /^\/@([^/?#]{1,180})\/?$/.exec(u.pathname);
       if (m) {
         const decoded = decodeSegment(m[1]!);
-        if (!decoded || CONTROL_RE.test(decoded)) return null;
-        const chars = [...decoded].length;
-        const isAscii = /^[\x00-\x7F]+$/.test(decoded);
-        if (chars > 30 || (isAscii ? chars < 3 : chars < 1)) return null;
-        if (!/^[\p{L}\p{M}\p{N}._\-·]+$/u.test(decoded)) return null;
-        if (!/[\p{L}\p{N}]/u.test(decoded)) return null;
-        if (decoded.startsWith(".") || decoded.endsWith(".") || decoded.includes("..")) return null;
+        if (!decoded || !isValidYoutubeHandle(decoded)) return null;
         const encoded = encodeURIComponent(decoded);
         return { url: `https://www.youtube.com/@${encoded}`, derivedHandle: decoded };
       }
@@ -232,9 +288,15 @@ const PLATFORM_RULES: Record<EditableSocialPlatform, PlatformRule> = {
     },
   },
   tiktok: {
-    example: "https://www.tiktok.com/@<handle>",
-    parse(rawUrl) {
-      const u = parseProfileUrl(rawUrl);
+    example: "@<handle> or https://www.tiktok.com/@<handle>",
+    parse(rawUrl, rawHandle) {
+      const trimmed = rawUrl.trim();
+      const candidate = trimmed || (rawHandle ?? "").trim();
+      const bareMatch = /^[@＠]?([A-Za-z0-9._]{2,24})$/.exec(candidate);
+      if (bareMatch && !bareMatch[1]!.endsWith(".")) {
+        return { url: `https://www.tiktok.com/@${bareMatch[1]}`, derivedHandle: bareMatch[1] };
+      }
+      const u = parseProfileUrl(candidate);
       if (!u) return null;
       const host = u.hostname.toLowerCase();
       if (host !== "tiktok.com" && host !== "www.tiktok.com" && host !== "m.tiktok.com") return null;
@@ -244,8 +306,11 @@ const PLATFORM_RULES: Record<EditableSocialPlatform, PlatformRule> = {
     },
   },
   discord: {
-    example: "https://discord.com/users/<id> or https://discord.gg/<invite>",
+    optionalUrl: true,
+    example: "username, 18-digit user ID, or https://discord.gg/<invite>",
     parse(rawUrl) {
+      const bareId = /^(\d{17,20})$/.exec(rawUrl.trim());
+      if (bareId) return { url: `https://discord.com/users/${bareId[1]}` };
       const u = parseProfileUrl(rawUrl);
       if (!u) return null;
       const host = u.hostname.toLowerCase();
@@ -263,9 +328,20 @@ const PLATFORM_RULES: Record<EditableSocialPlatform, PlatformRule> = {
     },
   },
   weibo: {
-    example: "https://weibo.com/u/<uid>",
-    parse(rawUrl) {
-      const u = parseProfileUrl(rawUrl);
+    optionalUrl: true,
+    example: "nickname, UID, or https://weibo.com/u/<uid>",
+    parse(rawUrl, rawHandle) {
+      const trimmed = rawUrl.trim();
+      if (!trimmed && rawHandle) {
+        if (!/[\s/?#\\]/.test(rawHandle)) {
+          const built = `https://weibo.com/n/${encodeURIComponent(rawHandle)}`;
+          if (built.length <= MAX_URL_LEN) return { url: built, derivedHandle: rawHandle };
+        }
+        return { url: "" };
+      }
+      const bareUid = /^([1-9]\d{4,15})$/.exec(trimmed);
+      if (bareUid) return { url: `https://weibo.com/u/${bareUid[1]}` };
+      const u = parseProfileUrl(trimmed);
       if (!u) return null;
       const host = u.hostname.toLowerCase();
       if (host === "m.weibo.cn") {
@@ -296,7 +372,7 @@ const PLATFORM_RULES: Record<EditableSocialPlatform, PlatformRule> = {
   },
 };
 
-/** Normalize and strictly validate a user's input for one of the 8 self-declared social platforms. */
+/** Normalize and strictly validate a user's input for one of the 9 self-declared social platforms. */
 export function normalizeSocialInput(
   platform: string,
   input: { url?: unknown; handle?: unknown },
@@ -312,11 +388,42 @@ export function normalizeSocialInput(
   if (!handleCheck.ok) return { ok: false, problem: "bad_handle", message: handleCheck.message };
   const rawUrl = typeof input.url === "string" ? input.url.trim() : "";
   const rule = PLATFORM_RULES[platform];
+
+  // App-first platforms allow handle-only submissions (empty URL) without forcing users to find a web link.
+  if (!rawUrl && rule.optionalUrl) {
+    if (!handleCheck.value) {
+      return { ok: false, problem: "missing_handle", message: `${platform} requires a profile handle / display name` };
+    }
+    const derived = rule.parse("", handleCheck.value);
+    const derivedUrl = derived?.url && derived.url.startsWith("https://") && derived.url.length >= 12 && derived.url.length <= MAX_URL_LEN
+      ? derived.url
+      : "";
+    return {
+      ok: true,
+      platform,
+      handle: handleCheck.value,
+      mention: formatSocialMention(platform, handleCheck.value),
+      url: derivedUrl,
+    };
+  }
+
   const parsed = rule.parse(rawUrl, handleCheck.value);
   if (!parsed || parsed.url.length < 12 || parsed.url.length > MAX_URL_LEN || !parsed.url.startsWith("https://")) {
-    return { ok: false, problem: "bad_url", message: `${platform} profile URL is invalid (example: ${rule.example})` };
+    return { ok: false, problem: "bad_url", message: `${platform} profile is invalid (example: ${rule.example})` };
   }
-  const finalHandle = handleCheck.value ?? parsed.derivedHandle ?? null;
+  // When a single-field platform (X / TikTok) receives a pasted URL or `@handle` in `handle`
+  // (with empty `url`), use the clean derived handle instead of storing a raw URL as the handle.
+  if (parsed.lockHandle && parsed.derivedHandle) {
+    if (handleCheck.value) {
+      const parsedHandleUin = parseQqUin(handleCheck.value);
+      if (parsedHandleUin !== parsed.derivedHandle) {
+        return { ok: false, problem: "bad_handle", message: "QQ number must match the profile link" };
+      }
+    }
+  }
+  const finalHandle = parsed.lockHandle || (!rawUrl && parsed.derivedHandle)
+    ? (parsed.derivedHandle ?? null)
+    : (handleCheck.value ?? parsed.derivedHandle ?? null);
   if (!finalHandle) {
     return { ok: false, problem: "missing_handle", message: `${platform} requires a profile handle / display name` };
   }
@@ -327,7 +434,7 @@ export function normalizeSocialInput(
     ok: true,
     platform,
     handle: finalHandle,
-    mention: `@${finalHandle}`,
+    mention: formatSocialMention(platform, finalHandle),
     url: parsed.url,
   };
 }
@@ -366,7 +473,7 @@ export function buildPublicSocials(
     byPlatform.set(row.platform, {
       platform: row.platform,
       handle: row.handle,
-      mention: `@${row.handle}`,
+      mention: formatSocialMention(row.platform, row.handle),
       url: row.url,
       verified: false,
     });
@@ -380,7 +487,7 @@ export function buildPublicSocials(
 }
 
 /** Convert public socials (excluding GitHub, already linked as github_url) into Developer `Link[]`. */
-export function socialsToLinks(socials: readonly PublicSocialLink[]): { kind: string; name: string; url: string; shown: string }[] {
+export function socialsToLinks(socials: readonly PublicSocialLink[]): { kind: string; name: string; url: string; shown: string; copy?: string }[] {
   return socials
     .filter((s) => s.platform !== "github")
     .map((s) => ({
@@ -388,6 +495,7 @@ export function socialsToLinks(socials: readonly PublicSocialLink[]): { kind: st
       name: PLATFORM_DISPLAY[s.platform],
       url: s.url,
       shown: s.mention,
+      copy: s.handle,
     }));
 }
 
@@ -465,7 +573,7 @@ export async function upsertUserSocialLink(
       user_id: saved.user_id,
       platform: saved.platform,
       handle: saved.handle,
-      mention: `@${saved.handle}`,
+      mention: formatSocialMention(saved.platform, saved.handle),
       url: saved.url,
       verified: false,
       updated_at: new Date(saved.updated_at).toISOString(),

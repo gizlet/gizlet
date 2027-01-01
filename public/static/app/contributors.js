@@ -15,11 +15,16 @@ const OFFICIAL_FALLBACK = { github: GITHUB_URL, discord: DISCORD_URL };
 export function contributorRow(entry, labels, numbers) {
   const count = !entry.official && typeof entry.gizlets === "number" ? ` · ${(entry.gizlets === 1 ? labels.one : labels.many).replace("{count}", numbers.format(entry.gizlets))}` : "";
   const open = fmt(labels.open, { name: entry.name, network: labels.network });
+  const sub = entry.official ? labels.official : (entry.mention || `@${entry.login}`);
+  const copyLabel = `${labels.copy || "Copy"} ${entry.login}`;
+  const action = entry.url
+    ? html`<a class="contributor-social" href="${entry.url}" target="_blank" rel="noopener noreferrer" aria-label="${open}" title="${open}">${icon("arrow-square-out")}</a>`
+    : html`<button type="button" class="contributor-social contributor-copy" data-copy="${entry.login}" data-done="${labels.copied || "Copied"}" aria-label="${copyLabel}" title="${copyLabel}">${icon("copy")}</button>`;
   return html`<li${entry.official ? html` class="official-contributor"` : ""}><a class="contributor-page" href="${entry.page}">
       <span class="contributor-rank">${entry.official ? 0 : entry.rank}</span>
-      <span class="contributor-identity"><b>${entry.name}</b><small>${entry.official ? labels.official : `@${entry.login}`}${count}</small></span>
+      <span class="contributor-identity"><b>${entry.name}</b><small>${sub}${count}</small></span>
       ${!entry.official && typeof entry.fame === "number" ? html`<span class="contributor-fame" title="${labels.fame}"><b>${numbers.format(entry.fame)}</b>${icon("fire")}</span>` : ""}
-    </a><a class="contributor-social" href="${entry.url}" target="_blank" rel="noopener noreferrer" aria-label="${open}" title="${open}">${icon("arrow-square-out")}</a></li>`;
+    </a>${action}</li>`;
 }
 
 /**
@@ -74,7 +79,7 @@ export function contributors(node) {
   }
 
   function render(official, rowsData) {
-    const rows = rowsData.filter((entry) => !official || entry.url.toLowerCase().replace(/\/$/, "") !== official.url.toLowerCase().replace(/\/$/, ""));
+    const rows = rowsData.filter((entry) => !official || !entry.url || entry.url.toLowerCase().replace(/\/$/, "") !== official.url.toLowerCase().replace(/\/$/, ""));
     const entries = [...(official ? [official] : []), ...rows.map((entry, index) => ({ ...entry, rank: index + 1 }))];
     const labels = { ...node.dataset, network };
     list.innerHTML = String(html`${entries.map((entry) => contributorRow(entry, labels, numbers))}`);
@@ -129,6 +134,20 @@ export function contributors(node) {
   dialog.addEventListener("dialogopen", load);
   dialog.addEventListener("close", () => controller?.abort());
   retry.addEventListener("click", load);
+  list.addEventListener("click", async (event) => {
+    const btn = event.target?.closest?.(".contributor-copy");
+    if (!btn) return;
+    try {
+      await navigator.clipboard.writeText(btn.dataset.copy || "");
+      const prevTitle = btn.title;
+      btn.title = btn.dataset.done || "Copied";
+      btn.dataset.copied = "true";
+      setTimeout(() => {
+        btn.title = prevTitle;
+        delete btn.dataset.copied;
+      }, 1600);
+    } catch {}
+  });
   for (const button of scopes) {
     button.addEventListener("click", () => {
       if (scope === button.dataset.scope) return;

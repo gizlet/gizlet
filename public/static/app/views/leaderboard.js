@@ -4,7 +4,7 @@
 import { html, raw } from "../html.js";
 import { fmt } from "../text.js";
 import { platformLabel, SOCIAL_PLATFORMS, socialIcon } from "../social-platforms.js";
-import { icon } from "../ui.js";
+import { copyButton, icon, QQ_GROUP } from "../ui.js";
 
 export const wide = true;
 
@@ -126,9 +126,21 @@ function heroSection(d, t, numbers, totalCount) {
 }
 
 function officialCard(d, t) {
-  if (!d.official) return "";
   const s = t.social;
   const lb = s.leaderboard;
+  if (!d.official && d.platform === "qq") {
+    return html`<div class="lb-official">
+      <div class="lb-official-main">
+        <img class="lb-avatar lb-avatar-gizlet" src="/static/icon.svg" alt="" width="44" height="44">
+        <span class="lb-official-txt">
+          <span class="lb-official-top"><b>${s.qq.title}</b><span class="lb-badge lb-badge-official">${lb.officialBadge}</span></span>
+          <small>${s.qq.number} ${QQ_GROUP}</small>
+        </span>
+      </div>
+      <div class="lb-official-acts">${copyButton(QQ_GROUP, s.copy, s.copied)}</div>
+    </div>`;
+  }
+  if (!d.official) return "";
   const network = platformLabel(t, d.platform);
   const openLabel = fmt(s.openOn, { name: d.official.name, network });
   return html`<div class="lb-official">
@@ -145,20 +157,32 @@ function officialCard(d, t) {
   </div>`;
 }
 
+function platformActionButtons(entry, platform, t, compact = false) {
+  const s = t.social;
+  const lb = s.leaderboard;
+  const network = platformLabel(t, platform);
+  const openLabel = platform === "qq"
+    ? fmt(s.qqAddFriendTitle, { qq: entry.login })
+    : fmt(s.openOn, { name: entry.name, network });
+  const sm = compact ? " lb-ext-sm" : "";
+  if (entry.url) {
+    return html`<a class="lb-ext-btn${sm}" href="${entry.url}" target="_blank" rel="noopener noreferrer" aria-label="${openLabel}" title="${openLabel}">${socialIcon(platform)}<span>${lb.ctaVerbs[platform] ?? lb.openProfile}</span>${icon("arrow-square-out")}</a>${platform === "qq" ? html`<span class="lb-copy-wrap">${copyButton(entry.login, s.copy, s.copied)}</span>` : ""}`;
+  }
+  return html`<span class="lb-copy-wrap">${copyButton(entry.login, lb.copyHandle, s.copied)}</span>`;
+}
+
 function podiumCards(d, t, numbers, entries, isAll) {
   const top = entries.slice(0, 3);
   if (!top.length) return "";
   const s = t.social;
   const lb = s.leaderboard;
   const tiers = t.card.tiers;
-  const network = isAll ? "Gizlet" : platformLabel(t, d.platform);
   return html`<section class="lb-podium lb-podium-n${top.length}" aria-label="Top ${top.length}">
     ${top.map((entry) => {
       const rank = entry.rank;
       const handleText = isAll ? `@${entry.handle}` : (entry.mention ?? `@${entry.login}`);
       const worksText = entry.gizlets > 0 ? gizletCountLabel(s, numbers, entry.gizlets) : "";
       const tierName = isAll && entry.tier && Object.hasOwn(tiers, entry.tier) ? tiers[entry.tier] : "";
-      const openLabel = !isAll ? fmt(s.openOn, { name: entry.name, network }) : "";
       return html`<article class="lb-pod lb-pod-${rank}">
         <div class="lb-pod-head">
           <span class="lb-pod-rank">${rankLabel(d.platform, rank)}</span>
@@ -178,7 +202,7 @@ function podiumCards(d, t, numbers, entries, isAll) {
         <div class="lb-pod-actions">
           ${isAll
             ? html`<a class="lb-ext-btn" href="${entry.page}"><span>${lb.gizletCard}</span>${icon("arrow-right")}</a>`
-            : html`<a class="lb-ext-btn" href="${entry.url}" target="_blank" rel="noopener noreferrer" aria-label="${openLabel}">${socialIcon(d.platform)}<span>${lb.ctaVerbs[d.platform] ?? lb.openProfile}</span>${icon("arrow-square-out")}</a>`}
+            : platformActionButtons(entry, d.platform, t, false)}
         </div>
       </article>`;
     })}
@@ -188,8 +212,6 @@ function podiumCards(d, t, numbers, entries, isAll) {
 function platformRow(entry, d, t, numbers, maxFame) {
   const s = t.social;
   const lb = s.leaderboard;
-  const network = platformLabel(t, d.platform);
-  const openLabel = fmt(s.openOn, { name: entry.name, network });
   const mention = entry.mention ?? `@${entry.login}`;
   return html`<li class="lb-row${entry.rank <= 3 ? ` lb-row-top lb-row-${entry.rank}` : ""}">
     <span class="lb-col-rank">${rankLabel(d.platform, entry.rank)}</span>
@@ -206,9 +228,7 @@ function platformRow(entry, d, t, numbers, maxFame) {
       <span class="lb-fame-num">${icon("fire")}<b>${numbers.format(entry.fame)}</b></span>
     </span>
     <span class="lb-col-act">
-      <a class="lb-ext-btn lb-ext-sm" href="${entry.url}" target="_blank" rel="noopener noreferrer" aria-label="${openLabel}" title="${openLabel}">
-        ${socialIcon(d.platform)}<span>${lb.ctaVerbs[d.platform] ?? lb.openProfile}</span>${icon("arrow-square-out")}
-      </a>
+      ${platformActionButtons(entry, d.platform, t, true)}
     </span>
   </li>`;
 }
@@ -241,7 +261,9 @@ function allUserRow(entry, t, numbers, maxFame) {
         ? socials.slice(0, 5).map((item) => {
             const pName = platformLabel(t, item.platform);
             const label = fmt(s.openOn, { name: entry.name, network: pName });
-            return html`<a class="lb-mini-social lb-mini-${item.platform}" href="${item.url}" target="_blank" rel="noopener noreferrer" aria-label="${label}" title="${pName} · ${item.mention}">${socialIcon(item.platform)}</a>`;
+            return item.url
+              ? html`<a class="lb-mini-social lb-mini-${item.platform}" href="${item.url}" target="_blank" rel="noopener noreferrer" aria-label="${label}" title="${pName} · ${item.mention}">${socialIcon(item.platform)}</a>`
+              : html`<a class="lb-mini-social lb-mini-${item.platform}" href="${entry.page}" aria-label="${pName} · ${item.mention}" title="${pName} · ${item.mention}">${socialIcon(item.platform)}</a>`;
           })
         : html`<a class="lb-ext-btn lb-ext-sm" href="${entry.page}"><span>${lb.gizletCard}</span>${icon("arrow-right")}</a>`}
     </span>

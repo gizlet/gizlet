@@ -52,6 +52,12 @@ HTTP 200
 jsonpath "$.platform" == "douyin"
 jsonpath "$.contributors" exists
 
+GET {{base}}/api/v1/social/contributors/qq
+HTTP 200
+[Asserts]
+jsonpath "$.platform" == "qq"
+jsonpath "$.contributors" exists
+
 GET {{base}}/api/v1/social/contributors/tiktok
 HTTP 200
 [Asserts]
@@ -78,6 +84,7 @@ body contains "lb-theme-all"
 body contains "/fame/bilibili"
 body contains "/fame/xiaohongshu"
 body contains "/fame/douyin"
+body contains "/fame/qq"
 
 GET {{base}}/fame/bilibili?lang=zh-CN
 HTTP 200
@@ -85,6 +92,13 @@ HTTP 200
 header "content-type" contains "text/html"
 xpath "string(//main/@data-view)" == "leaderboard"
 body contains "lb-theme-bilibili"
+
+GET {{base}}/fame/qq?lang=zh-CN
+HTTP 200
+[Asserts]
+header "content-type" contains "text/html"
+xpath "string(//main/@data-view)" == "leaderboard"
+body contains "lb-theme-qq"
 
 GET {{base}}/fame/invalid
 HTTP 404

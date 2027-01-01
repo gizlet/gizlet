@@ -92,21 +92,22 @@ test("a GitHub login renamed and claimed again stands for the developer's accoun
   }
 });
 
-test("all 8 profile-managed platforms rank creators with listed gizlets, emit @mention, and dedupe by user_id", () => {
+test("all 9 profile-managed platforms rank creators with listed gizlets, emit formatted mentions, support handle-only entries, and dedupe by user_id", () => {
   const sampleUrls: Record<EditableSocialPlatform, { handle: string; url: string }> = {
-    bilibili: { handle: "圆教授UP", url: "https://space.bilibili.com/123456" },
+    bilibili: { handle: "圆教授UP", url: "" },
     xiaohongshu: { handle: "掌机笔记君", url: "https://www.xiaohongshu.com/user/profile/5f1234567890abcdef123456" },
-    douyin: { handle: "像素抖音王", url: "https://www.douyin.com/user/MS4wLjABAAAA12345678" },
+    douyin: { handle: "像素抖音王", url: "" },
+    qq: { handle: "123456789", url: "https://wpa.qq.com/msgrd?v=3&uin=123456789&site=qq&menu=yes" },
     x: { handle: "creator_x", url: "https://x.com/creator_x" },
     youtube: { handle: "PocketDevYT", url: "https://www.youtube.com/@PocketDevYT" },
     tiktok: { handle: "pocket_tt", url: "https://www.tiktok.com/@pocket_tt" },
-    discord: { handle: "creator.dc", url: "https://discord.com/users/123456789012345678" },
+    discord: { handle: "creator.dc", url: "" },
     weibo: { handle: "掌机微博客", url: "https://weibo.com/u/1234567890" },
   };
   const owners = [owner("first", 2, 100, "First Creator")];
   const accounts = [
     account("u-first", { github_login: "first", github_id: "100", handle: "first-card", socials: sampleUrls }),
-    // Same URL entered by another user with hosted gizlets still ranks under its own user_id (anti-squatting).
+    // Same handle/URL entered by another user with hosted gizlets still ranks under its own user_id (anti-squatting).
     account("u-mail", { name: "Hosted Maker", handle: "hosted-maker", hosted: 1, socials: sampleUrls }),
     // No listed gizlets -> excluded even with high Fame.
     account("u-idle", { name: "Idle", handle: "idle", socials: sampleUrls }),
@@ -116,6 +117,7 @@ test("all 8 profile-managed platforms rank creators with listed gizlets, emit @m
   const parts = fame({ first: 15 }, { "u-first": 5, "u-mail": 3, "u-idle": 900, "u-bad": 50 });
 
   for (const platform of EDITABLE_SOCIAL_PLATFORMS as readonly EditableSocialPlatform[]) {
+    const expectedMention = platform === "qq" ? `QQ ${sampleUrls[platform].handle}` : `@${sampleUrls[platform].handle}`;
     const board = contributorRanking(platform, owners, accounts, parts);
     assert.equal(board.length, 2, platform);
     assert.deepEqual(
@@ -124,7 +126,7 @@ test("all 8 profile-managed platforms rank creators with listed gizlets, emit @m
         {
           rank: 1,
           login: sampleUrls[platform].handle,
-          mention: `@${sampleUrls[platform].handle}`,
+          mention: expectedMention,
           url: sampleUrls[platform].url,
           page: "/@first-card",
           fame: 20,
@@ -134,7 +136,7 @@ test("all 8 profile-managed platforms rank creators with listed gizlets, emit @m
         {
           rank: 2,
           login: sampleUrls[platform].handle,
-          mention: `@${sampleUrls[platform].handle}`,
+          mention: expectedMention,
           url: sampleUrls[platform].url,
           page: "/@hosted-maker",
           fame: 3,

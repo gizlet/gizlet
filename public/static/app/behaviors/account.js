@@ -111,13 +111,19 @@ export function mount(root, signal) {
 
   function syncSocialRow(fold, entry) {
     const sub = fold.querySelector("summary .set-lab small");
-    if (sub) sub.textContent = entry ? `@${entry.handle}` : t.socialNotSet;
+    if (sub) sub.textContent = entry ? (entry.mention || `@${entry.handle}`) : t.socialNotSet;
     const toggle = fold.querySelector("summary .set-toggle");
     if (toggle?.firstChild?.nodeType === 3) toggle.firstChild.textContent = entry ? t.socialEdit : t.socialAdd;
     const openLink = fold.querySelector(".social-profile-open");
     if (openLink) {
-      openLink.href = entry ? entry.url : "#";
-      openLink.hidden = !entry;
+      openLink.href = entry?.url || "#";
+      openLink.hidden = !entry?.url;
+    }
+    const copyWrap = fold.querySelector(".social-profile-copy-wrap");
+    if (copyWrap) {
+      copyWrap.hidden = !entry?.handle;
+      const copyBtn = copyWrap.querySelector(".copy-btn");
+      if (copyBtn) copyBtn.dataset.copy = entry?.handle ?? "";
     }
     const removeBtn = fold.querySelector(".social-profile-remove");
     if (removeBtn) removeBtn.hidden = !entry;
@@ -126,26 +132,30 @@ export function mount(root, signal) {
   for (const form of root.querySelectorAll(".social-profile-form")) {
     const platform = form.dataset.platform;
     const platformName = form.dataset.platformName || platform;
+    const mode = form.dataset.mode || "handle_opt_url";
     const fold = form.closest("details");
     const urlInput = form.elements.url;
-    urlInput?.addEventListener("paste", () => {
+    const handleInput = form.elements.handle;
+    const pasteTarget = urlInput || (mode === "handle_or_url" ? handleInput : null);
+    pasteTarget?.addEventListener("paste", () => {
       queueMicrotask(() => {
-        const cleaned = extractUrlFromPaste(urlInput.value);
-        if (cleaned && cleaned !== urlInput.value) urlInput.value = cleaned;
+        const cleaned = extractUrlFromPaste(pasteTarget.value);
+        if (cleaned && cleaned !== pasteTarget.value) pasteTarget.value = cleaned;
       });
     }, { signal });
     onSubmit(form, async () => {
-      const url = extractUrlFromPaste(form.elements.url.value);
-      const handle = form.elements.handle.value.trim();
+      const url = urlInput ? extractUrlFromPaste(urlInput.value) : "";
+      const rawHandle = handleInput ? handleInput.value.trim() : "";
+      const handle = mode === "handle_or_url" ? extractUrlFromPaste(rawHandle) : rawHandle;
       const res = await api("PUT", `/api/v1/me/socials/${encodeURIComponent(platform)}`, { url, handle });
-      form.elements.url.value = res.social.url;
-      form.elements.handle.value = res.social.handle;
+      if (urlInput) urlInput.value = res.social.url;
+      if (handleInput) handleInput.value = res.social.handle;
       if (fold) {
         syncSocialRow(fold, res.social);
         fold.open = false;
       }
       await router.forget();
-      say(fmt(t.socialSaved, { platform: platformName, handle: res.social.handle }));
+      say(fmt(t.socialSaved, { platform: platformName, handle: res.social.handle, mention: res.social.mention }));
     });
   }
 
@@ -158,8 +168,8 @@ export function mount(root, signal) {
       busy(button, async () => {
         await api("DELETE", `/api/v1/me/socials/${encodeURIComponent(platform)}`);
         if (form) {
-          form.elements.url.value = "";
-          form.elements.handle.value = "";
+          if (form.elements.url) form.elements.url.value = "";
+          if (form.elements.handle) form.elements.handle.value = "";
         }
         if (fold) {
           syncSocialRow(fold, null);

@@ -63,6 +63,7 @@ export interface Link {
   name: string;
   url: string;
   shown: string;
+  copy?: string;
 }
 
 export function linkOf(raw: string, provider?: string): Link | null {
@@ -98,7 +99,7 @@ function sameUrl(url: string): string {
 export function mergeLinks(...lists: Link[][]): Link[] {
   const seen = new Set<string>();
   return lists.flat().filter((l) => {
-    const key = sameUrl(l.url);
+    const key = l.url ? sameUrl(l.url) : `${l.kind}:${l.shown.toLowerCase()}`;
     if (seen.has(key)) return false;
     seen.add(key);
     return true;
