@@ -23,6 +23,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// Hard size limit for a single `metadata(.pegasus).txt` or `gamelist.xml` manifest (16 MiB).
 pub const MAX_MANIFEST_BYTES: u64 = 16 * 1024 * 1024;
@@ -223,9 +224,10 @@ pub struct VolumeMediaIndex {
     /// Lowercase volume-relative POSIX path -> exact on-disk volume-relative POSIX path.
     files_lower: HashMap<String, String>,
     /// Pegasus manifest entries (`metadata.pegasus.txt` takes priority over `metadata.txt`).
-    pegasus_by_rom: HashMap<String, ManifestGameMedia>,
+    /// Shared via `Arc` so multi-file `files:` blocks never duplicate metadata in memory.
+    pegasus_by_rom: HashMap<String, Arc<ManifestGameMedia>>,
     /// EmulationStation `gamelist.xml` entries.
-    es_by_rom: HashMap<String, ManifestGameMedia>,
+    es_by_rom: HashMap<String, Arc<ManifestGameMedia>>,
 }
 
 impl VolumeMediaIndex {
@@ -268,7 +270,9 @@ impl VolumeMediaIndex {
                 let text = String::from_utf8_lossy(&bytes);
                 let base_dir = dir_of_rel(&rel);
                 for (rom_key, entry) in parse_pegasus_metadata(&text, base_dir) {
-                    idx.pegasus_by_rom.insert(rom_key, entry);
+                    if idx.files_lower.contains_key(&rom_key) {
+                        idx.pegasus_by_rom.insert(rom_key, entry);
+                    }
                 }
             }
         }
@@ -280,7 +284,9 @@ impl VolumeMediaIndex {
                 let text = String::from_utf8_lossy(&bytes);
                 let base_dir = dir_of_rel(&rel);
                 for (rom_key, entry) in parse_es_gamelist(&text, base_dir) {
-                    idx.es_by_rom.insert(rom_key, entry);
+                    if idx.files_lower.contains_key(&rom_key) {
+                        idx.es_by_rom.insert(rom_key, entry);
+                    }
                 }
             }
         }
@@ -794,9 +800,107 @@ impl MediaDirCache {
             }
         }
 
+        // Resolve any manifest-referenced asset paths (even outside conventional folders,
+        // such as `media/SMW/boxFront.jpg` for `Super Mario World.sfc`) with strict containment
+        // so single-ROM resolution matches `VolumeMediaIndex` 100%.
+        let rom_lower = norm_rom.to_ascii_lowercase();
+        let manifest_files: Vec<String> = rel_files
+            .iter()
+            .filter(|r| {
+                let fname = r.rsplit('/').next().unwrap_or(r).to_ascii_lowercase();
+                matches!(
+                    fname.as_str(),
+                    "metadata.pegasus.txt" | "metadata.txt" | "gamelist.xml"
+                )
+            })
+            .cloned()
+            .collect();
+        let mut manifest_asset_refs: Vec<String> = Vec::new();
+        for mrel in &manifest_files {
+            if let Ok(bytes) =
+                read_contained_nofollow(vol_root, &vol_root.join(mrel), MAX_MANIFEST_BYTES)
+            {
+                let text = String::from_utf8_lossy(&bytes);
+                let base_dir = dir_of_rel(mrel);
+                let fname = mrel.rsplit('/').next().unwrap_or(mrel).to_ascii_lowercase();
+                let entries = if fname == "gamelist.xml" {
+                    parse_es_gamelist(&text, base_dir)
+                } else {
+                    parse_pegasus_metadata(&text, base_dir)
+                };
+                for (k, entry) in entries {
+                    if k == rom_lower {
+                        for (_, c) in &entry.covers {
+                            manifest_asset_refs.push(c.clone());
+                        }
+                        for v in &entry.videos {
+                            manifest_asset_refs.push(v.clone());
+                        }
+                    }
+                }
+            }
+        }
+        for lower_ref in manifest_asset_refs {
+            if seen.contains(&lower_ref) {
+                continue;
+            }
+            if let Some(exact_rel) = resolve_case_insensitive_file_contained(vol_root, &lower_ref) {
+                if seen.insert(exact_rel.to_ascii_lowercase()) {
+                    rel_files.push(exact_rel);
+                }
+            }
+        }
+
         let idx = VolumeMediaIndex::from_rel_paths(vol_root, &rel_files);
         idx.resolve_rom(&norm_rom, zip_entry, platform, registry)
     }
+}
+
+/// Resolves a normalized lowercase volume-relative path to its exact on-disk relative path
+/// strictly beneath `vol_root`, matching each path segment case-insensitively and rejecting
+/// symlinks at every component.
+fn resolve_case_insensitive_file_contained(vol_root: &Path, lower_rel: &str) -> Option<String> {
+    let segs: Vec<&str> = lower_rel.split('/').filter(|s| !s.is_empty()).collect();
+    if segs.is_empty() {
+        return None;
+    }
+    let mut cur_abs = vol_root.to_path_buf();
+    let mut cur_rel_parts: Vec<String> = Vec::with_capacity(segs.len());
+    for (i, want_lower) in segs.iter().enumerate() {
+        let is_last = i + 1 == segs.len();
+        if !is_dir_contained_without_symlinks(vol_root, &cur_abs) {
+            return None;
+        }
+        let rd = fs::read_dir(&cur_abs).ok()?;
+        let mut found: Option<String> = None;
+        for ent in rd.flatten() {
+            let Some(name) = ent.file_name().to_str().map(str::to_string) else {
+                continue;
+            };
+            if name.to_ascii_lowercase() != *want_lower {
+                continue;
+            }
+            let Ok(meta) = fs::symlink_metadata(ent.path()) else {
+                continue;
+            };
+            if meta.file_type().is_symlink() {
+                return None;
+            }
+            if is_last {
+                if !meta.file_type().is_file() {
+                    return None;
+                }
+            } else if !meta.file_type().is_dir() {
+                return None;
+            }
+            found = Some(name);
+            break;
+        }
+        let exact = found?;
+        cur_abs.push(&exact);
+        cur_rel_parts.push(exact);
+    }
+    Some(cur_rel_parts.join("/"))
 }
 
 fn candidate_system_names(
@@ -840,9 +944,9 @@ fn pegasus_cover_rank(asset_key_lower: &str) -> Option<u8> {
 }
 
 /// Parses a Pegasus Frontend / Tianma G `metadata(.pegasus).txt` manifest.
-fn parse_pegasus_metadata(text: &str, base_dir: &str) -> Vec<(String, ManifestGameMedia)> {
+fn parse_pegasus_metadata(text: &str, base_dir: &str) -> Vec<(String, Arc<ManifestGameMedia>)> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    let mut results: Vec<(String, ManifestGameMedia)> = Vec::new();
+    let mut results: Vec<(String, Arc<ManifestGameMedia>)> = Vec::new();
 
     #[derive(Clone, Copy, PartialEq, Eq)]
     enum MultiKey {
@@ -860,15 +964,16 @@ fn parse_pegasus_metadata(text: &str, base_dir: &str) -> Vec<(String, ManifestGa
     let flush = |in_game: &mut bool,
                  files: &mut Vec<String>,
                  cur: &mut ManifestGameMedia,
-                 out: &mut Vec<(String, ManifestGameMedia)>| {
+                 out: &mut Vec<(String, Arc<ManifestGameMedia>)>| {
         if *in_game && !files.is_empty() {
+            let shared = Arc::new(std::mem::take(cur));
             for rom_rel in files.drain(..) {
-                out.push((rom_rel, cur.clone()));
+                out.push((rom_rel, Arc::clone(&shared)));
             }
         } else {
             files.clear();
+            *cur = ManifestGameMedia::default();
         }
-        *cur = ManifestGameMedia::default();
         *in_game = false;
     };
 
@@ -972,12 +1077,16 @@ fn parse_pegasus_metadata(text: &str, base_dir: &str) -> Vec<(String, ManifestGa
 }
 
 /// Decodes XML character entities (`&amp;`, `&lt;`, `&gt;`, `&quot;`, `&apos;`, `&#NNN;`, `&#xHHH;`).
+/// Preserves `<![CDATA[...]]>` payloads verbatim without entity decoding per the XML spec.
 fn unescape_xml(raw: &str) -> String {
     let trimmed = raw.trim();
-    let inner = trimmed
+    if let Some(cdata) = trimmed
         .strip_prefix("<![CDATA[")
         .and_then(|s| s.strip_suffix("]]>"))
-        .unwrap_or(trimmed);
+    {
+        return cdata.to_string();
+    }
+    let inner = trimmed;
     if !inner.contains('&') {
         return inner.to_string();
     }
@@ -1049,7 +1158,7 @@ fn extract_xml_tag(block: &str, block_lower: &str, tag: &str) -> Option<String> 
 }
 
 /// Parses an EmulationStation `gamelist.xml` manifest without external XML crates.
-fn parse_es_gamelist(text: &str, base_dir: &str) -> Vec<(String, ManifestGameMedia)> {
+fn parse_es_gamelist(text: &str, base_dir: &str) -> Vec<(String, Arc<ManifestGameMedia>)> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     // Keep ASCII-only lowercasing so byte indices remain 1:1 with `text` for UTF-8 slicing.
     let lower = text.to_ascii_lowercase();
@@ -1112,7 +1221,7 @@ fn parse_es_gamelist(text: &str, base_dir: &str) -> Vec<(String, ManifestGameMed
             }
         }
 
-        out.push((rom_rel.to_ascii_lowercase(), media));
+        out.push((rom_rel.to_ascii_lowercase(), Arc::new(media)));
     }
 
     out
@@ -1404,10 +1513,14 @@ assets.screenshot: media/Chrono/shot.png
             br#"<gameList>
   <game/>
   <game>
-    <path><![CDATA[./Rock &#38; Roll.nes]]></path>
+    <path>./Rock &#38; Roll.nes</path>
     <video/>
     <video>./videos/rr.mp4</video>
     <boxart>./images/rr.png</boxart>
+  </game>
+  <game>
+    <path><![CDATA[./Literal &#38; CDATA.nes]]></path>
+    <boxart><![CDATA[./images/literal.png]]></boxart>
   </game>
 </gameList>"#,
         );
@@ -1416,12 +1529,66 @@ assets.screenshot: media/Chrono/shot.png
             "roms/nes/Rock & Roll.nes",
             "roms/nes/images/rr.png",
             "roms/nes/videos/rr.mp4",
+            "roms/nes/Literal &#38; CDATA.nes",
+            "roms/nes/images/literal.png",
         ];
         let idx = VolumeMediaIndex::from_rel_paths(&vol, &rels);
         let reg = PlatformRegistry::default_builtin();
         let rr = idx.resolve_rom("roms/nes/Rock & Roll.nes", None, Some("nes"), &reg);
         assert_eq!(rr.cover_rel.as_deref(), Some("roms/nes/images/rr.png"));
         assert_eq!(rr.video_rel.as_deref(), Some("roms/nes/videos/rr.mp4"));
+
+        // CDATA contents must remain literal without decoding `&#38;`.
+        let lit = idx.resolve_rom("roms/nes/Literal &#38; CDATA.nes", None, Some("nes"), &reg);
+        assert_eq!(
+            lit.cover_rel.as_deref(),
+            Some("roms/nes/images/literal.png")
+        );
+        let _ = fs::remove_dir_all(&vol);
+    }
+
+    #[test]
+    fn single_rom_cache_matches_volume_index_for_non_conventional_manifest_paths() {
+        let vol = temp_vol("parity");
+        write_file(
+            &vol,
+            "roms/snes/metadata.pegasus.txt",
+            b"game: Super Mario World\nfile: Super Mario World.sfc\nassets.boxFront: media/SMW/boxFront.jpg\nassets.video: ../shared_vids/SMW.mp4\n",
+        );
+        write_file(&vol, "roms/snes/Super Mario World.sfc", b"rom");
+        write_file(&vol, "roms/snes/media/SMW/boxFront.jpg", b"jpg");
+        write_file(&vol, "roms/shared_vids/SMW.mp4", b"mp4");
+
+        let rels = vec![
+            "roms/snes/metadata.pegasus.txt",
+            "roms/snes/Super Mario World.sfc",
+            "roms/snes/media/SMW/boxFront.jpg",
+            "roms/shared_vids/SMW.mp4",
+        ];
+        let reg = PlatformRegistry::default_builtin();
+        let full = VolumeMediaIndex::from_rel_paths(&vol, &rels).resolve_rom(
+            "roms/snes/Super Mario World.sfc",
+            None,
+            Some("snes"),
+            &reg,
+        );
+        let mut cache = MediaDirCache::default();
+        let single = cache.resolve_single_rom(
+            &vol,
+            "roms/snes/Super Mario World.sfc",
+            None,
+            Some("snes"),
+            &reg,
+        );
+        assert_eq!(single, full);
+        assert_eq!(
+            single.cover_rel.as_deref(),
+            Some("roms/snes/media/SMW/boxFront.jpg")
+        );
+        assert_eq!(
+            single.video_rel.as_deref(),
+            Some("roms/shared_vids/SMW.mp4")
+        );
         let _ = fs::remove_dir_all(&vol);
     }
 }
