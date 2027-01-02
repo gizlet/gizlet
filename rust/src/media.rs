@@ -1207,40 +1207,39 @@ fn unescape_xml(raw: &str) -> String {
     out
 }
 
-/// Strips XML comments (`<!-- ... -->`) outside `<![CDATA[...]]>` blocks so commented-out
-/// metadata or `<game>` elements are never interpreted as active markup.
+/// Strips XML comments (`<!-- ... -->`) outside `<![CDATA[...]]>` blocks in a single O(N) pass
+/// so commented-out metadata or `<game>` elements are never interpreted as active markup.
 fn strip_xml_comments(input: &str) -> String {
     if !input.contains("<!--") {
         return input.to_string();
     }
     let mut out = String::with_capacity(input.len());
-    let mut rest = input;
-    while !rest.is_empty() {
-        let next_cdata = rest.find("<![CDATA[");
-        let next_comment = rest.find("<!--");
-        match (next_cdata, next_comment) {
-            (Some(c), Some(m)) if c < m => {
-                let end = rest[c + 9..]
-                    .find("]]>")
-                    .map(|rel| c + 9 + rel + 3)
-                    .unwrap_or(rest.len());
-                out.push_str(&rest[..end]);
-                rest = &rest[end..];
-            }
-            (_, Some(m)) => {
-                out.push_str(&rest[..m]);
-                if let Some(rel_end) = rest[m + 4..].find("-->") {
-                    rest = &rest[m + 4 + rel_end + 3..];
-                } else {
-                    break;
-                }
-            }
-            _ => {
-                out.push_str(rest);
+    let mut i = 0;
+    let mut copy_start = 0;
+    while i < input.len() {
+        let Some(rel) = input[i..].find("<!") else {
+            break;
+        };
+        let pos = i + rel;
+        if input[pos..].starts_with("<![CDATA[") {
+            i = input[pos + 9..]
+                .find("]]>")
+                .map(|r| pos + 9 + r + 3)
+                .unwrap_or(input.len());
+        } else if input[pos..].starts_with("<!--") {
+            out.push_str(&input[copy_start..pos]);
+            if let Some(rel_end) = input[pos + 4..].find("-->") {
+                i = pos + 4 + rel_end + 3;
+                copy_start = i;
+            } else {
+                copy_start = input.len();
                 break;
             }
+        } else {
+            i = pos + 2;
         }
     }
+    out.push_str(&input[copy_start..]);
     out
 }
 
@@ -1781,10 +1780,10 @@ assets.screenshot: media/Chrono/shot.png
         let mut xml = String::from("<gameList>\n");
         for i in 0..5000 {
             xml.push_str(&format!(
-                "<game><path>./g{i}.nes</path><boxart>./images/g{i}.png</boxart></game>\n"
+                "<game><path>./g{i}.nes</path><desc><![CDATA[Desc {i} <!-- kept -->]]></desc><boxart>./images/g{i}.png</boxart></game>\n"
             ));
         }
-        xml.push_str("</gameList>\n");
+        xml.push_str("<!-- footer comment after 5000 CDATA entries -->\n</gameList>\n");
         let parsed = parse_es_gamelist(&xml, "roms/nes");
         assert_eq!(parsed.len(), 5000);
         assert_eq!(parsed[4999].0, "roms/nes/g4999.nes");
