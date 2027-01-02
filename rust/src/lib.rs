@@ -7,13 +7,16 @@
 //!   with explicit `runner_id` (`io.gizlet.runtime-*`) for direct `Kind::Runtime` installation.
 //! - [`rules`]: Authoritative wire types for `GET /api/v1/asset-rules` and `/summary`.
 //! - [`overrides`]: Pure positive per-ROM persistence (`additional_bindings`, `titles`,
-//!   and orthogonal `manual_games`) with zero negative/exclude rules.
+//!   `custom_covers`, and orthogonal `manual_games`) with zero negative/exclude rules.
 //! - [`matcher`]: Pure in-memory global 1-to-1 projection with 3 anti-collision defenses,
 //!   sticky affinity ranking, unclaimed Store shell picker filtering, and positive binding.
+//! - [`media`]: Local ROM boxart & preview video discovery across Pegasus / Tianma G,
+//!   EmulationStation, ArkOS / Batocera / Miyoo, ES-DE, and sibling file conventions.
 //! - [`saves`]: Declarative battery-save discovery and atomic conflict-safe importer.
 
 pub mod generic;
 pub mod matcher;
+pub mod media;
 pub mod overrides;
 pub mod platforms;
 pub mod rules;
