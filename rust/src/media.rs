@@ -1243,18 +1243,23 @@ fn strip_xml_comments(input: &str) -> String {
     out
 }
 
-/// Finds `needle` in `haystack_lower[from..]` while skipping over any `<![cdata[...]]>` sections.
-/// Bounded to O(N) total scan time by searching for `<![cdata[` ONLY before the candidate `needle` hit.
+/// Finds a `<`-prefixed `needle` in `haystack_lower[from..]` while skipping over any
+/// `<![cdata[...]]>` sections in a single strictly O(N) forward scan.
 fn find_outside_cdata(haystack_lower: &str, from: usize, needle: &str) -> Option<usize> {
+    debug_assert!(needle.starts_with('<'));
     let mut pos = from;
     while pos < haystack_lower.len() {
-        let hit = haystack_lower[pos..].find(needle).map(|r| pos + r)?;
-        if let Some(c_rel) = haystack_lower[pos..hit].find("<![cdata[") {
-            let c = pos + c_rel;
-            let end = haystack_lower[c + 9..].find("]]>").map(|r| c + 9 + r + 3)?;
+        let rel = haystack_lower[pos..].find('<')?;
+        let idx = pos + rel;
+        if haystack_lower[idx..].starts_with("<![cdata[") {
+            let end = haystack_lower[idx + 9..]
+                .find("]]>")
+                .map(|r| idx + 9 + r + 3)?;
             pos = end;
+        } else if haystack_lower[idx..].starts_with(needle) {
+            return Some(idx);
         } else {
-            return Some(hit);
+            pos = idx + 1;
         }
     }
     None
@@ -1787,6 +1792,19 @@ assets.screenshot: media/Chrono/shot.png
         let parsed = parse_es_gamelist(&xml, "roms/nes");
         assert_eq!(parsed.len(), 5000);
         assert_eq!(parsed[4999].0, "roms/nes/g4999.nes");
+
+        // Many adjacent CDATA blocks inside one `<game>` must also parse in linear time.
+        let mut many_cdata = String::from("<gameList><game><path>./cd.nes</path><desc>");
+        for _ in 0..5000 {
+            many_cdata.push_str("<![CDATA[chunk </game>]]>");
+        }
+        many_cdata.push_str("</desc><boxart>./images/cd.png</boxart></game></gameList>");
+        let parsed_cd = parse_es_gamelist(&many_cdata, "roms/nes");
+        assert_eq!(parsed_cd.len(), 1);
+        assert_eq!(
+            parsed_cd[0].1.covers.first().map(|(_, p)| p.as_str()),
+            Some("roms/nes/images/cd.png")
+        );
     }
 
     #[test]
