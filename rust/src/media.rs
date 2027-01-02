@@ -720,8 +720,8 @@ impl MediaDirCache {
             }
         }
 
-        // Also collect Tier 6 ES-DE / volume-level media directories so single-ROM
-        // resolution matches `VolumeMediaIndex` across all 6 priority tiers.
+        // Also collect Tier 6 ES-DE / volume-level media directories case-insensitively so
+        // single-ROM resolution matches `VolumeMediaIndex` across all 6 tiers even on ext4.
         let rom_dir_lower = rom_dir.to_ascii_lowercase();
         let sys_names = candidate_system_names(&rom_dir_lower, platform, registry);
         let parent_parent = dir_of_rel(rom_dir);
@@ -731,13 +731,37 @@ impl MediaDirCache {
         }
         bases.push("");
         for base in bases {
-            for root_name in ["downloaded_media", "media"] {
-                let root_rel = join_rel(base, root_name);
-                let root_abs = vol_root.join(&root_rel);
-                if !is_dir_contained_without_symlinks(vol_root, &root_abs) {
+            let base_abs = if base.is_empty() {
+                vol_root.to_path_buf()
+            } else {
+                vol_root.join(base)
+            };
+            if !is_dir_contained_without_symlinks(vol_root, &base_abs) {
+                continue;
+            }
+            let Ok(base_rd) = fs::read_dir(&base_abs) else {
+                continue;
+            };
+            for root_ent in base_rd.flatten() {
+                let Ok(rmeta) = fs::symlink_metadata(root_ent.path()) else {
+                    continue;
+                };
+                if rmeta.file_type().is_symlink() || !rmeta.file_type().is_dir() {
                     continue;
                 }
-                if let Ok(rd) = fs::read_dir(&root_abs) {
+                let Some(root_name) = root_ent.file_name().to_str().map(str::to_string) else {
+                    continue;
+                };
+                let root_lower = root_name.to_ascii_lowercase();
+                if matches!(root_lower.as_str(), "downloaded_media" | "media") {
+                    let root_rel = join_rel(base, &root_name);
+                    let root_abs = vol_root.join(&root_rel);
+                    if !is_dir_contained_without_symlinks(vol_root, &root_abs) {
+                        continue;
+                    }
+                    let Ok(rd) = fs::read_dir(&root_abs) else {
+                        continue;
+                    };
                     for ent in rd.flatten() {
                         let Ok(meta) = fs::symlink_metadata(ent.path()) else {
                             continue;
@@ -752,31 +776,45 @@ impl MediaDirCache {
                             continue;
                         }
                         let sys_rel = join_rel(&root_rel, &sys_dir);
-                        for sub in VOLUME_MEDIA_COVER_SUBDIRS
-                            .iter()
-                            .copied()
-                            .chain(std::iter::once("videos"))
-                        {
-                            self.collect_dir_files(
-                                vol_root,
-                                &join_rel(&sys_rel, sub),
-                                &mut rel_files,
-                                &mut seen,
-                            );
+                        let sys_abs = vol_root.join(&sys_rel);
+                        if !is_dir_contained_without_symlinks(vol_root, &sys_abs) {
+                            continue;
+                        }
+                        let Ok(srd) = fs::read_dir(&sys_abs) else {
+                            continue;
+                        };
+                        for sent in srd.flatten() {
+                            let Ok(smeta) = fs::symlink_metadata(sent.path()) else {
+                                continue;
+                            };
+                            if smeta.file_type().is_symlink() || !smeta.file_type().is_dir() {
+                                continue;
+                            }
+                            let Some(sub_name) = sent.file_name().to_str().map(str::to_string)
+                            else {
+                                continue;
+                            };
+                            let sub_lower = sub_name.to_ascii_lowercase();
+                            if sub_lower == "videos"
+                                || VOLUME_MEDIA_COVER_SUBDIRS.contains(&sub_lower.as_str())
+                            {
+                                self.collect_dir_files(
+                                    vol_root,
+                                    &join_rel(&sys_rel, &sub_name),
+                                    &mut rel_files,
+                                    &mut seen,
+                                );
+                            }
                         }
                     }
-                }
-            }
-        }
-        let imgs_root = vol_root.join("Imgs");
-        for root_cand in ["imgs", "Imgs"] {
-            let abs = if root_cand == "Imgs" {
-                &imgs_root
-            } else {
-                &vol_root.join("imgs")
-            };
-            if is_dir_contained_without_symlinks(vol_root, abs) {
-                if let Ok(rd) = fs::read_dir(abs) {
+                } else if base.is_empty() && root_lower == "imgs" {
+                    let imgs_abs = vol_root.join(&root_name);
+                    if !is_dir_contained_without_symlinks(vol_root, &imgs_abs) {
+                        continue;
+                    }
+                    let Ok(rd) = fs::read_dir(&imgs_abs) else {
+                        continue;
+                    };
                     for ent in rd.flatten() {
                         let Ok(meta) = fs::symlink_metadata(ent.path()) else {
                             continue;
@@ -790,7 +828,7 @@ impl MediaDirCache {
                         if sys_names.iter().any(|s| s == &sys_dir.to_ascii_lowercase()) {
                             self.collect_dir_files(
                                 vol_root,
-                                &format!("{root_cand}/{sys_dir}"),
+                                &format!("{root_name}/{sys_dir}"),
                                 &mut rel_files,
                                 &mut seen,
                             );
@@ -1129,13 +1167,67 @@ fn unescape_xml(raw: &str) -> String {
     out
 }
 
+/// Strips XML comments (`<!-- ... -->`) outside `<![CDATA[...]]>` blocks so commented-out
+/// metadata or `<game>` elements are never interpreted as active markup.
+fn strip_xml_comments(input: &str) -> String {
+    if !input.contains("<!--") {
+        return input.to_string();
+    }
+    let mut out = String::with_capacity(input.len());
+    let mut rest = input;
+    while !rest.is_empty() {
+        let next_cdata = rest.find("<![CDATA[");
+        let next_comment = rest.find("<!--");
+        match (next_cdata, next_comment) {
+            (Some(c), Some(m)) if c < m => {
+                let end = rest[c + 9..]
+                    .find("]]>")
+                    .map(|rel| c + 9 + rel + 3)
+                    .unwrap_or(rest.len());
+                out.push_str(&rest[..end]);
+                rest = &rest[end..];
+            }
+            (_, Some(m)) => {
+                out.push_str(&rest[..m]);
+                if let Some(rel_end) = rest[m + 4..].find("-->") {
+                    rest = &rest[m + 4 + rel_end + 3..];
+                } else {
+                    break;
+                }
+            }
+            _ => {
+                out.push_str(rest);
+                break;
+            }
+        }
+    }
+    out
+}
+
+/// Finds `needle` in `haystack_lower[from..]` while skipping over any `<![cdata[...]]>` sections.
+fn find_outside_cdata(haystack_lower: &str, from: usize, needle: &str) -> Option<usize> {
+    let mut pos = from;
+    while pos < haystack_lower.len() {
+        let next_hit = haystack_lower[pos..].find(needle).map(|r| pos + r);
+        let next_cdata = haystack_lower[pos..].find("<![cdata[").map(|r| pos + r);
+        match (next_hit, next_cdata) {
+            (Some(h), Some(c)) if c < h => {
+                let end = haystack_lower[c + 9..].find("]]>").map(|r| c + 9 + r + 3)?;
+                pos = end;
+            }
+            (Some(h), _) => return Some(h),
+            (None, _) => return None,
+        }
+    }
+    None
+}
+
 /// Extracts the inner text of the first `<tag>...</tag>` inside `block` (case-insensitive tag).
 fn extract_xml_tag(block: &str, block_lower: &str, tag: &str) -> Option<String> {
     let open_prefix = format!("<{tag}");
     let close_pat = format!("</{tag}>");
     let mut pos = 0;
-    while let Some(rel_start) = block_lower[pos..].find(&open_prefix) {
-        let start = pos + rel_start;
+    while let Some(start) = find_outside_cdata(block_lower, pos, &open_prefix) {
         let after_name = start + open_prefix.len();
         let next_byte = block_lower.as_bytes().get(after_name).copied();
         if !matches!(next_byte, Some(b'>' | b' ' | b'\t' | b'\r' | b'\n' | b'/')) {
@@ -1148,8 +1240,8 @@ fn extract_xml_tag(block: &str, block_lower: &str, tag: &str) -> Option<String> 
             continue; // self-closing empty tag
         }
         let content_start = open_end + 1;
-        let close_rel = block_lower[content_start..].find(&close_pat)?;
-        let content = &block[content_start..content_start + close_rel];
+        let close_pos = find_outside_cdata(block_lower, content_start, &close_pat)?;
+        let content = &block[content_start..close_pos];
         let decoded = unescape_xml(content);
         let trimmed = decoded.trim();
         return (!trimmed.is_empty()).then(|| trimmed.to_string());
@@ -1159,14 +1251,14 @@ fn extract_xml_tag(block: &str, block_lower: &str, tag: &str) -> Option<String> 
 
 /// Parses an EmulationStation `gamelist.xml` manifest without external XML crates.
 fn parse_es_gamelist(text: &str, base_dir: &str) -> Vec<(String, Arc<ManifestGameMedia>)> {
-    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let stripped = strip_xml_comments(text.strip_prefix('\u{feff}').unwrap_or(text));
+    let text = stripped.as_str();
     // Keep ASCII-only lowercasing so byte indices remain 1:1 with `text` for UTF-8 slicing.
     let lower = text.to_ascii_lowercase();
     let mut out = Vec::new();
     let mut cursor = 0;
 
-    while let Some(rel_start) = lower[cursor..].find("<game") {
-        let start = cursor + rel_start;
+    while let Some(start) = find_outside_cdata(&lower, cursor, "<game") {
         let after = start + 5;
         let next_b = lower.as_bytes().get(after).copied();
         if !matches!(next_b, Some(b'>' | b' ' | b'\t' | b'\r' | b'\n')) {
@@ -1182,10 +1274,9 @@ fn parse_es_gamelist(text: &str, base_dir: &str) -> Vec<(String, Arc<ManifestGam
             cursor = body_start;
             continue;
         }
-        let Some(end_rel) = lower[body_start..].find("</game>") else {
+        let Some(body_end) = find_outside_cdata(&lower, body_start, "</game>") else {
             break;
         };
-        let body_end = body_start + end_rel;
         let block = &text[body_start..body_end];
         let block_lower = &lower[body_start..body_end];
         cursor = body_end + "</game>".len();
@@ -1589,6 +1680,61 @@ assets.screenshot: media/Chrono/shot.png
             single.video_rel.as_deref(),
             Some("roms/shared_vids/SMW.mp4")
         );
+
+        // Mixed-case Tier 6 ES-DE volume media directories must also match identically.
+        write_file(&vol, "roms/gba/Metroid.gba", b"rom");
+        write_file(&vol, "Downloaded_Media/GBA/Covers/Metroid.png", b"png");
+        let rels_t6 = vec![
+            "roms/gba/Metroid.gba",
+            "Downloaded_Media/GBA/Covers/Metroid.png",
+        ];
+        let full_t6 = VolumeMediaIndex::from_rel_paths(&vol, &rels_t6).resolve_rom(
+            "roms/gba/Metroid.gba",
+            None,
+            Some("gba"),
+            &reg,
+        );
+        let single_t6 =
+            cache.resolve_single_rom(&vol, "roms/gba/Metroid.gba", None, Some("gba"), &reg);
+        assert_eq!(single_t6, full_t6);
+        assert_eq!(
+            single_t6.cover_rel.as_deref(),
+            Some("Downloaded_Media/GBA/Covers/Metroid.png")
+        );
+        let _ = fs::remove_dir_all(&vol);
+    }
+
+    #[test]
+    fn es_gamelist_ignores_xml_comments_and_cdata_markup() {
+        let vol = temp_vol("es-comments");
+        write_file(
+            &vol,
+            "roms/nes/gamelist.xml",
+            br#"<gameList>
+  <!--
+  <game>
+    <path>./Mega.nes</path>
+    <boxart>./images/stale.png</boxart>
+  </game>
+  -->
+  <game>
+    <path>./Mega.nes</path>
+    <desc><![CDATA[Fake </game> tag and <!-- not a comment --> inside CDATA]]></desc>
+    <!-- <boxart>./images/stale.png</boxart> -->
+    <boxart>./images/real.png</boxart>
+  </game>
+</gameList>"#,
+        );
+        let rels = vec![
+            "roms/nes/gamelist.xml",
+            "roms/nes/Mega.nes",
+            "roms/nes/images/stale.png",
+            "roms/nes/images/real.png",
+        ];
+        let idx = VolumeMediaIndex::from_rel_paths(&vol, &rels);
+        let reg = PlatformRegistry::default_builtin();
+        let mega = idx.resolve_rom("roms/nes/Mega.nes", None, Some("nes"), &reg);
+        assert_eq!(mega.cover_rel.as_deref(), Some("roms/nes/images/real.png"));
         let _ = fs::remove_dir_all(&vol);
     }
 }
