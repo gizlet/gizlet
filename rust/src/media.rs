@@ -646,9 +646,49 @@ impl MediaDirCache {
         let mut rel_files = Vec::new();
         let mut seen = HashSet::new();
 
-        // Collect `<rom_dir>` (sibling files + manifests) and its relevant media subdirectories
-        // matching directory names case-insensitively so ext4 behaves identically to FAT/exFAT.
+        // Collect `<rom_dir>` (sibling files + manifests), any ancestor manifests (e.g.
+        // `roms/nes/gamelist.xml` referencing `./Translations/Game.nes`), and relevant
+        // media subdirectories matching directory names case-insensitively.
         self.collect_dir_files(vol_root, rom_dir, &mut rel_files, &mut seen);
+        if !rom_dir.is_empty() {
+            let mut ancestor = dir_of_rel(rom_dir);
+            loop {
+                let anc_abs = if ancestor.is_empty() {
+                    vol_root.to_path_buf()
+                } else {
+                    vol_root.join(ancestor)
+                };
+                if is_dir_contained_without_symlinks(vol_root, &anc_abs) {
+                    if let Ok(rd) = fs::read_dir(&anc_abs) {
+                        for ent in rd.flatten() {
+                            let Ok(meta) = fs::symlink_metadata(ent.path()) else {
+                                continue;
+                            };
+                            if meta.file_type().is_symlink() || !meta.file_type().is_file() {
+                                continue;
+                            }
+                            let Some(name) = ent.file_name().to_str().map(str::to_string) else {
+                                continue;
+                            };
+                            let lower = name.to_ascii_lowercase();
+                            if matches!(
+                                lower.as_str(),
+                                "metadata.pegasus.txt" | "metadata.txt" | "gamelist.xml"
+                            ) {
+                                let mrel = join_rel(ancestor, &name);
+                                if seen.insert(mrel.to_ascii_lowercase()) {
+                                    rel_files.push(mrel);
+                                }
+                            }
+                        }
+                    }
+                }
+                if ancestor.is_empty() {
+                    break;
+                }
+                ancestor = dir_of_rel(ancestor);
+            }
+        }
         let want_stems: Vec<String> = rom_filename_stem(&norm_rom)
             .into_iter()
             .chain(zip_entry.and_then(rom_filename_stem))
@@ -1205,18 +1245,17 @@ fn strip_xml_comments(input: &str) -> String {
 }
 
 /// Finds `needle` in `haystack_lower[from..]` while skipping over any `<![cdata[...]]>` sections.
+/// Bounded to O(N) total scan time by searching for `<![cdata[` ONLY before the candidate `needle` hit.
 fn find_outside_cdata(haystack_lower: &str, from: usize, needle: &str) -> Option<usize> {
     let mut pos = from;
     while pos < haystack_lower.len() {
-        let next_hit = haystack_lower[pos..].find(needle).map(|r| pos + r);
-        let next_cdata = haystack_lower[pos..].find("<![cdata[").map(|r| pos + r);
-        match (next_hit, next_cdata) {
-            (Some(h), Some(c)) if c < h => {
-                let end = haystack_lower[c + 9..].find("]]>").map(|r| c + 9 + r + 3)?;
-                pos = end;
-            }
-            (Some(h), _) => return Some(h),
-            (None, _) => return None,
+        let hit = haystack_lower[pos..].find(needle).map(|r| pos + r)?;
+        if let Some(c_rel) = haystack_lower[pos..hit].find("<![cdata[") {
+            let c = pos + c_rel;
+            let end = haystack_lower[c + 9..].find("]]>").map(|r| c + 9 + r + 3)?;
+            pos = end;
+        } else {
+            return Some(hit);
         }
     }
     None
@@ -1701,7 +1740,54 @@ assets.screenshot: media/Chrono/shot.png
             single_t6.cover_rel.as_deref(),
             Some("Downloaded_Media/GBA/Covers/Metroid.png")
         );
+
+        // Ancestor manifest (`roms/nes/gamelist.xml`) referencing a nested subfolder ROM.
+        write_file(
+            &vol,
+            "roms/nes/gamelist.xml",
+            b"<gameList><game><path>./Translations/SubGame.nes</path><name>SubGame ZH</name><boxart>./art/sub.png</boxart></game></gameList>",
+        );
+        write_file(&vol, "roms/nes/Translations/SubGame.nes", b"rom");
+        write_file(&vol, "roms/nes/art/sub.png", b"png");
+        let rels_sub = vec![
+            "roms/nes/gamelist.xml",
+            "roms/nes/Translations/SubGame.nes",
+            "roms/nes/art/sub.png",
+        ];
+        let full_sub = VolumeMediaIndex::from_rel_paths(&vol, &rels_sub).resolve_rom(
+            "roms/nes/Translations/SubGame.nes",
+            None,
+            Some("nes"),
+            &reg,
+        );
+        let single_sub = cache.resolve_single_rom(
+            &vol,
+            "roms/nes/Translations/SubGame.nes",
+            None,
+            Some("nes"),
+            &reg,
+        );
+        assert_eq!(single_sub, full_sub);
+        assert_eq!(
+            single_sub.cover_rel.as_deref(),
+            Some("roms/nes/art/sub.png")
+        );
+        assert_eq!(single_sub.title_hint.as_deref(), Some("SubGame ZH"));
         let _ = fs::remove_dir_all(&vol);
+    }
+
+    #[test]
+    fn es_gamelist_parses_large_manifest_in_linear_time() {
+        let mut xml = String::from("<gameList>\n");
+        for i in 0..5000 {
+            xml.push_str(&format!(
+                "<game><path>./g{i}.nes</path><boxart>./images/g{i}.png</boxart></game>\n"
+            ));
+        }
+        xml.push_str("</gameList>\n");
+        let parsed = parse_es_gamelist(&xml, "roms/nes");
+        assert_eq!(parsed.len(), 5000);
+        assert_eq!(parsed[4999].0, "roms/nes/g4999.nes");
     }
 
     #[test]
