@@ -15,6 +15,7 @@ import {
   type PostRow,
 } from "../../src/blog.ts";
 import type { Env } from "../../src/env.ts";
+import { BLOG_POST_ID, blogAssetContentType, blogAssetKey, blogAssetPath, isValidBlogAssetName } from "../../src/blog-assets.ts";
 import { createTestPg, seedUser, testEnv } from "./pg-test.ts";
 
 test("posts: fields are trimmed and checked", () => {
@@ -121,6 +122,63 @@ test("helpful marks: one per account and post, idempotent, survives slug renames
     assert.deepEqual(await setPostHelpful(env, "renamed-guide", "u1", false), { slug: "renamed-guide", helpful: false, helpful_count: 1, changed: false });
     assert.deepEqual(await myHelpfulPosts(env, "u1"), []);
     assert.deepEqual(await postHelpfulState(env, "renamed-guide", "u2"), { slug: "renamed-guide", helpful: true, helpful_count: 1 });
+  } finally {
+    await pg.close();
+  }
+});
+
+test("blog assets: filename validation, authoritative Content-Type, and Postgres table constraints", async () => {
+  assert.equal(blogAssetContentType("v0-42.zh-CN.v1.json"), "application/json; charset=utf-8");
+  assert.equal(blogAssetContentType("notes.txt"), "text/plain; charset=utf-8");
+  assert.equal(blogAssetContentType("chunk.mjs"), "text/javascript; charset=utf-8");
+  assert.equal(blogAssetContentType("demo.wasm"), "application/wasm");
+  assert.equal(blogAssetKey(37, "v0-42.json"), "blog/posts/37/v0-42.json");
+  assert.equal(blogAssetPath(37, "v0-42.json"), "/assets/blog/posts/37/v0-42.json");
+  assert.ok(BLOG_POST_ID.test("37") && !BLOG_POST_ID.test("0") && !BLOG_POST_ID.test("-1"));
+
+  for (const bad of [
+    "",
+    ".hidden.json",
+    "a..b.json",
+    "../escape.json",
+    "dir/file.json",
+    "page.html",
+    "page.htm",
+    "feed.xml",
+    "UPPER.JSON",
+    "noext",
+    "a".repeat(120) + ".json",
+  ]) {
+    assert.equal(isValidBlogAssetName(bad), false, `expected rejected: ${bad}`);
+  }
+
+  const pg = await createTestPg();
+  try {
+    await seedUser(pg.pool, "editor");
+    const env = testEnv(pg.pool, { SITE_ORIGIN: "https://gizlet.io" }) as unknown as Env;
+    const created = await createPost(env, { slug: "asset-post", title: "Asset Post", summary: "", body: "Shell", category: "news" }, "editor");
+    assert.ok("post" in created);
+    const id = created.post.id;
+
+    await pg.pool.query(
+      "INSERT INTO blog_assets (post_id, name, size_bytes, content_type, sha256, created_by) VALUES ($1, $2, $3, $4, $5, $6)",
+      [id, "v1.json", 128, "application/json; charset=utf-8", "a".repeat(64), "editor"],
+    );
+
+    // Duplicate (post_id, name) is rejected by PK even after soft tombstone delete.
+    await pg.pool.query("UPDATE blog_assets SET deleted_at = now() WHERE post_id = $1 AND name = $2", [id, "v1.json"]);
+    await assert.rejects(
+      pg.pool.query(
+        "INSERT INTO blog_assets (post_id, name, size_bytes, content_type, sha256, created_by) VALUES ($1, $2, $3, $4, $5, $6)",
+        [id, "v1.json", 256, "application/json; charset=utf-8", "b".repeat(64), "editor"],
+      ),
+      /23505|unique/i,
+    );
+
+    // Deleting the parent post cascades all asset rows and tombstones.
+    await pg.pool.query("DELETE FROM blog_posts WHERE id = $1", [id]);
+    const left = await pg.pool.query("SELECT count(*)::int AS n FROM blog_assets WHERE post_id = $1", [id]);
+    assert.equal(left.rows[0].n, 0);
   } finally {
     await pg.close();
   }

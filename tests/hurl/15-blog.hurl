@@ -230,6 +230,51 @@ HTTP 200
 GET {{base}}/blog-frame/fr/dpad-{{run}}
 HTTP 404
 
+# Per-post write-once static asset served from R2 with immutable caching and ACAO: * for sandboxed frames.
+PUT {{base}}/api/v1/dev/blog/posts/{{dpad_id}}/assets/chunk-v1.json
+Content-Type: application/json
+{"chunk":"v1","items":[1,2,3]}
+HTTP 201
+[Asserts]
+jsonpath "$.path" == "/assets/blog/posts/{{dpad_id}}/chunk-v1.json"
+
+GET {{base}}/assets/blog/posts/{{dpad_id}}/chunk-v1.json
+HTTP 200
+[Asserts]
+header "content-type" == "application/json; charset=utf-8"
+header "cache-control" == "public, max-age=31536000, immutable"
+header "access-control-allow-origin" == "*"
+header "content-security-policy" == "sandbox; default-src 'none'"
+header "x-content-type-options" == "nosniff"
+jsonpath "$.chunk" == "v1"
+
+# Disallowed extensions, missing files, and malformed post IDs or filenames are rejected with 404.
+GET {{base}}/assets/blog/posts/{{dpad_id}}/page.html
+HTTP 404
+
+GET {{base}}/assets/blog/posts/{{dpad_id}}/missing.json
+HTTP 404
+
+GET {{base}}/assets/blog/posts/0/chunk-v1.json
+HTTP 404
+
+# Deleting an asset removes it from R2 (tested on an uncached file so immutable edge cache stays intact).
+PUT {{base}}/api/v1/dev/blog/posts/{{dpad_id}}/assets/chunk-temp.txt
+Content-Type: text/plain
+```
+temporary-chunk
+```
+HTTP 201
+
+DELETE {{base}}/api/v1/dev/blog/posts/{{dpad_id}}/assets/chunk-temp.txt
+HTTP 204
+
+GET {{base}}/assets/blog/posts/{{dpad_id}}/chunk-temp.txt
+HTTP 404
+
+DELETE {{base}}/api/v1/dev/blog/posts/{{dpad_id}}/assets/chunk-v1.json
+HTTP 204
+
 # Pin and clean up fixture posts.
 PUT {{base}}/api/v1/dev/blog/featured
 {"featured": [{{post_id}}]}
