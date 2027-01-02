@@ -9,6 +9,7 @@ import type { Env } from "./env";
 import { deviceIdOf, linkDevice, recordEvent } from "./fame";
 import { authorCheck, authorOf } from "./fame-authors";
 import { BLOG_IMAGE_NAME, blogImageKey } from "./blog-images";
+import { BLOG_POST_ID, blogAssetKey, isValidBlogAssetName } from "./blog-assets";
 import { assetUrl, rawUrl, readCapped, reader } from "./github";
 import { readUploadedArt } from "./hosted";
 import { artKey, contentType, indexedFiles, MAX_ART_BYTES } from "./mirror";
@@ -272,6 +273,14 @@ dl.on(["GET", "HEAD"], "/blog/images/:file", async (c) => {
   const file = c.req.param("file");
   if (!BLOG_IMAGE_NAME.test(file)) return c.text("Not found", 404);
   return (await fromR2(c, blogImageKey(file), file, IMMUTABLE, null, () => {}, true)) ?? c.text("Not found", 404);
+});
+
+/** A write-once static asset of a blog post (src/blog-assets.ts), immutable once uploaded. */
+dl.on(["GET", "HEAD"], "/blog/posts/:postId/:file", async (c) => {
+  const postId = c.req.param("postId");
+  const file = c.req.param("file");
+  if (!BLOG_POST_ID.test(postId) || !isValidBlogAssetName(file)) return c.text("Not found", 404);
+  return (await fromR2(c, blogAssetKey(postId, file), file, IMMUTABLE, null, () => {}, true)) ?? c.text("Not found", 404);
 });
 
 type ArtRelease = Pick<GizletRow, "visibility" | "publish" | "private"> & Pick<ReleaseRow, "status" | "revision"> & { art_revision: string };

@@ -85,6 +85,7 @@ import {
   type PostWrite,
 } from "./blog";
 import { BLOG_IMAGE_MAX_BYTES, storeBlogImage } from "./blog-images";
+import { BLOG_ASSET_MAX_BYTES, BLOG_POST_ID, blogAssetContentType, blogAssetKey, blogAssetPath } from "./blog-assets";
 import {
   cloudSummary,
   commitRevision,
@@ -3594,6 +3595,26 @@ api.post("/api/v1/dev/blog/images", async (c) => {
   const image = await storeBlogImage(c.env, bytes);
   if (!image) return apiError(c, 400, "bad_image", "unsupported image format");
   return c.json(image, 201, noStore);
+});
+
+api.put("/api/v1/dev/blog/posts/:id/assets/:name", async (c) => {
+  const postId = c.req.param("id");
+  const name = c.req.param("name");
+  if (!BLOG_POST_ID.test(postId)) return apiError(c, 400, "bad_request", "invalid post id");
+  const contentType = blogAssetContentType(name);
+  if (!contentType) return apiError(c, 400, "bad_asset_name", "invalid or unsupported asset filename");
+  const bytes = new Uint8Array(await c.req.arrayBuffer());
+  if (!bytes.length || bytes.length > BLOG_ASSET_MAX_BYTES) return apiError(c, 400, "bad_request", "invalid asset size");
+  await c.env.BUCKET.put(blogAssetKey(postId, name), bytes, { httpMetadata: { contentType } });
+  return c.json({ name, path: blogAssetPath(postId, name), size_bytes: bytes.length, content_type: contentType }, 201, noStore);
+});
+
+api.delete("/api/v1/dev/blog/posts/:id/assets/:name", async (c) => {
+  const postId = c.req.param("id");
+  const name = c.req.param("name");
+  if (!BLOG_POST_ID.test(postId) || !blogAssetContentType(name)) return apiError(c, 400, "bad_request", "invalid post id or asset name");
+  await c.env.BUCKET.delete(blogAssetKey(postId, name));
+  return c.body(null, 204);
 });
 
 api.put("/api/v1/dev/handhelds/:handheld/port", async (c) => {
