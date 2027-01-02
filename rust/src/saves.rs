@@ -168,7 +168,7 @@ pub fn rom_filename_stem(rel_or_name: &str) -> Option<String> {
     (!stem.is_empty()).then(|| stem.to_string())
 }
 
-fn is_safe_rel_path(rel: &str) -> bool {
+pub(crate) fn is_safe_rel_path(rel: &str) -> bool {
     if rel.is_empty() || rel.starts_with('/') || rel.starts_with('\\') {
         return false;
     }
@@ -179,7 +179,7 @@ fn is_safe_rel_path(rel: &str) -> bool {
 
 /// Verifies `dir` is equal to or strictly inside `vol_root` with ZERO symlinked
 /// path components anywhere below `vol_root`.
-fn is_dir_contained_without_symlinks(vol_root: &Path, dir: &Path) -> bool {
+pub fn is_dir_contained_without_symlinks(vol_root: &Path, dir: &Path) -> bool {
     let Ok(rel) = dir.strip_prefix(vol_root) else {
         return false;
     };
@@ -205,7 +205,7 @@ fn is_dir_contained_without_symlinks(vol_root: &Path, dir: &Path) -> bool {
 /// Opens `target` strictly beneath `root` without following symlinks on ANY
 /// intermediate directory component OR the final file component.
 #[cfg(unix)]
-fn open_file_contained_nofollow(root: &Path, target: &Path) -> Result<File, String> {
+pub fn open_file_contained_nofollow(root: &Path, target: &Path) -> Result<File, String> {
     use std::ffi::CString;
     use std::os::unix::ffi::OsStrExt as _;
     use std::os::unix::io::FromRawFd as _;
@@ -291,7 +291,7 @@ fn open_file_contained_nofollow(root: &Path, target: &Path) -> Result<File, Stri
 }
 
 #[cfg(not(unix))]
-fn open_file_contained_nofollow(root: &Path, target: &Path) -> Result<File, String> {
+pub fn open_file_contained_nofollow(root: &Path, target: &Path) -> Result<File, String> {
     let parent = target
         .parent()
         .ok_or_else(|| format!("missing parent for {}", target.display()))?;
@@ -316,7 +316,7 @@ fn open_file_contained_nofollow(root: &Path, target: &Path) -> Result<File, Stri
         .map_err(|e| format!("cannot open {}: {e}", target.display()))
 }
 
-fn read_file_bounded(
+pub(crate) fn read_file_bounded(
     file: File,
     path: &Path,
     max_bytes: u64,
@@ -357,7 +357,13 @@ fn read_file_bounded(
     Ok(buf)
 }
 
-fn read_contained_nofollow(root: &Path, path: &Path, max_bytes: u64) -> Result<Vec<u8>, String> {
+/// Reads `path` strictly beneath `root` with `O_NOFOLLOW` on every path component
+/// and a hard `max_bytes` upper bound.
+pub fn read_contained_nofollow(
+    root: &Path,
+    path: &Path,
+    max_bytes: u64,
+) -> Result<Vec<u8>, String> {
     let file = open_file_contained_nofollow(root, path)?;
     read_file_bounded(file, path, max_bytes, false)
 }

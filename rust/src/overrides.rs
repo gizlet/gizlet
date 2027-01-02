@@ -5,6 +5,7 @@
 //!   file to an unclaimed Store shell on the same platform. Removing a binding
 //!   simply deletes the entry.
 //! - `titles`: optional user-entered display titles keyed by canonical `RomFileKey`.
+//! - `custom_covers`: optional user-selected local cover image paths keyed by `RomFileKey`.
 //! - `manual_games`: completely orthogonal user-created ROM entries in the
 //!   dedicated "Manual Add" tab (`io.gizlet.manual.<plat>.<hash12>`), never
 //!   interfering with automatic scanning.
@@ -240,6 +241,13 @@ impl ManualRomEntry {
     }
 }
 
+/// User-selected local boxart cover image for a ROM file, stored relative to its volume root.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CustomCoverRef {
+    pub volume_key: String,
+    pub rel_path: String,
+}
+
 /// Persisted `device/store/rom-overrides.json` (schema v1).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RomOverridesFile {
@@ -249,6 +257,8 @@ pub struct RomOverridesFile {
     pub additional_bindings: BTreeMap<String, AdditionalBinding>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub titles: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub custom_covers: BTreeMap<String, CustomCoverRef>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub manual_games: Vec<ManualRomEntry>,
 }
@@ -259,6 +269,7 @@ impl Default for RomOverridesFile {
             schema: ROM_OVERRIDES_SCHEMA,
             additional_bindings: BTreeMap::new(),
             titles: BTreeMap::new(),
+            custom_covers: BTreeMap::new(),
             manual_games: Vec::new(),
         }
     }
@@ -329,6 +340,35 @@ impl RomOverridesFile {
             .get(file_key)
             .map(String::as_str)
             .filter(|s| !s.trim().is_empty())
+    }
+
+    /// Sets or clears (when `rel_path` is empty/unsafe) a user-picked local cover for `file_key`.
+    pub fn set_custom_cover(&mut self, file_key: String, cover: CustomCoverRef) -> bool {
+        let vol = cover.volume_key.trim();
+        let Some(rel) = crate::media::normalize_rel_path(&cover.rel_path) else {
+            return false;
+        };
+        if vol.is_empty() {
+            return false;
+        }
+        self.custom_covers.insert(
+            file_key,
+            CustomCoverRef {
+                volume_key: vol.to_string(),
+                rel_path: rel,
+            },
+        );
+        true
+    }
+
+    pub fn remove_custom_cover(&mut self, file_key: &str) -> Option<CustomCoverRef> {
+        self.custom_covers.remove(file_key)
+    }
+
+    pub fn custom_cover_for(&self, file_key: &str) -> Option<&CustomCoverRef> {
+        self.custom_covers
+            .get(file_key)
+            .filter(|c| !c.volume_key.trim().is_empty() && !c.rel_path.trim().is_empty())
     }
 
     /// Inserts or updates a manual game entry (deduplicated by `id`).
@@ -533,8 +573,39 @@ mod tests {
         ov.set_title("k2".into(), "  Custom Title  ".into());
         assert_eq!(ov.title_for("k2"), Some("Custom Title"));
 
+        assert!(ov.set_custom_cover(
+            "k2".into(),
+            CustomCoverRef {
+                volume_key: "uuid:tf2".into(),
+                rel_path: "./roms\\gba\\media\\a2\\boxFront.png".into(),
+            }
+        ));
+        assert!(!ov.set_custom_cover(
+            "k2".into(),
+            CustomCoverRef {
+                volume_key: "uuid:tf2".into(),
+                rel_path: "../etc/passwd".into(),
+            }
+        ));
+        assert_eq!(
+            ov.custom_cover_for("k2"),
+            Some(&CustomCoverRef {
+                volume_key: "uuid:tf2".into(),
+                rel_path: "roms/gba/media/a2/boxFront.png".into(),
+            })
+        );
+
         let bytes = ov.to_json_bytes().unwrap();
         let reloaded = RomOverridesFile::from_json_bytes(&bytes).unwrap();
         assert_eq!(ov, reloaded);
+
+        // Legacy v1 JSON without `custom_covers` must still load cleanly.
+        let legacy = br#"{"schema":1,"titles":{"k2":"Old"}}"#;
+        let parsed_legacy = RomOverridesFile::from_json_bytes(legacy).unwrap();
+        assert!(parsed_legacy.custom_covers.is_empty());
+        assert_eq!(parsed_legacy.title_for("k2"), Some("Old"));
+
+        assert!(ov.remove_custom_cover("k2").is_some());
+        assert!(ov.custom_cover_for("k2").is_none());
     }
 }

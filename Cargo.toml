@@ -1,9 +1,9 @@
 [package]
 name = "gizlet-rom"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 license = "Apache-2.0"
-description = "Shared Gizlet platform catalog, generic emulator descriptors, 1-to-1 ROM collision matcher, override persistence, and battery save importer"
+description = "Shared Gizlet platform catalog, generic emulator descriptors, 1-to-1 ROM collision matcher, override persistence, local boxart/video media discovery, and battery save importer"
 publish = false
 
 [lib]
